@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use butterpollo_input_policy::input::Input as Event;
 use butterpollo_input_policy::input_policy::{VHF_AUTO, gamepad_profile};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     mem::size_of,
     time::{Duration, Instant},
 };
@@ -36,6 +36,7 @@ mod steam_deck_pad;
 mod switch2_pad;
 mod touch_pen;
 mod usbip_pad;
+mod vhf_input;
 mod vigem;
 mod virtual_hid;
 mod virtual_route;
@@ -98,20 +99,40 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
     }
     if config.boolean("mouse", true)
         && config.boolean("native_touchpad", true)
-        && usbip_pad::usbip_available_cached()
+        && (vhf_input::touchpad_available() || usbip_pad::usbip_available_cached())
     {
         // A tablet's physical touchpad, as Moonlight V+'s and Foundation Sunshine's packets
         // carry it: one contact (LI_FF_TOUCHPAD_EVENTS) or a whole frame
-        // (LI_FF_TOUCHPAD_FRAME_EVENTS) each. It replays on the virtual Precision Touchpad,
-        // which needs usbip-win2; without it the client keeps its touchpad a mouse.
+        // (LI_FF_TOUCHPAD_FRAME_EVENTS) each. Replays on the first-party VHF Precision
+        // Touchpad (or usbip-win2 fallback); without either, the client keeps its touchpad a mouse.
         flags |= 0x10 | 0x20;
     }
     flags
 }
 
+/// Minimum hold duration for zero-gap synthetic key taps (e.g. Xbox Moonlight's on-screen
+/// keyboard sending `KeyDown` + `KeyUp` back-to-back with 0 ms delay), ensuring frame-polled
+/// games and overlays (`GetAsyncKeyState`, DirectInput, VHF HID) observe the press.
+const DEFAULT_SYNTHETIC_TAP_HOLD: Duration = Duration::from_millis(25);
+/// Releases arriving faster than this after key-down cannot come from a physical switch
+/// and are treated as programmatic zero-gap taps.
+const SYNTHETIC_TAP_THRESHOLD: Duration = Duration::from_millis(5);
+
+struct DeferredKeyRelease {
+    key: u32,
+    flags: u8,
+    due: Instant,
+}
+
 pub struct Injector {
     keys: BTreeSet<u32>,
     key_sources: BTreeMap<u32, u32>,
+    /// When each held host key actually went down, to detect zero-gap synthetic taps.
+    key_pressed_at: BTreeMap<u32, Instant>,
+    /// Key releases deferred to maintain [`Self::synthetic_tap_hold`] in FIFO order.
+    deferred_key_releases: VecDeque<DeferredKeyRelease>,
+    /// Hold window applied to zero-gap synthetic taps (`0` in tests unless opted in).
+    synthetic_tap_hold: Duration,
     buttons: BTreeSet<u8>,
     /// Subset of `buttons` pressed via the virtual mouse, so releases always return
     /// to the exact route that pressed them even if readiness changes or another client
@@ -176,6 +197,12 @@ pub struct Injector {
     /// This stream holds a share of the virtual mouse (`mouse_mode` auto or virtual_mouse):
     /// mouse input goes to it while it is plugged in.
     virtual_mouse: bool,
+    /// True when the virtual mouse is backed by the first-party VHF driver instead of usbip-win2.
+    vhf_mouse: bool,
+    /// True when physical keyboard input is routed through the first-party VHF keyboard child.
+    vhf_keyboard: bool,
+    /// True when the virtual Precision Touchpad is backed by the first-party VHF driver.
+    vhf_touchpad: bool,
     /// Whether mouse input last went to the virtual mouse, to log when that changes.
     virtual_mouse_routed: std::sync::atomic::AtomicBool,
     /// This stream holds a cursor-suppression wake reference (`virtual_hid::acquire_cursor_wake`).
@@ -186,6 +213,10 @@ pub struct Injector {
     touchpad_reported: bool,
     /// The code of the warning last set for the touchpad, so each packet need not look it up.
     touchpad_warned: Option<&'static str>,
+    /// Keyboard-to-Guide-button hotkey state (`guide_button_hotkey`).
+    guide_hotkey: butterpollo_input_policy::guide_hotkey::GuideHotkeyState,
+    /// Whether the connected paired client/guest has Controllers permission (`1 << 8`).
+    client_controller_allowed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -271,6 +302,13 @@ impl Injector {
         let mut injector = Self {
             keys: BTreeSet::new(),
             key_sources: BTreeMap::new(),
+            key_pressed_at: BTreeMap::new(),
+            deferred_key_releases: VecDeque::new(),
+            synthetic_tap_hold: if cfg!(test) {
+                Duration::ZERO
+            } else {
+                DEFAULT_SYNTHETIC_TAP_HOLD
+            },
             buttons: BTreeSet::new(),
             virtual_buttons: BTreeSet::new(),
             touches: BTreeMap::new(),
@@ -307,15 +345,31 @@ impl Injector {
             inject_touch: inject_pointer,
             warnings,
             virtual_mouse: false,
+            vhf_mouse: false,
+            vhf_keyboard: false,
+            vhf_touchpad: false,
             virtual_mouse_routed: std::sync::atomic::AtomicBool::new(false),
             cursor_wake: false,
             touchpad: false,
             touchpad_reported: false,
             touchpad_warned: None,
+            guide_hotkey: Default::default(),
+            client_controller_allowed: true,
         };
         injector.look_up(output);
         injector.start_virtual_devices();
         Ok(injector)
+    }
+    /// Updates whether the paired client/guest holds Controllers permission (`1 << 8`).
+    /// If permission is revoked while `guide_button_hotkey` is held, releases Guide cleanly.
+    pub fn set_client_controller_allowed(&mut self, allowed: bool) {
+        self.client_controller_allowed = allowed;
+        if !allowed
+            && self.guide_hotkey.release()
+            && let Some(gamepads) = &self.gamepads
+        {
+            gamepads.set_guide_override(false);
+        }
     }
     /// The keyboard layout keys the client did not normalize go with (None: the host's),
     /// read by the control loop from the device's report (0x553E) and `keyboard_layout`.
@@ -350,13 +404,18 @@ impl Injector {
     /// virtual and `SendInput` routes.
     pub fn flush_suspended(&mut self) -> Result<()> {
         self.repeat = None;
+        let mut first = None;
         if self
             .left_release
             .is_some_and(|due| std::time::Instant::now() >= due)
+            && let Err(error) = self.release_deferred_left(false)
         {
-            return self.release_deferred_left(false);
+            first.get_or_insert(error);
         }
-        Ok(())
+        if let Err(error) = self.release_due_deferred_keys() {
+            first.get_or_insert(error);
+        }
+        first.map_or(Ok(()), Err)
     }
     pub fn refresh(&mut self) -> Result<()> {
         // Every step runs even when an earlier one fails; the first error is
@@ -565,6 +624,15 @@ impl Injector {
         };
         self.repeat = None;
         self.scroll = [0; 2];
+        // Every deferred key is still present in `self.keys` and `HELD` and will be
+        // released in the loop below.
+        self.deferred_key_releases.clear();
+        self.key_pressed_at.clear();
+        if self.guide_hotkey.release()
+            && let Some(gamepads) = &self.gamepads
+        {
+            gamepads.set_guide_override(false);
+        }
         // The buttons a touch held are released below with the rest.
         self.touch_profile = Default::default();
         if self.left_release.is_some() {
@@ -591,8 +659,18 @@ impl Injector {
         // attempting every release even if an earlier device refused it.
         keep("touch contacts", self.cancel_touches());
         keep("pen", self.cancel_pen());
+        if self.vhf_keyboard && !self.keys.is_empty() {
+            let any_keyboard_held = HELD.lock().unwrap().keys().any(|(kbd, _)| *kbd);
+            if !any_keyboard_held {
+                let _ = vhf_input::VHF_KEYBOARD.release_all();
+            }
+        }
         if self.touchpad {
-            virtual_hid::TOUCHPAD.with(|pad| pad.release_all(Instant::now()));
+            if self.vhf_touchpad {
+                vhf_input::VHF_TOUCHPAD.release_all(Instant::now());
+            } else {
+                virtual_hid::TOUCHPAD.with(|pad| pad.release_all(Instant::now()));
+            }
         }
         self.keys.clear();
         self.key_sources.clear();
@@ -620,15 +698,26 @@ impl Drop for Injector {
                 DestroySyntheticPointerDevice(device);
             }
         }
-        // After the buttons above were released through it.
+        // After the buttons and keys above were released through them.
+        if self.vhf_keyboard {
+            vhf_input::VHF_KEYBOARD.release();
+        }
         if self.virtual_mouse {
-            virtual_hid::MOUSE.release();
+            if self.vhf_mouse {
+                vhf_input::VHF_MOUSE.release();
+            } else {
+                virtual_hid::MOUSE.release();
+            }
         }
         if self.cursor_wake {
             virtual_hid::release_cursor_wake();
         }
         if self.touchpad {
-            virtual_hid::TOUCHPAD.release();
+            if self.vhf_touchpad {
+                vhf_input::VHF_TOUCHPAD.release();
+            } else {
+                virtual_hid::TOUCHPAD.release();
+            }
         }
     }
 }

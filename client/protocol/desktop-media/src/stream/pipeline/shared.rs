@@ -66,6 +66,8 @@ pub enum Notice {
     /// An image sent to the PC (`None`) or taken from it, ready for the clipboard here; the
     /// error is the text to show.
     ClipboardImage(Result<Option<crate::clipboard::Prepared>, String>),
+    /// Background HTTPS/file-staging result for live automatic clipboard sync.
+    ClipboardSyncAsync(super::super::clipboard_sync::AsyncDone),
     ServerCommand(Result<Vec<u8>, String>),
     /// The host's answer to opening its menu; the error is the text to show.
     HostMenu(Result<(), String>),

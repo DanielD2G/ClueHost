@@ -62,6 +62,11 @@ impl Streaming {
                         Err(error) => self.show_toast(error),
                     }
                 }
+                Notice::ClipboardSyncAsync(done) => {
+                    if let Some(step) = self.clipboard_sync.as_mut().map(|sync| sync.async_done(done, Instant::now())) {
+                        self.clipboard_sync_step(step);
+                    }
+                }
                 Notice::Control(event) => self.control_event(event, pads),
                 Notice::ServerCommand(result) => {
                     self.command_busy = false;

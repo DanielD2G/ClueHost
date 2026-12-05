@@ -2,21 +2,20 @@
 
 [Rubylight docs](README.md) › [Controllers](README.md#controllers) · [Keyboard, touch, pen and cursor](configuration.md#keyboard-touch-pen-and-cursor) · [DualSense haptics](dualsense-haptics.md)
 
-Rubylight can move the PC's mouse in two ways. **Injection** hands each move and click to Windows (`SendInput`). The **virtual mouse** plugs in a USB mouse over usbip-win2, the signed USB/IP driver the setup installs with **USB audio and haptics**, and sends it HID reports, so Windows, games and anti-cheat read it as they read a real mouse. The same driver carries a virtual **precision touchpad** that replays a device's physical touchpad, so Windows' own touchpad gestures work.
-
-Neither device needs a new driver or signature: both are USB devices served by the host's USB/IP server (`butterpollo_core::usbip`), the path the virtual DualSense and Steam Deck controllers already use.
+Rubylight can deliver mouse, keyboard, and touchpad input in two ways. **Injection** hands each move, click, and key to Windows (`SendInput`). The **first-party VHF virtual HID driver** (`rubylight-vgamepad`, installed by Rubylight setup) creates hardware-origin virtual HID keyboard (`1209:52B3`), relative/absolute mouse (`1209:52B1`), and Windows Precision Touchpad (`1209:52B2`) devices directly through Windows' inbox UMDF2 Virtual HID Framework (`kbdhid.sys`, `mouhid.sys`, and the Precision Touchpad HID stack) without requiring `usbip-win2` or any unsigned kernel-mode driver. If the VHF driver is unavailable or disabled, Rubylight automatically falls back to `usbip-win2` (if installed) and then `SendInput`.
 
 ## Setup
 
-1. Install **USB audio and haptics support** in the setup (optional, off by default; it can reconnect USB devices and may need a restart).
-2. Leave **Mouse input method** (`mouse_mode`) on **Automatic**: the virtual mouse is used when the driver is present, injection otherwise. **Virtual mouse** asks for it and says in the stream when it cannot be used; **Injection** never plugs it in. A game or device can choose its own method under **Games** or **Devices**.
+1. Install Rubylight with its standard **Virtual controller and input driver** (selected by default; `usbip-win2` is no longer required for the virtual keyboard, mouse, or Precision Touchpad, and remains an optional fallback).
+2. Leave **Mouse input method** (`mouse_mode`) on **Automatic**: the virtual mouse is used when the VHF driver (or `usbip-win2`) is present, injection otherwise. **Virtual mouse** asks for it and says in the stream when it cannot be used; **Injection** never plugs it in. A game or device can choose its own method under **Games** or **Devices**.
 3. **Touchpad gestures from devices** (`native_touchpad`, on by default) offers devices the touchpad packets. Turn on **Touchpad gestures on the PC** in Nightjar; the touchpad's fingers then reach Windows' precision touchpad.
 
 ## What the devices are
 
-| Device | USB id | Reports |
+| Device | VID:PID | Reports |
 | --- | --- | --- |
-| Mouse | `1209:52B1` | Report 1: five buttons, 16-bit relative X and Y, a wheel and horizontal scroll, each with a resolution multiplier (Windows sets 8 steps per notch, so fine scrolling stays fine both ways). Report 2: absolute X and Y (0-32767) on a single display. Interrupt endpoint polled every millisecond. |
+| Keyboard | `1209:52B3` | Report 1: 232-bit NKRO keyboard bitmap (`0x00..=0xE7`) + 5-bit LED output report. Report 2: 7 consumer media keys (Mute, Volume Up/Down, Play/Pause, Next, Previous, Stop). Unicode text input (`Event::Text`) stays on `SendInput`. |
+| Mouse | `1209:52B1` | Report 1: five buttons, 16-bit relative X and Y, a wheel and horizontal scroll, each with a resolution multiplier (Windows sets 8 steps per notch, so fine scrolling stays fine both ways). Report 2: absolute X and Y (0-32767) on a single display. |
 | Precision touchpad | `1209:52B2` | Report 4: up to five contacts (confidence, tip, id, X and Y in 0.1 mm), scan time, contact count and the click. Feature reports: maximum contacts and pad type, the certification status Windows asks precision touchpads for, input mode and surface switch. |
 
 The touchpad's size is the device's own when it reports one (105 x 70 mm otherwise). The touchpad is plugged in at a device's first touchpad packet and unplugged when the last stream using it ends.

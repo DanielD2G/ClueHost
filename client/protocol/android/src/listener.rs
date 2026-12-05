@@ -603,8 +603,65 @@ impl Listener for Events {
                         });
                         return;
                     }
-                    // Images are off here, so the rules never apply one.
-                    Some(Received::Apply(ClipboardItem::Png(_))) => Refused::Images,
+                    Some(Received::Apply(ClipboardItem::Png(png))) => {
+                        b.with_env(|env| {
+                            let bytes = env.byte_array_from_slice(&png)?;
+                            b.void(
+                                env,
+                                m.clipboard_sync_image,
+                                &[
+                                    bridge::object(bytes.as_ref()),
+                                    bridge::object(jni::objects::JObject::null().as_ref()),
+                                ],
+                            );
+                            Ok(())
+                        });
+                        return;
+                    }
+                    Some(Received::Apply(ClipboardItem::TextAndPng { text, png })) => {
+                        b.with_env(|env| {
+                            let bytes = env.byte_array_from_slice(&png)?;
+                            let text = env.new_string(text)?;
+                            b.void(
+                                env,
+                                m.clipboard_sync_image,
+                                &[
+                                    bridge::object(bytes.as_ref()),
+                                    bridge::object(text.as_ref()),
+                                ],
+                            );
+                            Ok(())
+                        });
+                        return;
+                    }
+                    Some(Received::Apply(ClipboardItem::BlobRef {
+                        reference,
+                        compound_text,
+                    })) => {
+                        b.with_env(|env| {
+                            let id = env.new_string(&reference.id)?;
+                            let mime = env.new_string(&reference.mime)?;
+                            let text_obj = match compound_text {
+                                Some(t) => jni::objects::JObject::from(env.new_string(t)?),
+                                None => jni::objects::JObject::null(),
+                            };
+                            b.void(
+                                env,
+                                m.clipboard_sync_blob_ref,
+                                &[
+                                    bridge::object(id.as_ref()),
+                                    bridge::object(mime.as_ref()),
+                                    bridge::long(reference.size as i64),
+                                    bridge::object(text_obj.as_ref()),
+                                ],
+                            );
+                            Ok(())
+                        });
+                        return;
+                    }
+                    Some(Received::Apply(
+                        ClipboardItem::Files(_) | ClipboardItem::FileChunkRequest(_),
+                    )) => Refused::Files,
                     Some(Received::Refused(refused)) => refused,
                     Some(Received::Nothing) => return,
                     None => {

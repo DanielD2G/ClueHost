@@ -10,7 +10,7 @@ use core::ffi::c_void;
 use std::sync::{Arc, Weak};
 
 use rubylight_vgamepad_proto::guid_fields;
-use rubylight_vgamepad_proto::lifecycle::CreatePlan;
+use rubylight_vgamepad_proto::lifecycle::{CreatePlan, VhidCreatePlan, VhidKind};
 use rubylight_vgamepad_proto::report_pump::MAX_REPORT_BYTES;
 use wdk_sys::{
     GUID, HANDLE, HID_XFER_PACKET, NTSTATUS, ULONG, USHORT, VHF_CONFIG, VHFHANDLE,
@@ -48,8 +48,14 @@ impl SlotTransfer {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum VhfTarget {
+    Gamepad(u32),
+    Vhid(VhidKind),
+}
+
 pub struct VhfSlotContext {
-    pub controller_id: u32,
+    pub target: VhfTarget,
     pub device: Weak<DeviceContext>,
 }
 
@@ -74,7 +80,7 @@ pub fn create_and_start(
     plan: &CreatePlan,
 ) -> Result<(VHFHANDLE, NTSTATUS), NTSTATUS> {
     let slot_ctx = Box::into_raw(Box::new(VhfSlotContext {
-        controller_id: plan.controller_id,
+        target: VhfTarget::Gamepad(plan.controller_id),
         device: Arc::downgrade(dev_ctx),
     }));
 
@@ -127,6 +133,67 @@ pub fn create_and_start(
     Ok((vhf, start_st))
 }
 
+/// Create and start a VHF virtual HID child device for a keyboard, mouse, or Precision Touchpad.
+pub fn create_and_start_vhid(
+    file_handle: HANDLE,
+    dev_ctx: &Arc<DeviceContext>,
+    plan: &VhidCreatePlan,
+    descriptor: &[u8],
+) -> Result<(VHFHANDLE, NTSTATUS), NTSTATUS> {
+    let slot_ctx = Box::into_raw(Box::new(VhfSlotContext {
+        target: VhfTarget::Vhid(plan.kind),
+        device: Arc::downgrade(dev_ctx),
+    }));
+
+    let mut cfg = VHF_CONFIG {
+        Size: core::mem::size_of::<VHF_CONFIG>() as ULONG,
+        VhfClientContext: slot_ctx.cast(),
+        OperationContextSize: 0,
+        FileHandle: file_handle,
+        VendorID: plan.vendor_id,
+        ProductID: plan.product_id,
+        VersionNumber: plan.version_number,
+        ContainerID: to_wdk_guid(plan.container_id),
+        InstanceIDLength: (plan.instance_id_utf16.len() * 2) as USHORT,
+        InstanceID: plan.instance_id_utf16.as_ptr().cast_mut(),
+        ReportDescriptorLength: descriptor.len() as USHORT,
+        ReportDescriptor: descriptor.as_ptr().cast_mut(),
+        EvtVhfReadyForNextReadReport: Some(evt_vhf_ready_for_next_read_report),
+        EvtVhfAsyncOperationGetFeature: plan
+            .register_feature_callbacks
+            .then_some(evt_vhf_get_feature),
+        EvtVhfAsyncOperationSetFeature: plan
+            .register_feature_callbacks
+            .then_some(evt_vhf_set_feature),
+        EvtVhfAsyncOperationWriteReport: plan
+            .register_write_callback
+            .then_some(evt_vhf_write_report),
+        EvtVhfAsyncOperationGetInputReport: Some(evt_vhf_get_input_report),
+        EvtVhfCleanup: Some(evt_vhf_cleanup),
+        HardwareIDsLength: (plan.hardware_ids_utf16.len() * 2) as USHORT,
+        HardwareIDs: plan.hardware_ids_utf16.as_ptr().cast_mut(),
+    };
+
+    let mut vhf: VHFHANDLE = core::ptr::null_mut();
+    // SAFETY: `cfg` points to live descriptor bytes copied by `VhfCreate`, static IDs, and `slot_ctx`.
+    let create_st = unsafe { hid::VhfCreate(&mut cfg, &mut vhf) };
+    if !nt_success(create_st) || vhf.is_null() {
+        // SAFETY: `slot_ctx` was allocated above with `Box::into_raw` and VHF did not adopt it.
+        unsafe { drop(Box::from_raw(slot_ctx)) };
+        return Err(if nt_success(create_st) {
+            STATUS_UNSUCCESSFUL
+        } else {
+            create_st
+        });
+    }
+
+    dev_ctx.publish_vhid(plan.kind, vhf);
+
+    // SAFETY: `vhf` was successfully created by `VhfCreate` above.
+    let start_st = unsafe { hid::VhfStart(vhf) };
+    Ok((vhf, start_st))
+}
+
 /// Synchronously delete a VHF handle. Must be called outside `state_lock` after `submits_in_flight == 0`.
 pub fn delete_sync(vhf: VHFHANDLE) {
     // SAFETY: Caller detached `vhf` from active use, drained in-flight submits, and holds no lock that `EvtVhfCleanup` takes.
@@ -163,7 +230,10 @@ unsafe extern "C" fn evt_vhf_ready_for_next_read_report(vhf_client_context: *mut
         return;
     };
     if let Some(dev) = slot_ctx.device.upgrade() {
-        dev.handle_vhf_ready(slot_ctx.controller_id);
+        match slot_ctx.target {
+            VhfTarget::Gamepad(id) => dev.handle_vhf_ready(id),
+            VhfTarget::Vhid(kind) => dev.handle_vhid_ready(kind),
+        }
     }
 }
 
@@ -194,7 +264,10 @@ unsafe extern "C" fn evt_vhf_get_input_report(
     }
     // SAFETY: `pkt.reportBuffer` is writable for `buf_len` bytes per VHF's transfer packet contract.
     let out = unsafe { core::slice::from_raw_parts_mut(pkt.reportBuffer, buf_len) };
-    let st = match dev.handle_vhf_get_input_report(slot_ctx.controller_id, pkt.reportId, out) {
+    let st = match match slot_ctx.target {
+        VhfTarget::Gamepad(id) => dev.handle_vhf_get_input_report(id, pkt.reportId, out),
+        VhfTarget::Vhid(kind) => dev.handle_vhid_get_input_report(kind, pkt.reportId, out),
+    } {
         Ok(_written) => STATUS_SUCCESS,
         Err(status) => status,
     };
@@ -228,7 +301,10 @@ unsafe extern "C" fn evt_vhf_get_feature(
     }
     // SAFETY: `pkt.reportBuffer` is writable for `buf_len` bytes.
     let out = unsafe { core::slice::from_raw_parts_mut(pkt.reportBuffer, buf_len) };
-    let st = match dev.handle_vhf_get_feature(slot_ctx.controller_id, pkt.reportId, out) {
+    let st = match match slot_ctx.target {
+        VhfTarget::Gamepad(id) => dev.handle_vhf_get_feature(id, pkt.reportId, out),
+        VhfTarget::Vhid(kind) => dev.handle_vhid_get_feature(kind, pkt.reportId, out),
+    } {
         Ok(_written) => STATUS_SUCCESS,
         Err(status) => status,
     };
@@ -261,7 +337,10 @@ unsafe extern "C" fn evt_vhf_set_feature(
         // SAFETY: `pkt.reportBuffer` is readable for `pkt.reportBufferLen` bytes.
         unsafe { core::slice::from_raw_parts(pkt.reportBuffer, pkt.reportBufferLen as usize) }
     };
-    let st = dev.handle_vhf_set_feature(slot_ctx.controller_id, pkt.reportId, data);
+    let st = match slot_ctx.target {
+        VhfTarget::Gamepad(id) => dev.handle_vhf_set_feature(id, pkt.reportId, data),
+        VhfTarget::Vhid(kind) => dev.handle_vhid_set_feature(kind, pkt.reportId, data),
+    };
     complete_async_op(vhf_operation_handle, st);
 }
 
@@ -291,10 +370,18 @@ unsafe extern "C" fn evt_vhf_write_report(
         // SAFETY: `pkt.reportBuffer` is readable for `pkt.reportBufferLen` bytes.
         unsafe { core::slice::from_raw_parts(pkt.reportBuffer, pkt.reportBufferLen as usize) }
     };
-    let (st, follow_up) = dev.handle_vhf_write_report(slot_ctx.controller_id, pkt.reportId, data);
-    complete_async_op(vhf_operation_handle, st);
-    if let Some((pending, pkt_ptr)) = follow_up {
-        dev.finish_submit(pending, pkt_ptr);
+    match slot_ctx.target {
+        VhfTarget::Gamepad(id) => {
+            let (st, follow_up) = dev.handle_vhf_write_report(id, pkt.reportId, data);
+            complete_async_op(vhf_operation_handle, st);
+            if let Some((pending, pkt_ptr)) = follow_up {
+                dev.finish_submit(pending, pkt_ptr);
+            }
+        }
+        VhfTarget::Vhid(kind) => {
+            let st = dev.handle_vhid_write_report(kind, pkt.reportId, data);
+            complete_async_op(vhf_operation_handle, st);
+        }
     }
 }
 

@@ -106,22 +106,27 @@ impl Matcher {
     }
 
     fn update_modifier(&mut self, key: u16, down: bool) -> bool {
-        let (slot, bit) = match key {
-            VK_SHIFT => (&mut self.shift_vks, 1 << 0),
-            VK_LSHIFT => (&mut self.shift_vks, 1 << 1),
-            VK_RSHIFT => (&mut self.shift_vks, 1 << 2),
-            VK_CONTROL => (&mut self.ctrl_vks, 1 << 0),
-            VK_LCONTROL => (&mut self.ctrl_vks, 1 << 1),
-            VK_RCONTROL => (&mut self.ctrl_vks, 1 << 2),
-            VK_MENU => (&mut self.alt_vks, 1 << 0),
-            VK_LMENU => (&mut self.alt_vks, 1 << 1),
-            VK_RMENU => (&mut self.alt_vks, 1 << 2),
-            VK_LWIN => (&mut self.meta_vks, 1 << 0),
-            VK_RWIN => (&mut self.meta_vks, 1 << 1),
+        let (slot, bit, generic) = match key {
+            VK_SHIFT => (&mut self.shift_vks, 1 << 0, true),
+            VK_LSHIFT => (&mut self.shift_vks, 1 << 1, false),
+            VK_RSHIFT => (&mut self.shift_vks, 1 << 2, false),
+            VK_CONTROL => (&mut self.ctrl_vks, 1 << 0, true),
+            VK_LCONTROL => (&mut self.ctrl_vks, 1 << 1, false),
+            VK_RCONTROL => (&mut self.ctrl_vks, 1 << 2, false),
+            VK_MENU => (&mut self.alt_vks, 1 << 0, true),
+            VK_LMENU => (&mut self.alt_vks, 1 << 1, false),
+            VK_RMENU => (&mut self.alt_vks, 1 << 2, false),
+            VK_LWIN => (&mut self.meta_vks, 1 << 0, false),
+            VK_RWIN => (&mut self.meta_vks, 1 << 1, false),
             _ => return false,
         };
         if down {
             *slot |= bit;
+        } else if generic {
+            // Releasing a generic modifier (VK_SHIFT/VK_CONTROL/VK_MENU, as sent by
+            // Xbox Moonlight and UWP clients) clears any latched left/right variant too
+            // so mismatched press/release VKs can never permanently swallow F1-F12.
+            *slot = 0;
         } else {
             *slot &= !bit;
         }
@@ -247,5 +252,17 @@ mod tests {
         // Both tracked modifiers and swallowed F4 are cleared.
         assert_eq!(matcher.on_key(VK_F4, 0, false, true), Action::Pass);
         assert_eq!(matcher.on_key(VK_F4, 0, true, true), Action::Pass);
+    }
+
+    #[test]
+    fn generic_modifier_release_clears_latched_left_right_variants_so_fkeys_pass() {
+        let mut matcher = Matcher::default();
+        assert_eq!(matcher.on_key(VK_LCONTROL, 0, true, true), Action::Pass);
+        assert_eq!(matcher.on_key(VK_LMENU, 0, true, true), Action::Pass);
+        assert_eq!(matcher.on_key(VK_LSHIFT, 0, true, true), Action::Pass);
+        // Client releases generic VK_SHIFT (as UWP/Xbox Moonlight sends): F1 must pass.
+        assert_eq!(matcher.on_key(VK_SHIFT, 0, false, true), Action::Pass);
+        assert_eq!(matcher.on_key(VK_F1, 0, true, true), Action::Pass);
+        assert_eq!(matcher.on_key(VK_F1, 0, false, true), Action::Pass);
     }
 }

@@ -83,7 +83,20 @@ impl Injector {
         match e {
             // How a key or button is sent depends on the keys or buttons held,
             // including those pressed earlier in the pass.
-            Keyboard { .. } if self.press_pending(true) => self.flush_and_sync_locked(order),
+            Keyboard {
+                key,
+                down,
+                modifiers,
+                ..
+            } => {
+                if self.press_pending(true) {
+                    self.flush_and_sync_locked(order);
+                }
+                if *down && !self.deferred_key_releases.is_empty() {
+                    let target = mapped_keyboard_identity(&self.policy, *key, *modifiers);
+                    self.flush_deferred_keys_through_locked(order, target);
+                }
+            }
             MouseButton { .. } if self.press_pending(false) => self.flush_and_sync_locked(order),
             // Finish the absolute-mode click before relative input can press again.
             Relative { .. } if self.left_release.is_some() => {
@@ -193,7 +206,7 @@ impl Injector {
                     }
                 }
                 if *button == 3 && *down && self.left_release.is_some() {
-                    let route = if self.virtual_mouse && virtual_hid::MOUSE.ready() {
+                    let route = if self.virtual_mouse_ready() {
                         MouseRoute::Virtual
                     } else {
                         MouseRoute::Injection
@@ -204,7 +217,7 @@ impl Injector {
                 }
                 let owned = self.buttons.contains(button);
                 let virtual_route = if *down {
-                    !owned && self.virtual_mouse && virtual_hid::MOUSE.ready()
+                    !owned && self.virtual_mouse_ready()
                 } else {
                     owned && self.virtual_buttons.remove(button)
                 };
@@ -279,6 +292,36 @@ impl Injector {
                 flags,
                 modifiers,
             } => {
+                let guide_binding = (self.policy.controller && self.client_controller_allowed)
+                    .then_some(self.policy.guide_button_hotkey)
+                    .flatten();
+                if guide_binding.is_some() || self.guide_hotkey.is_pressed() {
+                    use butterpollo_input_policy::guide_hotkey::GuideAction;
+                    match self
+                        .guide_hotkey
+                        .on_key(guide_binding, *key, *modifiers, *down)
+                    {
+                        GuideAction::PressGuide => {
+                            if let Ok(pads) = self.gamepads() {
+                                pads.set_guide_override(true);
+                            }
+                            return Ok(None);
+                        }
+                        GuideAction::ReleaseGuideSwallow => {
+                            if let Some(pads) = &self.gamepads {
+                                pads.set_guide_override(false);
+                            }
+                            return Ok(None);
+                        }
+                        GuideAction::ReleaseGuideAndPass => {
+                            if let Some(pads) = &self.gamepads {
+                                pads.set_guide_override(false);
+                            }
+                        }
+                        GuideAction::Swallow => return Ok(None),
+                        GuideAction::Pass => {}
+                    }
+                }
                 let mut source = keyboard_identity(*key, *modifiers);
                 // A client can set the extended-key bit on the press but not
                 // on the release: release the key that is held, or it stays
@@ -318,6 +361,18 @@ impl Injector {
                 } else {
                     self.key_flags.get(&key).copied().unwrap_or(*flags)
                 };
+                if !*down
+                    && owned
+                    && !self.synthetic_tap_hold.is_zero()
+                    && let Some(due) = self.deferred_key_release_due(key, Instant::now())
+                {
+                    if self.repeat.is_some_and(|(repeating, ..)| repeating == key) {
+                        self.repeat = None;
+                    }
+                    self.deferred_key_releases
+                        .push_back(DeferredKeyRelease { key, flags, due });
+                    return Ok(None);
+                }
                 let input = self.key_scan(key, *down, flags);
                 let always_send_scancodes = self.policy.always_send_scancodes;
                 // HELD is taken once for the whole event: the modifiers to press
@@ -350,18 +405,24 @@ impl Injector {
                 }
                 // A press Windows refuses is not held; a release is recorded
                 // even when Windows refuses it, or the key keeps repeating.
+                // Keys routed through the VHF virtual keyboard get OS-native
+                // typematic repeat from kbdhid.sys, so software repeat stays off.
                 if *down {
+                    // SAFETY: `input` was built by `self.key_scan` as `INPUT_KEYBOARD`.
+                    let vhf_key = self.virtual_keyboard_ready()
+                        && virtual_route::is_vhf_keyboard_input(unsafe { &input.Anonymous.ki });
                     return Ok(Some(Press {
                         keyboard: true,
                         id: key,
                         source,
                         flags,
                         counted: !owned,
-                        repeat: (!owned && !is_modifier(key)).then_some(modifiers),
+                        repeat: (!owned && !is_modifier(key) && !vhf_key).then_some(modifiers),
                     }));
                 }
                 self.keys.remove(&key);
                 self.key_flags.remove(&key);
+                self.key_pressed_at.remove(&key);
                 if self.repeat.is_some_and(|(repeating, ..)| repeating == key) {
                     self.repeat = None;
                 }

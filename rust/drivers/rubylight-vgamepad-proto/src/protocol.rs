@@ -41,7 +41,21 @@ pub mod feature_mask {
     pub const MOTION: u32 = 1 << 3;
     pub const BATTERY: u32 = 1 << 4;
     pub const HID_FEATURE_REPORTS: u32 = 1 << 5;
-    pub const ALL: u32 = INPUT_STATE | FEEDBACK | TOUCH | MOTION | BATTERY | HID_FEATURE_REPORTS;
+    /// First-party VHF NKRO virtual keyboard + consumer control child device.
+    pub const VIRTUAL_KEYBOARD: u32 = 1 << 6;
+    /// First-party VHF relative + absolute virtual mouse child device.
+    pub const VIRTUAL_MOUSE: u32 = 1 << 7;
+    /// First-party VHF Windows Precision Touchpad child device.
+    pub const VIRTUAL_TOUCHPAD: u32 = 1 << 8;
+    pub const ALL: u32 = INPUT_STATE
+        | FEEDBACK
+        | TOUCH
+        | MOTION
+        | BATTERY
+        | HID_FEATURE_REPORTS
+        | VIRTUAL_KEYBOARD
+        | VIRTUAL_MOUSE
+        | VIRTUAL_TOUCHPAD;
 }
 
 /// Normalized controller button bitmask shared across host and driver.
@@ -334,8 +348,71 @@ pub const IOCTL_SET_STEAM_CONTROLLER_ATTRIBUTES: u32 = ctl_code(
     FILE_READ_WRITE_ACCESS,
 );
 
+// First-party VHF keyboard, mouse, and Precision Touchpad IOCTLs (`0x820..=0x829`).
+pub const IOCTL_VHID_OPEN_KEYBOARD: u32 = ctl_code(
+    FILE_DEVICE_UNKNOWN,
+    0x820,
+    METHOD_BUFFERED,
+    FILE_READ_WRITE_ACCESS,
+);
+pub const IOCTL_VHID_CLOSE_KEYBOARD: u32 = ctl_code(
+    FILE_DEVICE_UNKNOWN,
+    0x821,
+    METHOD_BUFFERED,
+    FILE_READ_WRITE_ACCESS,
+);
+pub const IOCTL_VHID_SUBMIT_KEYBOARD: u32 = ctl_code(
+    FILE_DEVICE_UNKNOWN,
+    0x822,
+    METHOD_BUFFERED,
+    FILE_READ_WRITE_ACCESS,
+);
+pub const IOCTL_VHID_OPEN_MOUSE: u32 = ctl_code(
+    FILE_DEVICE_UNKNOWN,
+    0x823,
+    METHOD_BUFFERED,
+    FILE_READ_WRITE_ACCESS,
+);
+pub const IOCTL_VHID_CLOSE_MOUSE: u32 = ctl_code(
+    FILE_DEVICE_UNKNOWN,
+    0x824,
+    METHOD_BUFFERED,
+    FILE_READ_WRITE_ACCESS,
+);
+pub const IOCTL_VHID_SUBMIT_MOUSE: u32 = ctl_code(
+    FILE_DEVICE_UNKNOWN,
+    0x825,
+    METHOD_BUFFERED,
+    FILE_READ_WRITE_ACCESS,
+);
+pub const IOCTL_VHID_OPEN_TOUCHPAD: u32 = ctl_code(
+    FILE_DEVICE_UNKNOWN,
+    0x826,
+    METHOD_BUFFERED,
+    FILE_READ_WRITE_ACCESS,
+);
+pub const IOCTL_VHID_CLOSE_TOUCHPAD: u32 = ctl_code(
+    FILE_DEVICE_UNKNOWN,
+    0x827,
+    METHOD_BUFFERED,
+    FILE_READ_WRITE_ACCESS,
+);
+pub const IOCTL_VHID_SUBMIT_TOUCHPAD: u32 = ctl_code(
+    FILE_DEVICE_UNKNOWN,
+    0x828,
+    METHOD_BUFFERED,
+    FILE_READ_WRITE_ACCESS,
+);
+pub const IOCTL_VHID_QUERY_TOUCHPAD: u32 = ctl_code(
+    FILE_DEVICE_UNKNOWN,
+    0x829,
+    METHOD_BUFFERED,
+    FILE_READ_WRITE_ACCESS,
+);
+
 mod feedback;
 mod requests;
+mod vhid_requests;
 
 pub use feedback::{
     FeedbackEvent, GenericRumbleRgbFeedback, PlayStationOutputFeedback, SteamHapticFeedback,
@@ -345,6 +422,11 @@ pub use requests::{
     BatteryStateRequest, ControllerIdRequest, CreateControllerRequest, FeedbackCounters,
     InputStateRequest, MotionStateRequest, QueryInfoRequest, QueryInfoResponse, RequestHeader,
     SteamControllerAttributesRequest, TouchStateRequest,
+};
+pub use vhid_requests::{
+    VHID_MAX_TOUCHPAD_CONTACTS, VhidKeyboardSubmitRequest, VhidMouseSubmitRequest,
+    VhidOpenTouchpadRequest, VhidSimpleRequest, VhidTouchpadContact, VhidTouchpadStatusResponse,
+    VhidTouchpadSubmitRequest, vhid_key_kind, vhid_mouse_flags, vhid_touchpad_flags,
 };
 
 /// Formats `RubylightGamepad<index>` as a null-terminated UTF-16 buffer for

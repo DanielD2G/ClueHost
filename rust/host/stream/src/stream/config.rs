@@ -162,6 +162,7 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     if let Some(app) = &app {
         for (source, target) in [
             ("gamepad", "gamepad"),
+            ("guide-button-hotkey", "guide_button_hotkey"),
             ("dd-configuration-option", "dd_configuration_option"),
             ("prefer-10bit-sdr", "prefer_sdr_10bit"),
             ("phase-lock", "phase_lock"),

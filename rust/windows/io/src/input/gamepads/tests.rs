@@ -62,6 +62,15 @@ fn release_skips_a_pad_that_holds_nothing_and_stays_loud_for_one_that_does() {
         pads.release_all().is_err(),
         "a pad with a touch is released"
     );
+    pads.pointers.clear();
+    // An HTPC keyboard-only Guide press (`guide_override = Some(0)`) with no prior controller
+    // state must NOT be skipped as untouched on disconnect, or Guide stays stuck down.
+    pads.guide_override = Some(0);
+    assert!(
+        pads.release_all().is_err(),
+        "a pad holding keyboard-driven Guide override must be released"
+    );
+    assert_eq!(pads.guide_override, None);
     // Drop would unplug through the missing handle and strand slot 15.
     pads.active.clear();
 }

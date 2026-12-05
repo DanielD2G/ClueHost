@@ -444,6 +444,8 @@ pub struct Streaming {
     clipboard_busy: bool,
     /// Clipboard sync, while the PC offered it.
     clipboard_sync: Option<clipboard_sync::Sync<clipboard_sync::Sdl>>,
+    /// Serialized background worker channel for clipboard HTTPS/file-staging actions.
+    clipboard_async_tx: Option<std::sync::mpsc::Sender<clipboard_sync::AsyncAction>>,
     command_busy: bool,
     last_command: Option<Instant>,
     audio_status: ([u8; 16], Instant),
@@ -641,10 +643,18 @@ impl Streaming {
             }
             return;
         }
-        let (sync, hello) = clipboard_sync::Sync::start(clipboard_sync::Sdl);
+        let images = self.facts.image_clipboard;
+        let files_upload = self.plan.info.capabilities.has(nightjar_core::http::Feature::FileUpload);
+        let files_download = self.plan.info.capabilities.has(nightjar_core::http::Feature::FileDownload);
+        let (sync, hello) = clipboard_sync::Sync::start_with_caps(
+            clipboard_sync::Sdl,
+            images,
+            files_upload,
+            files_download,
+        );
         match self.session.send(hello) {
             Ok(()) => {
-                eprintln!("nightjar: clipboard sync on");
+                eprintln!("nightjar: clipboard sync on (images={images}, files_up={files_upload}, files_down={files_download})");
                 self.clipboard_sync = Some(sync);
             }
             Err(error) => {
@@ -655,18 +665,113 @@ impl Streaming {
     }
 
     fn clipboard_sync_step(&mut self, mut step: clipboard_sync::Step) {
-        if let Some(message) = step.send.clone() {
-            match self.session.send(message) {
-                Ok(()) => {
-                    if let Some(sync) = self.clipboard_sync.as_mut() {
-                        sync.confirm_sent(&mut step);
-                    }
-                }
-                Err(error) => eprintln!("nightjar: clipboard sync: could not send a copy: {error}"),
+        let mut all_ok = true;
+        for message in step.sends.clone() {
+            if let Err(error) = self.session.send(message) {
+                eprintln!("nightjar: clipboard sync: could not send a copy: {error}");
+                all_ok = false;
+                break;
             }
+        }
+        if all_ok && !step.sends.is_empty() {
+            if let Some(sync) = self.clipboard_sync.as_mut() {
+                sync.confirm_sent(&mut step);
+            }
+        }
+        for action in step.actions {
+            self.enqueue_clipboard_sync_action(action);
         }
         if let Some(toast) = step.toast {
             self.show_toast(toast);
+        }
+    }
+
+    fn enqueue_clipboard_sync_action(&mut self, action: clipboard_sync::AsyncAction) {
+        if self.clipboard_async_tx.is_none() {
+            let Some(client) = lock(&self.shared.host_client).clone() else {
+                if let Some(sync) = self.clipboard_sync.as_mut() {
+                    sync.clear_in_flight_upload();
+                }
+                return;
+            };
+            let (tx, rx) = std::sync::mpsc::channel::<clipboard_sync::AsyncAction>();
+            let shared = self.shared.clone();
+            if std::thread::Builder::new()
+                .name("clipboard sync io".into())
+                .spawn(move || {
+                    for action in rx {
+                        let done = match action {
+                            clipboard_sync::AsyncAction::UploadBlob {
+                                mime,
+                                data,
+                                companion_text,
+                                content_hash,
+                            } => match client.upload_clipboard_blob(mime, &data) {
+                                Ok(blob_ref) => clipboard_sync::AsyncDone::BlobUploaded {
+                                    blob_ref,
+                                    companion_text,
+                                    content_hash,
+                                },
+                                Err(e) => clipboard_sync::AsyncDone::Failed(format!("upload blob: {e}")),
+                            },
+                            clipboard_sync::AsyncAction::DownloadBlob {
+                                blob_ref,
+                                companion_text,
+                            } => match client.download_clipboard_blob(&blob_ref.id) {
+                                Ok((mime, data)) => clipboard_sync::AsyncDone::BlobDownloaded {
+                                    mime,
+                                    data,
+                                    companion_text,
+                                },
+                                Err(e) => clipboard_sync::AsyncDone::Failed(format!("download blob: {e}")),
+                            },
+                            clipboard_sync::AsyncAction::DownloadFiles { offer } => {
+                                match clipboard_sync::download_offer_to_staging(&client, &offer) {
+                                    Ok((staging, paths)) => clipboard_sync::AsyncDone::FilesDownloaded {
+                                        staging,
+                                        paths,
+                                        offer_hash: rubylight_protocol::clipboard_sync::content_hash_file_offer(&offer),
+                                    },
+                                    Err(e) => clipboard_sync::AsyncDone::Failed(format!("download files: {e}")),
+                                }
+                            }
+                            clipboard_sync::AsyncAction::ServeFileChunk { req, path } => {
+                                match clipboard_sync::read_file_chunk(&path, req.offset, req.length) {
+                                    Ok(bytes) => match client.upload_file_transfer_chunk(&req.ticket, &bytes) {
+                                        Ok(()) => clipboard_sync::AsyncDone::ChunkServed,
+                                        Err(e) => clipboard_sync::AsyncDone::Failed(format!("serve chunk: {e}")),
+                                    },
+                                    Err(e) => {
+                                        let _ = client.reject_file_transfer_chunk(&req.ticket, &e);
+                                        clipboard_sync::AsyncDone::Failed(format!("read chunk: {e}"))
+                                    }
+                                }
+                            }
+                            clipboard_sync::AsyncAction::RejectFileChunk { ticket, reason } => {
+                                let _ = client.reject_file_transfer_chunk(&ticket, &reason);
+                                clipboard_sync::AsyncDone::ChunkServed
+                            }
+                        };
+                        shared.notify(Notice::ClipboardSyncAsync(done));
+                    }
+                })
+                .is_ok()
+            {
+                self.clipboard_async_tx = Some(tx);
+            } else {
+                if let Some(sync) = self.clipboard_sync.as_mut() {
+                    sync.clear_in_flight_upload();
+                }
+                return;
+            }
+        }
+        if let Some(tx) = &self.clipboard_async_tx {
+            if tx.send(action).is_err() {
+                self.clipboard_async_tx = None;
+                if let Some(sync) = self.clipboard_sync.as_mut() {
+                    sync.clear_in_flight_upload();
+                }
+            }
         }
     }
 

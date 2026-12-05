@@ -106,9 +106,15 @@ duplicated output.
 The virtual mouse with its choice of Automatic, Virtual mouse and Injection
 (mouse_mode, rust/core/input-policy/src/input_policy.rs; rust/core/input-policy/src/virtual_hid.rs and
 rust/windows/io/src/input/virtual_hid.rs) follows Foundation Sunshine's virtual mouse,
-which is a driver of its own; Rubylight's is a USB device on its USB/IP server. The
-touchpad input packets 0x55000009 and 0x5500000A and their feature flags
+which is a driver of its own; Rubylight's runs natively through its first-party UMDF2 VHF
+driver (with NKRO keyboard and Consumer Control HID descriptor layouts adapted from
+Nonary/libvirtualgamepad, MIT) and falls back cleanly to its USB/IP virtual device or
+SendInput. The touchpad input packets 0x55000009 and 0x5500000A and their feature flags
 (client/protocol/wire/src/input.rs) are Foundation Sunshine's, as Moonlight V+ sends them.
+Live bidirectional image and OS clipboard file sync (KIND_REF = 3, KIND_FILES = 4,
+KIND_FILE_CHUNK_REQ = 5, token-grouped compound text+image bursts, pixel-hash echo
+suppression, and Linux Wayland data-control) follows AlkaidLab/foundation-sunshine (#633,
+#1385) and qiin2333/moonlight-qt (#75, #211, #214, #306, #317, #335), both GPLv3.
 
 The per-application design of the NVIDIA image enhancements, the single pre-encode
 slot that RTX HDR takes first, and the HDR proxy through which RTX Video enhancement

@@ -5,6 +5,9 @@ pub use rubylight_wire::input::{
     TOUCHPAD_MAGIC, decode,
 };
 
+/// The device permission for controller input (and keyboard-to-Guide hotkey).
+pub const CONTROLLER_PERMISSION: u32 = 1 << 8;
+
 /// The device permission for keyboard and text input, and for its keyboard following the
 /// host's text fields (0x553B).
 pub const KEYBOARD_PERMISSION: u32 = 1 << 12;
@@ -19,7 +22,7 @@ pub fn required_permission(input: &Input) -> u32 {
         | Input::MouseButton { .. }
         | Input::Scroll { .. }
         | Input::Touchpad { .. } => 1 << 11,
-        _ => 1 << 8,
+        _ => CONTROLLER_PERMISSION,
     }
 }
 

@@ -355,6 +355,265 @@ fn clipboard_image_failure(doing: &str, error: &anyhow::Error, malformed: Status
     status.into_response()
 }
 
+/// Checks paired TLS session + clipboard & optional file-transfer permissions for
+/// `/api/v1/clipboard/blob` and `/api/v1/file-transfer/*`.
+fn active_clipboard_device(
+    h: &Shared,
+    c: &Connection,
+    permission: u32,
+    require_file_transfer: bool,
+) -> Result<String> {
+    let client = authenticated(h, c, permission)?;
+    if client.perm & ((1 << 25) | (1 << 26)) == 0 {
+        bail!("view permission required");
+    }
+    if require_file_transfer && !h.config.read().unwrap().file_transfer() {
+        bail!("file transfer is off on this host");
+    }
+    let sessions: Vec<_> = h
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .values()
+        .filter(|s| s.launch.client.uuid == client.uuid && !s.stopping())
+        .cloned()
+        .collect();
+    if sessions.is_empty() {
+        bail!("clipboard access requires an active session");
+    }
+    if sessions.iter().any(|s| {
+        crate::stream::effective_config(h, &s.launch).map_or(true, |config| {
+            butterpollo_session::background::enabled(&config) || crate::nucleus::player(&config)
+        })
+    }) {
+        bail!("clipboard access is off for background streams");
+    }
+    if !sessions.iter().any(|s| h.device_guests.full_access(s)) {
+        bail!("clipboard access requires keyboard and mouse permission");
+    }
+    Ok(client.uuid)
+}
+
+/// `POST /api/v1/clipboard/blob`: uploads an out-of-band PNG or large file-offer JSON
+/// for `KIND_REF = 3` clipboard sync frames.
+pub(super) async fn clipboard_blob_upload(
+    State(h): State<Shared>,
+    Extension(c): Extension<Connection>,
+    request: axum::extract::Request,
+) -> Response {
+    use rubylight_protocol::clipboard_sync::{MAX_BLOB_BYTES, MIME_FILE_OFFER, MIME_PNG};
+    let mime = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .map(str::trim)
+        .unwrap_or(MIME_PNG)
+        .to_ascii_lowercase();
+    let is_offer = mime == MIME_FILE_OFFER;
+    if !is_offer && mime != MIME_PNG {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    let perm = if is_offer {
+        (1 << 16) | butterpollo_session::native::FILE_UPLOAD
+    } else {
+        1 << 16
+    };
+    let Ok(device) = active_clipboard_device(&h, &c, perm, is_offer) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let limit = if is_offer {
+        1024 * 1024
+    } else {
+        let cfg = h.config.read().unwrap();
+        if !cfg.clipboard_image() {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        usize::try_from(cfg.clipboard_image_max_bytes())
+            .unwrap_or(MAX_BLOB_BYTES)
+            .min(MAX_BLOB_BYTES)
+    };
+    let body = match body_within(request.into_body(), limit).await {
+        Ok(b) => b,
+        Err(status) => return status.into_response(),
+    };
+    let Ok(blob_ref) =
+        crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.insert_blob(&device, &mime, body, limit)
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(json) = blob_ref.encode_json() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    ([(header::CONTENT_TYPE, "application/json")], json).into_response()
+}
+
+/// `GET /api/v1/clipboard/blob/{id}`: downloads a host-stored out-of-band clipboard blob.
+pub(super) async fn clipboard_blob_download(
+    State(h): State<Shared>,
+    Extension(c): Extension<Connection>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    let Ok(device) = active_clipboard_device(&h, &c, 1 << 17, false) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let Some((mime, data)) = crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.get_blob(&device, &id)
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let ct = axum::http::HeaderValue::from_str(&mime)
+        .unwrap_or_else(|_| axum::http::HeaderValue::from_static("application/octet-stream"));
+    ([(header::CONTENT_TYPE, ct)], data).into_response()
+}
+
+/// `GET /api/v1/file-transfer/{id}/{index}`: downloads one file from a host clipboard file
+/// offer (supports `Range: bytes=N-` / `Range: bytes=N-M`).
+pub(super) async fn file_transfer_download(
+    State(h): State<Shared>,
+    Extension(c): Extension<Connection>,
+    axum::extract::Path((id, index)): axum::extract::Path<(String, usize)>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    use std::io::{Read, Seek, SeekFrom};
+    let perm = (1 << 17) | butterpollo_session::native::FILE_DOWNLOAD;
+    let Ok(device) = active_clipboard_device(&h, &c, perm, true) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let Some((path, expected_size)) =
+        crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.host_offer_file(&device, &id, index)
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let range_hdr = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let read_res = tokio::task::spawn_blocking(
+        move || -> std::result::Result<(StatusCode, Vec<u8>, Option<String>), StatusCode> {
+            // Re-validate immediately before opening to close any TOCTOU symlink swap window.
+            let link_meta = std::fs::symlink_metadata(&path).map_err(|_| StatusCode::NOT_FOUND)?;
+            if crate::stream::clipboard_blobs::is_reparse_or_symlink(&link_meta)
+                || !link_meta.is_file()
+            {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            let mut file = std::fs::File::open(&path).map_err(|_| StatusCode::NOT_FOUND)?;
+            let actual_len = file
+                .metadata()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                .len()
+                .min(expected_size);
+            let (start, end, partial) =
+                if let Some(spec) = range_hdr.as_deref().and_then(|s| s.strip_prefix("bytes=")) {
+                    let mut parts = spec.splitn(2, '-');
+                    let s = parts
+                        .next()
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .ok_or(StatusCode::RANGE_NOT_SATISFIABLE)?;
+                    let e = match parts.next() {
+                        Some("") | None => actual_len.saturating_sub(1),
+                        Some(v) => v
+                            .parse::<u64>()
+                            .ok()
+                            .ok_or(StatusCode::RANGE_NOT_SATISFIABLE)?
+                            .min(actual_len.saturating_sub(1)),
+                    };
+                    if s > e || (actual_len > 0 && s >= actual_len) {
+                        return Err(StatusCode::RANGE_NOT_SATISFIABLE);
+                    }
+                    (s, e, true)
+                } else {
+                    (0, actual_len.saturating_sub(1), false)
+                };
+            if actual_len == 0 {
+                return Ok((StatusCode::OK, Vec::new(), None));
+            }
+            let to_read = (end - start + 1) as usize;
+            if to_read > 64 * 1024 * 1024 {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            file.seek(SeekFrom::Start(start))
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mut buf = vec![0u8; to_read];
+            file.read_exact(&mut buf)
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let cr = partial.then(|| format!("bytes {start}-{end}/{actual_len}"));
+            Ok((
+                if partial {
+                    StatusCode::PARTIAL_CONTENT
+                } else {
+                    StatusCode::OK
+                },
+                buf,
+                cr,
+            ))
+        },
+    )
+    .await;
+    match read_res {
+        Ok(Ok((status, data, Some(cr)))) => (
+            status,
+            [
+                (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+                (header::CONTENT_RANGE, cr),
+            ],
+            data,
+        )
+            .into_response(),
+        Ok(Ok((status, data, None))) => (
+            status,
+            [(header::CONTENT_TYPE, "application/octet-stream")],
+            data,
+        )
+            .into_response(),
+        Ok(Err(status)) => status.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// `POST /api/v1/file-transfer/chunk/{ticket}`: client delivers one requested chunk for an
+/// inbound client-to-host clipboard file offer.
+pub(super) async fn file_transfer_chunk_upload(
+    State(h): State<Shared>,
+    Extension(c): Extension<Connection>,
+    axum::extract::Path(ticket): axum::extract::Path<String>,
+    request: axum::extract::Request,
+) -> Response {
+    use rubylight_protocol::clipboard_sync::MAX_FILE_CHUNK_BYTES;
+    let perm = (1 << 16) | butterpollo_session::native::FILE_UPLOAD;
+    let Ok(device) = active_clipboard_device(&h, &c, perm, true) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    if let Some(err_hdr) = request
+        .headers()
+        .get("x-file-transfer-error")
+        .and_then(|v| v.to_str().ok())
+    {
+        let _ = crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.complete_chunk_ticket(
+            &device,
+            &ticket,
+            Err(err_hdr.to_owned()),
+        );
+        return StatusCode::OK.into_response();
+    }
+    let body = match body_within(request.into_body(), MAX_FILE_CHUNK_BYTES).await {
+        Ok(b) => b,
+        Err(status) => return status.into_response(),
+    };
+    match crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.complete_chunk_ticket(
+        &device,
+        &ticket,
+        Ok(body),
+    ) {
+        Ok(()) => StatusCode::OK.into_response(),
+        Err("not_found") => StatusCode::NOT_FOUND.into_response(),
+        Err("forbidden") => StatusCode::FORBIDDEN.into_response(),
+        Err("too_large") => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        Err(_) => StatusCode::BAD_REQUEST.into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

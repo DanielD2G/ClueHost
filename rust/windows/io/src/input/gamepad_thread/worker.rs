@@ -110,6 +110,7 @@ pub(super) fn run<P: Pads>(
     let mut last_haptics_retained = u16::MAX;
     let mut last_audio_retained = u16::MAX;
     let mut events = VecDeque::new();
+    let mut guides = VecDeque::new();
     let mut handles = Vec::new();
     let mut stats = Stats::default();
     let mut queued = None;
@@ -148,11 +149,12 @@ pub(super) fn run<P: Pads>(
                 }
                 if queue.release
                     || queue.policy.is_some()
+                    || !queue.guide_overrides.is_empty()
                     || !queue.events.is_empty()
                     || (pads.is_some() && shared.audio_input_pending.load(Ordering::Acquire))
                 {
                     queued = queue.oldest.take();
-                    let taken = queue.take_into(&mut events);
+                    let taken = queue.take_into(&mut events, &mut guides);
                     shared.release_pending.store(false, Ordering::Release);
                     break taken;
                 }
@@ -267,6 +269,44 @@ pub(super) fn run<P: Pads>(
             last_audio_retained = u16::MAX;
             for kept in std::mem::take(&mut setup).into_iter().rev() {
                 events.push_front(kept);
+            }
+        }
+        while let Some(pressed) = guides.pop_front() {
+            if stopping() {
+                return;
+            }
+            if shared.release_pending.load(Ordering::Acquire) {
+                guides.clear();
+                break;
+            }
+            if pressed && pads.is_none() && retry.is_none_or(|at| Instant::now() >= at) {
+                if let Some(mut opened) =
+                    open_driver(shared, &mut open, &mut losses, &mut retry, &poll)
+                {
+                    opened.set_wake(Arc::clone(&attach_wake));
+                    pads = Some(opened);
+                    synced_warnings_version = 0;
+                    last_haptics_retained = u16::MAX;
+                    last_audio_retained = u16::MAX;
+                }
+            }
+            if let Some(pads_now) = &mut pads {
+                sync_warnings(pads_now, &mut synced_warnings_version);
+                if let Err(error) = pads_now.set_guide_override(pressed)
+                    && !pads_now.lost()
+                {
+                    tracing::debug!(%error, pressed, "guide button hotkey injection failed");
+                }
+                if forget_lost(shared, &mut pads, &mut losses, &mut retry, &poll) {
+                    (known_controllers, polling) = (0, false);
+                    synced_warnings_version = 0;
+                    last_haptics_retained = u16::MAX;
+                    last_audio_retained = u16::MAX;
+                    steam.retain(0);
+                    send_steam(&mut steam);
+                    guides.clear();
+                    break;
+                }
             }
         }
         let depth = events.len();

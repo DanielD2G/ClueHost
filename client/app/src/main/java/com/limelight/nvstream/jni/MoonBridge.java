@@ -418,6 +418,16 @@ public class MoonBridge implements MoonBridgeConstants {
         if (listener != null) listener.clipboardSync(text);
     }
 
+    public static void bridgeClClipboardSyncImage(byte[] png, String companionText) {
+        NvConnectionListener listener = connectionListener;
+        if (listener != null) listener.clipboardSyncImage(png, companionText);
+    }
+
+    public static void bridgeClClipboardSyncBlobRef(String id, String mime, long size, String companionText) {
+        NvConnectionListener listener = connectionListener;
+        if (listener != null) listener.clipboardSyncBlobRef(id, mime, size, companionText);
+    }
+
     public static void bridgeClClipboardSyncRefused(int reason) {
         NvConnectionListener listener = connectionListener;
         if (listener != null) listener.clipboardSyncRefused(reason);
@@ -1134,7 +1144,31 @@ public class MoonBridge implements MoonBridgeConstants {
         return NightjarJni.isAvailable() ? NightjarJni.clipboardSyncStart(current) : CLIPBOARD_SYNC_FAILED;
     }
 
+    public static int clipboardSyncStartWithImages(String current, boolean images) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.clipboardSyncStartWithImages(current, images)
+                : CLIPBOARD_SYNC_FAILED;
+    }
+
     public static int clipboardSyncLocal(String text) {
         return NightjarJni.isAvailable() ? NightjarJni.clipboardSyncLocal(text) : CLIPBOARD_COPY_FAILED;
+    }
+
+    public static int clipboardSyncLocalPng(byte[] png) {
+        return NightjarJni.isAvailable() ? NightjarJni.clipboardSyncLocalPng(png) : CLIPBOARD_COPY_FAILED;
+    }
+
+    public static int clipboardSyncLocalBlobRef(String id, String mime, long size) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.clipboardSyncLocalBlobRef(id, mime, size)
+                : CLIPBOARD_COPY_FAILED;
+    }
+
+    public static void clipboardSyncRecordHash(long hash) {
+        if (NightjarJni.isAvailable()) NightjarJni.clipboardSyncRecordHash(hash);
+    }
+
+    public static boolean clipboardSyncIsRecentHash(long hash) {
+        return NightjarJni.isAvailable() && NightjarJni.clipboardSyncIsRecentHash(hash);
     }
 }

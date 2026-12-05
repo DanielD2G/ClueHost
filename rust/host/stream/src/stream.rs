@@ -10,6 +10,7 @@ mod background;
 mod capture;
 mod capture_worker;
 use capture_worker::finish_worker;
+pub mod clipboard_blobs;
 pub mod clipboard_sync;
 mod config;
 mod control;

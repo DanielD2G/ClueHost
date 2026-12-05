@@ -57,6 +57,8 @@ impl Injector {
         self.keys.insert(press.id);
         self.key_sources.insert(press.source, press.id);
         self.key_flags.insert(press.id, press.flags);
+        self.key_pressed_at
+            .insert(press.id, std::time::Instant::now());
         if let Some(modifiers) = press.repeat
             && let Some(delay) = self.policy.repeat_delay
         {
@@ -190,6 +192,7 @@ impl Injector {
         self.left_release
             .into_iter()
             .chain(self.repeat.map(|(_, _, _, due)| due))
+            .chain(self.deferred_key_releases.iter().map(|entry| entry.due))
             .min()
     }
     /// Delayed releases and key repeat have their own deadlines; waiting for
@@ -200,6 +203,9 @@ impl Injector {
         if self.left_release.is_some_and(|due| now >= due)
             && let Err(error) = self.release_deferred_left(false)
         {
+            first.get_or_insert(error);
+        }
+        if let Err(error) = self.release_due_deferred_keys() {
             first.get_or_insert(error);
         }
         if let Some((key, flags, modifiers, due)) = self.repeat
@@ -224,6 +230,83 @@ impl Injector {
             }
         }
         first.map_or(Ok(()), Err)
+    }
+    /// Returns the deferred release deadline when a key-up arrived as a zero-gap
+    /// synthetic tap (e.g. Xbox Moonlight's on-screen keyboard sending `KeyDown` + `KeyUp`
+    /// back-to-back with 0 ms delay), or a trailing modifier release for an active tap.
+    pub(super) fn deferred_key_release_due(&self, key: u32, now: Instant) -> Option<Instant> {
+        if is_modifier(key) {
+            if self
+                .deferred_key_releases
+                .iter()
+                .any(|entry| !is_modifier(entry.key))
+            {
+                return self.deferred_key_releases.back().map(|entry| entry.due);
+            }
+            return None;
+        }
+        let pressed_at = self.key_pressed_at.get(&key).copied()?;
+        (now.saturating_duration_since(pressed_at) < SYNTHETIC_TAP_THRESHOLD)
+            .then_some(pressed_at + self.synthetic_tap_hold)
+    }
+    /// Releases all deferred synthetic-tap keys whose hold deadline has elapsed.
+    pub(super) fn release_due_deferred_keys(&mut self) -> Result<()> {
+        let now = std::time::Instant::now();
+        if !self
+            .deferred_key_releases
+            .front()
+            .is_some_and(|entry| now >= entry.due)
+        {
+            return Ok(());
+        }
+        let order = SEND_ORDER.lock().unwrap();
+        let mut first = None;
+        while self
+            .deferred_key_releases
+            .front()
+            .is_some_and(|entry| now >= entry.due)
+        {
+            let entry = self.deferred_key_releases.pop_front().unwrap();
+            if let Err(error) = self.release_deferred_key_locked(&order, entry) {
+                first.get_or_insert(error);
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+    /// Flushes deferred releases in FIFO order up through `target` before a rapid
+    /// repeat press of `target` arrives, so double-taps never get dropped or reordered.
+    pub(super) fn flush_deferred_keys_through_locked(
+        &mut self,
+        order: &std::sync::MutexGuard<'_, ()>,
+        target: u32,
+    ) {
+        let Some(pos) = self
+            .deferred_key_releases
+            .iter()
+            .position(|entry| entry.key == target)
+        else {
+            return;
+        };
+        for _ in 0..=pos {
+            let entry = self.deferred_key_releases.pop_front().unwrap();
+            if let Err(error) = self.release_deferred_key_locked(order, entry) {
+                self.pending.errors.push(error);
+            }
+        }
+    }
+    fn release_deferred_key_locked(
+        &mut self,
+        order: &std::sync::MutexGuard<'_, ()>,
+        entry: DeferredKeyRelease,
+    ) -> Result<()> {
+        let owned = self.keys.remove(&entry.key);
+        self.key_flags.remove(&entry.key);
+        self.key_pressed_at.remove(&entry.key);
+        if !owned {
+            return Ok(());
+        }
+        let input = self.key_scan(entry.key, false, entry.flags);
+        self.held_locked(order, true, entry.key, false, true, input)
     }
     /// Modifiers in a key-down packet that neither this client nor another
     /// holds as keys (Moonlight reports Shift/Ctrl/Alt both ways), read under

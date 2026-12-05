@@ -667,11 +667,16 @@ pub fn present_clock_offset(now_us: u64) -> Option<(i64, i64)> {
 /// clipboard here as it is (`current`, None when it could not be read) stays here; the hello
 /// starts the host's copies.
 pub fn clipboard_sync_start(current: Option<String>) -> i32 {
+    clipboard_sync_start_with_images(current, false)
+}
+
+/// Starts clipboard sync with optional live bidirectional PNG image support.
+pub fn clipboard_sync_start_with_images(current: Option<String>, images: bool) -> i32 {
     if !host_supports(CLIPBOARD_SYNC_MESSAGE_TYPE) {
         *lock(&ENGINE.clipboard) = None;
         return CLIPBOARD_SYNC_NOT_OFFERED;
     }
-    let mut sync = ClipboardSync::new(false);
+    let mut sync = ClipboardSync::new(images);
     sync.baseline(
         current
             .filter(|text| !text.is_empty())
@@ -693,11 +698,29 @@ pub fn clipboard_sync_start(current: Option<String>) -> i32 {
 
 /// `RustBridge.clipboardSyncLocal`: text copied here, sent unless the sync knows it.
 pub fn clipboard_sync_local(text: String) -> i32 {
+    clipboard_sync_local_item(ClipboardItem::Text(text))
+}
+
+/// Sends a small inline PNG image copied locally on Android (`KIND_PNG`).
+pub fn clipboard_sync_local_png(png: Vec<u8>) -> i32 {
+    clipboard_sync_local_item(ClipboardItem::Png(png))
+}
+
+/// Sends an out-of-band uploaded clipboard blob reference (`KIND_REF`).
+pub fn clipboard_sync_local_blob_ref(id: String, mime: String, size: u64) -> i32 {
+    let reference = rubylight_protocol::clipboard_sync::BlobRef { id, mime, size };
+    clipboard_sync_local_item(ClipboardItem::BlobRef {
+        reference,
+        compound_text: None,
+    })
+}
+
+fn clipboard_sync_local_item(item: ClipboardItem) -> i32 {
     let mut clipboard = lock(&ENGINE.clipboard);
     let Some(sync) = clipboard.as_mut() else {
         return CLIPBOARD_COPY_FAILED;
     };
-    match sync.prepare_local(ClipboardItem::Text(text), Instant::now()) {
+    match sync.prepare_local(item, Instant::now()) {
         PreparedLocal::Send(pending) => {
             if send(pending.message().clone()) {
                 sync.confirm_local(&pending);
@@ -715,6 +738,21 @@ pub fn clipboard_sync_local(text: String) -> i32 {
             CLIPBOARD_COPY_TOO_LARGE
         }
     }
+}
+
+/// Records an inbound image/content hash so Android's `OnPrimaryClipChangedListener` does not
+/// echo a host-originated copy back.
+pub fn clipboard_sync_record_hash(hash: u64) {
+    if let Some(sync) = lock(&ENGINE.clipboard).as_mut() {
+        sync.record_content_hash(hash, Instant::now());
+    }
+}
+
+/// Whether `hash` was recently received from the host within the echo-suppression window.
+pub fn clipboard_sync_is_recent_hash(hash: u64) -> bool {
+    lock(&ENGINE.clipboard)
+        .as_mut()
+        .is_some_and(|sync| sync.is_recent_hash(hash, Instant::now()))
 }
 
 /// A clipboard frame from the host, through the sync's rules; None while the sync is off.

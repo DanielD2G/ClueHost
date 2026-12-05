@@ -12,6 +12,11 @@ impl Gamepads {
         right: u8,
         sticks: &[i16; 4],
     ) -> Result<()> {
+        let buttons = if self.guide_override == Some(id) {
+            buttons | butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT
+        } else {
+            buttons
+        };
         if let Some(pad) = self.dualsenses.get(&id) {
             pad.apply(&Event::Controller {
                 id,
@@ -81,6 +86,9 @@ impl Gamepads {
         self.feedback_failures.remove(&id);
         self.recreated_at.remove(&id);
         self.dropped.remove(&id);
+        if self.guide_override == Some(id) {
+            self.guide_override = None;
+        }
         self.pointers.retain(|(pad, _), _| u16::from(*pad) != id);
         self.unsupported_touchpads.remove(&(id as u8));
         SLOTS.lock().unwrap()[global as usize] = false;

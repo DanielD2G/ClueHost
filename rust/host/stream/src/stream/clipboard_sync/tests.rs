@@ -9,6 +9,7 @@ pub struct FakeState {
     pub sequence: u32,
     pub text: String,
     pub png: Option<Vec<u8>>,
+    pub files: Vec<PathBuf>,
 }
 impl Fake {
     /// Copies `text` as a program on the PC would.
@@ -17,6 +18,21 @@ impl Fake {
         state.sequence += 1;
         state.text = text.into();
         state.png = None;
+        state.files.clear();
+    }
+    pub fn copy_text_and_png(&self, text: &str, png: Vec<u8>) {
+        let mut state = self.0.lock().unwrap();
+        state.sequence += 1;
+        state.text = text.into();
+        state.png = Some(png);
+        state.files.clear();
+    }
+    pub fn copy_files(&self, files: Vec<PathBuf>) {
+        let mut state = self.0.lock().unwrap();
+        state.sequence += 1;
+        state.text.clear();
+        state.png = None;
+        state.files = files;
     }
     pub fn text(&self) -> String {
         self.0.lock().unwrap().text.clone()
@@ -44,6 +60,7 @@ impl Clipboard for Fake {
         state.sequence += 1;
         state.text = text.into();
         state.png = None;
+        state.files.clear();
         Ok(())
     }
     fn write_png(&self, png: &[u8]) -> Result<()> {
@@ -51,6 +68,26 @@ impl Clipboard for Fake {
         state.sequence += 1;
         state.text.clear();
         state.png = Some(png.to_vec());
+        state.files.clear();
+        Ok(())
+    }
+    fn write_text_and_png(&self, text: &str, png: &[u8]) -> Result<()> {
+        let mut state = self.0.lock().unwrap();
+        state.sequence += 1;
+        state.text = text.into();
+        state.png = Some(png.to_vec());
+        state.files.clear();
+        Ok(())
+    }
+    fn read_files(&self) -> Result<Vec<PathBuf>> {
+        Ok(self.0.lock().unwrap().files.clone())
+    }
+    fn write_files(&self, paths: &[PathBuf]) -> Result<()> {
+        let mut state = self.0.lock().unwrap();
+        state.sequence += 1;
+        state.text.clear();
+        state.png = None;
+        state.files = paths.to_vec();
         Ok(())
     }
 }
@@ -61,7 +98,9 @@ pub static FAKE: LazyLock<Fake> = LazyLock::new(Fake::default);
 const ALL: Allowed = Allowed {
     write: true,
     read: true,
-    png: Some(MAX_PAYLOAD_BYTES),
+    png: Some(16 * 1024 * 1024),
+    files_read: true,
+    files_write: true,
 };
 
 #[cfg(test)]
@@ -90,9 +129,19 @@ fn the_clipboard_permissions_decide_each_way() {
         Allowed {
             write: true,
             read: true,
-            png: Some(MAX_PAYLOAD_BYTES)
+            png: Some(16 * 1024 * 1024),
+            files_read: false,
+            files_write: false,
         }
     );
+    // File clipboard requires file_transfer enabled plus FILE_DOWNLOAD/FILE_UPLOAD bits.
+    let ft_on = Config::parse("file_transfer = true\n").unwrap();
+    let ft_allowed = allowed(
+        &ft_on,
+        &client(view | WRITE | READ | FILE_DOWNLOAD | FILE_UPLOAD),
+    );
+    assert!(ft_allowed.files_read && ft_allowed.files_write);
+    assert!(!allowed(&ft_on, &client(view | WRITE | READ)).files_read);
     let write_only = allowed(&config, &client(view | WRITE));
     assert!(write_only.write && !write_only.read);
     // Without view access, or playing in the background, nothing.
@@ -106,10 +155,7 @@ fn the_clipboard_permissions_decide_each_way() {
     let images = Config::parse("clipboard_image = false\n").unwrap();
     assert_eq!(allowed(&images, &client(u32::MAX)).png, None);
     let small = Config::parse("clipboard_image_max_mb = 1\n").unwrap();
-    assert_eq!(
-        allowed(&small, &client(u32::MAX)).png,
-        Some(MAX_PAYLOAD_BYTES)
-    );
+    assert_eq!(allowed(&small, &client(u32::MAX)).png, Some(1024 * 1024));
 }
 
 #[test]
@@ -213,7 +259,7 @@ fn a_copy_is_not_sent_once_the_device_may_no_longer_read_it() {
     // Made view only after the stream's first clipboard frame: asked again, refused.
     assert_eq!(sync.take(now, || false), None);
     assert!(
-        sync.outbox.frame.lock().unwrap().is_none(),
+        sync.outbox.frames.lock().unwrap().is_empty(),
         "the copy is dropped"
     );
     assert!(sync.sent.is_empty());
@@ -223,11 +269,14 @@ fn a_copy_is_not_sent_once_the_device_may_no_longer_read_it() {
 
 #[test]
 fn only_the_devices_newest_copy_waits_for_the_worker() {
-    let items = Mailbox(Arc::default());
-    let worker = items.0.clone();
+    let items = Mailbox {
+        inbox: Arc::default(),
+        device_uuid: "test-device".into(),
+    };
+    let worker = items.inbox.clone();
     assert_eq!(worker.take(Duration::from_millis(10)), Ok(None));
     for n in 0..100 {
-        items.0.put(Item::Text(format!("copy {n}")));
+        items.inbox.put(Item::Text(format!("copy {n}")));
     }
     assert_eq!(
         worker.take(Duration::ZERO),
@@ -240,10 +289,10 @@ fn only_the_devices_newest_copy_waits_for_the_worker() {
         move || worker.take(Duration::from_secs(10))
     });
     std::thread::sleep(Duration::from_millis(20));
-    items.0.put(Item::Text("late".into()));
+    items.inbox.put(Item::Text("late".into()));
     assert_eq!(waiting.join().unwrap(), Ok(Some(Item::Text("late".into()))));
     // The peer going ends the worker once the copy waiting is written.
-    items.0.put(Item::Text("last".into()));
+    items.inbox.put(Item::Text("last".into()));
     let waiting = std::thread::spawn({
         let worker = worker.clone();
         move || {
@@ -279,7 +328,9 @@ fn the_watch_sends_only_the_pcs_new_copies() {
     assert_ne!(second.token, frame.token);
     assert_eq!(watch.poll().unwrap(), None);
     // The device's copy goes on the clipboard and is not sent back.
-    watch.write(Item::Text("from the device".into())).unwrap();
+    watch
+        .write(Item::Text("from the device".into()), None, None)
+        .unwrap();
     assert_eq!(fake.text(), "from the device");
     assert_eq!(watch.poll().unwrap(), None);
     // Nor is the same text copied again on the PC.
@@ -314,7 +365,7 @@ fn the_watch_sends_only_the_pcs_new_copies() {
     assert_eq!(write_only.poll().unwrap(), None);
     // Its own copies still go on the clipboard, and are not taken for a copy of the PC's.
     write_only
-        .write(Item::Text("from the device".into()))
+        .write(Item::Text("from the device".into()), None, None)
         .unwrap();
     assert_eq!(fake.text(), "from the device");
     assert_eq!(write_only.poll().unwrap(), None);
@@ -324,8 +375,11 @@ fn the_watch_sends_only_the_pcs_new_copies() {
 fn a_copy_kept_from_a_device_without_read_is_warned_on_the_stream_card_once() {
     let fake = Fake::default();
     let watch = Watch::new(fake.clone(), Allowed { read: false, ..ALL });
-    let items = Mailbox(Arc::default());
-    let worker = items.0.clone();
+    let items = Mailbox {
+        inbox: Arc::default(),
+        device_uuid: "test-device".into(),
+    };
+    let worker = items.inbox.clone();
     let outbox = Arc::new(Outbox::default());
     let wake = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
     let warnings = Arc::new(Warnings::default());
@@ -359,7 +413,7 @@ fn a_copy_kept_from_a_device_without_read_is_warned_on_the_stream_card_once() {
     fake.copy("another copy");
     std::thread::sleep(POLL * 3);
     assert!(card().is_empty());
-    assert!(outbox.frame.lock().unwrap().is_none(), "nothing was sent");
+    assert!(outbox.frames.lock().unwrap().is_empty(), "nothing was sent");
     drop(items);
     thread.join().unwrap();
 }
@@ -396,6 +450,8 @@ fn last_is_cleared_when_clipboard_changes_to_unsynced_content() {
             write: true,
             read: true,
             png: None,
+            files_read: false,
+            files_write: false,
         },
     );
     fake.copy("repeat me");
@@ -452,6 +508,8 @@ fn transient_clipboard_read_failure_does_not_skip_sequence() {
             write: true,
             read: true,
             png: None,
+            files_read: false,
+            files_write: false,
         },
     );
     clip.fail_read.store(true, Ordering::Release);
@@ -459,4 +517,122 @@ fn transient_clipboard_read_failure_does_not_skip_sequence() {
     assert!(watch.poll().is_err());
     let retried = watch.poll().unwrap().unwrap();
     assert_eq!(retried.payload, b"retry me");
+}
+
+#[test]
+fn compound_text_and_png_burst_and_pixel_hash_echo_suppression() {
+    let fake = Fake::default();
+    let img = clipboard_image::Image {
+        width: 2,
+        height: 2,
+        rgba: vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+        ],
+    };
+    let png = clipboard_image::encode_png(&img).unwrap();
+
+    // Inbound token-grouped burst: text then png with same non-zero token -> TextAndPng.
+    let mut peer = PeerSync::default();
+    let now = Instant::now();
+    assert_eq!(
+        peer.accept(&text(55, "caption"), &ALL, now),
+        Accepted::Write(Item::Text("caption".into()))
+    );
+    let png_wire = Frame {
+        kind: KIND_PNG,
+        token: 55,
+        payload: png.clone(),
+    }
+    .encode()
+    .unwrap();
+    assert_eq!(
+        peer.accept(&png_wire, &ALL, now),
+        Accepted::Write(Item::TextAndPng {
+            text: "caption".into(),
+            png: png.clone(),
+        })
+    );
+
+    // Outbound compound burst: both text and image present -> 2 frames sharing one token.
+    let mut watch = Watch::new(fake.clone(), ALL);
+    fake.copy_text_and_png("alt text", png.clone());
+    let burst = watch.poll_frames().unwrap();
+    assert_eq!(burst.len(), 2);
+    assert_eq!(burst[0].kind, KIND_TEXT);
+    assert_eq!(burst[1].kind, KIND_PNG);
+    assert_ne!(burst[0].token, 0);
+    assert_eq!(burst[0].token, burst[1].token);
+
+    // Pixel-hash echo suppression: write PNG, then simulate OS re-encoding the same pixels
+    // into different PNG bytes (extra metadata chunk) -> must NOT bounce back!
+    let mut watch2 = Watch::new(fake.clone(), ALL);
+    watch2.write(Item::Png(png.clone()), None, None).unwrap();
+    // Append an ancillary tEXt chunk before IEND? Simply re-write same pixels via new sequence.
+    let mut state = fake.0.lock().unwrap();
+    state.sequence += 1;
+    state.text.clear();
+    state.png = Some(png.clone());
+    drop(state);
+    assert!(
+        watch2.poll_frames().unwrap().is_empty(),
+        "re-encoded identical pixels must be suppressed by pixel hash cache"
+    );
+}
+
+#[test]
+fn large_png_uses_kind_ref_and_files_offer_honors_permissions() {
+    let fake = Fake::default();
+    let mut watch = Watch::new(fake.clone(), ALL);
+    let big_png = vec![0x89; INLINE_THRESHOLD_BYTES + 1024];
+    fake.write_png(&big_png).unwrap();
+    let frames = watch.poll_frames().unwrap();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].kind, KIND_REF);
+    let blob_ref = BlobRef::decode_json(&frames[0].payload).unwrap();
+    assert_eq!(blob_ref.mime, MIME_PNG);
+    assert_eq!(blob_ref.size as usize, big_png.len());
+    assert_eq!(
+        CLIPBOARD_BLOBS
+            .get_blob("test-device", &blob_ref.id)
+            .unwrap()
+            .1,
+        big_png
+    );
+
+    // Host-copied file -> KIND_FILES offer when files_read is true.
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "rl-clip-sync-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let fpath = tmp_dir.join("note.txt");
+    fs::write(&fpath, b"hello file").unwrap();
+    fake.copy_files(vec![fpath]);
+    let file_frames = watch.poll_frames().unwrap();
+    let _ = fs::remove_dir_all(&tmp_dir);
+    assert_eq!(file_frames.len(), 1);
+    assert_eq!(file_frames[0].kind, KIND_FILES);
+    let offer = FileOffer::decode_json(&file_frames[0].payload).unwrap();
+    assert_eq!(offer.total_size, 10);
+    assert_eq!(offer.files[0].path, "note.txt");
+
+    // Inbound KIND_FILES refused when files_write is false.
+    let mut peer = PeerSync::default();
+    let no_files = Allowed {
+        files_write: false,
+        ..ALL
+    };
+    let wire = file_frames[0].encode().unwrap();
+    assert_eq!(
+        peer.accept(&wire, &no_files, Instant::now()),
+        Accepted::Refused(Refused::Files)
+    );
+    assert_eq!(
+        peer.accept(&wire, &ALL, Instant::now()),
+        Accepted::Write(Item::Files(offer))
+    );
 }

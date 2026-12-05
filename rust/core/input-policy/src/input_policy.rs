@@ -233,6 +233,8 @@ pub struct Policy {
     /// that needs the USB pad still sees one.
     pub session_pad: u16,
     pub keybindings: BTreeMap<u16, u16>,
+    /// Optional keyboard key/chord bound to the virtual controller's Guide/Home button (`0x0400`).
+    pub guide_button_hotkey: Option<crate::guide_hotkey::GuideHotkey>,
     /// Whether the stream's app starts through Steam (`steam::launched_through_steam`),
     /// whose games read a virtual Steam Controller through Steam Input. The host sets it from
     /// the launch; [`Policy::resolve`] leaves it off.
@@ -314,6 +316,7 @@ impl Policy {
                 _ => VHF_XBOX_SERIES,
             },
             keybindings,
+            guide_button_hotkey: crate::guide_hotkey::GuideHotkey::resolve(config),
             steam_app: false,
         })
     }

@@ -326,7 +326,17 @@ public final class NightjarJni {
 
     public static native int clipboardSyncStart(String current);
 
+    public static native int clipboardSyncStartWithImages(String current, boolean images);
+
     public static native int clipboardSyncLocal(String text);
+
+    public static native int clipboardSyncLocalPng(byte[] png);
+
+    public static native int clipboardSyncLocalBlobRef(String id, String mime, long size);
+
+    public static native void clipboardSyncRecordHash(long hash);
+
+    public static native boolean clipboardSyncIsRecentHash(long hash);
 
     public static native int usbAttach(
             int fd, String path, String name, String address, int httpPort,
