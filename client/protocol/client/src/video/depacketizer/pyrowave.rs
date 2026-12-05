@@ -7,8 +7,8 @@ use super::{
     PYRO_PACKET_RECORD_START,
 };
 use crate::video::{
-    le32, BufferType, FrameBuffer, FrameType, Io, Packet, VideoSink, FLAG_EOF, FLAG_SOF,
-    NV_VIDEO_PACKET_SIZE,
+    BufferType, FLAG_EOF, FLAG_SOF, FrameBuffer, FrameType, Io, NV_VIDEO_PACKET_SIZE, Packet,
+    VideoSink, le32,
 };
 
 impl Depacketizer {
@@ -50,11 +50,7 @@ impl Depacketizer {
         self.queue_pyrowave_packet(packet, io);
     }
 
-    pub(super) fn queue_pyrowave_packet<S: VideoSink>(
-        &mut self,
-        packet: &Packet,
-        io: &mut Io<S>,
-    ) {
+    pub(super) fn queue_pyrowave_packet<S: VideoSink>(&mut self, packet: &Packet, io: &mut Io<S>) {
         let offset = packet.data_offset();
         if packet.len < offset + NV_VIDEO_PACKET_SIZE {
             return;
