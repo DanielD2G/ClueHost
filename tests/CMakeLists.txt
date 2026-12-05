@@ -760,7 +760,8 @@ if(SUNSHINE_TEST_ENABLE_COMPONENT)
             TEST_SOURCES "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp" "${_pacing_fixture_dir}/video_pacing_integration.cpp"
             PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_protocol.cpp"
                 "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_broadcast_runtime.cpp"
-            INCLUDE_DIRECTORIES "${_pacing_fixture_dir}" "${SUNSHINE_TEST_REPOSITORY_ROOT}/src"
+            # Not src/: with it on the path, <process.h> from the C runtime resolves to src/process.h.
+            INCLUDE_DIRECTORIES "${_pacing_fixture_dir}"
             DEFINITIONS SUNSHINE_TESTS
             LINK_LIBRARIES GTest::gtest Threads::Threads nlohmann_json::nlohmann_json)
         set_tests_properties(test_component_video_pacing_admission PROPERTIES

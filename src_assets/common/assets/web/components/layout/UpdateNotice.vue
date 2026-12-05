@@ -91,9 +91,9 @@ function dismiss(): void {
     >
       <a
         :href="
-          available.url?.startsWith('https://github.com/Nonary/Vibepollo/releases/')
+          available.url?.startsWith('https://github.com/DanielD2G/ClueHost/releases/')
             ? available.url
-            : 'https://github.com/Nonary/Vibepollo/releases'
+            : 'https://github.com/DanielD2G/ClueHost/releases'
         "
         target="_blank"
         rel="noopener noreferrer"

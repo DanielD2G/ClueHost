@@ -45,7 +45,7 @@ function selectAvailableUpdate(...args: Parameters<typeof selectWireUpdate>) {
   return selectWireUpdate(...args);
 }
 
-const assets = [{ name: 'VibepolloSetup.exe', state: 'uploaded', size: 100 }];
+const assets = [{ name: 'ClueHostSetup.exe', state: 'uploaded', size: 100 }];
 function release(tag: string, prerelease = false): UpdateRelease {
   return { tag_name: tag, draft: false, prerelease, assets };
 }
@@ -87,12 +87,12 @@ const releases = [
   { ...release('v3.0.0'), draft: true },
 ];
 
-test('new and missing settings enable prereleases, explicit prior choices survive', () => {
-  for (const value of [undefined, null, true, 'enabled', 'true', 1, '1']) {
+test('prereleases are opt-in: missing settings disable them, explicit choices survive', () => {
+  for (const value of [true, 'enabled', 'true', 1, '1']) {
     assert.equal(prereleasesEnabled(value), true);
     assert.equal(selectAvailableUpdate('1.9.0-stable.1', releases, value)?.tag, '2.0.0-beta.10');
   }
-  for (const value of [false, 'disabled', 'false', 0, '0']) {
+  for (const value of [undefined, null, false, 'disabled', 'false', 0, '0']) {
     assert.equal(prereleasesEnabled(value), false);
     assert.equal(selectAvailableUpdate('1.9.0-stable.1', releases, value)?.tag, '1.9.0-stable.2');
     assert.equal(selectAvailableUpdate('2.0.0-beta.2', releases, value), null);
@@ -138,7 +138,7 @@ test('daily identity uses version family, sequence and verified source, stable s
 test('published versioned setup and Arch package names retain stable notifications', () => {
   const current = {
     ...release('2.0.0'),
-    assets: [{ name: 'VibepolloSetup-v2.0.0.exe', state: 'uploaded', size: 100 }],
+    assets: [{ name: 'ClueHostSetup-v2.0.0.exe', state: 'uploaded', size: 100 }],
   };
   assert.equal(selectAvailableUpdate('1.18.4-stable.4', [current], false)?.tag, '2.0.0');
   const arch = {
@@ -156,7 +156,7 @@ test('draft, incomplete, malformed and incompatible packages never notify', () =
       '1.0.0',
       [
         incomplete,
-        { ...release('4.0.0'), assets: [{ name: 'VibepolloSetup.exe', state: 'new', size: 0 }] },
+        { ...release('4.0.0'), assets: [{ name: 'ClueHostSetup.exe', state: 'new', size: 0 }] },
         { tag_name: '5.0.0' },
         release('junk'),
       ],
@@ -255,7 +255,8 @@ test('SemVer GitHub nightly tags notify shipped stable clients and retain metada
   const next = daily('2026-10-12', '2.0.1');
   next.tag_name = '2.0.1-daily.d20261012.1';
   Object.assign(next.nightly_metadata!, { tag: next.tag_name, version: next.tag_name + '+aaaaaaaaaaaa', nightly_sequence: 20261012001 });
-  assert.equal(selectAvailableUpdate('2.0.0', [next], undefined)?.tag, next.tag_name);
+  assert.equal(selectAvailableUpdate('2.0.0', [next], undefined), null);  // prereleases are opt-in
+  assert.equal(selectAvailableUpdate('2.0.0', [next], true)?.tag, next.tag_name);
   assert.equal(selectAvailableUpdate('2.0.0', [next], false), null);
   assert.equal(selectAvailableUpdate('2.0.1-daily.d20261011.2+aaaaaaaaaaaa', [next], true)?.tag, next.tag_name);
   assert.equal(selectAvailableUpdate('2.0.1', [next], true), null);
@@ -351,4 +352,22 @@ test('revised nightly UI qualification requires metadata, checksums, exact sourc
     assert.equal(validNightlyMetadata(invalid.tag_name!, invalid.nightly_metadata), false);
     assert.equal(selectAvailableUpdate('2.0.0', [invalid], true), null);
   }
+});
+
+test('ClueHost releases: vX.Y.Z tags with ClueHostSetup-<version>.exe', () => {
+  const clue = (tag: string, prerelease = false, name = `ClueHostSetup-${tag.replace(/^v/, '')}.exe`): UpdateRelease => ({
+    tag_name: tag, draft: false, prerelease, assets: [{ name, state: 'uploaded', size: 100 }],
+  });
+  // A release candidate is followed by its final release.
+  assert.equal(selectAvailableUpdate('0.1.0-rc.1', [clue('v0.1.0')], false)?.tag, '0.1.0');
+  assert.equal(selectAvailableUpdate('0.1.0-rc.1', [clue('v0.1.0-rc.2', true)], true)?.tag, '0.1.0-rc.2');
+  // Nothing newer: the same version, an older one, or a candidate when they are off.
+  assert.equal(selectAvailableUpdate('0.1.0', [clue('v0.1.0')], true), null);
+  assert.equal(selectAvailableUpdate('0.1.1', [clue('v0.1.0')], true), null);
+  assert.equal(selectAvailableUpdate('0.1.0', [clue('v0.2.0-rc.1', true)], false), null);
+  assert.equal(selectAvailableUpdate('0.1.0', [clue('v0.1.0-rc.3', true)], true), null);
+  // A release without the installer, or a draft, is never announced.
+  assert.equal(selectAvailableUpdate('0.1.0', [clue('v0.2.0', false, 'ClueHost-0.2.0.msi')], true), null);
+  assert.equal(selectAvailableUpdate('0.1.0', [{ ...clue('v0.2.0'), draft: true }], true), null);
+  assert.equal(selectAvailableUpdate('0.1.0', [clue('v0.2.0'), clue('v0.1.1')], false)?.tag, '0.2.0');
 });

@@ -66,15 +66,24 @@ pub fn classify(host_version: &str, status: u16, body: Option<&Value>) -> Releas
     }
 }
 
-/// "v2026.12.1" → [2026, 12, 1]. A leading `v` is dropped; each dot-separated part counts
-/// by its leading digits ("1-test" is 1), and the parts end at the first one without any.
-fn parse_version(text: &str) -> Option<Vec<u64>> {
+/// A version's numbers and whether it carries a prerelease suffix ("0.1.0-rc.1").
+#[derive(Debug, PartialEq, Eq)]
+struct Version {
+    parts: Vec<u64>,
+    prerelease: bool,
+}
+
+/// "v0.1.0-rc.1" → [0, 1, 0], prerelease. A leading `v` is dropped; each dot-separated part
+/// counts by its leading digits ("1-test" is 1), and the parts end at the first one without
+/// any. A `-` right after the numbers marks a prerelease; `+build` metadata doesn't.
+fn parse_version(text: &str) -> Option<Version> {
     let text = text.trim();
     let text = text
         .strip_prefix('v')
         .or_else(|| text.strip_prefix('V'))
         .unwrap_or(text);
     let mut parts = Vec::new();
+    let mut prerelease = false;
     for part in text.split('.') {
         let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
         if digits.is_empty() {
@@ -82,24 +91,28 @@ fn parse_version(text: &str) -> Option<Vec<u64>> {
         }
         parts.push(digits.parse().ok()?);
         if digits.len() != part.len() {
+            prerelease = part[digits.len()..].starts_with('-');
             break; // "1-test": a suffix ends the numeric part
         }
     }
-    (!parts.is_empty()).then_some(parts)
+    (!parts.is_empty()).then_some(Version { parts, prerelease })
 }
 
-/// Compares part by part; a missing part counts as 0 (2026.12 == 2026.12.0).
-fn newer(a: &[u64], b: &[u64]) -> bool {
-    let len = a.len().max(b.len());
+/// Compares part by part; a missing part counts as 0 (2026.12 == 2026.12.0). With the same
+/// numbers, a final release is newer than a prerelease of it (0.1.0 > 0.1.0-rc.1), so a
+/// release candidate hears about its final. `/releases/latest` never returns a prerelease.
+fn newer(a: &Version, b: &Version) -> bool {
+    let (a_parts, b_parts) = (&a.parts, &b.parts);
+    let len = a_parts.len().max(b_parts.len());
     let at = |v: &[u64], i: usize| v.get(i).copied().unwrap_or(0);
     for i in 0..len {
-        match at(a, i).cmp(&at(b, i)) {
+        match at(a_parts, i).cmp(&at(b_parts, i)) {
             std::cmp::Ordering::Greater => return true,
             std::cmp::Ordering::Less => return false,
             std::cmp::Ordering::Equal => {}
         }
     }
-    false
+    b.prerelease && !a.prerelease
 }
 
 /// The request, blocking for up to 10 s. Any network or TLS error is `Failed`.
@@ -193,8 +206,32 @@ mod tests {
             ReleaseCheck::UpToDate("2026.12.0".into())
         );
         assert_eq!(
+            classify("v0.1.0", 200, Some(&release("V0.1.0-rc.1"))),
+            ReleaseCheck::UpToDate("v0.1.0".into())
+        );
+        assert_eq!(
+            classify("0.1.0+abc", 200, Some(&release("v0.1.0"))),
+            ReleaseCheck::UpToDate("0.1.0+abc".into())
+        );
+        assert_eq!(
+            classify("0.1.0", 200, Some(&release("v0.1.0"))),
+            ReleaseCheck::UpToDate("0.1.0".into())
+        );
+    }
+
+    #[test]
+    fn classify_final_after_release_candidate_is_available() {
+        assert!(matches!(
+            classify("0.1.0-rc.1", 200, Some(&release("v0.1.0"))),
+            ReleaseCheck::Available { .. }
+        ));
+        assert!(matches!(
             classify("v2026.12.1-test", 200, Some(&release("V2026.12.1"))),
-            ReleaseCheck::UpToDate("v2026.12.1-test".into())
+            ReleaseCheck::Available { .. }
+        ));
+        assert_eq!(
+            classify("0.2.0-rc.1", 200, Some(&release("v0.1.0"))),
+            ReleaseCheck::UpToDate("0.2.0-rc.1".into())
         );
     }
 

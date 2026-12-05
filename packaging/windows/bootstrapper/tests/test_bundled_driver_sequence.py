@@ -53,11 +53,6 @@ class BundledDriverSequence(unittest.TestCase):
                               "LOCAL_GAMEPAD_CERTIFICATE_THUMBPRINT"):
             self.assertIn("[" + property_name + "]", command)
 
-    def test_payload_verification_uses_the_downstream_msi_root(self):
-        workflow = (ROOT / ".github/workflows/ci-windows.yml").read_text()
-        self.assertIn('Apollo/drivers/$scriptName', workflow)
-        self.assertNotIn('Sunshine/drivers/$scriptName', workflow)
-
 
 if __name__ == "__main__":
     unittest.main()

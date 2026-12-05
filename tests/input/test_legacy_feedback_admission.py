@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Run the legacy (ViGEm, inputtino) feedback producers against the shared client mailbox.
+"""Run the legacy ViGEm feedback producers against the shared client mailbox.
 
-The production ViGEm `rumble`/`set_rgb_led` members and the inputtino rumble/LED lambdas are
-compiled with fake driver objects and the production queue and admission policy (common.h,
+The production ViGEm `rumble`/`set_rgb_led` members are compiled with fake driver objects and the production queue and admission policy (common.h,
 thread_safe.h). No driver is loaded. --baseline compiles HEAD; AUDIT_JSON_INCLUDE locates
 nlohmann/json.
 """
@@ -42,12 +41,6 @@ helpers = '\n'.join(block(common, common.index(n)) for n in helper_names)
 vigem = read('src/platform/windows/input.cpp')
 vigem_rumble = block(vigem, vigem.index('    void rumble(target_t::pointer target, std::uint8_t largeMotor, std::uint8_t smallMotor) {'))
 vigem_led = block(vigem, vigem.index('    void set_rgb_led(target_t::pointer target, std::uint8_t r, std::uint8_t g, std::uint8_t b) {'))
-
-inputtino = read('src/platform/linux/input/inputtino_gamepad.cpp')
-rumble_start = inputtino.index('    auto on_rumble_fn = [')
-inputtino_rumble = inputtino[rumble_start:inputtino.index('};', rumble_start) + 2]
-led_start = inputtino.index('(*ds5).set_on_led(') + len('(*ds5).set_on_led(')
-inputtino_led = 'auto on_led_fn = ' + inputtino[led_start:inputtino.index('});', led_start) + 1] + ';'
 
 policy = read('src/platform/windows/vhf_gamepad_policy.h')
 outcome = block(policy, policy.index('  enum class rumble_poll_outcome_e')) + ';'
@@ -105,21 +98,6 @@ struct vigem_t {
 @VIGEM_LED@
 };
 
-// ----- inputtino fakes: the lambdas capture the mailbox, the client index and the joypad state -----
-struct joypad_state { gamepad_feedback_msg_t last_rumble {}; gamepad_feedback_msg_t last_rgb_led {}; };
-struct inputtino_pad {
-    std::function<void(int, int)> on_rumble;
-    std::function<void(int, int, int)> on_led;
-    std::shared_ptr<joypad_state> state;
-};
-inputtino_pad make_inputtino(std::shared_ptr<queue_t> feedback_queue, uint16_t clientRelativeIndex) {
-    struct { uint16_t clientRelativeIndex; } id {clientRelativeIndex};
-    auto gamepad = std::make_shared<joypad_state>();
-@INPUTTINO_RUMBLE@
-@INPUTTINO_LED@
-    return {on_rumble_fn, on_led_fn, gamepad};
-}
-
 int checks = 0, failures = 0;
 void check(bool ok, const char* message) {
     ++checks; failures += !ok;
@@ -137,25 +115,22 @@ bool has_rumble(const std::vector<gamepad_feedback_msg_t>& v, int id, int low, i
 int main() {
     std::cout.setf(std::ios::unitbuf);
     auto queue = std::make_shared<queue_t>(256, false);   // the stream mailbox
-    // Fifteen ViGEm pads (client indices 0..14) and one inputtino pad (15) share it. A Steam slot
-    // without the raw haptic capability lives on index 15's slot as far as the mailbox is concerned.
+    // Sixteen ViGEm pads (client indices 0..15) share it. A Steam slot without the raw haptic
+    // capability lives on index 15's slot as far as the mailbox is concerned.
     int handles[MAX_GAMEPADS];
     vigem_t vigem;
-    for (int i = 0; i < 15; ++i) {
+    for (int i = 0; i < MAX_GAMEPADS; ++i) {
         gamepad_context_t ctx; ctx.gp.p = &handles[i]; ctx.client_relative_index = (uint8_t)i; ctx.feedback_queue = queue;
         vigem.gamepads.push_back(ctx);
     }
-    inputtino_pad tino = make_inputtino(queue, 15);
 
     // Mixed-controller pressure: every legacy pad changes rumble and LED hundreds of times while
     // settings chunks (reserved) and a haptic pulse burst (ordinary events) arrive for the Steam slot.
     for (int round = 0; round < 300; ++round) {
-        for (int i = 0; i < 15; ++i) {
+        for (int i = 0; i < MAX_GAMEPADS; ++i) {
             vigem.rumble(&handles[i], (uint8_t)(round % 2 ? 0x40 : 0x80), (uint8_t)(round % 3));
             vigem.set_rgb_led(&handles[i], (uint8_t)round, 0, (uint8_t)i);
         }
-        tino.on_rumble(round % 2 ? 100 : 200, round);
-        tino.on_led(round & 0xff, 1, 2);
     }
     for (uint8_t chunk = 0; chunk < 16; ++chunk)
         raise_gamepad_feedback(*queue, gamepad_feedback_msg_t::make_steam_settings(15, 0x87, 1, {chunk, 1, 0}));
@@ -165,17 +140,17 @@ int main() {
     bool coalesced = v.size() <= 256;
     for (int i = 0; i < 16 && coalesced; ++i) coalesced = count_rumble(v, i) == 1;
     check(coalesced, "legacy rumble/LED churn from sixteen controllers coalesces to one pending state each under settings and haptic pressure");
-    check(has_rumble(v, 0, 0x4000, 0x0200) && has_rumble(v, 15, 100, 299),
+    check(has_rumble(v, 0, 0x4000, 0x0200) && has_rumble(v, 15, 0x4000, 0x0200),
           "the newest legacy rumble of each producer is the pending one");
 
-    // The legacy stops: both must land at capacity, and the caches must say so only then.
+    // The legacy stops: each must land at capacity, and the caches must say so only then.
     vigem.rumble(&handles[0], 0, 0);
-    tino.on_rumble(0, 0);
+    vigem.rumble(&handles[15], 0, 0);
     v = pending(*queue);
     check(has_rumble(v, 0, 0, 0) && count_rumble(v, 0) == 1 && vigem.gamepads[0].last_rumble.data.rumble.lowfreq == 0 && vigem.gamepads[0].last_rumble.data.rumble.highfreq == 0,
           "a ViGEm zero-motor stop replaces the pending rumble at capacity and is recorded as delivered");
-    check(has_rumble(v, 15, 0, 0) && count_rumble(v, 15) == 1 && tino.state->last_rumble.data.rumble.lowfreq == 0 && tino.state->last_rumble.data.rumble.highfreq == 0,
-          "an inputtino zero-motor stop replaces the pending rumble at capacity and is recorded as delivered");
+    check(has_rumble(v, 15, 0, 0) && count_rumble(v, 15) == 1 && vigem.gamepads[15].last_rumble.data.rumble.lowfreq == 0 && vigem.gamepads[15].last_rumble.data.rumble.highfreq == 0,
+          "a ViGEm zero-motor stop on the Steam slot's index lands at capacity and is recorded as delivered");
 
     // A consumed synthesized start expiring on the Steam slot: its zero goes through the VHF
     // dispatcher under the same pressure and must be admitted.
@@ -196,16 +171,16 @@ int main() {
     queue->reset();
     vigem.rumble(&handles[1], 7, 7); vigem.rumble(&handles[1], 7, 7);
     vigem.set_rgb_led(&handles[1], 1, 2, 3); vigem.set_rgb_led(&handles[1], 1, 2, 3);
-    tino.on_rumble(9, 9); tino.on_rumble(9, 9);
-    tino.on_led(4, 5, 6); tino.on_led(4, 5, 6);
+    vigem.rumble(&handles[15], 9, 9); vigem.rumble(&handles[15], 9, 9);
+    vigem.set_rgb_led(&handles[15], 4, 5, 6); vigem.set_rgb_led(&handles[15], 4, 5, 6);
     check(pending(*queue).size() == 4, "repeated identical rumble and LED values are sent once per producer");
 
     // Refusal (a stopped mailbox) leaves the duplicate cache stale so the next callback retries.
     queue->stop();
-    const auto before_vigem = vigem.gamepads[1].last_rumble, before_tino = tino.state->last_rumble;
+    const auto before_first = vigem.gamepads[1].last_rumble, before_last = vigem.gamepads[15].last_rumble;
     vigem.rumble(&handles[1], 0, 0);
-    tino.on_rumble(0, 0);
-    check(gamepad_feedback_same_value_or_equal(vigem.gamepads[1].last_rumble, before_vigem) && gamepad_feedback_same_value_or_equal(tino.state->last_rumble, before_tino),
+    vigem.rumble(&handles[15], 0, 0);
+    check(gamepad_feedback_same_value_or_equal(vigem.gamepads[1].last_rumble, before_first) && gamepad_feedback_same_value_or_equal(vigem.gamepads[15].last_rumble, before_last),
           "a refused stop is not recorded as delivered, so the next callback with the same value is retried");
 
     config::input.forward_rumble = false;
@@ -224,8 +199,7 @@ inline bool gamepad_feedback_same_value_or_equal(const gamepad_feedback_msg_t& a
 '''
 code = (code.replace('@TYPES@', types).replace('@HELPERS@', helpers + same_value_shim)
         .replace('@OUTCOME@', outcome).replace('@OBSERVATION@', observation).replace('@DISPATCH@', dispatch)
-        .replace('@VIGEM_RUMBLE@', vigem_rumble).replace('@VIGEM_LED@', vigem_led)
-        .replace('@INPUTTINO_RUMBLE@', inputtino_rumble).replace('@INPUTTINO_LED@', inputtino_led))
+        .replace('@VIGEM_RUMBLE@', vigem_rumble).replace('@VIGEM_LED@', vigem_led))
 
 with tempfile.TemporaryDirectory(prefix='legacy-feedback-') as directory:
     work = Path(directory)

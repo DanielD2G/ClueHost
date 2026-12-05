@@ -251,19 +251,20 @@ editing the `conf` file in a text editor. Use the examples as reference.
     <tr>
         <td>Description</td>
         <td colspan="2">
-            Whether to be notified of new pre-release versions of Sunshine.
+            Whether to be notified of new ClueHost release candidates (vX.Y.Z-rc.N).
+            Final releases are always announced.
         </td>
     </tr>
     <tr>
         <td>Default</td>
         <td colspan="2">@code{}
-            enabled
+            disabled
             @endcode</td>
     </tr>
     <tr>
         <td>Example</td>
         <td colspan="2">@code{}
-            notify_pre_releases = disabled
+            notify_pre_releases = enabled
             @endcode</td>
     </tr>
 </table>
@@ -4047,6 +4048,109 @@ directly to the NVIDIA Video Codec SDK and is preferred during automatic probing
         <td>Example</td>
         <td colspan="2">@code{}
             nvenc_spatial_aq = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### nvenc_enable_min_qp
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Set a floor on the quantization parameter NVENC may pick.
+            Without it, rate control can drop to a very low QP on static content and then send a
+            frame many times the per-frame budget at the next scene change, which shows up as a hitch.
+            The floor for each codec is [nvenc_min_qp_h264](#nvenc_min_qp_h264),
+            [nvenc_min_qp_hevc](#nvenc_min_qp_hevc) and [nvenc_min_qp_av1](#nvenc_min_qp_av1).
+            @note{This option only applies when using NVENC [encoder](#encoder).}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            nvenc_enable_min_qp = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### nvenc_min_qp_h264
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Lowest QP NVENC may use for H.264 when [nvenc_enable_min_qp](#nvenc_enable_min_qp) is enabled.
+            Lower values allow higher quality at the cost of larger frames. Range: 0 to 51.
+            @note{This option only applies when using NVENC [encoder](#encoder).}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            19
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            nvenc_min_qp_h264 = 19
+            @endcode</td>
+    </tr>
+</table>
+
+### nvenc_min_qp_hevc
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Lowest QP NVENC may use for HEVC when [nvenc_enable_min_qp](#nvenc_enable_min_qp) is enabled.
+            Lower values allow higher quality at the cost of larger frames. Range: 0 to 51.
+            @note{This option only applies when using NVENC [encoder](#encoder).}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            23
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            nvenc_min_qp_hevc = 23
+            @endcode</td>
+    </tr>
+</table>
+
+### nvenc_min_qp_av1
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Lowest QP NVENC may use for AV1 when [nvenc_enable_min_qp](#nvenc_enable_min_qp) is enabled.
+            Lower values allow higher quality at the cost of larger frames. Range: 0 to 255.
+            @note{This option only applies when using NVENC [encoder](#encoder).}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            23
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            nvenc_min_qp_av1 = 23
             @endcode</td>
     </tr>
 </table>

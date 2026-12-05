@@ -4555,6 +4555,9 @@ namespace nvhttp {
       tree.put("root.HardwareMetricsVersion", metrics_supported ? 1 : 0);
       if constexpr (std::is_same_v<SunshineHTTPS, T>) {
         if (pair_status) {
+          // appversion is the GameStream protocol version; this is ClueHost's own release
+          // (VERSION.txt, or the release tag such as 0.1.0-rc.1). Paired HTTPS clients only.
+          tree.put("root.ClueHostVersion", PROJECT_VERSION);
           tree.put("root.PowerActionVersion", 1);
           tree.put("root.SleepSupported", power_action::native_sleep_supported() ? 1 : 0);
           tree.put("root.SleepAllowed", sleep_allowed ? 1 : 0);
