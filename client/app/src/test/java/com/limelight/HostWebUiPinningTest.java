@@ -7,7 +7,6 @@ package com.limelight;
 
 import android.app.Application;
 import android.net.http.SslCertificate;
-import android.webkit.SslErrorHandler;
 
 import com.limelight.computers.HostMenu;
 import com.limelight.grid.PcGridAdapter;
@@ -36,7 +35,7 @@ import static org.junit.Assert.*;
 @Config(sdk = 33, application = Application.class)
 public class HostWebUiPinningTest {
 
-    private static final class RecordingSslErrorHandler extends SslErrorHandler {
+    private static final class RecordingSslErrorHandler implements HostWebUiActivity.SslDecisionHandler {
         int proceedCount;
         int cancelCount;
 

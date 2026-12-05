@@ -166,15 +166,21 @@ public class HostWebUiActivity extends NightjarActivity {
         }
     }
 
+    /** Minimal callback abstraction over Android's package-private-constructor {@link SslErrorHandler}. */
+    public interface SslDecisionHandler {
+        void proceed();
+        void cancel();
+    }
+
     /**
      * Strictly enforces X.509 SHA-256 certificate pinning for a WebView SSL error: calls
-     * {@link SslErrorHandler#proceed()} ONLY when the presented certificate matches
-     * {@code pinnedSha256}, and unconditionally calls {@link SslErrorHandler#cancel()} otherwise.
+     * {@link SslDecisionHandler#proceed()} ONLY when the presented certificate matches
+     * {@code pinnedSha256}, and unconditionally calls {@link SslDecisionHandler#cancel()} otherwise.
      *
      * @return {@code true} if pinned certificate matched and proceeded; {@code false} if rejected.
      */
     public static boolean handlePinnedSslError(byte[] pinnedSha256, X509Certificate presented,
-                                               SslErrorHandler handler) {
+                                               SslDecisionHandler handler) {
         if (matchesPinnedCertificate(pinnedSha256, presented)) {
             handler.proceed();
             return true;
@@ -185,8 +191,18 @@ public class HostWebUiActivity extends NightjarActivity {
 
     /** Overload accepting Android's {@link SslCertificate} directly. */
     public static boolean handlePinnedSslError(byte[] pinnedSha256, SslCertificate sslCertificate,
-                                               SslErrorHandler handler) {
+                                               SslDecisionHandler handler) {
         return handlePinnedSslError(pinnedSha256, extractX509Certificate(sslCertificate), handler);
+    }
+
+    /** Overload accepting Android's {@link SslCertificate} and {@link SslErrorHandler} directly. */
+    public static boolean handlePinnedSslError(byte[] pinnedSha256, SslCertificate sslCertificate,
+                                               SslErrorHandler handler) {
+        return handlePinnedSslError(pinnedSha256, extractX509Certificate(sslCertificate),
+                new SslDecisionHandler() {
+                    @Override public void proceed() { handler.proceed(); }
+                    @Override public void cancel() { handler.cancel(); }
+                });
     }
 
     /** Validates that {@code url} is a non-empty HTTPS URL before loading in WebView. */
