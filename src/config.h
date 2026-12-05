@@ -61,9 +61,6 @@ namespace config {
     // Config key: dd_wa_virtual_double_refresh (legacy alias: double_refreshrate)
     bool double_refreshrate;
 
-    // ffmpeg params
-    int qp;  // higher == more compression and less quality
-
     int hevc_mode;
     int av1_mode;
     bool pyrowave;  ///< Advertise PyroWave (bitStreamFormat 3) when the capture GPU can encode it.
@@ -147,7 +144,6 @@ namespace config {
     // (see proc::ctx_t).
     struct rtx_hdr_t {
       bool enabled;  ///< Enables conversion when an app/client runtime override opts the stream in.
-      bool force_sdr;  ///< Legacy compatibility setting; app-enabled RTX HDR always forces SDR source.
       int sdr_brightness;  ///< 0..100 brightness boost for desktop/non-matching RTX HDR fallback frames
       int contrast;  ///< -100..100 (overlay "Contrast", default 0 = neutral)
       int saturation;  ///< -100..100 (overlay "Saturation", default 0 = neutral)
@@ -263,7 +259,6 @@ namespace config {
     double minimum_fps_target;  ///< Idle-frame timing target in FPS. Default 20, range 0-1000; 0 uses the capture/encoder path fallback (see configuration docs).
     bool wgc_pacing_smoothing;  ///< Smooth WGC delivered frame cadence under low-latency (Reflex) source caps by snapping the pacing-group re-anchor back onto the prior grid instead of the jittery arrival phase. Disable for byte-for-byte legacy pacing.
     std::string fallback_mode;
-    bool ignore_encoder_probe_failure;
     bool wgc_direct_encoder_input;  ///< GPU encoders read the WGC helper's shared frame directly instead of a host-side snapshot copy made on the capture device.
   };
 
@@ -320,8 +315,6 @@ namespace config {
 
     std::string file_state;
     std::string vibeshine_file_state;
-
-    std::string external_ip;
   };
 
   struct input_t {
