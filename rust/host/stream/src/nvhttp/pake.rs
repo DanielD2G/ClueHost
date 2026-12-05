@@ -187,103 +187,104 @@ pub(super) async fn pake_start(
         return json_error(StatusCode::BAD_REQUEST, e.to_string());
     }
     let pid = pairing::pairing_id(&req.unique_id, peer);
-    let (pin, final_name, permission, approver, invite) =
-        if let (Some(auth), Some(salt_hex)) = (req.otp_auth.as_deref(), req.salt_hex.as_deref()) {
-            if let Some((invite, pin)) = crate::invites::matching(&h, auth, salt_hex) {
-                tracing::info!(client = %name, invite, %peer, "SPAKE2 pairing from an invite");
-                (pin, name, None, None, Some(invite))
-            } else {
-                let matched = match h.otp.lock().unwrap().take_matching(auth, salt_hex, peer) {
-                    Ok(m) => m,
-                    Err(e) => return json_error(StatusCode::BAD_REQUEST, e.to_string()),
-                };
-                if let Some(otp) = matched {
-                    tracing::info!(client = %name, "SPAKE2 pairing with a one-time PIN");
-                    let chosen = if otp.device_name.is_empty() {
-                        name
-                    } else {
-                        otp.device_name
-                    };
-                    (otp.pin, chosen, otp.permission, None, None)
-                } else {
-                    let count = h.pake_sessions.lock().unwrap().record_attempt(peer);
-                    tracing::warn!(client = %name, attempts = count, "SPAKE2 one-time PIN mismatch");
-                    return json_error(StatusCode::FORBIDDEN, "invalid one-time PIN");
-                }
-            }
+    let (pin, final_name, permission, approver, invite) = if let (Some(auth), Some(salt_hex)) =
+        (req.otp_auth.as_deref(), req.salt_hex.as_deref())
+    {
+        if let Some((invite, pin)) = crate::invites::matching(&h, auth, salt_hex) {
+            tracing::info!(client = %name, invite, %peer, "SPAKE2 pairing from an invite");
+            (pin, name, None, None, Some(invite))
         } else {
-            let waiting = h.pins.lock().unwrap().get(&pid).map(|p| {
-                (
-                    p.certificate.clone(),
-                    p.created.elapsed() < SESSION_TTL && !p.sender.is_closed(),
-                )
-            });
-            if pairing::another_device_pairing(
-                waiting.as_ref().map(|(c, a)| (c.as_str(), *a)),
-                &cert_pem,
-            ) {
-                return json_error(
-                    StatusCode::CONFLICT,
-                    "another device is pairing with this PC; finish or cancel that first",
-                );
-            }
-            let (sender, receiver) = tokio::sync::oneshot::channel();
-            let created = Instant::now();
-            {
-                let mut pins = h.pins.lock().unwrap();
-                pins.retain(|_, p| p.created.elapsed() < SESSION_TTL);
-                pins.remove(&pid);
-                if pins.len() >= MAX_SESSIONS {
-                    return json_error(
-                        StatusCode::TOO_MANY_REQUESTS,
-                        "pairing request limit reached",
-                    );
-                }
-                pins.insert(
-                    pid.clone(),
-                    PendingPin {
-                        name: name.clone(),
-                        certificate: cert_pem.clone(),
-                        address: peer,
-                        created,
-                        sender,
-                    },
-                );
-            }
-            struct PinGuard {
-                h: Shared,
-                id: String,
-                created: Instant,
-            }
-            impl Drop for PinGuard {
-                fn drop(&mut self) {
-                    let mut pins = self.h.pins.lock().unwrap_or_else(|e| e.into_inner());
-                    if pins.get(&self.id).is_none_or(|p| p.created == self.created) {
-                        pins.remove(&self.id);
-                        butterpollo_win_io::tray::pairing_request_ended(&self.id);
-                    }
-                }
-            }
-            let guard = PinGuard {
-                h: h.clone(),
-                id: pid.clone(),
-                created,
+            let matched = match h.otp.lock().unwrap().take_matching(auth, salt_hex, peer) {
+                Ok(m) => m,
+                Err(e) => return json_error(StatusCode::BAD_REQUEST, e.to_string()),
             };
-            tracing::info!(client = %name, %peer, "SPAKE2 pairing PIN required");
-            if pairing::may_notify_peer(peer, Instant::now()) {
-                let (title, text) = crate::state::pairing_notice(&name, peer);
-                butterpollo_win_io::tray::notify_pairing(&pid, &title, &text);
+            if let Some(otp) = matched {
+                tracing::info!(client = %name, "SPAKE2 pairing with a one-time PIN");
+                let chosen = if otp.device_name.is_empty() {
+                    name
+                } else {
+                    otp.device_name
+                };
+                (otp.pin, chosen, otp.permission, None, None)
+            } else {
+                let count = h.pake_sessions.lock().unwrap().record_attempt(peer);
+                tracing::warn!(client = %name, attempts = count, "SPAKE2 one-time PIN mismatch");
+                return json_error(StatusCode::FORBIDDEN, "invalid one-time PIN");
             }
-            let response = tokio::time::timeout(SESSION_TTL, receiver).await;
-            drop(guard);
-            let Ok(Ok((pin, approved_name, permission, approver))) = response else {
+        }
+    } else {
+        let waiting = h.pins.lock().unwrap().get(&pid).map(|p| {
+            (
+                p.certificate.clone(),
+                p.created.elapsed() < SESSION_TTL && !p.sender.is_closed(),
+            )
+        });
+        if pairing::another_device_pairing(
+            waiting.as_ref().map(|(c, a)| (c.as_str(), *a)),
+            &cert_pem,
+        ) {
+            return json_error(
+                StatusCode::CONFLICT,
+                "another device is pairing with this PC; finish or cancel that first",
+            );
+        }
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let created = Instant::now();
+        {
+            let mut pins = h.pins.lock().unwrap();
+            pins.retain(|_, p| p.created.elapsed() < SESSION_TTL);
+            pins.remove(&pid);
+            if pins.len() >= MAX_SESSIONS {
                 return json_error(
-                    StatusCode::REQUEST_TIMEOUT,
-                    "PIN entry timed out or cancelled",
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "pairing request limit reached",
                 );
-            };
-            (pin, approved_name, permission, approver, None)
+            }
+            pins.insert(
+                pid.clone(),
+                PendingPin {
+                    name: name.clone(),
+                    certificate: cert_pem.clone(),
+                    address: peer,
+                    created,
+                    sender,
+                },
+            );
+        }
+        struct PinGuard {
+            h: Shared,
+            id: String,
+            created: Instant,
+        }
+        impl Drop for PinGuard {
+            fn drop(&mut self) {
+                let mut pins = self.h.pins.lock().unwrap_or_else(|e| e.into_inner());
+                if pins.get(&self.id).is_none_or(|p| p.created == self.created) {
+                    pins.remove(&self.id);
+                    butterpollo_win_io::tray::pairing_request_ended(&self.id);
+                }
+            }
+        }
+        let guard = PinGuard {
+            h: h.clone(),
+            id: pid.clone(),
+            created,
         };
+        tracing::info!(client = %name, %peer, "SPAKE2 pairing PIN required");
+        if pairing::may_notify_peer(peer, Instant::now()) {
+            let (title, text) = crate::state::pairing_notice(&name, peer);
+            butterpollo_win_io::tray::notify_pairing(&pid, &title, &text);
+        }
+        let response = tokio::time::timeout(SESSION_TTL, receiver).await;
+        drop(guard);
+        let Ok(Ok((pin, approved_name, permission, approver))) = response else {
+            return json_error(
+                StatusCode::REQUEST_TIMEOUT,
+                "PIN entry timed out or cancelled",
+            );
+        };
+        (pin, approved_name, permission, approver, None)
+    };
 
     let client_fp = cert_fingerprint_der(client_der);
     let host_fp = identity_fingerprint(&h.identity);

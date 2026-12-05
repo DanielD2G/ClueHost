@@ -285,7 +285,11 @@ fn audio_aead_rs_fec_recovers_dropped_shards_for_standard_and_hires_pcm() {
                 }
             }
         }
-        assert_eq!(client.stats().decrypt_failures, 0, "{suite:?} step={ts_step}");
+        assert_eq!(
+            client.stats().decrypt_failures,
+            0,
+            "{suite:?} step={ts_step}"
+        );
         assert!(
             client.stats().packet_count_fec_recovered >= 2,
             "expected >= 2 RS-FEC recovered shards, got {}",

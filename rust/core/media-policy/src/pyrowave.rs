@@ -212,7 +212,10 @@ pub fn budget_with_minimum_for(
             let data_packets = (max_packets * 100 / (100 + pct))
                 .saturating_sub(minimum)
                 .min(rubylight_protocol::fec_gf16::MAX_DATA_SHARDS);
-            (data_packets * slice).saturating_sub(8).min(limit * 95 / 100) & !3
+            (data_packets * slice)
+                .saturating_sub(8)
+                .min(limit * 95 / 100)
+                & !3
         } else {
             let base = allowance.min(limit.saturating_sub(4) / 12 * 8) & !3;
             if pct == 0 {

@@ -382,8 +382,10 @@ impl Media {
             Some(sender) => Box::new(WebRtcAudio(sender)),
             None => {
                 let chunked_dolby = matches!(codec, Codec::Ac3 | Codec::Eac3);
-                let mut packetizer =
-                    if s.config.audio_aead && !chunked_dolby && s.config.encryption & 4 != 0 {
+                let mut packetizer = if s.config.audio_aead
+                    && !chunked_dolby
+                    && s.config.encryption & 4 != 0
+                {
                     let suite = if s.config.uses_chacha20() {
                         butterpollo_crypto::aead_media::MediaSuite::ChaCha20Poly1305
                     } else {
