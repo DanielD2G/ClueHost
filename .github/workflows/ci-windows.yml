@@ -108,8 +108,7 @@ jobs:
       CMAKE_BUILD_PARALLEL_LEVEL: 4
       VIBEPOLLO_DEPS_DIR: ${{ github.workspace }}\.vibepollo-deps
       WEBRTC_ROOT: ${{ github.workspace }}\.vibepollo-deps\libwebrtc\out
-      # The installer ClueHost ships. Until packaging/windows/clue-setup/build.ps1 (ClueHost's own
-      # installer) is on the branch, the interim MSI inherited from Vibepollo is built instead.
+      # The installer ClueHost ships (docs/clue/installer.md).
       CLUE_SETUP_SCRIPT: packaging/windows/clue-setup/build.ps1
     defaults:
       run:
@@ -408,10 +407,9 @@ jobs:
           )
           (( ${#binaries[@]} == 0 )) || strip --strip-debug --strip-unneeded "${binaries[@]}"
 
-      # ---- The installer. This is the one place that decides which installer ships. ----
-      # ClueHost's own installer (docs/clue/installer.md), built by its script once it is merged.
+      # ---- The installer: ClueHostSetup-<version>.exe, the only file a release ships besides
+      # SHA256SUMS.txt. ----
       - name: Build ClueHostSetup
-        if: hashFiles(env.CLUE_SETUP_SCRIPT) != ''
         shell: pwsh
         env:
           MSYS2_LOCATION: ${{ steps.setup-msys2.outputs.msys2-location }}
@@ -425,67 +423,21 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item "build/cluehost-setup/ClueHostSetup-$($env:BUILD_VERSION).exe" dist/
 
-      # Interim: the MSI inherited from Vibepollo, plus the desktop app in a zip. Remove these three
-      # steps once ClueHostSetup is merged.
-      - name: Install WiX for the interim MSI
-        if: hashFiles(env.CLUE_SETUP_SCRIPT) == ''
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          choco install wixtoolset -y --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "choco failed ($LASTEXITCODE)" }
-          $wix = [Environment]::GetEnvironmentVariable('WIX', 'Machine')
-          if (-not $wix) { $wix = (Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset v3*" | Select-Object -First 1).FullName + '\' }
-          if (-not (Test-Path (Join-Path $wix 'bin\candle.exe'))) { throw "WiX was not found ($wix)." }
-          "WIX=$wix" >> $env:GITHUB_ENV
-
-      - name: Build the interim MSI
-        if: hashFiles(env.CLUE_SETUP_SCRIPT) == ''
-        run: |
-          set -euo pipefail
-          cmake --build build --target package_msi --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
-          msi_path=$(ls -t build/cpack_artifacts/*.msi | head -n 1)
-          mkdir -p dist
-          cp "${msi_path}" "dist/ClueHost-${BUILD_VERSION}.msi"
-
-      - name: Package the desktop app for the interim MSI
-        if: hashFiles(env.CLUE_SETUP_SCRIPT) == ''
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $files = @('cluehost-app.exe', 'cluehostctl.exe', 'cluehost-xbox-mode.exe') |
-            ForEach-Object { Join-Path ui/target/release $_ } | Where-Object { Test-Path $_ }
-          Compress-Archive -Path $files -DestinationPath "dist/ClueHost-app-$($env:BUILD_VERSION)-windows-x64.zip"
-
       - name: Check the installer
         id: installer
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $version = $env:BUILD_VERSION
-          $setup = Get-Item "dist/ClueHostSetup-$version.exe" -ErrorAction SilentlyContinue
-          $msi = Get-Item "dist/ClueHost-$version.msi" -ErrorAction SilentlyContinue
-          if ($setup) {
-            $installer = $setup
-            $stage = 'build/cluehost-setup/stage'
-            foreach ($file in 'sunshine.exe', 'tools\sunshinesvc.exe', 'cluehost-app.exe', 'cluehostctl.exe', 'uninstall.exe') {
-              if (-not (Test-Path (Join-Path $stage $file))) { throw "The installer stage is missing $file." }
-            }
-            if ($installer.Length -lt 10MB) { throw "$($installer.Name) is only $($installer.Length) bytes." }
-          } elseif ($msi) {
-            $installer = $msi
-            python packaging/windows/wix/tests/test_pr_validation_contract.py --msi $msi.FullName --version $version
-            if ($LASTEXITCODE -ne 0) { throw 'The MSI version/validation contract failed.' }
-            $extract = Join-Path $env:RUNNER_TEMP 'msi-extract'
-            $proc = Start-Process msiexec.exe -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$extract`"") -Wait -PassThru
-            if ($proc.ExitCode -ne 0) { throw "Extracting the MSI failed ($($proc.ExitCode))." }
-            $host_exe = Get-ChildItem $extract -Recurse -Filter sunshine.exe | Select-Object -First 1
-            if (-not $host_exe) { throw 'The MSI has no sunshine.exe.' }
-          } else {
-            throw "No installer for $version in dist/."
+          $installer = Get-Item "dist/ClueHostSetup-$version.exe" -ErrorAction SilentlyContinue
+          if (-not $installer) { throw "No ClueHostSetup-$version.exe in dist/." }
+          $stage = 'build/cluehost-setup/stage'
+          foreach ($file in 'sunshine.exe', 'tools\sunshinesvc.exe', 'cluehost-app.exe', 'cluehostctl.exe', 'cluehost-xbox-mode.exe', 'uninstall.exe') {
+            if (-not (Test-Path (Join-Path $stage $file))) { throw "The installer stage is missing $file." }
           }
+          if ($installer.Length -lt 10MB) { throw "$($installer.Name) is only $($installer.Length) bytes." }
           $bytes = [IO.File]::ReadAllBytes($installer.FullName)[0..1]
-          if ([Text.Encoding]::ASCII.GetString($bytes) -ne 'MZ' -and $installer.Extension -eq '.exe') { throw 'The installer is not a PE file.' }
+          if ([Text.Encoding]::ASCII.GetString($bytes) -ne 'MZ') { throw 'The installer is not a PE file.' }
           Push-Location dist
           try {
             Get-ChildItem -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object {
