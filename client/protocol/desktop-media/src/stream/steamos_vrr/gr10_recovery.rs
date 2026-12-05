@@ -182,12 +182,8 @@ struct AttemptState {
     last_attempt_ms: Option<i64>,
 }
 
-/// Predicate invoked right before issuing the USB control reset to verify the dock and display
-/// did not change and recovery was not cancelled.
-pub type SafeCheck<'a> = dyn Fn() -> bool + 'a;
-
 /// Callback issuing the GR10 USB PD firmware verification and control reset.
-pub type ResetFn<'a> = dyn Fn(&Path, u32, u32, &SafeCheck<'_>) -> i32 + 'a;
+pub type ResetFn<'a> = dyn Fn(&Path, u32, u32, &dyn Fn() -> bool) -> i32 + 'a;
 
 /// Injectable platform hooks so the full recovery state machine runs deterministically in tests.
 pub struct Hooks<'a> {
@@ -774,7 +770,7 @@ mod linux {
         }
     }
 
-    fn usb_reset(node: &Path, _bus: u32, _addr: u32, still_safe: &SafeCheck<'_>) -> i32 {
+    fn usb_reset(node: &Path, _bus: u32, _addr: u32, still_safe: &dyn Fn() -> bool) -> i32 {
         let Ok(file) = std::fs::OpenOptions::new()
             .read(true)
             .write(true)

@@ -30,6 +30,7 @@ pub fn probe_overdue_after(started: Instant, now: Instant, timeout: Duration) ->
 }
 
 /// Whether decoder checks started at `started` have waited [`PROBE_TIMEOUT`] at `now`.
+#[cfg(test)]
 pub fn probe_overdue(started: Instant, now: Instant) -> bool {
     probe_overdue_after(started, now, PROBE_TIMEOUT)
 }
