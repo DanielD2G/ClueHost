@@ -384,7 +384,7 @@ pub(super) fn draw_controls_sections(
             rows.action("check_updates_now");
             setting_row(ui, s, rows, &[], "Check for updates now", "Check immediately for a newer Nightjar release.", |ui, _| {
                 let checking = matches!(ctx.update_status, UpdateCheckStatus::Checking);
-                let label = if checking { "Checking…" } else { "Check now" };
+                let label = if checking { en("Checking…") } else { en("Check now") };
                 let button = ui.add_enabled_ui(!checking, |ui| quiet_button(ui, label)).inner;
                 if button.clicked() { commands.push(Command::CheckUpdatesNow); }
                 button

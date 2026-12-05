@@ -75,7 +75,7 @@ impl Launcher {
                 }
                 if (crate::platform_hooks::hooks().self_update_checks)() {
                     let checking = matches!(self.update_status, UpdateCheckStatus::Checking);
-                    let label = if checking { "Checking…" } else { "Check for updates now" };
+                    let label = if checking { en("Checking…") } else { en("Check for updates now") };
                     let check = ui.add_enabled_ui(!checking, |ui| quiet_button(ui, label)).inner;
                     if check.clicked() {
                         commands.push(Command::CheckUpdatesNow);

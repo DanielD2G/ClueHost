@@ -480,8 +480,8 @@ mod platform {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_else(|_| MenuCopy {
-                show: "Show Nightjar".into(),
-                quit: "Quit".into(),
+                show: tr("Show Nightjar").to_owned(),
+                quit: tr("Quit").to_owned(),
                 wake_relay: None,
                 tooltip: "Nightjar".into(),
             });
