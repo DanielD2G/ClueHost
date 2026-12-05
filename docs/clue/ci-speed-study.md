@@ -1,7 +1,9 @@
 # Making CI/CD fast: study
 
-State on 5 December 2026. This is a study: it changes no workflow on `master`. One throwaway
-experiment ran on its own branch (section 4) and was deleted afterwards.
+State on 5 December 2026. Sections 1 to 9 are the study as written before any workflow changed;
+one throwaway experiment ran on its own branch (section 4) and was deleted afterwards. **Section 10
+records what landed and what it measured**: a code change now takes about 7 minutes instead of 62,
+a docs-only change skips the build, and a cold build takes about 46 minutes.
 
 ## The short answer
 
@@ -517,6 +519,9 @@ Realistic: ~3.5 min → ~2.5 min per code change, ~10 s for docs/site-only, and 
 
 ## 9. Questions for the owner
 
+Answered on 5 December 2026: no paid runners, no self-hosted runner, cached releases with a
+cold option kept (**cold_build**, `docs/clue/releasing.md`). The questions as asked:
+
 1. **Paid larger runners?** An 8-core Windows runner (~$0.042/min) would roughly halve cold builds
    and cost about $0.38 per warm run. Worth it only if, after tier 1, cold builds are still
    common; my recommendation is to wait for tier 1 numbers.
@@ -525,3 +530,118 @@ Realistic: ~3.5 min → ~2.5 min per code change, ~10 s for docs/site-only, and 
    brings real security and availability costs (section 3.17).
 3. **Cold or cached releases?** Cached releases (master-written caches only) take ~12–13 min;
    fully cold releases take ~50 min. Recommendation: cached, with the cold option kept.
+
+## 10. Results: what landed and what it measured
+
+Measured on 5 December 2026, on GitHub's free `windows-2022` runners, after these pull requests:
+
+| PR | What it did |
+| --- | --- |
+| [#21](https://github.com/DanielD2G/ClueHost/pull/21) | Tier 1: version stamped in one generated file (3.1), ccache saved from `master` (3.2), a Rust cache that hits (3.3), `build.ps1` builds with `--workspace` (3.4), `master` runs finish (3.5), docs-only changes skip the builds (3.6), driver tests in their own job (3.7), `cold` switches (3.8), `ctest --parallel 4` (3.9), no `build-deps` checkout (3.14), old caches pruned |
+| [#22](https://github.com/DanielD2G/ClueHost/pull/22) | Releases skip the tests when CI on `master` already passed on the same commit (3.13) |
+| [#23](https://github.com/DanielD2G/ClueHost/pull/23) | The Rust workspace builds in its own job beside the host (3.11), and the installer gets its payload as an RCDATA resource instead of a recompile |
+| [#26](https://github.com/DanielD2G/ClueHost/pull/26) | Pull requests that touch only `ui/` skip the host's tests; building without the tests no longer changes the host's compile flags |
+| [Clue#17](https://github.com/DanielD2G/Clue/pull/17) | Clue: docs/site-only changes skip the APK build, `main` builds finish, lint runs once |
+
+### Before and after
+
+Wall clock from the first job's start to the last job's end, so time spent queued behind another
+run is not counted.
+
+| Case | Before | After | Run |
+| --- | ---: | ---: | --- |
+| Docs-only change | 62 min | **12 s** (builds skipped) | [47500421379](https://github.com/DanielD2G/ClueHost/actions/runs/47500421379) |
+| Small C++ change (one line in one `.cpp`) | 62 min | **6 min 52 s** | [47498050815](https://github.com/DanielD2G/ClueHost/actions/runs/47498050815) |
+| Rust-only change (one line in `cluehost-app`), before #26 | 62 min | 7 min 44 s | [47498054432](https://github.com/DanielD2G/ClueHost/actions/runs/47498054432) |
+| Rust-only change, after #26 | 62 min | **4 min 24 s** | [47499911644](https://github.com/DanielD2G/ClueHost/actions/runs/47499911644) |
+| Push to `master` with warm caches | 62 min | **7 min 22 s** | [47497101033](https://github.com/DanielD2G/ClueHost/actions/runs/47497101033) |
+| Cold build, empty caches (on `master`) | 62 min | **46 min 31 s** | [47491169275](https://github.com/DanielD2G/ClueHost/actions/runs/47491169275) |
+| Release of a commit CI already built | 45–62 min | **~6 min** (estimated) | see below |
+
+That is about 9x for a C++ change, about 14x for a change that touches only `ui/`, and docs-only
+changes no longer build at all. The tier 2 estimate in the short answer was 7–9 minutes for code
+changes; the measured runs land at or below its low end. In the `ui/`-only run the host job (3 min
+43 s, now without its tests) and the driver tests (3 min 34 s) finish within half a minute of
+each other, so skipping more of the host would not shorten it.
+
+**Release.** No release has run since these changes (0.1.0 was built before them), and a test
+release would create a real draft, so this number is derived, not measured. Every `master` CI
+run already builds a new version (`0.1.0-ci.N`), so it compiles exactly what a release compiles:
+the generated version file, the version resources, the Rust crates that read
+`CLUEHOST_VERSION`, and the links. A release of a commit CI already tested also skips the host
+tests (~75 s), the Rust tests (~27 s) and the driver tests (parallel), and adds the prepare and
+draft jobs (~30 s): about 6 minutes, against 45–62 before. With **cold_build** ticked it takes
+about as long as the cold row.
+
+**Cold.** The cold host compile took 36 min 49 s on `master`, against 1820 s in the experiment
+(section 4) and 1630 s in #21's own run of the same code. ccache adds little on a miss (it
+compresses and stores 606 objects; the saved cache is 56 MiB), so most of the gap is the runner:
+the same build has measured from 1463 s to 2209 s on different runners. Even cold, 216 of 822
+compiles hit, because the tests compile some of the same sources as `sunshine` with the same flags.
+
+### Where a warm run's time goes now
+
+The `master` push with warm caches (run 47497101033). Three jobs run side by side. The host job is
+the critical path:
+
+| Host job step | Seconds |
+| --- | ---: |
+| Runner start, wait for the VHF package job | ~25 |
+| Checkout and the submodules the build needs | 39 |
+| Setup MSYS2 (double `pacman -Syuu` ~32 s, installing 106 packages from cache ~45 s) | 93 |
+| Node, dotnet, downloads | ~20 |
+| Build the host (configure 15 s, ccache hits, linking `sunshine` and ~200 test programs) | 81 |
+| Host tests (`ctest --parallel 4`, 207 tests, 248 s of test time) | 75 |
+| Wait for and download the Rust binaries | 7 |
+| Build ClueHostSetup (stage, pack, embed, check) | 40 |
+| Uploads and post steps | ~15 |
+
+Beside it, the Rust job takes about 3 minutes and the driver tests about 3.7 minutes (one of them,
+the install-safety and rollback test, alone takes ~3.5 minutes).
+
+### What was not done, and why
+
+- **Pin MSYS2 (3.10).** `update: false` would install the packages of the installer snapshot the
+  pinned `setup-msys2` carries, from December 2025: a GCC and Boost a year older than what the
+  code is built with today, whose package files may no longer be on the mirrors once the package
+  cache misses. That is not worth ~30 s. A deliberate pin (a dated mirror) is possible, but it
+  needs someone to own the updates.
+- **Duplicate test compiles (3.15).** ccache already removes them within a run (the 216 hits in
+  the cold build), so there is nothing left to save on warm runs and little on cold ones.
+- **Cache the host's output for Rust-only changes (3.12).** It can't be done: every CI run builds
+  a new version, which is compiled into `sunshine.exe` and its version resources, so a cached host
+  from another run has the wrong version. #26 does what is possible instead: a `ui/`-only pull
+  request skips building and running the host's tests.
+- **A larger `ctest --parallel`.** Most of the remaining test time is a handful of 10–25 s
+  regression tests; more parallelism would save ~30 s at the price of more contention between
+  tests that already share the machine. Not done without a run that shows them stable.
+
+One finding along the way: with `BUILD_TESTS=ON`, linking `Boost::log_setup` added
+`BOOST_SERIALIZATION_*` definitions to every `sunshine` source, so a build without the tests (a
+release whose commit CI tested, after #22) would have missed every ccache entry and rebuilt the
+host from scratch. #26 makes the flags identical either way.
+
+### The floor, and what money or a self-hosted runner would still buy
+
+On free runners the floor for a code change is now about 6–7 minutes, set by fixed costs: a
+Windows runner, checkout, MSYS2 (~1.5 min), configuring and linking (~1.5 min), the host tests
+(~1.3 min) and the installer (~40 s). Compiling the change itself is seconds.
+
+- **Larger paid runners (3.16).** They speed up what scales with cores: a cold build would drop
+  from ~46 min to roughly 15–25 min on 8 or 16 cores. A warm run would gain about a minute (tests
+  and linking), because runner start, checkout and MSYS2 don't get faster with cores. Not a large
+  factor for everyday changes.
+- **A self-hosted runner on the owner's PC (3.17).** It keeps MSYS2, the toolchains and the build
+  folder between runs, so it skips the runner start, the checkout, MSYS2 and the cache restores, and
+  builds incrementally. Rough estimate: 2–3 minutes for a warm code change (about 2.5–3x faster than
+  now) and 10–15 minutes cold (about 3–4x). The security costs in 3.17 are unchanged: on a public
+  repository it must never run pull requests.
+
+The owner decided against both for now (no paid runners, no self-hosted runner).
+
+### Clue
+
+[Clue#17](https://github.com/DanielD2G/Clue/pull/17)'s own run took 2.7 min (building both
+variants 111 s, JVM tests 18 s), at the low end of the 2.7–4.2 min of earlier runs; the second
+variant no longer runs lint. Site, docs and Markdown-only changes no longer start the build. The
+Gradle build and configuration caches (option 3 in section 8) were left for a separate change.
