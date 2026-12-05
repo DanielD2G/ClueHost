@@ -221,7 +221,7 @@ fn web_app_files_stay_in_their_folder() {
     );
     assert_eq!(
         header(&page, header::CACHE_CONTROL).as_deref(),
-        Some("no-cache")
+        Some("no-cache, no-store, must-revalidate")
     );
     assert_eq!(
         header(&page, header::CONTENT_SECURITY_POLICY).as_deref(),
