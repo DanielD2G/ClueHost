@@ -57,6 +57,9 @@ pub struct Setup {
     display_notice: Option<crate::certs::Signer>,
     /// The same for the gamepad driver's signer.
     gamepad_notice: Option<crate::certs::Signer>,
+    /// The virtual gamepad driver this PC already runs and that installing keeps (then nothing
+    /// is trusted for it).
+    gamepad_kept: Option<crate::gamepad::ActiveDriver>,
     preview: bool,
     focus: FocusHandle,
     mark: Arc<Image>,
@@ -111,6 +114,7 @@ impl Setup {
             vibepollo: plan::vibepollo_installed(),
             display_notice: job.display_trust_to_add().cloned(),
             gamepad_notice: job.gamepad_trust_to_add().cloned(),
+            gamepad_kept: job.gamepad_kept().cloned(),
             job,
             mode,
             launch,
@@ -131,7 +135,7 @@ impl Setup {
     /// Sample states for captures (`--preview <screen>`); nothing on the PC changes.
     fn apply_preview(&mut self, which: &str) {
         let (mode, screen) = match which {
-            "install" => (Mode::Install, Screen::Start),
+            "install" | "install-kept" => (Mode::Install, Screen::Start),
             "update" => (Mode::Install, Screen::Start),
             "progress" => (Mode::Install, Screen::Working),
             "done" | "done-restart" | "done-warning" => (Mode::Install, Screen::Done),
@@ -144,7 +148,7 @@ impl Setup {
         };
         self.mode = mode;
         self.screen = screen;
-        if matches!(which, "install" | "progress" | "done" | "done-restart" | "done-warning" | "failed") {
+        if matches!(which, "install" | "install-kept" | "progress" | "done" | "done-restart" | "done-warning" | "failed") {
             self.job.existing = Existing::Nothing;
         }
         if matches!(which, "install" | "gamepad") {
@@ -164,7 +168,17 @@ impl Setup {
             };
             self.job.signers.gamepad = Some(gamepad.clone());
             self.gamepad_notice = Some(gamepad);
+            self.gamepad_kept = None;
             self.vibepollo = false;
+        }
+        if which == "install-kept" {
+            // A PC that already runs an equal virtual gamepad driver: it stays, nothing is trusted.
+            self.job.skip_drivers = false;
+            self.gamepad_notice = None;
+            self.gamepad_kept = Some(crate::gamepad::ActiveDriver {
+                version: [0, 1, 0, 92],
+                signer: "CN=Nonary Nightly VHF Gamepad Signing".into(),
+            });
         }
         if which == "update" {
             self.job.existing = Existing::Installer {
@@ -497,7 +511,10 @@ impl Setup {
                     _ => ("Update ClueHost".to_string(), "Settings and paired devices stay.".to_string()),
                 };
                 // The driver rows need the room: no mark above the title then.
-                let drivers_listed = self.display_notice.is_some() || self.gamepad_notice.is_some() || self.job.gamepad_unsigned();
+                let drivers_listed = self.display_notice.is_some()
+                    || self.gamepad_notice.is_some()
+                    || self.gamepad_kept.is_some()
+                    || self.job.gamepad_unsigned();
                 let lead = if drivers_listed { div().into_any_element() } else { self.mark_lead() };
                 body.push(self.heading(lead, title, sub).into_any_element());
                 let change = (!self.updating()).then(|| {
@@ -544,6 +561,13 @@ impl Setup {
                         Some(signer.describe()),
                         None,
                     ));
+                } else if let Some(kept) = &self.gamepad_kept {
+                    rows.push(Self::detail_row(
+                        "Virtual gamepad driver",
+                        "Already on this PC and as new as ClueHost's: it stays, and no certificate is added.",
+                        Some(kept.describe()),
+                        None,
+                    ));
                 } else if self.job.gamepad_unsigned() {
                     rows.push(Self::detail_row(
                         "Virtual gamepad driver",
@@ -579,6 +603,16 @@ impl Setup {
                             "Its driver's certificate",
                             "Installing trusts ClueHost's certificate on this PC, in Root and TrustedPublisher:",
                             Some(signer.describe()),
+                            None,
+                        )])
+                        .into_any_element(),
+                    );
+                } else if let Some(kept) = &self.gamepad_kept {
+                    body.push(
+                        Self::card(vec![Self::detail_row(
+                            "Already installed",
+                            "This PC runs a virtual gamepad driver as new as ClueHost's: installing leaves it as it is.",
+                            Some(kept.describe()),
                             None,
                         )])
                         .into_any_element(),
@@ -623,6 +657,8 @@ impl Setup {
                 );
                 let drivers = if self.vibepollo {
                     "The drivers stay: Vibepollo uses them too."
+                } else if !self.job.gamepad_ours && self.job.gamepad_present {
+                    "The virtual display driver goes too, and the certificates setup added. The virtual gamepad driver stays: it was on this PC before ClueHost."
                 } else {
                     "The drivers go too, and the certificates setup added for them."
                 };
@@ -745,7 +781,10 @@ impl Setup {
                 "ClueHost was removed".into(),
                 format!("Settings and paired devices stay in {}.", self.job.dir.join("config").display()),
             ),
-            Mode::Uninstall => ("ClueHost was removed".into(), "Nothing of it is left on this PC.".into()),
+            Mode::Uninstall if self.outcome.notes.is_empty() => {
+                ("ClueHost was removed".into(), "Nothing of it is left on this PC.".into())
+            }
+            Mode::Uninstall => ("ClueHost was removed".into(), "Its files, service and settings are gone.".into()),
         };
         let lead = if restart {
             Self::glyph_lead(Icon::Power, Theme::WARNING, Theme::WARNING_SOFT)
@@ -755,6 +794,9 @@ impl Setup {
         let mut body = vec![self.heading(lead, title, sub).into_any_element()];
         for w in &self.outcome.warnings {
             body.push(Self::note(Icon::Warning, Theme::WARNING, w.clone()).into_any_element());
+        }
+        for n in &self.outcome.notes {
+            body.push(Self::note(Icon::Info, Theme::ACCENT, n.clone()).into_any_element());
         }
         let mut foot = Vec::new();
         let close = {

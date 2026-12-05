@@ -965,6 +965,32 @@ function Assert-MapperInstallCompatibility {
     # a missing or failed binding on retry without replacing the parent.
 }
 
+# Whether a root device is active on an equal or newer driver than this package's. The driver
+# safety check also counts packages that are only staged in the Driver Store, so after an
+# uninstall that removed the root device but left its package, it would skip the install and
+# never recreate the device. ClueHostSetup asks the same question, with the same query, to say
+# before installing whether this package (and its certificate) will be used.
+function Test-ActiveGamepadDeviceRetained {
+    param(
+        [Parameter(Mandatory = $true)][string]$InfPath,
+        [string]$HardwareId = 'ROOT\VIBESHINEVIRTUALGAMEPAD'
+    )
+    $target = Get-InfComponentVersion $InfPath
+    if (Get-Command Get-SharedDriverInventory -ErrorAction SilentlyContinue) {
+        $devices = @((Get-SharedDriverInventory -InfName ([IO.Path]::GetFileName($InfPath)) -HardwareId $HardwareId).Devices)
+    } else {
+        $devices = @(Get-CimInstance -ClassName Win32_PnPSignedDriver -ErrorAction Stop | Where-Object {
+            ([string]$_.DeviceID).StartsWith($HardwareId + '\', [StringComparison]::OrdinalIgnoreCase) -or
+            ([string]$_.HardwareID).Equals($HardwareId, [StringComparison]::OrdinalIgnoreCase)
+        })
+    }
+    foreach ($device in $devices) {
+        if (-not [string]$device.DriverVersion) { continue }
+        if ((ConvertTo-DriverComponentVersion ([string]$device.DriverVersion)) -ge $target) { return $true }
+    }
+    return $false
+}
+
 function Test-MapperParentInstallRequired {
     param([Parameter(Mandatory = $true)][string]$InfPath)
     $target = Get-InfComponentVersion -Path $InfPath
@@ -1041,8 +1067,16 @@ function Install-DriverPackage {
     $installParent = Test-SafeDriverInstall -InfPath (Join-Path $PSScriptRoot 'driver/VibeshineVhfGamepad.inf') -CatalogPath (Join-Path $PSScriptRoot 'driver/VibeshineVhfGamepad.cat') -HardwareId 'ROOT\VIBESHINEVIRTUALGAMEPAD' -WarningMarker 'VIRTUAL_GAMEPAD_DRIVER_WARNING' -LocalTestPackage $localTest -AllowUntrustedLocalPackage $localTest
     if ($null -ne $mapperDeclaration) {
         $installParent = Test-MapperParentInstallRequired -InfPath (Join-Path $PSScriptRoot 'driver/VibeshineVhfGamepad.inf')
+    } elseif (-not $installParent -and -not (Test-ActiveGamepadDeviceRetained -InfPath (Join-Path $PSScriptRoot 'driver/VibeshineVhfGamepad.inf'))) {
+        # Only staged: no root device runs an equal or newer driver. Install this package so the
+        # setup tool recreates the device (an uninstall that kept the package removed it).
+        Write-DriverMessage 'No active root device on an equal or newer driver; installing this package to create it.'
+        $installParent = $true
     }
-    if (-not $installParent -and $null -eq $mapperDeclaration) { return 0 }
+    if (-not $installParent -and $null -eq $mapperDeclaration) {
+        Write-DriverMessage 'VIRTUAL_GAMEPAD_DRIVER_KEPT: an equal or newer virtual gamepad driver is active; it stays, and no certificate was trusted.'
+        return 0
+    }
     $validationClock = [Diagnostics.Stopwatch]::StartNew()
     $package = Assert-DriverPackage -Root $PSScriptRoot -AllowUntrustedLocalPackage -DeferMapper
     Write-DriverMessage "DRIVER_OPERATION:base-package-validation elapsed_ms=$($validationClock.ElapsedMilliseconds)"
@@ -1135,9 +1169,23 @@ function Install-DriverPackage {
     }
 }
 
+function Test-PinnedLocalPackage {
+    # The bundled public certificate is the signer pinned in this script. Such a package may be
+    # removed even when its certificate is no longer (or was never) trusted by Windows: the
+    # native verifier still proves the catalog and the setup tool are signed by exactly it.
+    $cer = Join-Path $PSScriptRoot 'driver/VibeshineVhfGamepad.cer'
+    if ($pinnedGamepadSignerThumbprint -notmatch '^[0-9A-Fa-f]{40}$' -or -not (Test-Path -LiteralPath $cer)) { return $false }
+    $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($cer)
+    return $certificate.Thumbprint -ieq $pinnedGamepadSignerThumbprint
+}
+
 function Uninstall-DriverPackage {
     Assert-Administrator
-    $package = Assert-DriverPackage -Root $PSScriptRoot -DeferMapper
+    $package = if (Test-PinnedLocalPackage) {
+        Assert-DriverPackage -Root $PSScriptRoot -AllowUntrustedLocalPackage -DeferMapper
+    } else {
+        Assert-DriverPackage -Root $PSScriptRoot -DeferMapper
+    }
     if ('VibeshineDriverInventory' -as [type]) { [VibeshineDriverInventory]::Invalidate() }
     try {
         & $package.SetupToolPath remove | Out-Host

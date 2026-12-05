@@ -147,6 +147,30 @@ try {
             $install = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Install-DriverPackage'}, $true).Extent.Text
             Assert-That ($install.IndexOf('Test-SafeDriverInstall') -lt $install.IndexOf('Assert-DriverPackage')) 'VHF guard must precede trust/package assertion'
             Assert-That ($install.Contains("-HardwareId 'ROOT\VIBESHINEVIRTUALGAMEPAD'")) 'VHF guard hardware identity must match INF'
+            # Uninstall then reinstall: a package that is only staged in the Driver Store must
+            # not stop the root device from being recreated; an active equal or newer device
+            # keeps its driver (and no certificate is trusted for it).
+            $retained = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-ActiveGamepadDeviceRetained'}, $true)
+            Assert-That ($null -ne $retained) 'VHF installer must check for an active root device'
+            . ([scriptblock]::Create($retained.Extent.Text))
+            function Test-Retained { Test-ActiveGamepadDeviceRetained -InfPath $targetInf -HardwareId 'ROOT\TEST' }
+            Set-Target '1.2.0.10'
+            $script:fakeDevices = @()
+            Assert-That (!(Test-Retained)) 'A store-only package must not count as an active root device'
+            $script:fakeDevices = @([pscustomobject]@{DeviceID='ROOT\TEST\0000';DriverVersion='1.2.0.10'})
+            Assert-That (Test-Retained) 'An equal active root device keeps its driver'
+            $script:fakeDevices = @([pscustomobject]@{DeviceID='ROOT\TEST\0000';DriverVersion='1.2.0.11'})
+            Assert-That (Test-Retained) 'A newer active root device keeps its driver'
+            $script:fakeDevices = @([pscustomobject]@{DeviceID='ROOT\TEST\0000';DriverVersion='1.2.0.9'})
+            Assert-That (!(Test-Retained)) 'An older active root device is upgraded'
+            $script:fakeDevices = @([pscustomobject]@{DeviceID='ROOT\TESTOTHER\0000';DriverVersion='1.2.0.11'})
+            Assert-That (!(Test-Retained)) 'Another hardware identity is not the gamepad root device'
+            $script:fakeDevices = @()
+            $guardAt = $install.IndexOf('Test-SafeDriverInstall')
+            $activeAt = $install.IndexOf('Test-ActiveGamepadDeviceRetained')
+            Assert-That ($activeAt -gt $guardAt -and $activeAt -lt $install.IndexOf('Assert-DriverPackage')) 'The active-device check must follow the guard and precede package validation'
+            $uninstallText = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Uninstall-DriverPackage'}, $true).Extent.Text
+            Assert-That ($uninstallText.Contains('Test-PinnedLocalPackage') -and $uninstallText.Contains('-AllowUntrustedLocalPackage')) 'Uninstall may remove an untrusted package only when it is signed by the pinned certificate'
             Assert-That ($text.Contains('[int]$DailyUnsignedPolicy = 0')) 'Stable VHF publisher handling must remain the default'
             # Exercise the actual trust guard, rather than requiring its old
             # spelling: mapper-aware installs also guard on $installParent.

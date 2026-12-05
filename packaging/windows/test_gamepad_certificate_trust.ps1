@@ -4,7 +4,7 @@ function Assert-Check([bool]$Condition,[string]$Message) { if (!$Condition) {thr
 $path=Join-Path $RepositoryRoot 'src_assets/windows/drivers/vhf-gamepad/install.ps1'
 $tokens=$null; $errors=$null; $ast=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
 Assert-Check ($errors.Count -eq 0) 'VHF installer syntax must be valid'
-foreach ($name in @('ConvertTo-DriverComponentVersion','Test-SafeDriverInstall','Get-Thumbprint','Assert-LocalTestCertificateIdentity','Ensure-ConsentedLocalGamepadTrust','Remove-AddedLocalGamepadTrust','Assert-MapperInstallCompatibility','Test-MapperParentInstallRequired','Install-DriverPackage')) {
+foreach ($name in @('ConvertTo-DriverComponentVersion','Test-SafeDriverInstall','Get-Thumbprint','Assert-LocalTestCertificateIdentity','Ensure-ConsentedLocalGamepadTrust','Remove-AddedLocalGamepadTrust','Assert-MapperInstallCompatibility','Test-MapperParentInstallRequired','Test-ActiveGamepadDeviceRetained','Install-DriverPackage')) {
  $function=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}.GetNewClosure(),$true)
  Assert-Check ($null -ne $function) "Missing tested function $name"
  . ([scriptblock]::Create($function.Extent.Text))
@@ -156,9 +156,12 @@ foreach($where in @('active','store')) {
  Expect-Failure "strictly newer $where parent" 'newer parent';Assert-NoChanges 'unknown future parent identity/transport'
  Assert-Check ($script:validationCalls -eq 0 -and $script:storeReads -eq 0) 'Newer parent must fail before package trust/staging changes'
 }
-Reset-Case;$script:parentStoreVersion='1.2.0.10'
-Assert-Check ((Install-DriverPackage) -eq 0) 'Legacy staged-only guard behavior remains unchanged'
-Assert-NoChanges 'legacy equal stored parent';Assert-Check ($script:validationCalls -eq 0) 'Legacy utility must retain its original skip policy'
+# A parent left in the Driver Store by an uninstall (no root device) must be recreated, with
+# the same validation and exact-certificate consent as a fresh install.
+Reset-Case;$script:parentStoreVersion='1.2.0.10';$script:stores.Root=@($script:certificate.Thumbprint);$script:stores.TrustedPublisher=@($script:certificate.Thumbprint)
+Assert-Check ((Install-DriverPackage) -eq 0) 'Equal staged-only parent must recreate its missing root'
+Assert-Check (($script:events -join ',') -ceq 'mock.inf,setup' -and $script:validationCalls -eq 1 -and $script:setupCalls -eq 1) 'Staged-only equal parent must be validated, staged and get its root device'
+Reset-Case;$script:parentStoreVersion='1.2.0.10';Expect-Failure 'staged-only parent without consent';Assert-NoChanges 'staged-only parent without consent'
 $signature=[pscustomobject]@{SignerCertificate=$script:certificate}
 $wrong=[pscustomobject]@{SignerCertificate=[pscustomobject]@{Thumbprint=('CD'*20)}}
 $failed=$false;try{$null=Assert-LocalTestCertificateIdentity 'mock.cer' $signature $wrong}catch{$failed=$true};Assert-Check $failed 'Tool/CAT/certificate identity mismatch must fail before trust'

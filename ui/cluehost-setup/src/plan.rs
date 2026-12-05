@@ -182,6 +182,26 @@ pub fn product_key(names: &Names) -> String {
     format!(r"SOFTWARE\{}", names.product)
 }
 
+const GAMEPAD_MARK: &str = "GamepadDriverInstalled";
+
+/// Notes that this installer put the virtual gamepad driver on this PC
+/// (`HKLM\SOFTWARE\<product>\GamepadDriverInstalled` = 1), so the uninstaller removes it. A
+/// driver that was already there and stayed is never marked; an update that keeps a driver an
+/// earlier install put there keeps the mark.
+pub fn mark_gamepad_installed(names: &Names) -> std::io::Result<()> {
+    let (key, _) = RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey(product_key(names))?;
+    key.set_value(GAMEPAD_MARK, &1u32)
+}
+
+/// Whether an install of this product put the virtual gamepad driver here (read before the
+/// uninstaller removes the product key).
+pub fn gamepad_installed(names: &Names) -> bool {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(product_key(names), KEY_READ)
+        .and_then(|k| k.get_value::<u32, _>(GAMEPAD_MARK))
+        .is_ok_and(|v| v != 0)
+}
+
 /// Vibepollo (Apollo) on this PC: its service or its default folder. ClueHost then keeps the
 /// shared virtual display and gamepad drivers on uninstall.
 pub fn vibepollo_installed() -> bool {

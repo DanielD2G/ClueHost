@@ -7,7 +7,8 @@
 //!   --launch            open the desktop app when done (one-click updates from the app)
 //!   --log <path>        log file (default: %TEMP%\ClueHostSetup.log)
 //!   --uninstall         remove ClueHost (the default when the binary is `uninstall.exe`)
-//!   --keep-config       with --uninstall: keep settings and paired devices
+//!   --delete-config     with --uninstall: delete settings and paired devices too (kept by
+//!                       default; --keep-config, the old switch, is accepted and changes nothing)
 //!   --allow-downgrade   install over a newer version (the app's roll back)
 //!   --gamepad-only      install only the virtual gamepad driver, from the install folder
 //!   --help, /?          the switches, and the certificates installing trusts
@@ -44,7 +45,8 @@ pub struct Args {
     pub no_autostart: bool,
     pub launch: bool,
     pub log: Option<PathBuf>,
-    pub keep_config: bool,
+    /// `--delete-config`: the uninstaller removes the `config` folder too. Kept by default.
+    pub delete_config: bool,
     pub allow_downgrade: bool,
     pub test_id: Option<String>,
     pub port: Option<u16>,
@@ -95,7 +97,8 @@ impl Args {
                 "--no-autostart" => out.no_autostart = true,
                 "--launch" => out.launch = true,
                 "--log" | "/log" => out.log = Some(PathBuf::from(value("--log")?)),
-                "--keep-config" => out.keep_config = true,
+                "--keep-config" => {} // the default
+                "--delete-config" => out.delete_config = true,
                 "--allow-downgrade" | "/allow-downgrade" => out.allow_downgrade = true,
                 "--test-id" => {
                     let id = value("--test-id")?;
@@ -139,7 +142,7 @@ impl Args {
         flag(self.silent, "--silent");
         flag(self.no_autostart, "--no-autostart");
         flag(self.launch, "--launch");
-        flag(self.keep_config, "--keep-config");
+        flag(self.delete_config, "--delete-config");
         flag(self.allow_downgrade, "--allow-downgrade");
         flag(self.skip_drivers, "--skip-drivers");
         flag(self.no_start, "--no-start");
@@ -209,6 +212,18 @@ mod tests {
         assert!(parse(&["--dir"], "x").is_err());
         assert!(parse(&["--test-id", "a b"], "x").is_err());
         assert!(parse(&["--bogus"], "x").is_err());
+    }
+
+    #[test]
+    fn uninstalling_keeps_settings_unless_asked() {
+        // Default, and the old switch: kept.
+        assert!(!parse(&["--silent"], "uninstall").unwrap().delete_config);
+        assert!(!parse(&["--silent", "--keep-config"], "uninstall").unwrap().delete_config);
+        let a = parse(&["--silent", "--delete-config"], "uninstall").unwrap();
+        assert!(a.delete_config);
+        // The relocated copy an uninstaller runs from gets the same choice.
+        assert!(a.forward().contains(&"--delete-config".to_string()));
+        assert!(!parse(&[], "uninstall").unwrap().forward().contains(&"--delete-config".to_string()));
     }
 
     #[test]
