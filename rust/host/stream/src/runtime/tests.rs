@@ -614,14 +614,14 @@ fn tray_live_bitrate_adjusts_active_stream_and_is_idle_when_no_stream_runs() {
         .unwrap()
         .values
         .insert("max_bitrate".into(), "100000".into());
-    let session = Arc::new(crate::state::Session::new(
+    let session = crate::state::Session::new(
         f.launch(f.client(u32::MAX), Role::Stream),
         butterpollo_media_policy::rtsp::Negotiated {
             codec: 1,
             bitrate_kbps: 20_000,
             ..Default::default()
         },
-    ));
+    );
     session.bitrate.store(20_000, Ordering::Release);
     f.host
         .sessions
