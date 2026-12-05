@@ -294,7 +294,7 @@ fn macos_bt_hid_selection_filters_bus_serial_pid_and_collection() {
     // Never selects USB endpoints.
     assert_eq!(
         select_bt_hid_path(
-            &[usb_ds.clone()],
+            std::slice::from_ref(&usb_ds),
             SONY_VENDOR_ID,
             DUALSENSE_PRODUCT_ID,
             Some("AA:BB:CC:DD:EE:FF"),
