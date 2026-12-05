@@ -150,6 +150,19 @@ impl PcmFormat {
         bits: PCM_BITS_24,
     };
 
+    /// The highest Hi-Res format that fits `channels` (176.4 kHz / 24-bit for stereo and 5.1;
+    /// 96 kHz / 24-bit for 7.1 and 7.1.4).
+    pub const fn max_for_channels(channels: u8) -> PcmFormat {
+        PcmFormat {
+            rate_hz: if channels >= 8 {
+                PCM_MAX_SURROUND_RATE
+            } else {
+                Self::MAX.rate_hz
+            },
+            bits: PCM_BITS_24,
+        }
+    }
+
     /// Parses `rate,bits` (`96000,24`); a rate or depth this version does not carry is `None`.
     pub fn parse(text: &str) -> Option<Self> {
         let (rate, bits) = text.trim().split_once(',')?;

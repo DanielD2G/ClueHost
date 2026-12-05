@@ -146,10 +146,24 @@ pub enum Feature {
     /// Couch Party Audio (`PartyAudioVersion >= 1` and native `audio.party`): per-device game/voice
     /// balance, ducking, per-guest pan/mute, and owner PC speaker mirroring over `0x554C`.
     PartyAudio,
+    /// GF(2^16) Leopard-RS video FEC (`FecGf16Version >= 1`): wider blocks for high-bitrate frames.
+    Gf16Fec,
+    /// Lossless 16/24-bit Hi-Res PCM audio (`AudioHiResPcmVersion >= 1`).
+    HiResPcm,
+    /// Loss-gated repeated-packet audio redundancy (`AudioHiResPcmVersion >= 1`).
+    AudioRedundancy,
+    /// Certificate-fingerprint-bound SPAKE2 PIN pairing (`PairingPakeVersion >= 1`).
+    PakePairing,
+    /// ChaCha20-Poly1305 session cipher (`SessionCiphers & 2`).
+    ChaChaCipher,
+    /// Authenticated AEAD audio and microphone datagrams (`SessionCiphers & 4`).
+    AeadAudio,
+    /// Client-acknowledged long-term reference frames (`LtrAckVersion >= 1`, `rlLtrAck=1`).
+    AckedLtr,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 62] = [
+    pub const ALL: [Feature; 69] = [
         Feature::Permissions,
         Feature::OtpPairing,
         Feature::Clipboard,
@@ -212,6 +226,13 @@ impl Feature {
         Feature::LaunchCurtain,
         Feature::HubSync,
         Feature::PartyAudio,
+        Feature::Gf16Fec,
+        Feature::HiResPcm,
+        Feature::AudioRedundancy,
+        Feature::PakePairing,
+        Feature::ChaChaCipher,
+        Feature::AeadAudio,
+        Feature::AckedLtr,
     ];
 }
 
@@ -403,4 +424,14 @@ pub struct Evidence {
     /// `MaxVideoPacket`: the largest video packet this host accepts, including a client's
     /// 32-byte encryption header. 0 when the host offers no more than stock Moonlight's 1400.
     pub max_video_packet: u16,
+    /// -1 without `FecGf16Version`: the host does not offer GF(2^16) video FEC.
+    pub fec_gf16_version: i32,
+    /// -1 without `AudioHiResPcmVersion`: the host does not offer Hi-Res PCM or audio redundancy.
+    pub audio_hires_pcm_version: i32,
+    /// -1 without `PairingPakeVersion`: the host does not offer cert-bound SPAKE2 pairing.
+    pub pairing_pake_version: i32,
+    /// -1 without `SessionCiphers`: decimal bitmask (`1` AES-GCM, `2` ChaCha20, `4` AEAD audio/mic).
+    pub session_ciphers: i32,
+    /// -1 without `LtrAckVersion`: the host does not mark LTR frames for `0x0350` acks.
+    pub ltr_ack_version: i32,
 }

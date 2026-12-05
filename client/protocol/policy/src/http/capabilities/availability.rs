@@ -442,6 +442,20 @@ impl Evidence {
                     serverinfo
                 }
             }
+            Feature::Gf16Fec => self.serverinfo_version(self.fec_gf16_version),
+            Feature::HiResPcm | Feature::AudioRedundancy => {
+                self.serverinfo_version(self.audio_hires_pcm_version)
+            }
+            Feature::PakePairing => self.serverinfo_version(self.pairing_pake_version),
+            Feature::ChaChaCipher => self.serverinfo_bits(
+                self.session_ciphers,
+                rubylight_protocol::session_cipher::MASK_CHACHA20_POLY1305,
+            ),
+            Feature::AeadAudio => self.serverinfo_bits(
+                self.session_ciphers,
+                rubylight_protocol::session_cipher::MASK_AEAD_AUDIO_MIC,
+            ),
+            Feature::AckedLtr => self.serverinfo_version(self.ltr_ack_version),
         }
     }
 

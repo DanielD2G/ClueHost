@@ -6,8 +6,7 @@
 use super::message::strtol;
 use super::RtspError;
 use crate::sdp::*;
-use rubylight_protocol::audio_ext;
-use rubylight_protocol::{fec_report, hdr, pen};
+use rubylight_protocol::{audio_ext, fec_gf16, fec_report, hdr, pen, session_cipher};
 
 /// The PyroWave bitstream revision this client decodes; a future revision falls back to the
 /// ordinary codecs.
@@ -53,6 +52,13 @@ pub struct DescribeInfo {
     /// `a=x-rl-max-packet-size`: the largest video packet this stream's path carries, including
     /// a client's 32-byte encryption header. 0 when it offers no more than stock 1400.
     pub max_video_packet: u16,
+    /// `a=x-rl-video.fecGf16:1`: the stream accepts GF(2^16) Leopard-RS video FEC framing.
+    pub fec_gf16: bool,
+    /// `a=x-rl-audio.pcmFormats:<maxHz>,<maxBits>`: highest Hi-Res PCM format offered (and
+    /// loss-gated audio redundancy support).
+    pub hires_pcm: Option<audio_ext::PcmFormat>,
+    /// `a=x-rl-cipher:<mask>`: session cipher capabilities (`1` AES-GCM, `2` ChaCha20, `4` AEAD audio/mic).
+    pub cipher_mask: u8,
 }
 
 /// moonlight-common-c's parseSdpAttributeToUInt: the first occurrence of `name` anywhere,
@@ -228,6 +234,11 @@ impl DescribeInfo {
             max_video_packet: attribute(sdp, rubylight_protocol::video_packet::DESCRIBE_ATTRIBUTE)
                 .map(rubylight_protocol::video_packet::parse_offer)
                 .unwrap_or(0),
+            fec_gf16: attribute(sdp, fec_gf16::DESCRIBE_ATTRIBUTE)
+                .is_some_and(|value| value == "1"),
+            hires_pcm: attribute(sdp, audio_ext::HIRES_PCM_DESCRIBE_ATTRIBUTE)
+                .and_then(audio_ext::PcmFormat::parse),
+            cipher_mask: attribute_bits(sdp, session_cipher::DESCRIBE_ATTRIBUTE, session_cipher::MASK_ALL),
         }
     }
 

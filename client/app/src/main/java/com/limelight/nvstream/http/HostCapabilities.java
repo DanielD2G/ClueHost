@@ -90,7 +90,14 @@ public final class HostCapabilities {
         STREAM_DOCTOR_V2(0),
         LAUNCH_CURTAIN(0),
         HUB_SYNC(0),
-        PARTY_AUDIO(0);
+        PARTY_AUDIO(0),
+        GF16_FEC(0),
+        HI_RES_PCM(0),
+        AUDIO_REDUNDANCY(0),
+        PAKE_PAIRING(0),
+        CHACHA_CIPHER(0),
+        AEAD_AUDIO(0),
+        ACKED_LTR(0);
 
         @StringRes public final int label;
 

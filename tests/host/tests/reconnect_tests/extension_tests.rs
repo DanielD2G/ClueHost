@@ -36,6 +36,9 @@ async fn describe_for_a_default_config_is_byte_identical() -> Result<()> {
              a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=fmtp:97 surround-params=12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=x-ss-general.penBarrelRoll:1\r\n\
+             a=x-rl-video.fecGf16:1\r\n\
+             a=x-rl-audio.pcmFormats:176400,24\r\n\
+             a=x-rl-cipher:7\r\n\
              a=x-rl-control:0x5539,0x553b,0x553d,0x553e,0x5543,0x5544,0x5545,0x5546,0x5549,0x554a\r\n\
              m=audio {mic} RTP/AVP 96\r\n\
              a=rtpmap:96 opus/48000/1\r\n\
@@ -116,6 +119,9 @@ async fn describe_with_packed_444_and_the_microphone_is_byte_identical() -> Resu
              a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=fmtp:97 surround-params=12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=x-ss-general.penBarrelRoll:1\r\n\
+             a=x-rl-video.fecGf16:1\r\n\
+             a=x-rl-audio.pcmFormats:176400,24\r\n\
+             a=x-rl-cipher:7\r\n\
              a=x-rl-control:0x5539,0x553b,0x553d,0x553e,0x5543,0x5544,0x5545,0x5546,0x5549,0x554a\r\n\
              m=audio {mic} RTP/AVP 96\r\n\
              a=rtpmap:96 opus/48000/1\r\n\
@@ -204,6 +210,18 @@ a=x-rl-video[0].hdrFormat:16
             "a=x-nv-video[0].packetSize:8192
 ",
             "x-nv-video[0].packetSize 8192 was not offered",
+        ),
+        (
+            23,
+            "a=x-rl-audio.pcmFormat:96000,24
+",
+            "x-rl-audio.pcmFormat requires PCM audio",
+        ),
+        (
+            24,
+            "a=x-rl-cipher.choice:9
+",
+            "x-rl-cipher.choice 9 was not offered",
         ),
     ] {
         let response = h

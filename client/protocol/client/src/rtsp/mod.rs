@@ -228,6 +228,16 @@ pub struct RtspOutcome {
     /// ANNOUNCE carried `x-ml-video.fecPercentage`, and the control stream sends 0x5510
     /// summaries. Never with PyroWave, nor for a host that takes Rubylight's 0x5539 reports.
     pub fec_summaries: bool,
+    /// Negotiated GF(2^16) Leopard-RS video FEC (`x-rl-video[0].fecGf16:1`).
+    pub fec_gf16: bool,
+    /// Negotiated Hi-Res PCM format (`x-rl-audio.pcmFormat`), or `None` for legacy 48 kHz s16le.
+    pub audio_pcm_format: Option<rubylight_protocol::audio_ext::PcmFormat>,
+    /// Negotiated loss-gated repeated-packet audio redundancy (`x-rl-audio.redundancy:1`).
+    pub audio_redundancy: bool,
+    /// Negotiated session cipher bit (`x-rl-cipher.choice`: 0/1 = AES-128-GCM, 2 = ChaCha20-Poly1305).
+    pub cipher_choice: u8,
+    /// Negotiated authenticated AEAD encryption for audio and microphone packets (`x-rl-audio.aead:1`).
+    pub audio_aead: bool,
 }
 
 impl RtspOutcome {

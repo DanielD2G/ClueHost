@@ -43,6 +43,9 @@ fn sdp_for(
         max_video_packet: 0,
         host_control_messages: &[],
         host_feature_flags: 0,
+        fec_gf16_offered: false,
+        hires_pcm_offered: None,
+        cipher_mask_offered: 0,
     })
     .text
 }

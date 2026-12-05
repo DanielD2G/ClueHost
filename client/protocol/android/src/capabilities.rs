@@ -92,6 +92,13 @@ fn feature_key(feature: Feature) -> &'static str {
         Feature::LaunchCurtain => "launch_curtain",
         Feature::HubSync => "hub_sync",
         Feature::PartyAudio => "party_audio",
+        Feature::Gf16Fec => "gf16_fec",
+        Feature::HiResPcm => "hi_res_pcm",
+        Feature::AudioRedundancy => "audio_redundancy",
+        Feature::PakePairing => "pake_pairing",
+        Feature::ChaChaCipher => "chacha_cipher",
+        Feature::AeadAudio => "aead_audio",
+        Feature::AckedLtr => "acked_ltr",
     }
 }
 

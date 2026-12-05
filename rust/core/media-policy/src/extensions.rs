@@ -11,9 +11,10 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
 use rubylight_protocol::{
-    audio_ext, clipboard_sync, controller_identity, cursor_shape, fec_report, frame_warp,
+    audio_ext, clipboard_sync, controller_identity, cursor_shape, fec_gf16, fec_report, frame_warp,
     frame_warp_v2, hdr, keyboard_layout, launch_curtain, party_audio, pen, pipeline_rates,
-    quick_suspend, rate_change, stream_dvr, text_input, transport_feedback, usb, video_packet,
+    quick_suspend, rate_change, session_cipher, stream_dvr, text_input, transport_feedback, usb,
+    video_packet,
 };
 
 pub use rubylight_protocol::fec_report::FecChoice;
@@ -146,6 +147,18 @@ pub struct Offered {
     /// Party Audio control channel (`0x554C`), in the DESCRIBE of a stream whose launch asked
     /// with `rlPartyAudio=1`.
     pub party_audio_stream: bool,
+    /// `FecGf16Version` and `a=x-rl-video.fecGf16:1`: GF(2^16) Leopard-RS video FEC.
+    pub fec_gf16: bool,
+    /// `AudioHiResPcmVersion` and `a=x-rl-audio.pcmFormats:<maxHz>,<maxBits>`: Hi-Res PCM and
+    /// loss-gated audio redundancy (`x-rl-audio.redundancy:1`).
+    pub hires_pcm: Option<audio_ext::PcmFormat>,
+    /// `PairingPakeVersion`: certificate-bound SPAKE2 PIN pairing (`/access/v1/pake/*`).
+    pub pake_pairing: bool,
+    /// `SessionCiphers` and `a=x-rl-cipher:<mask>`: bitmask of session cipher capabilities
+    /// (`1` AES-128-GCM, `2` ChaCha20-Poly1305, `4` AEAD audio/mic). `0` offers stock AES only.
+    pub session_ciphers: u8,
+    /// `LtrAckVersion`: host honours `rlLtrAck=1` to mark LTR frames for `0x0350` acks.
+    pub ltr_ack: bool,
 }
 
 impl Offered {
@@ -179,6 +192,11 @@ impl Offered {
         away_wake_relay: false,
         party_audio: false,
         party_audio_stream: false,
+        fec_gf16: false,
+        hires_pcm: None,
+        pake_pairing: false,
+        session_ciphers: 0,
+        ltr_ack: false,
     };
 
     /// The serverinfo elements of what is offered, in a fixed order; none for
@@ -290,6 +308,34 @@ impl Offered {
                 party_audio::SERVERINFO_VERSION.to_string(),
             ));
         }
+        if self.fec_gf16 {
+            fields.push((
+                fec_gf16::SERVERINFO_FIELD,
+                fec_gf16::SERVERINFO_VERSION.to_string(),
+            ));
+        }
+        if self.hires_pcm.is_some() {
+            fields.push((
+                audio_ext::HIRES_PCM_SERVERINFO_FIELD,
+                audio_ext::HIRES_PCM_SERVERINFO_VERSION.to_string(),
+            ));
+        }
+        if self.pake_pairing {
+            fields.push((
+                session_cipher::PAKE_SERVERINFO_FIELD,
+                session_cipher::PAKE_SERVERINFO_VERSION.to_string(),
+            ));
+        }
+        let ciphers = self.cipher_mask();
+        if ciphers != 0 {
+            fields.push((session_cipher::SERVERINFO_FIELD, ciphers.to_string()));
+        }
+        if self.ltr_ack {
+            fields.push((
+                session_cipher::LTR_ACK_SERVERINFO_FIELD,
+                session_cipher::LTR_ACK_SERVERINFO_VERSION.to_string(),
+            ));
+        }
         fields
     }
 
@@ -323,6 +369,25 @@ impl Offered {
         }
         if self.pen_barrel_roll {
             lines.push_str(&format!("a={}:1\r\n", pen::DESCRIBE_ATTRIBUTE));
+        }
+        if self.fec_gf16 {
+            lines.push_str(&format!("a={}:1\r\n", fec_gf16::DESCRIBE_ATTRIBUTE));
+        }
+        if let Some(format) = self.hires_pcm {
+            lines.push_str(&format!(
+                "a={}:{}\r\n",
+                audio_ext::HIRES_PCM_DESCRIBE_ATTRIBUTE,
+                format.to_attr()
+            ));
+        }
+        let ciphers = self.cipher_mask();
+        if ciphers & (session_cipher::MASK_CHACHA20_POLY1305 | session_cipher::MASK_AEAD_AUDIO_MIC)
+            != 0
+        {
+            lines.push_str(&format!(
+                "a={}:{ciphers}\r\n",
+                session_cipher::DESCRIBE_ATTRIBUTE
+            ));
         }
         let ids = self.control_ids();
         if !ids.is_empty() {
@@ -473,7 +538,59 @@ impl Offered {
                 );
             }
         }
+        if n.fec_gf16 {
+            let _ = crate::fec_gf16::FecScheme::negotiate(self.fec_gf16, Some("1"))?;
+        }
+        if let Some(format) = n.audio_pcm_format() {
+            if n.audio_codec != audio_ext::CODEC_PCM {
+                bail!(
+                    "{} requires PCM audio ({}={})",
+                    audio_ext::PCM_FORMAT_ANNOUNCE_ATTRIBUTE,
+                    audio_ext::CODEC_ANNOUNCE_ATTRIBUTE,
+                    audio_ext::CODEC_PCM
+                );
+            }
+            let _ = crate::audio_passthrough::pcm_format_from_announce(
+                Some(&format.to_attr()),
+                n.audio_channels,
+                self.hires_pcm,
+            )?;
+        }
+        if n.audio_redundancy && self.hires_pcm.is_none() {
+            bail!(
+                "{} 1 was not offered",
+                audio_ext::REDUNDANCY_ANNOUNCE_ATTRIBUTE
+            );
+        }
+        if n.cipher_choice != 0
+            && !session_cipher::valid_cipher_choice(self.cipher_mask(), n.cipher_choice)
+        {
+            bail!(
+                "{} {} was not offered",
+                session_cipher::CHOICE_ANNOUNCE_ATTRIBUTE,
+                n.cipher_choice
+            );
+        }
+        if n.audio_aead && self.cipher_mask() & session_cipher::MASK_AEAD_AUDIO_MIC == 0 {
+            bail!(
+                "{} 1 was not offered",
+                session_cipher::AUDIO_AEAD_ANNOUNCE_ATTRIBUTE
+            );
+        }
         Ok(())
+    }
+
+    /// The `SessionCiphers` and `a=x-rl-cipher` mask: AES-128-GCM is always set when any
+    /// cipher extension is offered; 0 when nothing beyond stock AES is offered.
+    fn cipher_mask(&self) -> u8 {
+        let bits = self.session_ciphers & session_cipher::MASK_ALL;
+        if bits & (session_cipher::MASK_CHACHA20_POLY1305 | session_cipher::MASK_AEAD_AUDIO_MIC)
+            != 0
+        {
+            bits | session_cipher::MASK_AES_128_GCM
+        } else {
+            0
+        }
     }
 
     /// The `HdrFormats` and `hdrFormats` mask: the formats and the offer flags.

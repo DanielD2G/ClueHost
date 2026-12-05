@@ -67,6 +67,9 @@ opt-level = 2
 # GF(2^16) video FEC (nightjar-core fec_gf16) decodes multi-megabyte frames in tests.
 [profile.dev.package.reed-solomon-simd]
 opt-level = 3
+# SPAKE2 curve25519 scalar multiplies in wire proptests.
+[profile.dev.package.curve25519-dalek]
+opt-level = 2
 
 # Pure-CPU UI rendering, font shaping, image codecs, and AEC3 DSP dependencies:
 # unoptimized, desktop UI and font_loader unit tests take 20-60 s each. Compiled once

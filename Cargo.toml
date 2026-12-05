@@ -79,6 +79,9 @@ opt-level = 2
 # GF(2^16) parity of a multi-megabyte frame (media-policy fec_gf16 tests).
 [profile.dev.package.reed-solomon-simd]
 opt-level = 3
+# SPAKE2 curve25519 scalar multiplies in proptests.
+[profile.dev.package.curve25519-dalek]
+opt-level = 2
 
 [profile.release]
 lto = "thin"
