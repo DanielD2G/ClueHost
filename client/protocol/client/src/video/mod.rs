@@ -544,6 +544,7 @@ impl VideoReceiver {
     /// Enables GF(2^16) Leopard-RS reassembly for a stream that negotiated `x-rl-video.fecGf16:1`.
     pub fn enable_gf16(&mut self) {
         self.gf16.get_or_insert_with(Gf16Receive::default);
+        self.depacketizer.enable_gf16();
     }
 
     /// Switches encrypted video decryption from AES-128-GCM to ChaCha20-Poly1305 using the
@@ -652,7 +653,7 @@ impl VideoReceiver {
                 gf16.extra_flags = 0;
                 sink.signal(VideoSignal::FrameSeen { frame: frame_index });
             }
-            if gf16.current_frame == Some(frame_index) && pkt[24] & FLAG_CONTAINS_PIC_DATA != 0 {
+            if gf16.current_frame == Some(frame_index) {
                 gf16.extra_flags |= pkt[25];
             }
             let pushed = gf16.assembler.push(pkt);
@@ -743,9 +744,12 @@ impl VideoReceiver {
         self.depacketizer.hdr_active = active;
     }
 
-    /// The frame the RTP queue is assembling.
+    /// The frame the RTP queue (or GF(2^16) assembler) is assembling.
     pub fn current_frame_number(&self) -> u32 {
-        self.queue.current_frame_number()
+        self.gf16
+            .as_ref()
+            .and_then(|g| g.current_frame)
+            .unwrap_or_else(|| self.queue.current_frame_number())
     }
 
     pub fn stats(&self) -> VideoStats {

@@ -267,7 +267,12 @@ impl HostClient {
         match start_resp.status {
             404 => return Err(Error::NotFound(PAKE_START_PATH.into())),
             409 => return Ok(PairResult::AlreadyInProgress),
-            403 | 429 => return Ok(PairResult::PinWrong),
+            403 | 408 => {
+                return Ok(PairResult::Failed(PairFailure::Declined(
+                    PairStep::ServerCertificate,
+                )));
+            }
+            429 => return Ok(PairResult::PinWrong),
             200..=299 => {}
             code => {
                 return Err(Error::Status {

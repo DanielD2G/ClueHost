@@ -66,6 +66,10 @@ pub struct Playout {
     pcm: Vec<f32>,
     /// Samples (per channel) `pcm` holds.
     len: usize,
+    /// Audio sample rate in Hz (48000 for Opus / standard PCM, up to 192000 for Hi-Res PCM).
+    sample_rate: usize,
+    /// Per-channel capacity of `pcm` (120 ms at `sample_rate`).
+    buf_frames: usize,
     /// Samples per channel in one packet.
     frame: usize,
     max_queued: usize,
@@ -105,31 +109,57 @@ pub struct Playout {
     trim_head: Vec<f32>,
 }
 
+fn ms_to_frames(sample_rate: usize, ms: usize) -> usize {
+    (sample_rate.saturating_mul(ms)).div_ceil(1000).max(1)
+}
+
 /// Baseline lead, low-jitter minimum lead, maximum burst-grown lead, and maximum queued samples
 /// per channel for `frame` and a device period of `device_frames` samples per channel (0 when
 /// unknown).
-fn cushion(frame: usize, device_frames: usize) -> (usize, usize, usize, usize) {
-    let base_lead = (48 * LEAD_MS).max(device_frames).min(5760 - frame);
+fn cushion(
+    sample_rate: usize,
+    buf_frames: usize,
+    frame: usize,
+    device_frames: usize,
+) -> (usize, usize, usize, usize) {
+    let base_lead = ms_to_frames(sample_rate, LEAD_MS)
+        .max(device_frames)
+        .min(buf_frames - frame);
     let min_lead = frame.max(device_frames).min(base_lead);
     // Above the trim line (`drift`) by the device's own take at least: a queue that sits just
     // over the line peaks a device period higher between its requests.
-    let max_queued = (48 * QUEUE_MS).max(2 * base_lead + frame) + frame;
+    let max_queued = ms_to_frames(sample_rate, QUEUE_MS).max(2 * base_lead + frame) + frame;
     let max_lead = max_queued
         .saturating_sub(base_lead + 2 * frame)
         .max(base_lead)
-        .min(5760 - frame);
+        .min(buf_frames - frame);
     (base_lead, min_lead, max_lead, max_queued)
 }
 
 impl Playout {
-    /// `device_frames` is how much the device takes at once (0 when unknown).
+    /// `device_frames` is how much the device takes at once (0 when unknown), at 48 kHz.
     pub fn new(decoder: AudioDecoder, packet_ms: u32, device_frames: usize) -> Self {
-        let frame = 48 * packet_ms.max(1) as usize;
-        let (base_lead, min_lead, max_lead, max_queued) = cushion(frame, device_frames);
+        Self::with_sample_rate(decoder, 48_000, packet_ms, device_frames)
+    }
+
+    /// Like [`Self::new`], parameterized by `sample_rate` in Hz (e.g. 96000 for Hi-Res PCM).
+    pub fn with_sample_rate(
+        decoder: AudioDecoder,
+        sample_rate: u32,
+        packet_ms: u32,
+        device_frames: usize,
+    ) -> Self {
+        let sample_rate = (sample_rate as usize).max(1000);
+        let buf_frames = ms_to_frames(sample_rate, 120);
+        let frame = ms_to_frames(sample_rate, packet_ms.max(1) as usize);
+        let (base_lead, min_lead, max_lead, max_queued) =
+            cushion(sample_rate, buf_frames, frame, device_frames);
         Self {
-            pcm: vec![0.0; 5760 * decoder.channels()],
+            pcm: vec![0.0; buf_frames * decoder.channels()],
             decoder,
             len: 0,
+            sample_rate,
+            buf_frames,
             frame,
             max_queued,
             base_lead,
@@ -157,14 +187,15 @@ impl Playout {
 
     /// Recomputes lead and maximum queue depth after the output reopens with a new period size.
     pub fn set_device_frames(&mut self, device_frames: usize) {
-        let (base_lead, min_lead, max_lead, max_queued) = cushion(self.frame, device_frames);
+        let (base_lead, min_lead, max_lead, max_queued) =
+            cushion(self.sample_rate, self.buf_frames, self.frame, device_frames);
         self.base_lead = base_lead;
         self.min_lead = min_lead;
         self.max_lead = max_lead;
         self.max_queued = max_queued;
         self.lead = if self.lead > base_lead {
             self.lead.min(max_lead)
-        } else if self.clean_samples >= 48 * CLEAN_REDUCE_MS {
+        } else if self.clean_samples >= ms_to_frames(self.sample_rate, CLEAN_REDUCE_MS) {
             min_lead
         } else {
             base_lead
@@ -177,7 +208,7 @@ impl Playout {
         let channels = self.decoder.channels();
         let _ = self
             .decoder
-            .decode(Some(packet), &mut self.pcm[..5760 * channels]);
+            .decode(Some(packet), &mut self.pcm[..self.buf_frames * channels]);
     }
 
     /// What the last call put out, interleaved.
@@ -212,7 +243,10 @@ impl Playout {
                 return Fed::Dropped;
             }
         }
-        if self.owed == 0 && self.bursts && self.since_starved >= 48 * BURSTS_MS {
+        if self.owed == 0
+            && self.bursts
+            && self.since_starved >= ms_to_frames(self.sample_rate, BURSTS_MS)
+        {
             self.bursts = false;
         }
         let underrun_now = !self.asks && self.primed && queued == 0;
@@ -230,7 +264,7 @@ impl Playout {
         // A lost packet is concealed for exactly its own length: given the whole buffer, Opus
         // would conceal 120 ms.
         let frame = if packet.is_some() {
-            5760 - lead
+            self.buf_frames - lead
         } else {
             self.frame
         };
@@ -246,6 +280,7 @@ impl Playout {
                 &mut self.pcm[lead * channels..(lead + samples) * channels],
                 channels,
                 run_before,
+                self.sample_rate,
             );
         }
         if packet.is_some() && !self.dry && !self.bursts {
@@ -255,15 +290,15 @@ impl Playout {
             } else {
                 self.clean_samples = self.clean_samples.saturating_add(samples);
                 if self.lead > self.base_lead {
-                    if self.clean_samples >= 48 * CUSHION_HOLD_MS {
+                    if self.clean_samples >= ms_to_frames(self.sample_rate, CUSHION_HOLD_MS) {
                         self.lead = self.lead.saturating_sub(self.frame).max(self.base_lead);
                         self.clean_samples = if self.lead > self.base_lead {
-                            48 * (CUSHION_HOLD_MS - CUSHION_STEP_MS)
+                            ms_to_frames(self.sample_rate, CUSHION_HOLD_MS - CUSHION_STEP_MS)
                         } else {
                             0
                         };
                     }
-                } else if self.clean_samples >= 48 * CLEAN_REDUCE_MS {
+                } else if self.clean_samples >= ms_to_frames(self.sample_rate, CLEAN_REDUCE_MS) {
                     self.lead = self.min_lead;
                 }
             }
@@ -271,7 +306,7 @@ impl Playout {
         // Decoded all the same: the decoder goes on from it without a gap.
         if packet.is_some() && self.drift(queued) {
             self.run = 0;
-            let head = samples.min(48 * FADE_MS) * channels;
+            let head = samples.min(ms_to_frames(self.sample_rate, FADE_MS)) * channels;
             self.trim_head.clear();
             self.trim_head.extend_from_slice(&self.pcm[..head]);
             return Fed::Trimmed;
@@ -301,7 +336,7 @@ impl Playout {
             return false;
         }
         self.above += self.frame;
-        if self.above < 48 * TRIM_AFTER_MS {
+        if self.above < ms_to_frames(self.sample_rate, TRIM_AFTER_MS) {
             return false;
         }
         self.above = 0;
@@ -318,7 +353,7 @@ impl Playout {
         }
         self.clean_samples = 0;
         self.lead = self.lead.max(self.base_lead);
-        let room = (48 * CONCEAL_MS).saturating_sub(self.run) / self.frame;
+        let room = ms_to_frames(self.sample_rate, CONCEAL_MS).saturating_sub(self.run) / self.frame;
         let frames = needed.div_ceil(self.frame).min(room);
         if frames == 0 {
             // Past what concealment rides out: what arrives next is new, not late.
@@ -328,7 +363,7 @@ impl Playout {
         }
         if self.run == 0 {
             // A packet played since the last time: this is a new late burst.
-            let bursts = self.since_starved < 48 * BURSTS_MS;
+            let bursts = self.since_starved < ms_to_frames(self.sample_rate, BURSTS_MS);
             self.bursts_started |= bursts && !self.bursts;
             self.bursts = bursts;
             self.since_starved = 0;
@@ -343,7 +378,12 @@ impl Playout {
         }
         let samples = samples as usize;
         let run_before = self.run;
-        fade_plc(&mut self.pcm[..samples * channels], channels, run_before);
+        fade_plc(
+            &mut self.pcm[..samples * channels],
+            channels,
+            run_before,
+            self.sample_rate,
+        );
         self.len = samples;
         self.run += samples;
         let packets = samples / self.frame;
@@ -391,9 +431,9 @@ impl Playout {
 
 /// Fades Opus packet-loss concealment linearly from full gain at [`PLC_FULL_MS`] down to
 /// silence at [`CONCEAL_MS`] so sustained outages never warble.
-fn fade_plc(pcm: &mut [f32], channels: usize, run_before: usize) {
-    let full = 48 * PLC_FULL_MS;
-    let end = 48 * CONCEAL_MS;
+fn fade_plc(pcm: &mut [f32], channels: usize, run_before: usize, sample_rate: usize) {
+    let full = ms_to_frames(sample_rate, PLC_FULL_MS);
+    let end = ms_to_frames(sample_rate, CONCEAL_MS);
     let span = end.saturating_sub(full).max(1) as f32;
     let frames = pcm.len() / channels;
     for frame in 0..frames {

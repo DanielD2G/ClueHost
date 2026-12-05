@@ -133,11 +133,11 @@ pub fn audio_renderer(
     }
 }
 
-/// How many 48 kHz frames the SDL stream's bound output device pulls at once (0 when unknown).
+/// How many stream-rate frames the SDL stream's bound output device pulls at once (0 when unknown).
 ///
 /// # Safety
 /// `stream` must be a live, non-null `SDL_AudioStream`.
-unsafe fn sdl_device_frames(stream: *mut SDL_AudioStream) -> usize {
+unsafe fn sdl_device_frames(stream: *mut SDL_AudioStream, sample_rate: u32) -> usize {
     // SAFETY: caller guarantees `stream` is live; `device` and `device_frames` are valid out-pointers.
     unsafe {
         let mut device = std::mem::zeroed::<SDL_AudioSpec>();
@@ -149,7 +149,7 @@ unsafe fn sdl_device_frames(stream: *mut SDL_AudioStream) -> usize {
         ) {
             return 0;
         }
-        device_frames.max(0) as usize * 48000 / device.freq.max(1) as usize
+        device_frames.max(0) as usize * (sample_rate as usize).max(1) / device.freq.max(1) as usize
     }
 }
 
@@ -167,6 +167,8 @@ pub struct Audio {
     opened_device_id: SDL_AudioDeviceID,
     /// Stream channel count once initialized, for reopening SDL output on hotplug.
     channels: usize,
+    /// Stream sample rate in Hz once initialized, for reopening SDL output on hotplug.
+    sample_rate: u32,
     /// Last observed `shared.audio_devices_changed` generation.
     last_device_gen: u64,
     /// 7.1.4's output instead of `stream`: SDL opens at most 8 channels.
@@ -191,6 +193,7 @@ impl Audio {
             stream: std::ptr::null_mut(),
             opened_device_id: SDL_AudioDeviceID(0),
             channels: 0,
+            sample_rate: 48_000,
             last_device_gen,
             #[cfg(windows)]
             wasapi: None,
@@ -217,7 +220,7 @@ impl Audio {
         let spec = SDL_AudioSpec {
             format: SDL_AUDIO_F32,
             channels: self.channels as i32,
-            freq: 48000,
+            freq: self.sample_rate as i32,
         };
         // SAFETY: SDL audio subsystem is active; `spec` outlives the call.
         unsafe {
@@ -233,7 +236,7 @@ impl Audio {
                 return;
             }
             self.opened_device_id = device_id;
-            let device_frames = sdl_device_frames(self.stream);
+            let device_frames = sdl_device_frames(self.stream, self.sample_rate);
             {
                 let mut guard = lock(&playout);
                 guard.set_device_frames(device_frames);
@@ -277,7 +280,7 @@ impl Audio {
             if let Some(playout) = self.playout.as_ref() {
                 let _locked = StreamLock::new(self.stream);
                 // SAFETY: `self.stream` was checked non-null above.
-                let device_frames = unsafe { sdl_device_frames(self.stream) };
+                let device_frames = unsafe { sdl_device_frames(self.stream, self.sample_rate) };
                 lock(playout).set_device_frames(device_frames);
             }
             return;
@@ -291,7 +294,7 @@ impl Audio {
             if let Some(playout) = self.playout.as_ref() {
                 let _locked = StreamLock::new(self.stream);
                 // SAFETY: `self.stream` was checked non-null above.
-                let device_frames = unsafe { sdl_device_frames(self.stream) };
+                let device_frames = unsafe { sdl_device_frames(self.stream, self.sample_rate) };
                 lock(playout).set_device_frames(device_frames);
             }
             return;
@@ -476,9 +479,10 @@ impl AudioRenderer for Audio {
         self.shared.counters.audio_bit_depth.store(bit_depth, Ordering::Relaxed);
         self.shared.counters.audio_bytes.store(0, Ordering::Relaxed);
         self.channels = channels;
+        self.sample_rate = sample_rate;
         self.last_device_gen = self.shared.audio_devices_changed.load(Ordering::Acquire);
         #[cfg(windows)]
-        if channels == super::super::wasapi::CHANNELS {
+        if channels == super::super::wasapi::CHANNELS && sample_rate == 48_000 {
             self.init_wasapi(decoder, setup.packet_duration_ms);
             self.shared.counters.audio_channels.store(channels as u64, Ordering::Relaxed);
             return Ok(());
@@ -486,7 +490,7 @@ impl AudioRenderer for Audio {
         let spec = SDL_AudioSpec {
             format: SDL_AUDIO_F32,
             channels: channels as i32,
-            freq: 48000,
+            freq: sample_rate as i32,
         };
         // SAFETY: SDL's audio subsystem is initialised; the spec outlives the call. The
         // callback's reference is released in cleanup, after the stream is destroyed.
@@ -505,15 +509,21 @@ impl AudioRenderer for Audio {
             if self.stream.is_null() {
                 // No audio device: keep streaming without sound.
                 eprintln!("nightjar: no audio output ({})", crate::sdl::error());
-                self.playout = Some(Arc::new(Mutex::new(Playout::new(decoder, setup.packet_duration_ms, 0))));
+                self.playout = Some(Arc::new(Mutex::new(Playout::with_sample_rate(
+                    decoder,
+                    sample_rate,
+                    setup.packet_duration_ms,
+                    0,
+                ))));
                 return Ok(());
             }
             self.opened_device_id = device_id;
             // How much the device takes at once: the cushion led with must cover it.
-            let playout = Arc::new(Mutex::new(Playout::new(
+            let playout = Arc::new(Mutex::new(Playout::with_sample_rate(
                 decoder,
+                sample_rate,
                 setup.packet_duration_ms,
-                sdl_device_frames(self.stream),
+                sdl_device_frames(self.stream, sample_rate),
             )));
             self.playout = Some(playout.clone());
             self.callback = Arc::into_raw(playout);

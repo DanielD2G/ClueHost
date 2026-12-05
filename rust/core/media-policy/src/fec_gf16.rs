@@ -295,7 +295,7 @@ impl VideoPacketizer {
                 } else {
                     0
                 };
-                s[25] = if i < count { options.extra_flags } else { 0 };
+                s[25] = options.extra_flags;
                 s[MULTI_FEC_FLAGS_OFFSET] = 0x10 | MULTI_FEC_FLAG_GF16;
                 s[28..32].copy_from_slice(&((fec.percentage as u32) << 4).to_le_bytes());
                 let block_header = BlockHeader {

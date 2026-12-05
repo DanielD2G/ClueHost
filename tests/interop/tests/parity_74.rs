@@ -242,13 +242,31 @@ async fn spake2_pairing_over_real_host_https_succeeds_and_rejects_wrong_pin() ->
     let client = HostClient::new("127.0.0.1", h.ports.http, identity.clone())?
         .with_device_name("Nightjar-SPAKE2");
     let info = client.server_info(true)?;
-    assert!(info.capabilities.has(nightjar_core::http::Feature::PakePairing));
+    assert!(
+        info.capabilities
+            .has(nightjar_core::http::Feature::PakePairing)
+    );
     assert!(info.capabilities.has(nightjar_core::http::Feature::Gf16Fec));
-    assert!(info.capabilities.has(nightjar_core::http::Feature::HiResPcm));
-    assert!(info.capabilities.has(nightjar_core::http::Feature::AudioRedundancy));
-    assert!(info.capabilities.has(nightjar_core::http::Feature::ChaChaCipher));
-    assert!(info.capabilities.has(nightjar_core::http::Feature::AeadAudio));
-    assert!(info.capabilities.has(nightjar_core::http::Feature::AckedLtr));
+    assert!(
+        info.capabilities
+            .has(nightjar_core::http::Feature::HiResPcm)
+    );
+    assert!(
+        info.capabilities
+            .has(nightjar_core::http::Feature::AudioRedundancy)
+    );
+    assert!(
+        info.capabilities
+            .has(nightjar_core::http::Feature::ChaChaCipher)
+    );
+    assert!(
+        info.capabilities
+            .has(nightjar_core::http::Feature::AeadAudio)
+    );
+    assert!(
+        info.capabilities
+            .has(nightjar_core::http::Feature::AckedLtr)
+    );
 
     // 1. Wrong PIN must fail host confirmation and leave client unpaired.
     let host_for_pin = h.h.clone();
@@ -314,4 +332,75 @@ async fn spake2_pairing_over_real_host_https_succeeds_and_rejects_wrong_pin() ->
     assert!(applist.contains("status_code=\"200\""), "{applist}");
 
     h.finish().await
+}
+
+#[test]
+fn gf16_pyrowave_records_envelope_round_trips_host_to_nightjar() {
+    use butterpollo_media_policy::fec_gf16::Gf16Fec;
+    use butterpollo_media_policy::packet::{FrameOptions, VideoPacketizer};
+    use nightjar_core::video::{VideoConfig, VideoEvent, VideoReceiver};
+
+    // Minimal valid PyroWave record stream: 8-byte sequence header (64x64, 1 block, seq=0)
+    // followed by one 12-byte block (3 words, seq=0, index=0).
+    let mut payload = Vec::new();
+    let seq_w0: u32 = 0x8000_0000 | (64 - 1) | ((64 - 1) << 14);
+    let seq_w1: u32 = 1;
+    payload.extend_from_slice(&seq_w0.to_le_bytes());
+    payload.extend_from_slice(&seq_w1.to_le_bytes());
+    let blk_w0: u32 = 3 << 16;
+    let blk_w1: u32 = 0;
+    let blk_w2: u32 = 0xDEAD_BEEF;
+    payload.extend_from_slice(&blk_w0.to_le_bytes());
+    payload.extend_from_slice(&blk_w1.to_le_bytes());
+    payload.extend_from_slice(&blk_w2.to_le_bytes());
+
+    let mut packetizer = VideoPacketizer::new(1360, 20, None);
+    let packets = packetizer
+        .encode_gf16_with_options(
+            payload.as_slice(),
+            true,
+            false,
+            90_000,
+            1_500,
+            Gf16Fec {
+                percentage: 25,
+                minimum: 2,
+            },
+            FrameOptions::default(),
+        )
+        .expect("GF16 PyroWave packetization");
+
+    let mut cfg = VideoConfig::new(
+        nightjar_core::sdp::VIDEO_FORMAT_PYROWAVE,
+        1360,
+        (7, 1, 450),
+        true,
+        false,
+        None,
+    );
+    cfg.pyrowave_records = true;
+    let mut receiver = VideoReceiver::new(cfg);
+    receiver.enable_gf16();
+    let mut events = Vec::new();
+    for pkt in &packets {
+        receiver.receive(pkt, 10_000, &mut events);
+    }
+
+    let frame = events
+        .into_iter()
+        .find_map(|e| match e {
+            VideoEvent::Frame(f) => Some(f),
+            _ => None,
+        })
+        .expect("GF16 PyroWave records frame must reassemble");
+    let mut records = rubylight_protocol::pyrowave::Records::default();
+    let mut pushed = Vec::new();
+    assert!(
+        records.push_frame(frame.data(), |pkt| {
+            pushed.push(pkt.to_vec());
+            true
+        }),
+        "PyroWave Records parser must accept GF(2^16) reassembled records envelope"
+    );
+    assert_eq!(pushed.len(), 2, "sequence header + 1 block");
 }

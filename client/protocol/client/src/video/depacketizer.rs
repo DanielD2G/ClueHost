@@ -167,6 +167,14 @@ impl Depacketizer {
         self.data.reserve(bytes);
     }
 
+    /// Raises the PyroWave envelope cap when GF(2^16) FEC is active so frames above the legacy
+    /// 4092-packet limit are not truncated on reassembly.
+    pub(super) fn enable_gf16(&mut self) {
+        self.max_frame_bytes = self
+            .max_frame_bytes
+            .max(rubylight_protocol::pyrowave::MAX_FRAME_BYTES);
+    }
+
     /// The largest frame this stream may assemble: 4092 packets of its negotiated size.
     #[cfg(test)]
     pub(super) fn max_frame_bytes(&self) -> usize {
@@ -593,6 +601,63 @@ impl Depacketizer {
             _ => {}
         }
         let data = gf.data.as_slice();
+        if self.records {
+            let chunk_cap = self.max_packet_bytes.max(16);
+            let total_len = 8 + data.len();
+            let last_rem = total_len % chunk_cap;
+            let last_len = if last_rem == 0 { chunk_cap } else { last_rem };
+            let latency_bytes = gf.host_latency.to_le_bytes();
+            let last_len_bytes = (last_len as u16).to_le_bytes();
+            let nv_header = [
+                1,
+                latency_bytes[0],
+                latency_bytes[1],
+                2,
+                last_len_bytes[0],
+                last_len_bytes[1],
+                0,
+                0,
+            ];
+            let first_take = data.len().min(chunk_cap - 8);
+            let mut first_chunk = Vec::with_capacity(8 + first_take);
+            first_chunk.extend_from_slice(&nv_header);
+            first_chunk.extend_from_slice(&data[..first_take]);
+            let mut first_flags = PYRO_PACKET_FRAME_START | PYRO_PACKET_RECORD_START;
+            if first_take == data.len() {
+                first_flags |= PYRO_PACKET_FRAME_END;
+            }
+            if !self.append_pyrowave_packet(&first_chunk, first_flags) {
+                self.cleanup_frame_state();
+                return;
+            }
+            if self.early {
+                io.sink.chunk(true, first_flags, &first_chunk);
+            }
+            let mut offset = first_take;
+            while offset < data.len() {
+                let end = (offset + chunk_cap).min(data.len());
+                let mut flags = PYRO_PACKET_CONTIGUOUS;
+                if end == data.len() {
+                    flags |= PYRO_PACKET_FRAME_END;
+                }
+                if !self.append_pyrowave_packet(&data[offset..end], flags) {
+                    self.cleanup_frame_state();
+                    return;
+                }
+                if self.early {
+                    io.sink.chunk(false, flags, &data[offset..end]);
+                }
+                offset = end;
+            }
+            self.frame_type = FrameType::Idr;
+            self.waiting_for_idr_frame = false;
+            self.waiting_for_next_successful_frame = false;
+            self.decoding_frame = false;
+            self.next_frame_number = frame_index.wrapping_add(1);
+            self.reassemble_frame(frame_index, false, io);
+            self.cleanup_frame_state();
+            return;
+        }
         if self.codec != Codec::Opaque {
             let mut cur = Desc {
                 offset: 0,

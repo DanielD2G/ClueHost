@@ -307,6 +307,7 @@ pub(super) async fn pake_start(
     {
         let mut store = h.pake_sessions.lock().unwrap();
         store.expire();
+        store.sessions.retain(|_, s| s.pairing_id != pid);
         if store.sessions.len() >= MAX_SESSIONS {
             return json_error(StatusCode::TOO_MANY_REQUESTS, "too many active SPAKE2 sessions");
         }
@@ -345,6 +346,12 @@ pub(super) async fn pake_finish(
         return json_error(StatusCode::FORBIDDEN, "client certificate required");
     };
     let peer = connection.peer.ip().to_canonical();
+    if h.pake_sessions.lock().unwrap().locked_out(peer) {
+        return json_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many failed pairing attempts; try again later",
+        );
+    }
     let client_fp = cert_fingerprint_der(client_der);
     let confirm_bytes = match hex::decode(&req.client_confirm_hex) {
         Ok(bytes) if bytes.len() == CONFIRM_LEN => {
