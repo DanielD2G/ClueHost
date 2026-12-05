@@ -365,10 +365,13 @@ impl SubscriberLease {
         self.internal = Some(now);
     }
 
-    fn external_active_for(&self, client: &str, now: Instant) -> bool {
-        self.external.as_ref().is_some_and(|(id, at, interval)| {
-            id == client && now.saturating_duration_since(*at) <= Self::external_ttl(*interval)
-        })
+    fn active_external_client(&self, now: Instant) -> Option<&str> {
+        self.external
+            .as_ref()
+            .filter(|(_, at, interval)| {
+                now.saturating_duration_since(*at) <= Self::external_ttl(*interval)
+            })
+            .map(|(id, _, _)| id.as_str())
     }
 
     fn clear(&mut self) {
@@ -468,9 +471,9 @@ fn run(host: Weak<Host>, requests: mpsc::Receiver<Request>) {
                 clear_gpu_busy();
             }
             // Only collect full hardware metrics during internal queue-clamp polls when
-            // that client is ALSO actively subscribed to `/api/hardware-metrics`.
-            if leases.external_active_for(&request.client, now) {
-                match options(&h, &request.client) {
+            // an external client is actively subscribed to `/api/hardware-metrics`.
+            if let Some(ext_client) = leases.active_external_client(now) {
+                match options(&h, ext_client) {
                     Ok((interval, metrics)) => (interval, metrics),
                     Err(_) => (INTERNAL_GPU_INTERVAL, vec!["gpu_usage_percent".into()]),
                 }
@@ -684,9 +687,9 @@ mod tests {
         let t0 = Instant::now();
 
         // Without an active external subscriber, internal queue-clamp polling must NOT
-        // treat the client as externally subscribed.
+        // treat any client as externally subscribed.
         lease.note_internal(t0);
-        assert!(!lease.external_active_for("client-a", t0));
+        assert_eq!(lease.active_external_client(t0), None);
         assert!(lease.retain_collector(t0 + Duration::from_secs(5), |_| false, true));
         // Once internal polling goes silent past INTERNAL_SUBSCRIBER_TTL, collector drops.
         assert!(!lease.retain_collector(
@@ -695,14 +698,20 @@ mod tests {
             true
         ));
 
-        // Active external subscriber keeps collector alive during its TTL (min 15s),
+        // Active external subscriber keeps collector alive during its TTL (min 15s) and
+        // stays visible across multi-client internal polls so ADLX/PDH never thrashes,
         // then releases it automatically if the client stops polling while still streaming.
         let t1 = t0 + Duration::from_secs(20);
         lease.note_external("client-a", Duration::from_secs(1), t1);
-        assert!(lease.external_active_for("client-a", t1 + Duration::from_secs(10)));
-        assert!(!lease.external_active_for("client-b", t1 + Duration::from_secs(10)));
+        assert_eq!(
+            lease.active_external_client(t1 + Duration::from_secs(10)),
+            Some("client-a")
+        );
         assert!(lease.retain_collector(t1 + Duration::from_secs(15), |_| true, false));
         assert!(!lease.retain_collector(t1 + Duration::from_secs(16), |_| true, false));
-        assert!(!lease.external_active_for("client-a", t1 + Duration::from_secs(16)));
+        assert_eq!(
+            lease.active_external_client(t1 + Duration::from_secs(16)),
+            None
+        );
     }
 }

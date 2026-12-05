@@ -47,6 +47,11 @@ impl HostInvites {
     fn notify_sweeper(&self) {
         self.wake.notify_one();
     }
+
+    /// Wakes a parked invite sweeper on host shutdown so the task exits immediately.
+    pub fn wake_shutdown(&self) {
+        self.wake.notify_one();
+    }
 }
 
 /// Why an invite was not made.
@@ -414,6 +419,11 @@ pub fn start(h: Shared) -> tokio::task::JoinHandle<()> {
             }
             if !has_pending_work(&h) {
                 let notified = h.invites.wake.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if h.stop.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
                 if !has_pending_work(&h) {
                     notified.await;
                     continue;
@@ -513,5 +523,20 @@ mod tests {
         assert!(has_pending_work(&f.host));
         assert!(revoke(&f.host, id));
         assert!(!has_pending_work(&f.host));
+    }
+
+    #[tokio::test]
+    async fn parked_sweeper_exits_promptly_on_wake_shutdown() {
+        let f = Fixture::new();
+        let handle = start(f.host.clone());
+        tokio::task::yield_now().await;
+        f.host
+            .stop
+            .store(true, std::sync::atomic::Ordering::Release);
+        f.host.invites.wake_shutdown();
+        tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .expect("parked sweeper did not exit on shutdown wake")
+            .unwrap();
     }
 }
