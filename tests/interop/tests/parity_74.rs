@@ -357,7 +357,15 @@ fn gf16_pyrowave_records_envelope_round_trips_host_to_nightjar() {
     payload.extend_from_slice(&blk_w1.to_le_bytes());
     payload.extend_from_slice(&blk_w2.to_le_bytes());
 
-    let mut packetizer = VideoPacketizer::new(1360, 20, None);
+    let mut packetizer = VideoPacketizer {
+        sequence: 0,
+        iv_counter: 0,
+        frame: 1,
+        packet_size: 1360,
+        fec_percent: 25,
+        min_fec: 2,
+        key: None,
+    };
     let packets = packetizer
         .encode_gf16_with_options(
             payload.as_slice(),
@@ -373,15 +381,16 @@ fn gf16_pyrowave_records_envelope_round_trips_host_to_nightjar() {
         )
         .expect("GF16 PyroWave packetization");
 
-    let mut cfg = VideoConfig::new(
-        nightjar_core::sdp::VIDEO_FORMAT_PYROWAVE,
-        1360,
-        (7, 1, 450),
-        true,
-        false,
-        None,
-    );
-    cfg.pyrowave_records = true;
+    let cfg = VideoConfig {
+        format: nightjar_core::sdp::VIDEO_FORMAT_PYROWAVE,
+        packet_size: 1360,
+        app_version: [7, 1, 450, -1],
+        rfi: false,
+        pyrowave_records: true,
+        colorspace: 1,
+        encryption_key: None,
+        early_chunks: false,
+    };
     let mut receiver = VideoReceiver::new(cfg);
     receiver.enable_gf16();
     let mut events = Vec::new();
