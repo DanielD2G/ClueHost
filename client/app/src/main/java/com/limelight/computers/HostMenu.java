@@ -331,10 +331,11 @@ public final class HostMenu {
         return ready && details.caps.has(HostCapabilities.Feature.NATIVE_API);
     }
 
-    /** Embedded host Web Console on a paired, online PC whose Web UI URL is known. */
+    /** Embedded TLS-pinned host Web Console on a paired, online PC with a known server certificate and Web UI URL. */
     public static boolean offersWebUi(ComputerDetails details, PcGridAdapter.RowState state) {
         boolean ready = state == PcGridAdapter.RowState.RUNNING || state == PcGridAdapter.RowState.READY;
-        return ready && details != null && com.limelight.utils.ServerHelper.getHostSettingsUrl(details) != null;
+        return ready && details != null && details.serverCert != null
+                && com.limelight.utils.ServerHelper.getHostSettingsUrl(details) != null;
     }
 
     private static void add(ActionSheet sheet, IntConsumer onAction, int action, int icon, String label) {

@@ -12,15 +12,14 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="@string/widget_pc_label"
-        android:textColor="#FFF5F7FA"
-        android:textSize="16sp"
-        android:textStyle="bold" />
+        android:textAppearance="@style/TextAppearance.Nightjar.Title"
+        android:textColor="#FFF5F7FA" />
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:text="@string/widget_tap_to_configure"
-        android:textColor="#FFB5BAC9"
-        android:textSize="13sp" />
+        android:textAppearance="@style/TextAppearance.Nightjar.Supporting"
+        android:textColor="#FFB5BAC9" />
 </LinearLayout>

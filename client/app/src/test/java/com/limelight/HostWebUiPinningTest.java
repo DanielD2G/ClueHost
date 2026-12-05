@@ -134,13 +134,17 @@ public class HostWebUiPinningTest {
     }
 
     @Test
-    public void hostMenuOffersWebUiOnlyForOnlinePairedHostWithUrl() {
+    public void hostMenuOffersWebUiOnlyForOnlinePairedHostWithUrl() throws Exception {
         ComputerDetails online = new ComputerDetails();
         online.state = ComputerDetails.State.ONLINE;
         online.activeAddress = new ComputerDetails.AddressTuple("192.168.1.25", 47989);
         online.httpsPort = 47984;
         online.caps = HostCapabilities.UNKNOWN;
 
+        // Without a paired serverCert, HostMenu does not offer the TLS-pinned embedded viewer.
+        assertFalse(HostMenu.offersWebUi(online, PcGridAdapter.RowState.READY));
+
+        online.serverCert = generateSelfSignedCert("paired-pc", 404L);
         assertTrue(HostMenu.offersWebUi(online, PcGridAdapter.RowState.READY));
         assertTrue(HostMenu.offersWebUi(online, PcGridAdapter.RowState.RUNNING));
         assertFalse(HostMenu.offersWebUi(online, PcGridAdapter.RowState.OFFLINE));

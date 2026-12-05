@@ -39,9 +39,8 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/host_administration_menu"
-                android:textColor="@color/on_surface"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:textAppearance="@style/TextAppearance.Nightjar.Title"
+                android:textColor="@color/on_surface" />
 
             <TextView
                 android:id="@+id/webui_subtitle"
@@ -49,8 +48,8 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:textColor="@color/on_surface_variant"
-                android:textSize="11sp" />
+                android:textAppearance="@style/TextAppearance.Nightjar.Caption"
+                android:textColor="@color/on_surface_variant" />
         </LinearLayout>
 
         <ImageButton

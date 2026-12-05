@@ -22,9 +22,8 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_pc_label"
-            android:textColor="#FFF5F7FA"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:textAppearance="@style/TextAppearance.Nightjar.Title"
+            android:textColor="#FFF5F7FA" />
 
         <TextView
             android:id="@+id/widget_brand_tag"
@@ -32,9 +31,8 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:text="@string/app_name"
-            android:textColor="#FFFF7596"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:textAppearance="@style/TextAppearance.Nightjar.Caption"
+            android:textColor="#FFFF7596" />
     </LinearLayout>
 
     <TextView
@@ -44,8 +42,8 @@
         android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="#FFB5BAC9"
-        android:textSize="12sp" />
+        android:textAppearance="@style/TextAppearance.Nightjar.Caption"
+        android:textColor="#FFB5BAC9" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -65,9 +63,8 @@
             android:paddingStart="8dp"
             android:paddingEnd="8dp"
             android:text="@string/widget_action_quick_launch"
-            android:textColor="#FFFFFFFF"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:textAppearance="@style/TextAppearance.Nightjar.Label"
+            android:textColor="#FFFFFFFF" />
 
         <TextView
             android:id="@+id/widget_btn_library"
@@ -82,9 +79,8 @@
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:text="@string/widget_action_library"
-            android:textColor="#FFF5F7FA"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:textAppearance="@style/TextAppearance.Nightjar.Label"
+            android:textColor="#FFF5F7FA" />
 
         <TextView
             android:id="@+id/widget_btn_wake"
@@ -99,8 +95,7 @@
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:text="@string/widget_action_wake"
-            android:textColor="#FFFF7596"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:textAppearance="@style/TextAppearance.Nightjar.Label"
+            android:textColor="#FFFF7596" />
     </LinearLayout>
 </LinearLayout>
