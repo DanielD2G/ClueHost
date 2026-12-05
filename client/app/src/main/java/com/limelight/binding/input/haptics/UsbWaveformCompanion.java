@@ -145,11 +145,7 @@ public final class UsbWaveformCompanion {
         filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
         filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         filter.addAction(ACTION_WAVEFORM_USB_PERMISSION);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            appContext.registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            appContext.registerReceiver(usbReceiver, filter);
-        }
+        registerUsbReceiver(filter);
         if (inputManager != null) {
             inputManager.registerInputDeviceListener(inputDeviceListener, mainHandler);
         }
@@ -157,6 +153,15 @@ public final class UsbWaveformCompanion {
             controllerHandler.setSlotTopologyListener(() -> mainHandler.post(this::refresh));
         }
         refresh();
+    }
+
+    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private void registerUsbReceiver(IntentFilter filter) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            appContext.registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            appContext.registerReceiver(usbReceiver, filter);
+        }
     }
 
     public synchronized void stop() {
