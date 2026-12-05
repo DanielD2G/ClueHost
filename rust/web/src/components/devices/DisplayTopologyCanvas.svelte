@@ -328,10 +328,8 @@
           class:target={tile.target}
           onpointerenter={() => (lit = tile.id)}
           onpointerleave={() => (lit = '')}
-          onfocus={() => (lit = tile.id)}
+          onfocus={() => { lit = tile.id; if (canArrange) selected = tile.id; }}
           onblur={() => { if (lit === tile.id) lit = ''; }}
-          onclick={() => { if (canArrange) selected = tile.id; }}
-          onkeydown={(event) => { if (canArrange) handleTileKeydown(event, tile); }}
         >
           <span class="number" aria-hidden="true">{tile.index}</span>
           <span class="who">
