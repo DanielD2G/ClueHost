@@ -221,7 +221,7 @@ a=x-rl-video[0].hdrFormat:16
             24,
             "a=x-rl-cipher.choice:9
 ",
-            "x-rl-cipher.choice 9 was not offered",
+            "invalid x-rl-cipher.choice 9",
         ),
     ] {
         let response = h
