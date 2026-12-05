@@ -163,6 +163,10 @@ impl LaunchProbe {
         Self { launch, app_name, hardware, result, worker, device, started: Instant::now(), stage, timeout, cancel }
     }
 
+    pub(crate) fn is_dock_vrr(&self) -> bool {
+        self.cancel.is_some()
+    }
+
     pub(crate) fn stage(&self) -> &'static str {
         self.stage
     }

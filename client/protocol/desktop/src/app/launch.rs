@@ -315,15 +315,42 @@ impl App {
         match probe.poll() {
             ProbeStep::Waiting => self.probe = Some(probe),
             ProbeStep::Overdue => {
-                let (launch, app_name) = (probe.launch(), probe.app_name().to_owned());
-                eprintln!("nightjar: the decoder checks did not answer within {} s; the start ends", PROBE_TIMEOUT.as_secs());
-                self.ending_probes.push(probe);
-                self.start_failed(launch, Some(app_name), None, stream::connect_timeout_text());
+                if probe.is_dock_vrr() {
+                    let (host, app, resume, kind) = probe.launch();
+                    eprintln!(
+                        "nightjar: BenQ GR10 preflight timed out after {} s; continuing stream launch",
+                        DOCK_RECOVERY_TIMEOUT.as_secs()
+                    );
+                    probe.cancel();
+                    self.ending_probes.push(probe);
+                    self.dock_vrr_checked = true;
+                    self.dock_vrr_note = stream::steamos_vrr::gr10_recovery::Outcome::Failed(
+                        stream::steamos_vrr::gr10_recovery::FailReason::DockDidNotReenumerate,
+                    )
+                    .user_warning();
+                    self.launch_ready(host, app, resume, kind);
+                } else {
+                    let (launch, app_name) = (probe.launch(), probe.app_name().to_owned());
+                    eprintln!("nightjar: the decoder checks did not answer within {} s; the start ends", PROBE_TIMEOUT.as_secs());
+                    self.ending_probes.push(probe);
+                    self.start_failed(launch, Some(app_name), None, stream::connect_timeout_text());
+                }
             }
             ProbeStep::Failed => {
-                let (launch, app_name) = (probe.launch(), probe.app_name().to_owned());
-                eprintln!("nightjar: a decoder check ended without an answer");
-                self.start_failed(launch, Some(app_name), None, tr("The decoder checks could not finish. Connect again.").to_owned());
+                if probe.is_dock_vrr() {
+                    let (host, app, resume, kind) = probe.launch();
+                    eprintln!("nightjar: BenQ GR10 preflight ended without an answer; continuing stream launch");
+                    self.dock_vrr_checked = true;
+                    self.dock_vrr_note = stream::steamos_vrr::gr10_recovery::Outcome::Failed(
+                        stream::steamos_vrr::gr10_recovery::FailReason::StateUnavailable,
+                    )
+                    .user_warning();
+                    self.launch_ready(host, app, resume, kind);
+                } else {
+                    let (launch, app_name) = (probe.launch(), probe.app_name().to_owned());
+                    eprintln!("nightjar: a decoder check ended without an answer");
+                    self.start_failed(launch, Some(app_name), None, tr("The decoder checks could not finish. Connect again.").to_owned());
+                }
             }
             ProbeStep::Done(result) => {
                 let (host, app, resume, kind) = probe.launch();
@@ -450,11 +477,28 @@ impl App {
             self.launcher.message(tr("The PC is offline"), tr("Nightjar has not reached this PC yet."));
             return;
         };
+        // Effective VRR state for this launch: under Gamescope or KMS Nightjar always presents
+        // fullscreen regardless of `window_mode`; mic-only and small input-only have no VRR video.
+        let vrr_for_launch = !small
+            && !mic_only
+            && settings.vrr
+            && self.launcher.tearing_supported
+            && (settings.window_mode != config::WindowMode::Windowed
+                || handheld::gamescope()
+                || kms::active());
+        // Non-blocking SteamOS Gamescope Performance Overlay VRR check: warns clearly if level 0
+        // is detected while VRR is enabled, without blocking launch or overriding VRR.
+        if self.steamos_vrr_overlay_note.is_none() {
+            self.steamos_vrr_overlay_note =
+                stream::steamos_vrr::overlay_warning::live_vrr_overlay_warning(vrr_for_launch);
+            if self.steamos_vrr_overlay_note.is_some() {
+                eprintln!(
+                    "nightjar: steamos: Steam Performance Overlay is off with VRR enabled; set it to level 1 or higher if Gamescope VRR pacing stalls"
+                );
+            }
+        }
         // Opt-in SteamOS BenQ GR10 pre-stream dock VRR recovery runs off the UI thread before
         // presentation probing and host launch; zero side effects when disabled or off Linux.
-        let vrr_for_launch = settings.vrr
-            && self.launcher.tearing_supported
-            && settings.window_mode != config::WindowMode::Windowed;
         if cfg!(target_os = "linux")
             && settings.steamos_dock_vrr_recovery
             && vrr_for_launch
@@ -474,15 +518,6 @@ impl App {
                 Hardware::None,
             ));
             return;
-        }
-        // Non-blocking SteamOS Gamescope Performance Overlay VRR check: warns clearly if level 0
-        // is detected while VRR is enabled, without blocking launch or overriding VRR.
-        self.steamos_vrr_overlay_note =
-            stream::steamos_vrr::overlay_warning::live_vrr_overlay_warning(vrr_for_launch);
-        if self.steamos_vrr_overlay_note.is_some() {
-            eprintln!(
-                "nightjar: steamos: Steam Performance Overlay is off with VRR enabled; set it to level 1 or higher if Gamescope VRR pacing stalls"
-            );
         }
         self.gpu_failure = None;
         // Sharper colored text without the GPU renderer starts without it (`full_chroma::decide`), as

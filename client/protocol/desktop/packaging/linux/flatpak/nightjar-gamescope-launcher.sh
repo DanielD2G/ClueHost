@@ -58,9 +58,10 @@ is_steamos_preload_safe()
 
 prefer_host_wsi()
 {
-    # Flatpak's runtime extension directory is searched before /app/share.
-    # Prepend Nightjar's host-layer manifest directory while respecting an
-    # explicit user VK_IMPLICIT_LAYER_PATH override.
+    # Keep the host-layer manifest outside XDG_DATA_DIRS/vulkan so the runtime
+    # extension stays the untouched fallback unless our probe succeeds; the
+    # Vulkan loader searches VK_ADD_IMPLICIT_LAYER_PATH ahead of XDG_DATA_DIRS.
+    # Respect an explicit user VK_IMPLICIT_LAYER_PATH override.
     if [ -z "${VK_IMPLICIT_LAYER_PATH:-}" ] && [ -d "$host_layer_dir" ]; then
         export VK_ADD_IMPLICIT_LAYER_PATH="$host_layer_dir${VK_ADD_IMPLICIT_LAYER_PATH:+:$VK_ADD_IMPLICIT_LAYER_PATH}"
     fi

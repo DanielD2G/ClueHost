@@ -182,13 +182,20 @@ struct AttemptState {
     last_attempt_ms: Option<i64>,
 }
 
+/// Predicate invoked right before issuing the USB control reset to verify the dock and display
+/// did not change and recovery was not cancelled.
+pub type SafeCheck<'a> = dyn Fn() -> bool + 'a;
+
+/// Callback issuing the GR10 USB PD firmware verification and control reset.
+pub type ResetFn<'a> = dyn Fn(&Path, u32, u32, &SafeCheck<'_>) -> i32 + 'a;
+
 /// Injectable platform hooks so the full recovery state machine runs deterministically in tests.
 pub struct Hooks<'a> {
     pub sys_root: PathBuf,
     pub dev_root: PathBuf,
     pub state_dir: PathBuf,
     pub capability: &'a dyn Fn(&Path, u32) -> Option<u64>,
-    pub reset: &'a dyn Fn(&Path, u32, u32, &dyn Fn() -> bool) -> i32,
+    pub reset: &'a ResetFn<'a>,
     pub ethernet: &'a dyn Fn() -> Option<String>,
     pub now_ms: &'a dyn Fn() -> i64,
     pub sleep_ms: &'a dyn Fn(u64),
@@ -285,7 +292,7 @@ pub fn parse_edid(edid: &[u8]) -> Option<(String, bool)> {
     if edid.len() != 128 * blocks {
         return None;
     }
-    for block in edid.chunks_exact(128) {
+    for block in edid.as_chunks::<128>().0 {
         let sum: u32 = block.iter().map(|&b| u32::from(b)).sum();
         if !sum.is_multiple_of(256) {
             return None;
@@ -293,7 +300,7 @@ pub fn parse_edid(edid: &[u8]) -> Option<(String, bool)> {
     }
     let mut identity_bytes = Vec::with_capacity(8 + 72);
     identity_bytes.extend_from_slice(&edid[8..16]);
-    for desc in edid[54..126].chunks_exact(18) {
+    for desc in edid[54..126].as_chunks::<18>().0 {
         if desc[..4] == [0x00, 0x00, 0x00, 0xfc] || desc[..4] == [0x00, 0x00, 0x00, 0xff] {
             identity_bytes.extend_from_slice(desc);
         }
@@ -313,7 +320,7 @@ pub fn edid_advertises_vrr(edid: &[u8]) -> bool {
     if edid.len() < 256 || !edid.len().is_multiple_of(128) {
         return false;
     }
-    for block in edid[128..].chunks_exact(128) {
+    for block in edid[128..].as_chunks::<128>().0 {
         // CEA-861 extension block tag 0x02, revision >= 3.
         if block[0] != 0x02 || block[1] < 3 {
             continue;
@@ -571,10 +578,11 @@ pub fn run_with_hooks(cancelled: &AtomicBool, hooks: &Hooks<'_>) -> Outcome {
         return Outcome::Skipped(SkipReason::AlreadyAttempted);
     }
     let prev_attempt = state.last_attempt_ms;
-    if let Some(last) = prev_attempt
-        && (hooks.now_ms)().saturating_sub(last) < COOLDOWN_MS
-    {
-        return Outcome::Skipped(SkipReason::Cooldown);
+    if let Some(last) = prev_attempt {
+        let elapsed = (hooks.now_ms)().saturating_sub(last);
+        if (0..COOLDOWN_MS).contains(&elapsed) {
+            return Outcome::Skipped(SkipReason::Cooldown);
+        }
     }
     if !pause_for(SETTLE_MS, cancelled, hooks) {
         return Outcome::Skipped(SkipReason::Cancelled);
@@ -723,8 +731,7 @@ mod linux {
     use std::ffi::c_void;
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
-    use std::sync::OnceLock;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     /// Kernel ABI `struct usbdevfs_ctrltransfer` from `<linux/usbdevice_fs.h>`.
     #[repr(C)]
@@ -767,7 +774,7 @@ mod linux {
         }
     }
 
-    fn usb_reset(node: &Path, _bus: u32, _addr: u32, still_safe: &dyn Fn() -> bool) -> i32 {
+    fn usb_reset(node: &Path, _bus: u32, _addr: u32, still_safe: &SafeCheck<'_>) -> i32 {
         let Ok(file) = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -828,11 +835,27 @@ mod linux {
         })
     }
 
+    /// Boot-relative monotonic clock shared across separate Nightjar processes in the same boot
+    /// session (`CLOCK_BOOTTIME` advances across Steam Deck suspend/resume; falls back to
+    /// `CLOCK_MONOTONIC` if unavailable).
     fn steady_now_ms() -> i64 {
-        static ORIGIN: OnceLock<Instant> = OnceLock::new();
-        let elapsed = ORIGIN.get_or_init(Instant::now).elapsed().as_millis();
-        // Offset above 0 so `last_attempt_ms` is always positive and non-zero.
-        100_000i64.saturating_add(i64::try_from(elapsed).unwrap_or(i64::MAX / 2))
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `ts` is a valid out-pointer to `libc::timespec`.
+        let ok = unsafe {
+            libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts) == 0
+                || libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) == 0
+        };
+        if !ok {
+            return 0;
+        }
+        #[allow(clippy::unnecessary_cast)]
+        let sec_ms = (ts.tv_sec as i64).saturating_mul(1000);
+        #[allow(clippy::unnecessary_cast)]
+        let nsec_ms = (ts.tv_nsec as i64) / 1_000_000;
+        sec_ms.saturating_add(nsec_ms)
     }
 
     pub(super) fn run(cancelled: &AtomicBool) -> Outcome {
@@ -1237,5 +1260,24 @@ enp1s0\t00000000\t0104A8C0\t0003\t0\t0\t100\t00000000
             }
         );
         assert!(eth_reads.get() >= 3);
+    }
+
+    #[test]
+    fn stale_future_timestamp_does_not_permanently_block_cooldown() {
+        let f = Fixture::new();
+        // Simulate a stale persisted `last_attempt_ms` from a longer prior boot session when a
+        // new dock attachment arrives at a smaller boot clock value.
+        f.put(
+            "state/attempt.json",
+            br#"{"attachment":"old-dock|SER0|old-display","address":2,"attempted":false,"resetting":false,"capable":false,"last_attempt_ms":9000000}"#,
+        );
+        f.clock.set(1_000);
+        assert_eq!(
+            f.run_default(&AtomicBool::new(false)),
+            Outcome::Restored {
+                network_ready: true
+            }
+        );
+        assert_eq!(f.resets.get(), 1);
     }
 }
