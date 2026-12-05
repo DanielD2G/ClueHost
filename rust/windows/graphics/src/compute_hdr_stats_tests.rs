@@ -80,6 +80,27 @@ fn cursor_only_static_desktop_skips_redundant_hdr_stats_only_when_unchanged() {
     let mut new_peak = moved_cursor;
     new_peak[19] = 400;
     assert!(!should_skip_cursor_only_stats(key, false, 42, new_peak));
+
+    // A non-capture conversion (`capture == None`) must clear `last_desktop` so
+    // an older origin reappearing later with `!desktop_updated` never skips.
+    let mut tracked = None;
+    assert!(!update_desktop_stats_key(
+        &mut tracked,
+        Some((true, 42)),
+        base
+    ));
+    assert!(update_desktop_stats_key(
+        &mut tracked,
+        Some((false, 42)),
+        moved_cursor
+    ));
+    assert!(!update_desktop_stats_key(&mut tracked, None, base));
+    assert_eq!(tracked, None);
+    assert!(!update_desktop_stats_key(
+        &mut tracked,
+        Some((false, 42)),
+        moved_cursor
+    ));
 }
 
 #[test]

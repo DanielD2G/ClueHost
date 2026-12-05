@@ -302,12 +302,18 @@ impl Media {
             } else if priority.is_none() {
                 priority = Some(Priority::input());
             }
-            let idle_park = peers.is_empty()
-                && unattended.is_empty()
-                && m.roam_seqs.is_empty()
-                && m.control_seqs.is_empty()
-                && !h.controller_sessions.in_use()
-                && h.sessions.lock().unwrap().active.is_empty();
+            let enet_active = host
+                .peers()
+                .any(|peer| peer.state() != PeerState::Disconnected);
+            let idle_park = can_idle_park(
+                peers.is_empty(),
+                enet_active,
+                unattended.is_empty(),
+                m.roam_seqs.is_empty(),
+                m.control_seqs.is_empty(),
+                h.controller_sessions.in_use(),
+                h.sessions.lock().unwrap().active.is_empty(),
+            );
             let now = Instant::now();
             let timeout = if idle_park {
                 -1
@@ -835,5 +841,48 @@ fn handle_control_packet(
             }
             handle_extension_packet(h, control_wake, commands, p, s, kind, payload, encrypted);
         }
+    }
+}
+
+/// Whether the control event loop may park on an infinite wait (`timeout = -1`).
+/// Any live ENet peer state (including mid-handshake or mid-disconnect), active
+/// session, unattended session, roaming/control replay sequence, or parked
+/// controller keeps periodic ticks running so timers and expiries fire on time.
+fn can_idle_park(
+    peers_empty: bool,
+    enet_active: bool,
+    unattended_empty: bool,
+    roam_seqs_empty: bool,
+    control_seqs_empty: bool,
+    controllers_in_use: bool,
+    active_sessions_empty: bool,
+) -> bool {
+    peers_empty
+        && !enet_active
+        && unattended_empty
+        && roam_seqs_empty
+        && control_seqs_empty
+        && !controllers_in_use
+        && active_sessions_empty
+}
+
+#[cfg(test)]
+mod idle_park_tests {
+    use super::can_idle_park;
+
+    #[test]
+    fn control_loop_parks_only_when_enet_and_host_state_are_completely_idle() {
+        assert!(can_idle_park(true, false, true, true, true, false, true));
+        // Mid-handshake or mid-disconnect ENet peer must keep periodic service ticks alive
+        // even when the application-level `peers` map is empty.
+        assert!(!can_idle_park(true, true, true, true, true, false, true));
+        // Parked virtual controllers (e.g. abandoned `/launch?rlControllers=...`) must stay
+        // awake so `expire_controllers` unplugs them after the grace window.
+        assert!(!can_idle_park(true, false, true, true, true, true, true));
+        assert!(!can_idle_park(false, false, true, true, true, false, true));
+        assert!(!can_idle_park(true, false, false, true, true, false, true));
+        assert!(!can_idle_park(true, false, true, false, true, false, true));
+        assert!(!can_idle_park(true, false, true, true, false, false, true));
+        assert!(!can_idle_park(true, false, true, true, true, false, false));
     }
 }

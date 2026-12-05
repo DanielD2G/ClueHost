@@ -133,6 +133,26 @@ pub(crate) fn should_skip_cursor_only_stats(
     !desktop_updated && origin != 0 && last == Some((origin, desktop_stats_constants(values)))
 }
 
+/// Updates `last` for the current conversion and returns `true` when a
+/// cursor-only static-desktop update can safely skip the GPU stats pass.
+/// Non-capture conversions (`capture == None`) clear `last` so an older
+/// desktop origin cannot falsely skip a later scene change.
+pub(crate) fn update_desktop_stats_key(
+    last: &mut Option<DesktopStatsKey>,
+    capture: Option<(bool, u64)>,
+    values: [u32; 20],
+) -> bool {
+    let Some((desktop_updated, origin)) = capture else {
+        *last = None;
+        return false;
+    };
+    if should_skip_cursor_only_stats(*last, desktop_updated, origin, values) {
+        return true;
+    }
+    *last = desktop_stats_key(origin, values);
+    false
+}
+
 impl HdrStatsReadout {
     /// The pass's `words` for `samples` cells. A readout that disagrees with
     /// itself is an error rather than a frame without statistics.
@@ -391,21 +411,17 @@ impl Converter {
             });
         // cbuffer Config: hdr=5.
         if self.values[5] == 0 || foreign || stats.stopped {
-            if self.values[5] == 0 {
+            if self.values[5] == 0 || foreign {
                 stats.last_desktop = None;
             }
             return;
         }
-        if let Some(capture) = self.slots[slot].capture.as_ref() {
-            if should_skip_cursor_only_stats(
-                stats.last_desktop,
-                capture.desktop_updated,
-                capture.origin,
-                self.values,
-            ) {
-                return;
-            }
-            stats.last_desktop = desktop_stats_key(capture.origin, self.values);
+        let capture_info = self.slots[slot]
+            .capture
+            .as_ref()
+            .map(|capture| (capture.desktop_updated, capture.origin));
+        if update_desktop_stats_key(&mut stats.last_desktop, capture_info, self.values) {
+            return;
         }
         stats.slots[slot].queued = Some((conversion, grid(self.values[0], self.values[1])));
         self.slots[slot].stats = QUEUED;

@@ -10,7 +10,8 @@ use butterpollo_session::session::Warning;
 use butterpollo_win_io::input::GamepadThread;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex},
+    net::UdpSocket,
+    sync::{Arc, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
@@ -29,6 +30,7 @@ struct Entry {
 pub struct Pool(
     Mutex<BTreeMap<String, Entry>>,
     Mutex<Vec<Arc<GamepadThread>>>,
+    Mutex<Option<Weak<UdpSocket>>>,
 );
 /// The pool's key for `launch`'s controllers: its client and role.
 pub fn key(launch: &Launch) -> String {
@@ -72,6 +74,22 @@ fn acquire_for_checked(
         .acquire_keeping_checked(launch, config, steam_app, &kept)
 }
 impl Pool {
+    /// Registers the control worker's wake socket so preparing or acquiring a
+    /// controller wakes an idle parked control loop to run expiry sweeps.
+    pub(crate) fn set_wake(&self, wake: Weak<UdpSocket>) {
+        *self.2.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+    }
+    fn wake_control(&self) {
+        let wake = self
+            .2
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(Weak::upgrade);
+        if let Some(socket) = wake {
+            let _ = socket.send(&[1]);
+        }
+    }
     fn reap_stopped(&self) {
         self.1.lock().unwrap().retain(|pads| {
             if pads.is_stopped() {
@@ -172,6 +190,7 @@ impl Pool {
             pads.set_warnings(launch.warnings.clone());
             pads.set_policy(policy);
             self.stop_removed(removed);
+            self.wake_control();
             return Ok((pads, false));
         }
         {
@@ -219,6 +238,8 @@ impl Pool {
                 idle: Instant::now(),
             },
         );
+        drop(entries);
+        self.wake_control();
         Ok((pads, true))
     }
     /// Unplugs the pads of the controllers under `key`: a parked session is stopped and
@@ -860,6 +881,39 @@ mod tests {
 
         f.host.controller_sessions.unplug_all();
         assert!(f.host.controller_sessions.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn acquire_wakes_registered_control_socket_for_abandoned_launch_expiry() {
+        let f = crate::state::test_support::Fixture::new();
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender.connect(receiver.local_addr().unwrap()).unwrap();
+        receiver.connect(sender.local_addr().unwrap()).unwrap();
+        sender.set_nonblocking(true).unwrap();
+        receiver.set_nonblocking(true).unwrap();
+        let sender = Arc::new(sender);
+        f.host.controller_sessions.set_wake(Arc::downgrade(&sender));
+
+        let launch = f.launch(f.client(0x0020_0000), Role::Stream);
+        let config = Config::default();
+        let pads = acquire_for(&f.host, &launch, &config).unwrap();
+        assert_eq!(
+            receiver.recv(&mut [0u8; 4]).unwrap(),
+            1,
+            "initial acquire must wake a parked control worker"
+        );
+        drop(pads);
+
+        // Reusing a parked entry also wakes the control worker.
+        let reused = acquire_for(&f.host, &launch, &config).unwrap();
+        assert_eq!(
+            receiver.recv(&mut [0u8; 4]).unwrap(),
+            1,
+            "reusing a parked controller must wake a parked control worker"
+        );
+        drop(reused);
+        f.host.controller_sessions.unplug_all();
     }
 
     mod properties {

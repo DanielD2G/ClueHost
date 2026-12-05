@@ -248,6 +248,7 @@ impl HdrStats {
             image.origin,
             values,
         ) {
+            self.queued = None;
             return;
         }
         self.last_desktop = desktop_stats_key(image.origin, values);
@@ -475,5 +476,53 @@ mod hdr_stats_config_tests {
         assert_eq!(without_pointer[12..17], [0; 5]);
         assert_eq!(without_pointer[..12], values[..12]);
         assert_eq!(without_pointer[17..], values[17..]);
+    }
+
+    #[test]
+    fn cursor_only_skip_clears_stale_unsubmitted_queued_pass() {
+        let Ok(_com) = crate::capture::ComGuard::new() else {
+            return;
+        };
+        let Ok(gpu) = crate::capture::Device::new("") else {
+            return;
+        };
+        let mut stats = HdrStats::new(&gpu);
+        if stats.enable().is_err() {
+            return;
+        }
+        let mut image = crate::capture::GpuImage::upload_settled(
+            &gpu,
+            &crate::capture::Image {
+                width: 64,
+                height: 64,
+                stride: 64 * 4,
+                bytes: vec![128; 64 * 64 * 4],
+                captured: std::time::Instant::now(),
+                pixel: Pixel::Bgra8,
+            },
+        )
+        .expect("upload test image");
+        let config = butterpollo_media_policy::rtsp::Negotiated {
+            width: 64,
+            height: 64,
+            codec: 1,
+            hdr: true,
+            ..Default::default()
+        };
+        let mut values = constants(&config, (64, 64, Pixel::RgbaF16), [200., 1.0], None);
+        values[5] = 1;
+
+        image.origin = 7;
+        image.desktop_updated = true;
+        stats.queue_values(&image, values);
+        assert!(stats.queued.is_some());
+
+        // Cursor-only follow-up before `submit()` must drop the stale queued pass
+        // instead of leaving an older `GpuImage` reference queued.
+        image.desktop_updated = false;
+        values[12] = 12;
+        values[13] = 24;
+        stats.queue_values(&image, values);
+        assert!(stats.queued.is_none());
     }
 }

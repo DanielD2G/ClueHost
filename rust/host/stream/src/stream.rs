@@ -651,6 +651,8 @@ impl Media {
             })
             .ok();
         let control_wake = Arc::new(control_wake);
+        h.controller_sessions
+            .set_wake(Arc::downgrade(&control_wake));
         let m = Arc::new(Self {
             video: video.clone(),
             audio: audio.clone(),
