@@ -196,19 +196,25 @@ impl Encoder {
         self.source = Some(source);
         let repeat = std::mem::take(&mut self.repeat);
         let interval = self.interval.next(begin, repeat);
-        let budget = pyrowave::budget_with_minimum(
+        let header_bytes = pyrowave::frame_header_bytes(self.config.capture_timing);
+        let budget = pyrowave::budget_with_header(
             kbps,
             interval,
             self.config.packet_size,
             self.config.pyrowave_records,
             self.critical_fec_percentage,
             self.config.min_fec,
+            header_bytes,
         );
         if budget < 16 {
             frames.extend(self.collect(false)?);
             return Ok(frames);
         }
-        let limit = pyrowave::max_frame_bytes(self.config.packet_size, self.critical_fec);
+        let limit = pyrowave::max_frame_bytes_for_header(
+            self.config.packet_size,
+            self.critical_fec,
+            header_bytes,
+        );
         let cache_repeat = if !repeat {
             self.repeat_cache.clear();
             None
@@ -491,7 +497,12 @@ impl Encoder {
             }
             (bytes, written)
         };
-        let limit = pyrowave::max_frame_bytes(self.config.packet_size, self.critical_fec);
+        let header_bytes = pyrowave::frame_header_bytes(self.config.capture_timing);
+        let limit = pyrowave::max_frame_bytes_for_header(
+            self.config.packet_size,
+            self.critical_fec,
+            header_bytes,
+        );
         let framing = if self.config.pyrowave_records {
             if written != 1 {
                 bail!("record frame must be one codec packet");
@@ -507,20 +518,29 @@ impl Encoder {
             if frame.seq_offset != 0 {
                 repeat::shift_sequence(&mut bytes, frame.seq_offset)?;
             }
-            let payload = pyrowave::aligned_payload(self.config.packet_size);
-            let framing =
-                pyrowave::Framing::records(&bytes, payload, limit, self.config.pyrowave_row_order)?;
+            let payload =
+                pyrowave::aligned_payload_for_header(self.config.packet_size, header_bytes);
+            let framing = pyrowave::Framing::records_with_header(
+                &bytes,
+                payload,
+                limit,
+                self.config.pyrowave_row_order,
+                header_bytes,
+            )?;
             let chosen = if framing.len() <= budget {
                 Some(framing)
             } else {
                 // The framing pass left the layout; a picture that goes out
                 // whole is parsed.
-                let critical_shards = match framing.layout(payload) {
+                let critical_shards = match framing.layout_for_header(payload, header_bytes) {
                     Some(stored) => stored.critical_shards,
-                    None => pyrowave::layout(framing.view(&bytes)?, payload)?.critical_shards,
+                    None => {
+                        pyrowave::layout_with_header(framing.view(&bytes)?, payload, header_bytes)?
+                            .critical_shards
+                    }
                 };
                 let minimum = self.config.min_fec.max(pyrowave::MIN_PARITY_SHARDS);
-                let packets = (framing.len() + 8).div_ceil(self.config.packet_size - 16)
+                let packets = (framing.len() + header_bytes).div_ceil(self.config.packet_size - 16)
                     + pyrowave::critical_parity_bound(
                         critical_shards,
                         self.critical_fec_percentage as usize,

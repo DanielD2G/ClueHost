@@ -88,6 +88,7 @@ final class NvHttpJson {
         details.pyroWaveCriticalFecPercentage = snap.getInt("pyrowave_critical_fec_percentage");
         details.pyroWaveMinParityShards = snap.getInt("pyrowave_min_parity_shards");
         details.packed444Modes = snap.isNull("packed444_modes") ? -1 : snap.getInt("packed444_modes");
+        details.hostPlatform = snap.optString("host_platform", "");
         details.hostLastFailure = snap.isNull("last_failure") ? "" : snap.getString("last_failure");
     }
 

@@ -182,6 +182,7 @@ use nightjar_core::session::{self, HostInfo, Interrupt, Location, NetworkChange,
 use nightjar_policy::health::TrialOffer;
 use nightjar_policy::overlay::{HardwareAnswer, HardwarePoll};
 use nightjar_policy::stats::Stats;
+use rubylight_protocol::capture_latency::{CaptureClockTracker, CaptureLatencyTracker};
 use rubylight_protocol::control::{HostTimingRequest, LinkNotice, LinkNoticeRequest, LinkState, Reconfigure, CLOCK_SYNC_MESSAGE_TYPE, HOST_TIMING_MESSAGE_TYPE, LINK_NOTICE_MESSAGE_TYPE, RECONFIGURE_MESSAGE_TYPE};
 use rubylight_protocol::pipeline_rates::{PipelineRatesReport, PipelineRatesRequest, PIPELINE_RATES_MESSAGE_TYPE, UNKNOWN};
 use rubylight_protocol::present_clock::ClockOffset;
@@ -544,6 +545,10 @@ pub struct Streaming {
     #[cfg(windows)]
     _wlan: Option<wlan::StreamingMode>,
     offset: ClockOffset,
+    /// Conservative clock-sync tracker unified over both Rubylight 0x5537 and Vibepollo 0x5510/0x5511.
+    capture_clock: CaptureClockTracker,
+    /// Rolling 5-second capture-to-display (or capture-to-submit) latency tracker for the HUD.
+    capture_latency: CaptureLatencyTracker,
     /// The client timing CSV (`NIGHTJAR_TIMING_CSV`), off by default.
     timing_csv: Option<crate::timing_csv::TimingCsv>,
     /// What reached the glass: wp_presentation feedback of each picture (Wayland).

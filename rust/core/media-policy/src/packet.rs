@@ -171,8 +171,17 @@ impl VideoPacketizer {
     /// The conventional FEC plan of a frame of `payload_bytes`, computed once
     /// so the block layout, the FEC-limited flag and the block fill share it.
     pub fn conventional_plan(&self, payload_bytes: usize) -> ConventionalPlan {
+        self.conventional_plan_for_header(payload_bytes, crate::pyrowave::BASE_FRAME_HEADER_BYTES)
+    }
+    /// [`Self::conventional_plan`] accounting for an extended frame header (`16` bytes when
+    /// negotiated capture timing appends the 64-bit capture timestamp).
+    pub fn conventional_plan_for_header(
+        &self,
+        payload_bytes: usize,
+        header_bytes: usize,
+    ) -> ConventionalPlan {
         let slice = self.packet_size + 16 - 32;
-        let total_shards = (payload_bytes + 8).div_ceil(slice);
+        let total_shards = (payload_bytes + header_bytes).div_ceil(slice);
         let (blocks, percentage) = conventional_fec(total_shards, self.fec_percent, self.min_fec);
         let aligned = total_shards.div_ceil(blocks.max(1));
         let layout = (0..blocks)
@@ -185,13 +194,19 @@ impl VideoPacketizer {
         ConventionalPlan { layout, percentage }
     }
     pub fn fec_limited(&self, payload_bytes: usize) -> bool {
-        let shards = (payload_bytes + 8).div_ceil(self.packet_size - 16);
+        self.fec_limited_for_header(payload_bytes, crate::pyrowave::BASE_FRAME_HEADER_BYTES)
+    }
+    pub fn fec_limited_for_header(&self, payload_bytes: usize, header_bytes: usize) -> bool {
+        let shards = (payload_bytes + header_bytes).div_ceil(self.packet_size - 16);
         conventional_fec(shards, self.fec_percent, self.min_fec).1 < self.fec_percent
     }
     /// The largest payload that still gets the full `fec_percent` within
     /// Moonlight's four blocks ([`Self::fec_limited`] false). A larger frame
     /// gets less parity, and above about 1.40 MB at 1392-byte packets none.
     pub fn fec_whole_payload_limit(&self) -> usize {
+        self.fec_whole_payload_limit_for_header(crate::pyrowave::BASE_FRAME_HEADER_BYTES)
+    }
+    pub fn fec_whole_payload_limit_for_header(&self, header_bytes: usize) -> usize {
         let slice = self.packet_size - 16;
         let shards = (1..=4 * 255)
             .rev()
@@ -199,7 +214,7 @@ impl VideoPacketizer {
                 conventional_fec(shards, self.fec_percent, self.min_fec).1 >= self.fec_percent
             })
             .unwrap_or(1);
-        (shards * slice).saturating_sub(8)
+        (shards * slice).saturating_sub(header_bytes)
     }
 
     pub fn encode(
@@ -210,6 +225,27 @@ impl VideoPacketizer {
         latency_us: u64,
     ) -> Result<Vec<Vec<u8>>> {
         self.encode_recovery(payload, idr, false, timestamp, latency_us)
+    }
+    /// Like [`Self::encode`], appending a 64-bit LE capture-start timestamp to the video short
+    /// frame header when `capture_start_us` is `Some`.
+    pub fn encode_with_capture(
+        &mut self,
+        payload: &[u8],
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        capture_start_us: Option<u64>,
+    ) -> Result<Vec<Vec<u8>>> {
+        self.encode_frame(
+            payload.into(),
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            capture_start_us,
+            None,
+        )
     }
     pub fn encode_recovery(
         &mut self,
@@ -225,6 +261,7 @@ impl VideoPacketizer {
             after_invalidation,
             timestamp,
             latency_us,
+            None,
             None,
         )
     }
@@ -244,6 +281,7 @@ impl VideoPacketizer {
             false,
             timestamp,
             latency_us,
+            None,
             Some(fec),
         )
     }
@@ -293,12 +331,26 @@ impl VideoPacketizer {
         fec: PyrowaveFec,
         pool: Option<&'a BlockPool>,
     ) -> Result<(usize, bool, impl Iterator<Item = Result<PooledBlock>> + 'a)> {
+        self.pyrowave_blocks_pooled_with_capture(payload, timestamp, latency_us, None, fec, pool)
+    }
+    /// Like [`Self::pyrowave_blocks_pooled`], appending a 64-bit LE capture-start timestamp when
+    /// `capture_start_us` is `Some`.
+    pub fn pyrowave_blocks_pooled_with_capture<'a>(
+        &'a mut self,
+        payload: impl Into<Payload<'a>>,
+        timestamp: u32,
+        latency_us: u64,
+        capture_start_us: Option<u64>,
+        fec: PyrowaveFec,
+        pool: Option<&'a BlockPool>,
+    ) -> Result<(usize, bool, impl Iterator<Item = Result<PooledBlock>> + 'a)> {
         let (count, limited, mut next) = self.frame_blocks(
             payload.into(),
             true,
             false,
             timestamp,
             latency_us,
+            capture_start_us,
             Some(fec),
             None,
         )?;
@@ -341,6 +393,7 @@ impl VideoPacketizer {
             latency_us,
             None,
             None,
+            None,
         )?;
         Ok((count, next))
     }
@@ -356,17 +409,42 @@ impl VideoPacketizer {
         latency_us: u64,
         plan: &ConventionalPlan,
     ) -> Result<(usize, impl FnMut(&mut PacketBlock) -> Result<usize> + 'a)> {
+        self.conventional_blocks_planned_with_capture(
+            payload,
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            None,
+            plan,
+        )
+    }
+    /// Like [`Self::conventional_blocks_planned`], appending a 64-bit LE capture-start timestamp
+    /// when `capture_start_us` is `Some`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn conventional_blocks_planned_with_capture<'a>(
+        &'a mut self,
+        payload: &'a [u8],
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        capture_start_us: Option<u64>,
+        plan: &ConventionalPlan,
+    ) -> Result<(usize, impl FnMut(&mut PacketBlock) -> Result<usize> + 'a)> {
         let (count, _, next) = self.frame_blocks(
             payload.into(),
             idr,
             after_invalidation,
             timestamp,
             latency_us,
+            capture_start_us,
             None,
             Some(plan),
         )?;
         Ok((count, next))
     }
+    #[allow(clippy::too_many_arguments)]
     fn encode_frame(
         &mut self,
         payload: Payload,
@@ -374,6 +452,7 @@ impl VideoPacketizer {
         after_invalidation: bool,
         timestamp: u32,
         latency_us: u64,
+        capture_start_us: Option<u64>,
         pyrowave: Option<PyrowaveFec>,
     ) -> Result<Vec<Vec<u8>>> {
         let (count, _, mut next) = self.frame_blocks(
@@ -382,6 +461,7 @@ impl VideoPacketizer {
             after_invalidation,
             timestamp,
             latency_us,
+            capture_start_us,
             pyrowave,
             None,
         )?;
@@ -403,6 +483,7 @@ impl VideoPacketizer {
         after_invalidation: bool,
         timestamp: u32,
         latency_us: u64,
+        capture_start_us: Option<u64>,
         pyrowave: Option<PyrowaveFec>,
         conventional: Option<&ConventionalPlan>,
     ) -> Result<(
@@ -416,42 +497,46 @@ impl VideoPacketizer {
         {
             bail!("invalid packetizer parameters");
         }
+        let header_len = crate::pyrowave::frame_header_bytes(capture_start_us.is_some());
         let block_size = self.packet_size + 16;
         let slice = block_size - 32;
         let payload_len = payload.len();
         if payload_len == 0 {
             bail!("encoded frame is empty");
         }
-        if payload_len > slice * 4092 - 8 {
+        if payload_len > slice * 4092 - header_len {
             // The dropped frame still takes its index: Moonlight notices a
             // lost frame only from the gap, and would otherwise decode the
             // next frames against a picture it never received.
             self.frame = self.frame.wrapping_add(1);
             bail!("encoded frame exceeds Moonlight packet limit");
         }
-        let total = payload_len + 8;
+        let total = payload_len + header_len;
         let total_shards = total.div_ceil(slice);
-        let aligned = crate::pyrowave::aligned_payload(self.packet_size);
+        let aligned = crate::pyrowave::aligned_payload_for_header(self.packet_size, header_len);
         // A framed picture carries the layout its framing pass computed; one
         // that arrives as plain bytes is parsed.
-        let layout: Option<Cow<'a, crate::pyrowave::Layout>> = match payload.stored_layout(aligned)
-        {
-            Some(stored) if pyrowave.as_ref().is_some_and(|p| p.records) => {
-                Some(Cow::Borrowed(stored))
-            }
-            _ => pyrowave
-                .as_ref()
-                .filter(|p| p.records)
-                .map(|_| crate::pyrowave::layout(payload, aligned).map(Cow::Owned))
-                .transpose()?,
-        };
+        let layout: Option<Cow<'a, crate::pyrowave::Layout>> =
+            match payload.stored_layout_for_header(aligned, header_len) {
+                Some(stored) if pyrowave.as_ref().is_some_and(|p| p.records) => {
+                    Some(Cow::Borrowed(stored))
+                }
+                _ => pyrowave
+                    .as_ref()
+                    .filter(|p| p.records)
+                    .map(|_| {
+                        crate::pyrowave::layout_with_header(payload, aligned, header_len)
+                            .map(Cow::Owned)
+                    })
+                    .transpose()?,
+            };
         let critical = layout.as_ref().map_or(0, |l| l.critical_shards);
         let minimum = if pyrowave.is_some() {
             self.min_fec.max(2)
         } else {
             self.min_fec
         };
-        let mut header = [0u8; 8];
+        let mut header = [0u8; 16];
         header[0] = 1;
         header[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
         header[3] = if idr {
@@ -465,6 +550,9 @@ impl VideoPacketizer {
         header[4..6]
             .copy_from_slice(&((if last == 0 { slice } else { last }) as u16).to_le_bytes());
         header[6..8].copy_from_slice(&(critical as u16).to_le_bytes());
+        if let Some(ts) = capture_start_us {
+            header[8..16].copy_from_slice(&ts.to_le_bytes());
+        }
         if pyrowave.as_ref().is_some_and(|pyro| {
             total_shards > 4000 || pyro.critical_percentage > 255 || minimum > 255
         }) {
@@ -562,7 +650,7 @@ impl VideoPacketizer {
                     count,
                     percentage: planned.percentage,
                     minimum,
-                    header: &header,
+                    header: &header[..header_len],
                     layout: layout.as_deref(),
                     sealer: sealer.as_deref(),
                     timestamp,
@@ -697,7 +785,7 @@ struct BlockFill<'a> {
     count: usize,
     percentage: usize,
     minimum: usize,
-    header: &'a [u8; 8],
+    header: &'a [u8],
     layout: Option<&'a crate::pyrowave::Layout>,
     sealer: Option<&'a crypto::PacketSealer>,
     timestamp: u32,

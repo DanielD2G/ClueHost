@@ -51,7 +51,14 @@ impl InlineSender {
         ctx.s
             .frame_warp
             .tag(wire_frame, claim.as_ref().map(|claim| claim.presented));
-        let plan = self.packetizer.conventional_plan(frame.bytes.len());
+        let header_bytes =
+            butterpollo_media_policy::pyrowave::frame_header_bytes(ctx.s.config.capture_timing);
+        let capture_start_us = ctx.s.config.capture_timing.then(|| {
+            butterpollo_media_policy::clock_sync::capture_timestamp_us(Some(self.start), captured)
+        });
+        let plan = self
+            .packetizer
+            .conventional_plan_for_header(frame.bytes.len(), header_bytes);
         let fec_limited = plan.limited(self.packetizer.fec_percent);
         let packet_bytes =
             self.packetizer.packet_size + 16 + if self.packetizer.key.is_some() { 32 } else { 0 };
@@ -103,12 +110,13 @@ impl InlineSender {
         // session.
         let packetize_started = Instant::now();
         let processing = micros(packetize_started.saturating_duration_since(processing_started));
-        let prepared_blocks = self.packetizer.conventional_blocks_planned(
+        let prepared_blocks = self.packetizer.conventional_blocks_planned_with_capture(
             &frame.bytes,
             frame.idr,
             frame.after_invalidation,
             timestamp,
             processing,
+            capture_start_us,
             &plan,
         );
         if let Err(error) = &prepared_blocks {

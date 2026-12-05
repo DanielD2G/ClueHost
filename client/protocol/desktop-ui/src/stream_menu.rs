@@ -4,6 +4,7 @@
 //! nothing but a controller.
 
 use egui::{vec2, RichText, Ui};
+use nightjar_policy::http::HostPlatform;
 use nightjar_policy::shortcuts::{self as format, Shortcut, Shortcuts};
 use nightjar_policy::control_center::{Dock, Gates, Module};
 use nightjar_policy::stream_menu::{self as model, Cell, Hotkey, Offer};
@@ -354,7 +355,20 @@ pub fn tab_cards(
     hotkey: Option<Hotkey>,
     focus_first: bool,
 ) -> Option<Chosen> {
-    cards_for_modules(ui, dock, tab.modules(), saved, hotkey, focus_first)
+    tab_cards_for_platform(ui, dock, tab, saved, hotkey, focus_first, HostPlatform::Windows)
+}
+
+/// Platform-aware [`tab_cards`]: formats shortcut card hints using the host OS's modifier names.
+pub fn tab_cards_for_platform(
+    ui: &mut Ui,
+    dock: &Dock,
+    tab: crate::ui::control_center::DrawerTab,
+    saved: &Shortcuts,
+    hotkey: Option<Hotkey>,
+    focus_first: bool,
+    platform: HostPlatform,
+) -> Option<Chosen> {
+    cards_for_modules(ui, dock, tab.modules(), saved, hotkey, focus_first, platform)
 }
 
 fn cards_for_modules(
@@ -364,6 +378,7 @@ fn cards_for_modules(
     saved: &Shortcuts,
     hotkey: Option<Hotkey>,
     focus_first: bool,
+    platform: HostPlatform,
 ) -> Option<Chosen> {
     let pressed = hotkey
         .and_then(|key| dock.hotkey(key))
@@ -398,7 +413,7 @@ fn cards_for_modules(
             }
             Cell::Shortcut(n) => {
                 let shortcut = &saved.data[*n];
-                let keys = keys_under(&shortcut.name, &shortcut.keys);
+                let keys = keys_under_for_platform(&shortcut.name, &shortcut.keys, platform);
                 let card = cards::Card { icon: Icon::Keyboard, label: &shortcut.name, state: keys.as_deref(), on: None, cap: None };
                 cards::card(ui, egui::Id::unique(("control-center-shortcut", *n)), width, &card)
             }
@@ -515,8 +530,13 @@ pub enum ShortcutChoice {
 
 /// A shortcut's keys under its name, left out when the name already says them (Caps Lock, the
 /// editor's default name), as on Android.
+#[cfg_attr(not(test), allow(dead_code))]
 fn keys_under(name: &str, keys: &[String]) -> Option<String> {
-    let chord = format::chord_label(keys);
+    keys_under_for_platform(name, keys, HostPlatform::Windows)
+}
+
+fn keys_under_for_platform(name: &str, keys: &[String], platform: HostPlatform) -> Option<String> {
+    let chord = format::chord_label_for_platform(keys, platform);
     (chord != name).then_some(chord)
 }
 
@@ -524,15 +544,20 @@ fn keys_under(name: &str, keys: &[String]) -> Option<String> {
 /// their own and Add as tiles that send at once, then each saved one to edit. The saved ones come
 /// first so a new built-in never pushes them along (nightjar#61).
 pub fn shortcuts_page(ui: &mut Ui, saved: &Shortcuts, focus_first: bool) -> Option<ShortcutChoice> {
-    let built = format::built_ins(&saved.data);
+    shortcuts_page_for_platform(ui, saved, focus_first, HostPlatform::Windows)
+}
+
+/// Platform-aware [`shortcuts_page`] that formats key hints and built-in chords for `platform`.
+pub fn shortcuts_page_for_platform(ui: &mut Ui, saved: &Shortcuts, focus_first: bool, platform: HostPlatform) -> Option<ShortcutChoice> {
+    let built = format::built_ins_for_platform(&saved.data, platform);
     let add = saved.data.len() < format::MAX_SHORTCUTS;
     let count = built.len() + saved.data.len() + usize::from(add);
     let picked = tiles(ui, count, |ui, index, width| {
         let response = if let Some(s) = saved.data.get(index) {
-            menu_style::tile(ui, width, Icon::Keyboard, &s.name, keys_under(&s.name, &s.keys).as_deref(), None, None)
+            menu_style::tile(ui, width, Icon::Keyboard, &s.name, keys_under_for_platform(&s.name, &s.keys, platform).as_deref(), None, None)
         } else if let Some(b) = built.get(index - saved.data.len()) {
             let keys: Vec<String> = b.keys.iter().map(|k| k.to_string()).collect();
-            menu_style::tile(ui, width, Icon::Keyboard, built_in_label(b.id), Some(&format::chord_label(&keys)), None, None)
+            menu_style::tile(ui, width, Icon::Keyboard, built_in_label(b.id), Some(&format::chord_label_for_platform(&keys, platform)), None, None)
         } else {
             menu_style::tile(ui, width, Icon::Plus, tr("Add shortcut"), None, None, None)
         };
@@ -554,7 +579,7 @@ pub fn shortcuts_page(ui: &mut Ui, saved: &Shortcuts, focus_first: bool) -> Opti
     if !saved.data.is_empty() {
         menu_style::caption(ui, tr("Edit shortcuts"));
         for (index, shortcut) in saved.data.iter().enumerate() {
-            if menu_style::action_keys(ui, Icon::Sliders, &shortcut.name, Some(&format::chord_label(&shortcut.keys))).clicked() {
+            if menu_style::action_keys(ui, Icon::Sliders, &shortcut.name, Some(&format::chord_label_for_platform(&shortcut.keys, platform))).clicked() {
                 choice = Some(ShortcutChoice::Edit(index));
             }
         }
@@ -590,11 +615,20 @@ impl Draft {
 
     /// Saves into `saved`; false with the reason kept for the page when refused.
     pub fn save(&mut self, saved: &mut Shortcuts) -> bool {
+        self.save_for_platform(saved, HostPlatform::Windows)
+    }
+
+    /// Saves into `saved`, naming an unnamed chord with `platform`'s key labels.
+    pub fn save_for_platform(&mut self, saved: &mut Shortcuts, platform: HostPlatform) -> bool {
         if self.keys.is_empty() {
             self.error = Some(crate::shortcuts::error_text(&format::ShortcutError::ChordLength));
             return false;
         }
-        let name = if self.name.trim().is_empty() { format::chord_label(&self.keys) } else { self.name.clone() };
+        let name = if self.name.trim().is_empty() {
+            format::chord_label_for_platform(&self.keys, platform)
+        } else {
+            self.name.clone()
+        };
         match saved.save(self.id.as_deref(), &name, &self.keys, "desktop") {
             Ok(_) => true,
             Err(error) => {
@@ -635,7 +669,12 @@ fn extra_keys(keys: &[String]) -> Vec<String> {
 /// The editor: name, the chord so far, the key caps, then Save, Cancel and, for a saved
 /// shortcut, Delete.
 pub fn editor(ui: &mut Ui, draft: &mut Draft, saved: &mut Shortcuts, focus_first: bool) -> Edited {
-    let chord = format::chord_label(&draft.keys);
+    editor_for_platform(ui, draft, saved, focus_first, HostPlatform::Windows)
+}
+
+/// Platform-aware [`editor`] that labels key caps and chord previews for `platform`.
+pub fn editor_for_platform(ui: &mut Ui, draft: &mut Draft, saved: &mut Shortcuts, focus_first: bool, platform: HostPlatform) -> Edited {
+    let chord = format::chord_label_for_platform(&draft.keys, platform);
     let hint = if draft.keys.is_empty() { tr("Shortcut name").to_owned() } else { chord.clone() };
     let name = ui.add(egui::TextEdit::singleline(&mut draft.name).hint_text(hint).desired_width(f32::INFINITY).char_limit(format::MAX_NAME));
     crate::ui::name_for_readers(ui, &name, tr("Shortcut name"), "");
@@ -649,7 +688,7 @@ pub fn editor(ui: &mut Ui, draft: &mut Draft, saved: &mut Shortcuts, focus_first
     let caps: Vec<&str> = extra.iter().map(String::as_str).chain(format::PICKER.iter().copied()).collect();
     let widest = caps
         .iter()
-        .map(|key| ui.painter().layout_no_wrap(format::key_label(key), regular(text::LABEL), *ON_SURFACE).size().x)
+        .map(|key| ui.painter().layout_no_wrap(format::key_label_for_platform(key, platform), regular(text::LABEL), *ON_SURFACE).size().x)
         .fold(0.0, f32::max);
     let available = ui.available_width();
     let columns = picker_columns(available, widest, 2.0 * ui.spacing().button_padding.x);
@@ -659,7 +698,7 @@ pub fn editor(ui: &mut Ui, draft: &mut Draft, saved: &mut Shortcuts, focus_first
             ui.spacing_mut().item_spacing.x = PICKER_GAP;
             for key in row {
                 let picked = draft.keys.iter().any(|k| k == key);
-                let cap = egui::Button::new(RichText::new(format::key_label(key)).font(regular(text::LABEL))).selected(picked).min_size(vec2(width, 32.0));
+                let cap = egui::Button::new(RichText::new(format::key_label_for_platform(key, platform)).font(regular(text::LABEL))).selected(picked).min_size(vec2(width, 32.0));
                 let response = ui.add(cap);
                 if focus_first && *key == caps[0] {
                     response.request_focus();
@@ -680,7 +719,7 @@ pub fn editor(ui: &mut Ui, draft: &mut Draft, saved: &mut Shortcuts, focus_first
     ui.add_space(space::M);
     let mut edited = Edited::Stay;
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled_ui(!draft.keys.is_empty(), |ui| menu_style::button(ui, tr("Save"))).inner.clicked() && draft.save(saved) {
+        if ui.add_enabled_ui(!draft.keys.is_empty(), |ui| menu_style::button(ui, tr("Save"))).inner.clicked() && draft.save_for_platform(saved, platform) {
             edited = Edited::Changed;
         }
         if menu_style::button(ui, tr("Cancel")).clicked() {

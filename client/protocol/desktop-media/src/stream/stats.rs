@@ -320,7 +320,13 @@ impl Streaming {
             lines.push(("Mouse".into(), line.into()));
         }
         lines.extend(host_lines(&w));
-        if w.latency_n > 0 {
+        let now_us = session::now_us();
+        let capture_latency = self
+            .capture_latency
+            .stats(now_us, self.capture_clock.active_generation(now_us));
+        if let Some(latency) = capture_latency {
+            lines.push((latency.label().into(), latency.format_hud(true)));
+        } else if w.latency_n > 0 {
             lines.push((
                 "Latency".into(),
                 format!(
@@ -373,6 +379,7 @@ impl Streaming {
             decode_ms: (decoded > 0).then_some(decode_ms as f32),
             render_ms: (w.shown > 0).then(|| (avg(w.render_us as f64, w.shown) / 1000.0) as f32),
             decoder_drops: (decoder_drops > 0).then_some(decoder_drops),
+            capture_latency,
         };
         self.last_video_bytes = video_bytes;
         self.last_wire_bytes = wire_bytes;

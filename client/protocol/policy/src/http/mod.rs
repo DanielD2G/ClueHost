@@ -62,7 +62,7 @@ pub use pc_power::{
 pub use remote_check_types::{
     verification_problem, ConnectionTestStats, RemoteCheck, RemoteOutcome, REMOTE_CHECK_PROBES,
 };
-pub use serverinfo::{parse_version_quad, ServerInfo};
+pub use serverinfo::{parse_version_quad, HostPlatform, ServerInfo};
 pub use session_guests::{
     guest_ended, join_refused, GuestAction, GuestRequest, InviteCreate, InviteCreated,
     SessionGuest, SessionGuests, EXPIRED, FEATURE_GUEST_INVITES, FEATURE_SESSION_GUESTS,

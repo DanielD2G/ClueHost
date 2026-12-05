@@ -671,4 +671,26 @@ public class PerformanceOverlayTest {
         assertTrue(text, text.contains("VSyncs pro Bild: 0: 2,5% · 1: 95,0% · 3: 2,5%"));
         assertNull(PerformanceOverlay.presentJitterText(context(Locale.US), null));
     }
+
+    @Test
+    public void captureLatencyLineShowsConservativeUncertaintyAndAttachesToOverlay() {
+        double[] display = new double[] {14.24, 18.61, 1.32, 1.0, 24.0};
+        assertEquals("Latency: 14.2 ms (±1.4 ms) capture to display",
+                PerformanceOverlay.captureLatencyLine(Locale.US, display, false));
+        assertEquals("Latency: 14.2 ms (±1.4 ms) · p95 18.6 ms capture to display",
+                PerformanceOverlay.captureLatencyLine(Locale.US, display, true));
+
+        double[] submit = new double[] {9.05, 11.4, 0.41, 0.0, 12.0};
+        assertEquals("Latency: 9.1 ms (±0.5 ms) capture to submit",
+                PerformanceOverlay.captureLatencyLine(Locale.US, submit, false));
+
+        assertNull(PerformanceOverlay.captureLatencyLine(Locale.US, null, false));
+        assertNull(PerformanceOverlay.captureLatencyLine(Locale.US, new double[] {10.0, 12.0, 1.0, 1.0, 0.0}, false));
+        assertNull(PerformanceOverlay.captureLatencyLine(Locale.US, new double[] {Double.NaN, 12.0, 1.0, 1.0, 5.0}, false));
+
+        String base = "Rendered: 60.0 FPS";
+        assertEquals("Rendered: 60.0 FPS\nLatency: 14.2 ms (±1.4 ms) capture to display",
+                PerformanceOverlay.withCaptureLatency(base, Locale.US, display, false).toString());
+        assertEquals(base, PerformanceOverlay.withCaptureLatency(base, Locale.US, null, false).toString());
+    }
 }

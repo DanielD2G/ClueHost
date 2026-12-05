@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use rubylight_protocol::capture_latency::CaptureClockRequest;
 use rubylight_protocol::control::ClockSyncRequest;
 
 use super::events::{self, ConnectionStatus, ControlEvent, HdrMetadata};
@@ -65,6 +66,9 @@ pub struct SessionOptions {
     /// Send Foundation Sunshine's once-a-second 0x5510 FEC summary
     /// (`RtspOutcome::fec_summaries`).
     pub fec_summaries: bool,
+    /// Negotiated capture-timing extension (`RtspOutcome::capture_timing`): accepts 0x5511
+    /// capture-clock replies and permits 0x5510 capture-clock probes when `fec_summaries` is off.
+    pub capture_timing: bool,
 }
 
 /// Wrap-safe 32-bit sequence ordering: whether `a` precedes `b` modulo 2^32.
@@ -231,6 +235,11 @@ impl ControlSession {
         {
             return Err(SendError::Unsupported);
         }
+        if matches!(message, ClientMessage::CaptureClockRequest(_))
+            && (!self.options.capture_timing || self.options.fec_summaries)
+        {
+            return Err(SendError::Unsupported);
+        }
         if let ClientMessage::CursorShapeRequest {
             enabled,
             want_position,
@@ -284,6 +293,14 @@ impl ControlSession {
         }))?;
         self.clock_sync_sequence = sequence;
         Ok(sequence)
+    }
+
+    /// Queues a Vibepollo / Rubylight capture-clock probe (`0x5510`, 8 bytes LE) stamped
+    /// `client_us`. Refused unless capture timing was negotiated without `fec_summaries`.
+    pub fn send_capture_clock_probe(&mut self, client_us: u64) -> Result<(), SendError> {
+        self.send(ClientMessage::CaptureClockRequest(CaptureClockRequest {
+            client_us,
+        }))
     }
 
     /// Queues an encoded input packet (see [`crate::input`]).
@@ -524,6 +541,9 @@ impl ControlSession {
             ptype::CONTROLLER_AUDIO_CONTROL if extensions => events::controller_audio_control(p),
             ptype::HOST_TIMING if extensions => events::host_timing(p),
             ptype::CLOCK_SYNC if extensions => events::clock_sync(p, now),
+            ptype::CAPTURE_CLOCK_REPLY if extensions && self.options.capture_timing => {
+                events::capture_clock(p, now)
+            }
             ptype::LINK_NOTICE if extensions => events::link_notice(p),
             ptype::TEXT_INPUT if extensions => events::text_input(p),
             ptype::PIPELINE_RATES if extensions => events::pipeline_rates(p),

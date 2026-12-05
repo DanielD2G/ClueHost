@@ -219,6 +219,7 @@ pub(super) fn start(
         listener.warn(&format!("Packed 4:4:4: {reason}; streaming 8-bit SDR"));
     }
     listener.host_control_messages(&outcome.host_control_messages);
+    listener.capture_timing(outcome.capture_timing);
     listener.host_packed444_modes(outcome.host_packed444_modes);
     listener.announced_hdr_format(if outcome.dolby_vision_full_range {
         outcome.hdr_format | rubylight_protocol::hdr::DV_81_FULL_RANGE
@@ -278,6 +279,7 @@ pub(super) fn start(
         colorspace: stream.color_space as u8,
         encryption_key: video_encrypted.then_some(stream.remote_input_aes_key),
         early_chunks: video_decoder.wants_early_chunks(),
+        capture_timing: outcome.capture_timing,
     });
     // The host runs congestion control on per-packet arrivals (0x5547).
     if caps.supports_control_message(
@@ -308,6 +310,7 @@ pub(super) fn start(
     let options = SessionOptions {
         reference_frame_invalidation: outcome.reference_frame_invalidation_enabled(),
         fec_summaries: outcome.fec_summaries,
+        capture_timing: outcome.capture_timing,
     };
     let (client, control) =
         driver::connect(driver_config, caps, &stream.remote_input_aes_key, options).map_err(

@@ -272,6 +272,14 @@ public final class NightjarJni {
 
     public static native boolean sendClockSyncProbe();
 
+    public static native boolean tickCaptureClockProbe();
+
+    public static native void recordCaptureLatencySubmit(int frameNumber, long submitTimeNs);
+
+    public static native void recordCaptureLatencyDisplay(int frameNumber, long displayTimeNs);
+
+    public static native boolean captureLatencyStats(long[] out);
+
     public static native void presentClockStart(int minIntervalUs, boolean adaptive);
 
     public static native void presentClockStop();

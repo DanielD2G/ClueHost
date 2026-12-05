@@ -87,6 +87,7 @@ pub(crate) fn server_info_json(info: &ServerInfo) -> Value {
     json!({
         "raw": info.raw,
         "hostname": info.hostname,
+        "host_platform": info.host_platform.as_str(),
         "unique_id": info.unique_id,
         "app_version": info.app_version,
         "gfe_version": info.gfe_version,

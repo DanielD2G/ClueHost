@@ -258,6 +258,35 @@ public final class PerformanceOverlay {
         return TextUtils.concat(statistics, "\n", context.getString(R.string.perf_overlay_decoder_drops, decoderDrops));
     }
 
+    /**
+     * Formats clock-synced end-to-end capture-to-display (or capture-to-submit) latency with a
+     * conservative upward-rounded uncertainty bound matching desktop's {@code CaptureLatencyStats::format_hud}.
+     */
+    public static String captureLatencyLine(boolean displayConfirmed, long medianUs, long p95Us,
+                                            long uncertaintyUs, boolean includeP95) {
+        if (medianUs < 0 || uncertaintyUs < 0) return null;
+        long medTenths = (medianUs + 50L) / 100L;
+        long boundTenths = (uncertaintyUs + 99L) / 100L;
+        StringBuilder sb = new StringBuilder();
+        sb.append("Latency: ")
+                .append(medTenths / 10L).append('.').append(medTenths % 10L)
+                .append(" ms (±")
+                .append(boundTenths / 10L).append('.').append(boundTenths % 10L)
+                .append(" ms)");
+        if (includeP95 && p95Us >= 0) {
+            long p95Tenths = (p95Us + 50L) / 100L;
+            sb.append(" · p95 ").append(p95Tenths / 10L).append('.').append(p95Tenths % 10L).append(" ms");
+        }
+        sb.append(displayConfirmed ? " capture to display" : " capture to submit");
+        return sb.toString();
+    }
+
+    /** Appends the clock-synced capture-to-display latency line to the Statistics overlay when present. */
+    public static CharSequence withCaptureLatency(CharSequence statistics, String line) {
+        if (line == null || line.isEmpty()) return statistics;
+        return TextUtils.concat(statistics, "\n", line);
+    }
+
     public static Health health(float shownFps, float receivedFps, float networkMs, float frameLossPercent,
                                 float decodeMs) {
         return health(shownFps, receivedFps, -1, networkMs, frameLossPercent, decodeMs);

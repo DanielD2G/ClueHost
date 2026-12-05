@@ -184,12 +184,14 @@ async fn connection(
         // offered, which needs no FFmpeg. A probe that can't run (FFmpeg's folder unknown, or
         // the probe panicked) refuses the request with a 500, never by dropping the connection.
         let mut dolby = 0;
+        let mut launch_audio_channels = 2u8;
         let mut audio_check = None;
         let mut probe_failed = None;
         if matches!(req.method.as_str(), "DESCRIBE" | "ANNOUNCE") {
             use crate::stream::audio_encoder::{check_announce, dolby_codecs, launch_channels};
             let directory = ffmpeg_directory(&h);
             let channels = launch_channels(&launch.options);
+            launch_audio_channels = channels;
             let announced = (req.method == "ANNOUNCE")
                 .then(|| Negotiated::from_sdp(&req.body).ok())
                 .flatten();
@@ -304,6 +306,25 @@ async fn connection(
                         );
                     }
                     body.extend_from_slice(
+                        format!(
+                            "a={}:1\r\n",
+                            rubylight_protocol::capture_latency::DESCRIBE_ATTRIBUTE
+                        )
+                        .as_bytes(),
+                    );
+                    if let Some(offer) = butterpollo_media_policy::audio_passthrough::ss_audio_codec_offer(
+                        dolby,
+                        launch_audio_channels,
+                    ) {
+                        body.extend_from_slice(
+                            format!(
+                                "a={}:{offer}\r\n",
+                                butterpollo_media_policy::audio_passthrough::SS_OFFER_ATTRIBUTE
+                            )
+                            .as_bytes(),
+                        );
+                    }
+                    body.extend_from_slice(
                         crate::extensions::stream_offered(&h, &config, dolby, &launch)
                             .describe_lines()
                             .as_bytes(),
@@ -346,11 +367,12 @@ async fn connection(
                 }
                 "ANNOUNCE" => {
                     let mut negotiated = Negotiated::from_sdp(&req.body)?;
-                    if negotiated.audio_channels == 2
-                        && let Some(host) = req.headers.get("host")
-                    {
-                        negotiated.audio_quality = !host.contains("0.0.0.0");
-                    }
+                    butterpollo_media_policy::audio_passthrough::apply_announce_audio(
+                        &mut negotiated,
+                        dolby,
+                        launch_audio_channels,
+                        req.headers.get("host").map(String::as_str),
+                    );
                     let config = crate::stream::effective_config(&h, &launch)?;
                     // A host-wide cap (`max_stream_resolution`) codes a smaller
                     // picture than the client asked for; the stream's display
@@ -534,6 +556,11 @@ async fn connection(
                         note_pyrowave_minimum(&launch.warnings, &negotiated);
                         h.clear_failure(&launch.client.uuid);
                         mics.lock().unwrap().remove(&launch.id);
+                        headers.extend(
+                            butterpollo_media_policy::audio_passthrough::announce_response_headers(
+                                &negotiated,
+                            ),
+                        );
                         configs
                             .lock()
                             .unwrap()

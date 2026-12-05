@@ -66,6 +66,9 @@ pub struct VideoConfig {
     /// ([`VideoSink::chunk`]), ahead of the completed [`Frame`]. Ignored without
     /// `pyrowave_records`; the frames themselves are the same either way.
     pub early_chunks: bool,
+    /// Negotiated capture-timing extension (`x-ml-video.captureTiming:1`): each short video frame
+    /// header has an 8-byte LE host capture-start timestamp (us) appended.
+    pub capture_timing: bool,
 }
 
 impl VideoConfig {
@@ -139,6 +142,9 @@ pub struct Frame {
     pub presentation_time_us: u64,
     /// The RTP timestamp in 90 kHz units.
     pub rtp_timestamp: u32,
+    /// Host capture-start timestamp in microseconds (on the host's capture-clock domain) when
+    /// negotiated capture timing is active; 0 when unavailable.
+    pub capture_start_host_us: u64,
     pub hdr_active: bool,
     pub colorspace: u8,
     data: FrameBytes,

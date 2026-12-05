@@ -259,3 +259,34 @@ fn invalid_replies() {
     assert!(parse_version_quad("7.1.431").is_err());
     assert!(parse_version_quad("7.-1.431.0").is_err());
 }
+
+#[test]
+fn parses_host_platform_element_for_os_aware_hints() {
+    let base = "<root status_code=\"200\"><uniqueid>u</uniqueid><state>S_SERVER_FREE</state><PairStatus>1</PairStatus>";
+    assert_eq!(
+        ServerInfo::parse(&format!("{base}<HostPlatform>windows</HostPlatform></root>"), 47989)
+            .unwrap()
+            .host_platform,
+        HostPlatform::Windows
+    );
+    assert_eq!(
+        ServerInfo::parse(&format!("{base}<HostPlatform>Linux</HostPlatform></root>"), 47989)
+            .unwrap()
+            .host_platform,
+        HostPlatform::Linux
+    );
+    assert_eq!(
+        ServerInfo::parse(&format!("{base}<HostPlatform> macos </HostPlatform></root>"), 47989)
+            .unwrap()
+            .host_platform,
+        HostPlatform::MacOs
+    );
+    assert_eq!(
+        ServerInfo::parse(&format!("{base}</root>"), 47989)
+            .unwrap()
+            .host_platform,
+        HostPlatform::Unknown
+    );
+    assert_eq!(HostPlatform::parse(Some("darwin")), HostPlatform::MacOs);
+    assert_eq!(HostPlatform::parse(Some("freebsd")), HostPlatform::Unknown);
+}

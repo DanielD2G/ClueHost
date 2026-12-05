@@ -74,6 +74,7 @@ fn receiver(fixture: &Fixture) -> VideoReceiver {
         early_chunks: false,
         colorspace: COLORSPACE_REC_709,
         encryption_key: fixture.key,
+        capture_timing: false,
     })
 }
 

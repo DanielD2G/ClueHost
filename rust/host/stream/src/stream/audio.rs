@@ -353,10 +353,18 @@ impl Media {
                 tracing::info!(
                     codec = codec.name(),
                     channels = s.config.audio_channels,
+                    high_quality = s.config.audio_quality,
+                    unchunked = s.config.audio_unchunked,
                     packet_ms,
                     "audio passthrough"
                 );
-                AudioEncoder::passthrough(&directory, codec, s.config.audio_channels)?
+                AudioEncoder::passthrough_with_quality(
+                    &directory,
+                    codec,
+                    s.config.audio_channels,
+                    s.config.audio_quality,
+                    s.config.audio_unchunked,
+                )?
             }
         };
         let mut output: Box<dyn AudioSink + '_> = match webrtc {

@@ -285,6 +285,11 @@ impl Streaming {
         if self.facts.clock_sync && self.last_probe.elapsed() >= Duration::from_millis(250) {
             self.last_probe = Instant::now();
             let _ = self.session.send_clock_sync_probe(session::now_us());
+        } else if self.facts.capture_timing && !self.facts.clock_sync {
+            let now_us = session::now_us();
+            if self.capture_clock.begin_probe(now_us) {
+                let _ = self.session.send_capture_clock_probe(now_us);
+            }
         }
     }
 

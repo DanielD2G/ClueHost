@@ -180,6 +180,8 @@ pub(super) enum AudioEncoder {
     Pcm(Vec<u8>),
     Dolby {
         encoder: Box<Ac3Encoder>,
+        /// True when negotiated via `x-ss-audio-codec-accept` (one whole syncframe per datagram).
+        unchunked: bool,
         /// The next frame's [`rubylight_protocol::audio_ext::ChunkHeader`] index.
         frame: u16,
         /// Reusable encoded frame buffer.
@@ -190,13 +192,33 @@ pub(super) enum AudioEncoder {
 }
 
 impl AudioEncoder {
-    /// The passthrough encoder for `codec`; Opus is opened by `open_audio_encoder`.
+    /// The passthrough encoder for `codec` (chunked high quality); Opus is opened by `open_audio_encoder`.
+    #[allow(dead_code)]
     pub(super) fn passthrough(directory: &Path, codec: Codec, channels: u8) -> Result<Self> {
+        Self::passthrough_with_quality(directory, codec, channels, true, false)
+    }
+
+    /// The passthrough encoder for `codec`, honoring client-selected Dolby `high_quality` and
+    /// unchunked (`x-ss-audio`) vs chunked (`x-rl-audio`) framing.
+    pub(super) fn passthrough_with_quality(
+        directory: &Path,
+        codec: Codec,
+        channels: u8,
+        high_quality: bool,
+        unchunked: bool,
+    ) -> Result<Self> {
         Ok(match codec {
             Codec::Opus => bail!("Opus is not a passthrough codec"),
             Codec::Pcm => Self::Pcm(Vec::new()),
             Codec::Ac3 | Codec::Eac3 => Self::Dolby {
-                encoder: Box::new(dolby(directory, codec, channels)?),
+                encoder: Box::new(dolby_with_quality(
+                    directory,
+                    codec,
+                    channels,
+                    high_quality,
+                    unchunked,
+                )?),
+                unchunked,
                 frame: 0,
                 encoded: Vec::new(),
                 chunks: Vec::new(),
@@ -227,22 +249,46 @@ impl AudioEncoder {
             }
             Self::Dolby {
                 encoder,
+                unchunked,
                 frame,
                 encoded,
                 chunks,
             } => {
                 encoder.encode_into(samples, encoded)?;
-                let count = audio_passthrough::chunks_into(encoded, *frame, chunks);
-                *frame = frame.wrapping_add(1);
-                output.send_frame(&chunks[..count], captured, position)
+                if *unchunked {
+                    if !audio_passthrough::audio_packet_fits(encoded.len()) {
+                        tracing::warn!(
+                            bytes = encoded.len(),
+                            limit = audio_passthrough::MAX_DOLBY_PACKET_SIZE,
+                            "dropping oversized unchunked Dolby frame"
+                        );
+                        return Ok(AudioSendLoss::default());
+                    }
+                    output.send(encoded, captured, position)
+                } else {
+                    let count = audio_passthrough::chunks_into(encoded, *frame, chunks);
+                    *frame = frame.wrapping_add(1);
+                    output.send_frame(&chunks[..count], captured, position)
+                }
             }
         }
     }
 }
 
-/// FFmpeg's AC3 or E-AC3 encoder at the protocol's bitrate for `channels`.
+/// FFmpeg's AC3 or E-AC3 encoder at the protocol's high-quality bitrate for `channels`.
 fn dolby(directory: &Path, codec: Codec, channels: u8) -> Result<Ac3Encoder> {
-    let Some(bitrate) = codec.bitrate(channels) else {
+    dolby_with_quality(directory, codec, channels, true, false)
+}
+
+/// FFmpeg's AC3 or E-AC3 encoder at the negotiated quality bitrate for `channels`.
+fn dolby_with_quality(
+    directory: &Path,
+    codec: Codec,
+    channels: u8,
+    high_quality: bool,
+    unchunked: bool,
+) -> Result<Ac3Encoder> {
+    let Some(bitrate) = codec.bitrate_for_quality(channels, high_quality, unchunked) else {
         bail!("{} cannot carry {channels} audio channels", codec.name());
     };
     Ac3Encoder::new(directory, codec == Codec::Eac3, channels, bitrate)

@@ -142,6 +142,9 @@ pub struct Facts {
     /// The host follows the game's start for a launch curtain (0x5548), as this launch asked.
     pub launch_curtain: bool,
     pub clock_sync: bool,
+    /// Negotiated capture-start video header extension (`x-ss-video.captureTiming:1` /
+    /// `x-ml-video.captureTiming:1`) for Vibepollo & Rubylight capture-to-display latency.
+    pub capture_timing: bool,
     pub display_caps: bool,
     pub cursor_shapes: bool,
     /// The host streams unreliable cursor positions (0x5542) when asked via v2 0x5540.
@@ -200,6 +203,8 @@ pub struct Facts {
     pub codec_fallback: Option<String>,
     pub app_name: String,
     pub host_name: String,
+    /// Host operating system from `/serverinfo`'s `<HostPlatform>` (`Unknown` when omitted).
+    pub host_platform: nightjar_core::http::HostPlatform,
     /// Host version, OS, GPU, and driver metadata when advertised by the host.
     pub host_diagnostics: HostDiagnostics,
     /// Frame Warp's state, shared with the session, while the PC offered it to a stream with the

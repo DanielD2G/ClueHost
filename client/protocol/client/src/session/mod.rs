@@ -313,6 +313,9 @@ pub trait Listener: Send + Sync {
     /// range; called with [`Listener::host_packed444_modes`]: before the decoder's setup, so
     /// it decodes what the host was actually asked for.
     fn announced_hdr_format(&self, _format: u8) {}
+    /// Called alongside [`Listener::host_control_messages`] when RTSP negotiated capture-start
+    /// timestamps (`x-ss-video.captureTiming:1` / `x-ml-video.captureTiming:1`).
+    fn capture_timing(&self, _enabled: bool) {}
     /// The stream ended without [`Session::stop`]: the host's reason, a control stream
     /// failure, a video timeout or a socket error. Called once, on its own thread, so it may
     /// stop the session.
@@ -591,6 +594,12 @@ impl Session {
     pub fn send_clock_sync_probe(&self, client_us: u64) -> Result<u32, SendError> {
         self.control()
             .with_session(|s| s.send_clock_sync_probe(client_us))
+    }
+
+    /// Sends a Vibepollo / Rubylight capture-clock probe (0x5510) stamped `client_us`.
+    pub fn send_capture_clock_probe(&self, client_us: u64) -> Result<(), SendError> {
+        self.control()
+            .with_session(|s| s.send_capture_clock_probe(client_us))
     }
 
     /// The host display's HDR state and metadata (`LiGetHdrMetadata`).

@@ -90,17 +90,58 @@ impl Depacketizer {
         {
             flags |= PYRO_PACKET_CONTIGUOUS;
         }
-        if !self.append_pyrowave_packet(payload, flags) {
-            return;
+        // When negotiated capture timing is active, the host appends an 8-byte LE capture-start
+        // timestamp right after the 8-byte short frame header in the frame-start packet. Strip it
+        // here so the records envelope and all PyroWave decoders keep their fixed 8-byte layout.
+        let mut capture_start_host_us = 0u64;
+        let normalized = if self.capture_timing && flags & PYRO_PACKET_FRAME_START != 0 {
+            if payload.len() < 16 || payload[0] != 1 {
+                return;
+            }
+            capture_start_host_us = u64::from_le_bytes([
+                payload[8],
+                payload[9],
+                payload[10],
+                payload[11],
+                payload[12],
+                payload[13],
+                payload[14],
+                payload[15],
+            ]);
+            let mut buf = std::mem::take(&mut self.pyro_header_buf);
+            buf.clear();
+            buf.reserve(payload.len() - 8);
+            buf.extend_from_slice(&payload[..8]);
+            if flags & PYRO_PACKET_FRAME_END != 0 {
+                let last_len = u16::from_le_bytes([buf[4], buf[5]]);
+                if last_len < 16 {
+                    self.pyro_header_buf = buf;
+                    return;
+                }
+                buf[4..6].copy_from_slice(&(last_len - 8).to_le_bytes());
+            }
+            buf.extend_from_slice(&payload[16..]);
+            Some(buf)
+        } else {
+            None
+        };
+        let envelope_payload = normalized.as_deref().unwrap_or(payload);
+        let ok = self.append_pyrowave_packet(envelope_payload, flags);
+        if ok && self.early {
+            io.sink.chunk(first, flags, envelope_payload);
         }
-        if self.early {
-            io.sink.chunk(first, flags, payload);
+        if let Some(buf) = normalized {
+            self.pyro_header_buf = buf;
+        }
+        if !ok {
+            return;
         }
         if first {
             self.next_frame_number = le32(video, 4);
             self.first_packet_receive_time_us = packet.receive_time_us;
             self.first_packet_presentation_time = packet.presentation_time_us;
             self.first_packet_rtp_timestamp = packet.rtp_timestamp;
+            self.frame_capture_start_host_us = capture_start_host_us;
             self.frame_host_processing_latency =
                 if flags & PYRO_PACKET_FRAME_START != 0 && payload.len() >= 3 {
                     u16::from_le_bytes([payload[1], payload[2]])

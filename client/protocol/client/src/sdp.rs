@@ -178,6 +178,11 @@ pub struct StreamConfig {
     /// The `audio_ext::CODEC_*` bits besides Opus (PCM, AC3, E-AC3) the audio output can play
     /// for `audio`'s channels, when the user turned passthrough on; 0 streams Opus.
     pub audio_passthrough: u8,
+    /// Optional explicit Dolby AC-3 / E-AC-3 quality override (`Some(true)` = HQ, `Some(false)` =
+    /// standard) sent in `x-nv-audio.surround.AudioQuality` when Dolby is negotiated (Vibeshine
+    /// PR #430). `None` selects HQ when `bitrate_kbps >= HIGH_AUDIO_BITRATE_THRESHOLD` and the
+    /// audio decoder is not flagged slow.
+    pub dolby_audio_quality: Option<bool>,
     /// Ask for PCM controller haptics (Nightjar's USB DualSense setting).
     pub haptics_pcm: bool,
     /// Ask for Nonary's controller speaker PCM (0x5602) where `control::ps_speaker::offer`
@@ -229,6 +234,7 @@ impl Default for StreamConfig {
             video_capabilities: 0,
             audio_capabilities: 0,
             audio_passthrough: 0,
+            dolby_audio_quality: None,
             haptics_pcm: false,
             ps_speaker_pcm: false,
             microphone: false,
@@ -295,6 +301,8 @@ pub struct SdpParams<'a> {
     /// for, including the 32-byte encryption header. 0 sends stock packets, whatever
     /// [`StreamConfig::packet_size`] says.
     pub max_video_packet: u16,
+    /// Opt into negotiated capture-start timestamps (`x-ml-video.captureTiming:1`).
+    pub capture_timing: bool,
     /// The DESCRIBE answer's `a=x-rl-control` ids, which decide speaker PCM with the next.
     pub host_control_messages: &'a [u16],
     /// The DESCRIBE answer's `x-ss-general.featureFlags`.
@@ -473,6 +481,9 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
         a.add(fec_report::FEC_PERCENTAGE_ATTRIBUTE, percentage);
         a.add(fec_report::FEC_SUMMARY_VERSION_ATTRIBUTE, "1");
     }
+    if sunshine && p.capture_timing {
+        a.add(rubylight_protocol::capture_latency::ANNOUNCE_ATTRIBUTE, "1");
+    }
     a.add("x-nv-video[0].rateControlMode", "4");
     a.add("x-nv-video[0].timeoutLengthMs", "7000");
     a.add("x-nv-video[0].framesWithInvalidRefThreshold", "0");
@@ -591,12 +602,17 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
     if dolby_vision_full_range {
         a.add(rubylight_protocol::hdr::FULL_RANGE_ANNOUNCE_ATTRIBUTE, 1);
     }
-    if let Some(codec) = one_offered_bit(p.audio_codec, p.audio_codecs_offered) {
+    let rl_audio_codec = one_offered_bit(p.audio_codec, p.audio_codecs_offered);
+    if let Some(codec) = rl_audio_codec {
         a.add(rubylight_protocol::audio_ext::CODEC_ANNOUNCE_ATTRIBUTE, codec);
     }
     if let Some(token) = p.audio_codec_accept {
         a.add(crate::rtsp::dolby_ss::ACCEPT_ATTRIBUTE, token);
     }
+    let dolby_selected = rl_audio_codec.is_some_and(|bit| {
+        bit & (rubylight_protocol::audio_ext::CODEC_AC3 | rubylight_protocol::audio_ext::CODEC_EAC3)
+            != 0
+    }) || p.audio_codec_accept.is_some();
     a.add(
         "x-nv-video[0].dynamicRangeMode",
         u8::from(format & VIDEO_FORMAT_MASK_10BIT != 0),
@@ -624,6 +640,12 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
         && channels > 2
         && p.high_quality_surround_supported
         && !slow_opus;
+    let wire_audio_quality = if dolby_selected {
+        c.dolby_audio_quality
+            .unwrap_or(c.bitrate_kbps >= HIGH_AUDIO_BITRATE_THRESHOLD && !slow_opus)
+    } else {
+        high_quality
+    };
     let duration = if high_quality {
         5
     } else if slow_opus
@@ -634,7 +656,7 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
     } else {
         5
     };
-    a.add("x-nv-audio.surround.AudioQuality", u8::from(high_quality));
+    a.add("x-nv-audio.surround.AudioQuality", u8::from(wire_audio_quality));
     a.add("x-nv-aqos.packetDuration", duration);
     // The host's RPUs describe limited-range video unless full range was asked for above. Host
     // 6.4.1 sends a full-range stream without RPUs, which takes an NVIDIA Shield down

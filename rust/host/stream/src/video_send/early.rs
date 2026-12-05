@@ -21,6 +21,7 @@ pub(super) fn send(
     frame: &Encoded,
     timestamp: u32,
     processing: u64,
+    capture_start_us: Option<u64>,
     layout: &[(usize, usize)],
     plan: &ConventionalPlan,
     peer: SocketAddr,
@@ -35,12 +36,13 @@ pub(super) fn send(
     let packets: usize = layout.iter().map(|(data, parity)| data + parity).sum();
     let frame_wire = packets
         * (datagram(packetizer) + network_pacing::overhead(peer.ip().to_canonical().is_ipv6()));
-    let mut next = match packetizer.conventional_blocks_planned(
+    let mut next = match packetizer.conventional_blocks_planned_with_capture(
         &frame.bytes,
         frame.idr,
         frame.after_invalidation,
         timestamp,
         processing,
+        capture_start_us,
         plan,
     ) {
         Ok((_, next)) => next,

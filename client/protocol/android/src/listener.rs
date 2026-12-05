@@ -314,6 +314,10 @@ impl Listener for Events {
         engine::announce_hdr_format(format);
     }
 
+    fn capture_timing(&self, enabled: bool) {
+        engine::set_capture_timing(enabled);
+    }
+
     fn connection_started(&self) {
         self.started.store(true, Ordering::SeqCst);
     }
@@ -490,6 +494,9 @@ impl Listener for Events {
             }
             ControlEvent::ClockSync { reply, received } => {
                 engine::clock_sync(&reply, platform::monotonic_us_at(received));
+            }
+            ControlEvent::CaptureClock { reply, received } => {
+                engine::capture_clock_reply(&reply, platform::monotonic_us_at(received));
             }
             ControlEvent::CursorShape(shape) => {
                 self.bytes_callback(m.cursor_shape, None, &cursor_shape_message(&shape));

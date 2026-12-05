@@ -28,6 +28,7 @@ pub(super) struct Start {
     pub age: u64,
     pub claim: Option<Claim>,
     pub timestamp: u32,
+    pub capture_start_us: Option<u64>,
     pub cap: Option<u64>,
     /// FEC blocks the stream thread planned the frame for: the encoder's
     /// slice delivery when the frame was submitted.
@@ -115,10 +116,11 @@ impl Streams {
     pub fn begin(&mut self, s: &Session, packetizer: &mut VideoPacketizer, start: Start) {
         let wire = packetizer.clone();
         let cap = start.cap.unwrap_or(0) as usize;
-        match packetizer.streamed_in(
+        match packetizer.streamed_in_with_capture(
             std::mem::take(&mut self.spare),
             start.timestamp,
             start.processing,
+            start.capture_start_us,
             start.blocks,
             start.blocks.max(self.slices),
             cap,
@@ -245,7 +247,10 @@ impl Streams {
         };
         if !open.failed {
             // As the whole-frame path judges it, from the frame's size.
-            if (open.frame.fec_limited() || packetizer.fec_limited(open.payload_bytes))
+            let header_bytes =
+                butterpollo_media_policy::pyrowave::frame_header_bytes(s.config.capture_timing);
+            if (open.frame.fec_limited()
+                || packetizer.fec_limited_for_header(open.payload_bytes, header_bytes))
                 && fec_reported.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
             {
                 *fec_reported = Some(Instant::now());

@@ -57,11 +57,14 @@ impl VideoPacketizer {
     /// Whether a P-frame capped at `cap` payload bytes can be streamed in
     /// `blocks` FEC blocks: even all at 0% parity its shards must fit.
     pub fn streamable(&self, blocks: usize, cap: usize) -> bool {
+        self.streamable_for_header(blocks, cap, crate::pyrowave::BASE_FRAME_HEADER_BYTES)
+    }
+    pub fn streamable_for_header(&self, blocks: usize, cap: usize, header_bytes: usize) -> bool {
         (256..=usize::from(rubylight_protocol::video_packet::MAX_VIDEO_PACKET))
             .contains(&self.packet_size)
             && self.fec_percent <= 100
             && (2..=4).contains(&blocks)
-            && (cap + 8).div_ceil(self.packet_size + 16 - 32) <= blocks * 1023
+            && (cap + header_bytes).div_ceil(self.packet_size + 16 - 32) <= blocks * 1023
     }
     /// Start a P-frame whose encoder output arrives in units (slices) and
     /// leaves in `blocks` FEC blocks as soon as each is complete. `slices`
@@ -82,25 +85,44 @@ impl VideoPacketizer {
     /// so a stream allocates it once.
     pub fn streamed_in(
         &self,
-        mut buffer: Vec<Vec<u8>>,
+        buffer: Vec<Vec<u8>>,
         timestamp: u32,
         latency_us: u64,
         blocks: usize,
         slices: usize,
         cap: usize,
     ) -> Result<StreamedFrame> {
+        self.streamed_in_with_capture(buffer, timestamp, latency_us, None, blocks, slices, cap)
+    }
+    /// Like [`Self::streamed_in`], appending a 64-bit LE capture-start timestamp to the frame
+    /// header when `capture_start_us` is `Some`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn streamed_in_with_capture(
+        &self,
+        mut buffer: Vec<Vec<u8>>,
+        timestamp: u32,
+        latency_us: u64,
+        capture_start_us: Option<u64>,
+        blocks: usize,
+        slices: usize,
+        cap: usize,
+    ) -> Result<StreamedFrame> {
         buffer.clear();
-        if !self.streamable(blocks, cap) {
+        let header_len = crate::pyrowave::frame_header_bytes(capture_start_us.is_some());
+        if !self.streamable_for_header(blocks, cap, header_len) {
             bail!("video frame cannot be streamed in {blocks} blocks");
         }
         let slice = self.packet_size + 16 - 32;
-        let mut header = [0u8; 8];
+        let mut header = [0u8; 16];
         header[0] = 1;
         header[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
         header[3] = 1;
         // The last payload length is not known yet. Receivers read it only
         // for codecs other than H.264 and HEVC; every shard is full.
         header[4..6].copy_from_slice(&(slice as u16).to_le_bytes());
+        if let Some(ts) = capture_start_us {
+            header[8..16].copy_from_slice(&ts.to_le_bytes());
+        }
         let (percentage, minimum) = (self.fec_percent, self.min_fec);
         // The most data shards a block holds at the frame's percentage.
         let max_data = if percentage == 0 {
@@ -114,6 +136,7 @@ impl VideoPacketizer {
         Ok(StreamedFrame {
             sealer: self.sealer(),
             header,
+            header_len,
             pieces: buffer,
             len: 0,
             piece_index: 0,
@@ -178,7 +201,8 @@ fn tail_split(
 /// fails with [`SliceOverflow`], the caller's cue to ask for a recovery frame.
 pub struct StreamedFrame {
     sealer: Option<Arc<crypto::PacketSealer>>,
-    header: [u8; 8],
+    header: [u8; 16],
+    header_len: usize,
     /// The encoder's units, moved in as they arrive and read in order, so the
     /// packetizer copies each byte straight from its unit into a shard.
     pieces: Vec<Vec<u8>>,
@@ -287,7 +311,7 @@ impl StreamedFrame {
         if self.len > self.cap {
             return Err(self.overflow());
         }
-        let stream_len = 8 + self.len;
+        let stream_len = self.header_len + self.len;
         if !last {
             return self.send_ready(packetizer, stream_len, shards, emit);
         }
@@ -368,7 +392,11 @@ impl StreamedFrame {
             // Whatever the encoder still adds, up to the cap, must fit the
             // later blocks without parity.
             let after = (self.first_shard + data) * self.slice;
-            if (self.cap + 8).saturating_sub(after).div_ceil(self.slice) > later * 1023 {
+            if (self.cap + self.header_len)
+                .saturating_sub(after)
+                .div_ceil(self.slice)
+                > later * 1023
+            {
                 break;
             }
             self.emit_block(packetizer, data, self.percentage, self.blocks, shards, emit)?;
@@ -399,7 +427,7 @@ impl StreamedFrame {
                 count: data,
                 percentage,
                 minimum: self.minimum,
-                header: &self.header,
+                header: &self.header[..self.header_len],
                 layout: None,
                 sealer: self.sealer.as_deref(),
                 timestamp: self.timestamp,

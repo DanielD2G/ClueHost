@@ -522,6 +522,7 @@ pub(crate) fn connect(
         clock_sync: outcome
             .host_control_messages
             .contains(&CLOCK_SYNC_MESSAGE_TYPE),
+        capture_timing: outcome.capture_timing,
         quick_suspend: outcome
             .host_control_messages
             .contains(&rubylight_protocol::quick_suspend::QUICK_SUSPEND_MESSAGE_TYPE),
@@ -618,6 +619,7 @@ pub(crate) fn connect(
         codec_fallback: None,
         app_name: plan.app.name.clone(),
         host_name: plan.host_name.clone(),
+        host_platform: plan.info.host_platform,
         host_diagnostics: HostDiagnostics {
             version: plan
                 .native

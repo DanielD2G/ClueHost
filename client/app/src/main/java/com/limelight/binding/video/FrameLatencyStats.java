@@ -308,10 +308,15 @@ class FrameLatencyStats {
 
     void onOutputReleased(int index, long releaseNs, boolean render, boolean hasRenderCallback) {
         CompositorWatch cw = null;
+        int releasedFrameNumber = -1;
         synchronized (this) {
             if (onOutputReleasedLocked(index, releaseNs, 0, render, hasRenderCallback, false)) {
                 cw = compositorWatch;
+                if (lastRenderRelease != null) releasedFrameNumber = lastRenderRelease.number;
             }
+        }
+        if (releasedFrameNumber >= 0) {
+            recordCaptureSubmit(releasedFrameNumber, releaseNs);
         }
         if (cw != null) cw.onReleased(releaseNs, hasRenderCallback);
     }
@@ -324,10 +329,15 @@ class FrameLatencyStats {
      */
     void onOutputHandedOff(int index, long releaseNs, long displayAtNs, boolean hasRenderCallback) {
         CompositorWatch cw = null;
+        int releasedFrameNumber = -1;
         synchronized (this) {
             if (onOutputReleasedLocked(index, releaseNs, displayAtNs, true, hasRenderCallback, true)) {
                 cw = compositorWatch;
+                if (lastRenderRelease != null) releasedFrameNumber = lastRenderRelease.number;
             }
+        }
+        if (releasedFrameNumber >= 0) {
+            recordCaptureSubmit(releasedFrameNumber, releaseNs);
         }
         if (cw != null) cw.onReleased(releaseNs, hasRenderCallback);
     }
@@ -339,12 +349,27 @@ class FrameLatencyStats {
      */
     void onPresentQueued(int index, long releaseNs, boolean shown, boolean hasRenderCallback) {
         CompositorWatch cw = null;
+        int releasedFrameNumber = -1;
         synchronized (this) {
             if (onOutputReleasedLocked(index, releaseNs, 0, shown, hasRenderCallback, shown)) {
                 cw = compositorWatch;
+                if (lastRenderRelease != null) releasedFrameNumber = lastRenderRelease.number;
             }
         }
+        if (releasedFrameNumber >= 0) {
+            recordCaptureSubmit(releasedFrameNumber, releaseNs);
+        }
         if (cw != null) cw.onReleased(releaseNs, hasRenderCallback);
+    }
+
+    private long lastCaptureClockTickNs = 0;
+
+    private void recordCaptureSubmit(int frameNumber, long releaseNs) {
+        com.limelight.nvstream.jni.MoonBridge.recordCaptureLatencySubmit(frameNumber, releaseNs);
+        if (releaseNs - lastCaptureClockTickNs >= 180_000_000L) {
+            lastCaptureClockTickNs = releaseNs;
+            com.limelight.nvstream.jni.MoonBridge.tickCaptureClockProbe();
+        }
     }
 
     /**
@@ -526,6 +551,7 @@ class FrameLatencyStats {
         DisplayQueueWatch watch = null;
         long handoffNs = 0;
         long presentedNs = 0;
+        int renderedFrameNumber = -1;
         synchronized (this) {
             Frame frame = pending.get(ptsUs);
             if (frame == null) return;
@@ -536,6 +562,7 @@ class FrameLatencyStats {
             if (valid) {
                 // Presented FPS and present-interval jitter use scanoutNs when known (Vulkan passes queuedNs as renderNs).
                 presentedNs = screenNs > 0 && screenNs >= frame.outputNs ? screenNs : renderNs;
+                renderedFrameNumber = frame.number;
                 metrics.onFramePresented(presentedNs);
                 if (frame.handoffNs == 0) {
                     metrics.addSample(2, frame.outputNs, renderNs);
@@ -553,6 +580,9 @@ class FrameLatencyStats {
                 metrics.recordScanout(screenNs - frame.outputNs, screenNs);
             }
             finish(frame, valid ? "rendered" : "invalid_render_time");
+        }
+        if (renderedFrameNumber >= 0 && presentedNs > 0) {
+            com.limelight.nvstream.jni.MoonBridge.recordCaptureLatencyDisplay(renderedFrameNumber, presentedNs);
         }
         if (cw != null) {
             cw.onRendered(handoffNs, presentedNs);
