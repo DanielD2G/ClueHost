@@ -36,7 +36,7 @@ $boundaryNames = @(
     'Install-ExpectedDisplayTrust', 'Undo-DisplayTrustProvisioning', 'Register-VulkanLayer',
     'Test-DriverPackageRefreshNeeded', 'Test-DeviceNodePresent', 'Wait-DriverStoreMatchesPackagedPayload',
     'Write-DriverStorePayloadDiagnostics', 'Initialize-DriverStateRegistryAccess',
-    'Get-SunshineDeviceInstanceId', 'Get-SunshineDriverPublishedNames'
+    'Get-SunshineDeviceInstanceId', 'Get-SunshineDriverPublishedNames', 'Test-RunningAsSystem', 'Get-SunshineDeviceHealth'
 )
 $allowed = $names + $boundaryNames + @('Write-Host', 'Write-Warning', 'Where-Object')
 $parsed = [Management.Automation.Language.Parser]::ParseInput($production, [ref]$tokens, [ref]$errors)
@@ -87,7 +87,8 @@ function Invoke-DriverHealthProcess {
         $index = [Math]::Min($script:counts.probe - 1, $config.Probes.Count - 1)
         $code = if ($config.Probes[$index]) { 0 } else { 1 }
     }
-    return [pscustomobject]@{ ExitCode = $code; Output = 'mock boundary result' }
+    $output = if ($kind -eq 'probe' -and $code -ne 0) { $config.ProbeOutput } else { 'mock boundary result' }
+    return [pscustomobject]@{ ExitCode = $code; Output = $output }
 }
 function Get-Service { param($Name, $ErrorAction) return $script:services[$Name] }
 function Stop-Service { param($Name, [switch]$Force, $ErrorAction) Record "stop/$Name"; $script:services[$Name].Status = 'Stopped' }
@@ -118,6 +119,12 @@ function Write-DriverStorePayloadDiagnostics { Record 'payload-diagnostics' }
 function Initialize-DriverStateRegistryAccess { Record 'registry' }
 function Get-SunshineDeviceInstanceId { Record 'instance-query'; return $config.Instance }
 function Get-SunshineDriverPublishedNames { Record 'packages-query'; return @('oem1.inf', 'oem2.inf') }
+function Test-RunningAsSystem { return [bool]$config.System }
+function Get-SunshineDeviceHealth {
+    Record 'health-query'
+    if ($config.DeviceError -lt 0) { throw 'mock unknown device health' }
+    return [pscustomobject]@{ Node = [pscustomobject]@{ Present = $true; ConfigManagerErrorCode = $config.DeviceError } }
+}
 '@
 
 $initialization = @'
@@ -172,6 +179,7 @@ switch ($config.Entry) {
         $config = @{
             RebootAt = ''; FaultAt = ''; TimeoutAt = ''; Pending = $false; BestEffort = $false; Uninstall = $false; Entry = 'install'
             Probes = @($true); Refresh = $true; Node = $true; StaleQueries = 0; Instance = 'ROOT\MOCK\0000'; Brand = $serviceBrand
+            ProbeOutput = 'mock boundary result'; System = $false; DeviceError = 0
         }
         foreach ($key in $Options.Keys) { $config[$key] = $Options[$key] }
         $configPath = Join-Path $scratch 'case.json'; $resultPath = Join-Path $scratch 'result.json'
@@ -242,6 +250,22 @@ switch ($config.Entry) {
     }
     $failedRecovery = Run-Case 'exhausted recovery' @{ Refresh = $false; Probes = @($false) }
     Check $failedRecovery ($failedRecovery.Code -eq 0 -and $failedRecovery.Reboot -and $failedRecovery.Output.Contains('VIRTUAL_DISPLAY_RESTART_REQUIRED')) 'Failed recovery must report restart required'
+    # The control device admits only SYSTEM and the broker: an administrator's probe is denied
+    # (native_error=5) however healthy the driver is. PnP health decides then, with no revive.
+    $denied = 'open control device failed: transport_failed native_error=5'
+    foreach ($refresh in @($false, $true)) {
+        $result = Run-Case "admin-denied probe/$refresh" @{ Refresh = $refresh; Probes = @($false); ProbeOutput = $denied }
+        Check $result ($result.Code -eq 0 -and !$result.Reboot -and !$result.Output.Contains('VIRTUAL_DISPLAY_RESTART_REQUIRED')) 'A denied probe on a healthy device asked for a restart'
+        $probeAt = [Array]::IndexOf($result.Events, 'probe:1')
+        $afterProbe = @($result.Events | Select-Object -Skip ($probeAt + 1))
+        Check $result ($result.Events -contains 'health-query' -and !($afterProbe | Where-Object { $_ -match '^(restart|disable|enable|remove|delete|create):|^stop/umdf$|^probe:' })) 'A denied probe on a healthy device started a revive'
+    }
+    $sick = Run-Case 'admin-denied probe/device problem' @{ Refresh = $false; Probes = @($false); ProbeOutput = $denied; DeviceError = 10 }
+    Check $sick ($sick.Reboot -and $sick.Events -contains 'restart:1') 'A denied probe must not hide a device PnP reports as failed'
+    $unknownHealth = Run-Case 'admin-denied probe/unknown health' @{ Refresh = $false; Probes = @($false); ProbeOutput = $denied; DeviceError = -1 }
+    Check $unknownHealth ($unknownHealth.Reboot -and $unknownHealth.Events -contains 'restart:1') 'Unknown PnP health must keep the existing recovery'
+    $system = Run-Case 'system-denied probe' @{ Refresh = $false; Probes = @($false); ProbeOutput = $denied; System = $true }
+    Check $system ($system.Reboot -and !($system.Events -contains 'health-query')) 'A denial as SYSTEM is a real failure and keeps the existing recovery'
     foreach ($bestEffort in @($false, $true)) {
         foreach ($point in @('stage:1', 'install:1')) {
             $failed = Run-Case "failure/$bestEffort/$point" @{ FaultAt = $point; BestEffort = $bestEffort }

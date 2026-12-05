@@ -44,6 +44,7 @@ Every driver ClueHost uses ships in the setup; nothing comes from Vibepollo. The
 - **Installing it later**, without reinstalling ClueHost: `ClueHostSetup.exe --gamepad-only`, or the copy in the install folder, `C:\ClueHost\uninstall.exe --gamepad-only`, also with `--silent`. It shows the certificate and **Install**.
 - **A gamepad driver already on the PC.** If a virtual gamepad root device already runs an equal or newer driver (Vibepollo's, say), it stays: the setup doesn't install ClueHost's and trusts nothing for it, and the install screen says so instead of showing the certificate. Otherwise ClueHost's driver goes in, also when an uninstall left an equal package staged in the Driver Store: the root device is created again (`Test-ActiveGamepadDeviceRetained` in the package's `install.ps1`; the setup asks Windows the same question first, in `ui/cluehost-setup/src/gamepad.rs`).
 - **On uninstall**, `uninstall.exe` removes the gamepad driver only if an install of ClueHost put it there (`HKLM\SOFTWARE\ClueHost\GamepadDriverInstalled`): its root device and its Driver Store package, and its certificate from the stores the install added it to. A gamepad driver that was there before ClueHost stays, and the uninstaller says so.
+- **The display driver's self-test.** After installing the display driver, its script opens a temporary display with `virtualdisplay_probe.exe`. The driver's control device admits only SYSTEM and the `SunshineVirtualDisplayBroker` service (the INF's `Security` SDDL), and the setup runs as an administrator, so the probe is denied (`native_error=5`) however healthy the driver is. A denial there is not a failed driver: if PnP reports the device healthy, the install ends there, with no revive and no restart; the host, which runs as SYSTEM, opens the control device at its first stream. Any other failure keeps the script's recovery (restart, disable/enable, restage, then a restart request).
 
 **Certificates on uninstall.** Before the drivers install, the installer notes, per certificate, which of `Root` and `TrustedPublisher` already had it (`HKLM\SOFTWARE\ClueHost\Certificates`). It notes this at the first install and again for `--gamepad-only`; later updates keep the first note. `uninstall.exe` then takes each certificate out of the stores the install added it to, and puts it back into the ones that already had it. The display driver's own uninstall removes its certificate even if it was trusted before, so this step puts it back.
 
@@ -113,7 +114,7 @@ They follow msiexec's where it has one.
 | Code | Meaning |
 |---|---|
 | 0 | Done. |
-| 3010 | Done, Windows must restart (a driver, or a file that was in use). |
+| 3010 | Done, Windows must restart (a driver, or a file that was in use). The log says which driver (`note: Windows has to restart to finish setting up the … driver`); the host runs meanwhile. |
 | 1603 | Failed. The log says why. |
 | 1602 | Cancelled from the window. |
 | 1223 | The UAC prompt was declined. |
