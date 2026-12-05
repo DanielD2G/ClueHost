@@ -86,13 +86,20 @@ public class MicRouteTest {
         org.junit.Assert.assertFalse(btBlocked.needsBluetoothSco);
         assertEquals(1, btBlocked.deviceId);
 
-        // Explicit BLUETOOTH with allowBluetoothMic=true -> activates SCO.
+        // Explicit BLUETOOTH with allowBluetoothMic=true -> activates SCO when NOT in a call.
         MicRoute.Resolution btOptIn = MicRoute.resolveInput(
                 MicRoute.InputMode.BLUETOOTH, true, A2DP, new MicRoute.InputDeviceSnapshot[]{builtIn, sco}, false);
         org.junit.Assert.assertFalse(btOptIn.bluetoothBlockedByPolicy);
         org.junit.Assert.assertTrue(btOptIn.needsBluetoothSco);
         assertEquals(4, btOptIn.deviceId);
         assertEquals("Classic BT Buds", btOptIn.productName);
+
+        // Explicit BLUETOOTH with allowBluetoothMic=true while in a phone call -> must NOT hijack call SCO route.
+        MicRoute.Resolution btInCall = MicRoute.resolveInput(
+                MicRoute.InputMode.BLUETOOTH, true, A2DP, new MicRoute.InputDeviceSnapshot[]{builtIn, sco}, true);
+        org.junit.Assert.assertFalse(btInCall.needsBluetoothSco);
+        org.junit.Assert.assertTrue(btInCall.fallbackUsed);
+        assertEquals(0, btInCall.deviceId);
 
         // AUTO with allowBluetoothMic=true also picks classic SCO when no higher-fidelity wired/USB/LE mic exists.
         MicRoute.Resolution autoOptIn = MicRoute.resolveInput(

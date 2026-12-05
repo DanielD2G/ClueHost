@@ -213,6 +213,10 @@ public class MicRoute {
             }
             if (sco != null) {
                 if (allowBluetoothMic) {
+                    if (inCall) {
+                        // Never hijack or tear down an active phone/VoIP call's SCO audio route.
+                        return new Resolution(0, 0, "", InputMode.AUTO, false, false, false, true);
+                    }
                     return new Resolution(
                             sco.id, sco.type, sco.productName, InputMode.BLUETOOTH,
                             true, false, false, false);

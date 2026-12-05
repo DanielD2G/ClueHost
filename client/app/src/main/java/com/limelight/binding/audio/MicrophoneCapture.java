@@ -222,7 +222,8 @@ public class MicrophoneCapture {
         if (route == null) return null;
         MicRoute.Resolution res = route.resolveCurrentInput();
         AudioDeviceInfo device = res.deviceId != 0 ? route.findInputDevice(res.deviceId) : null;
-        if (res.needsBluetoothSco) {
+        boolean mutedNow = isMuted();
+        if (res.needsBluetoothSco && !mutedNow) {
             if (!scoActive[0]) {
                 scoActive[0] = route.activateBluetoothSco(device);
             }

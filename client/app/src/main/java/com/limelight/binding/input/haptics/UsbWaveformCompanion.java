@@ -179,8 +179,18 @@ public final class UsbWaveformCompanion {
             }
         }
         for (CompanionBinding binding : new ArrayList<>(activeCompanions.values())) {
+            binding.sink.setOnFailure(null);
+            binding.sink.setOnTestStateChanged(null);
             controllerHandler.unregisterCompanionWaveformSink(binding.playerSlot, binding.sink);
             binding.sink.stop();
+        }
+        Map<String, DualSenseController> activeDualSenses = new HashMap<>();
+        Map<String, Short> slots = new HashMap<>();
+        if (controllerHandler != null) {
+            controllerHandler.collectActiveDualSenses(activeDualSenses, slots);
+            for (DualSenseController ds : activeDualSenses.values()) {
+                ds.setWaveformUiListener(null);
+            }
         }
         activeCompanions.clear();
         discoveredDevices.clear();
@@ -264,6 +274,14 @@ public final class UsbWaveformCompanion {
             playbackActive = controller.isWaveformActive();
             testing = controller.isWaveformTesting();
             canTest = true;
+            String key = candidate.device.deviceKey;
+            controller.setWaveformUiListener(() -> {
+                Long tok = routeTokens.get(key);
+                if (tok != null && !stopped) {
+                    catalog.updateActivity(key, tok, controller.isWaveformActive(), controller.isWaveformTesting());
+                    notifyChanged();
+                }
+            });
         } else if (!usbManager.hasPermission(dev)) {
             availability = WaveformBackendRegistry.Availability.NEEDS_PERMISSION;
             canRequestPermission = true;
@@ -359,10 +377,32 @@ public final class UsbWaveformCompanion {
             catalog.updateActivity(key, token, active, sink.isTesting());
             notifyChanged();
         });
+        sink.setOnTestStateChanged(isTesting -> {
+            catalog.updateActivity(key, token, sink.isPlaybackActive(), isTesting);
+            notifyChanged();
+        });
+        sink.setOnFailure(() -> handleCompanionFailure(key, token, slot, sink));
         activeCompanions.put(key, new CompanionBinding(token, slot, sink));
         controllerHandler.registerCompanionWaveformSink(slot, sink);
         catalog.updateAvailability(
                 key, token, WaveformBackendRegistry.Availability.READY, slot, false, sink.canTest());
+    }
+
+    private synchronized void handleCompanionFailure(
+            String key, long token, short slot, KishiUsbHapticsSink failedSink) {
+        if (stopped) {
+            return;
+        }
+        CompanionBinding cur = activeCompanions.get(key);
+        if (cur != null && cur.sink == failedSink && cur.token == token) {
+            activeCompanions.remove(key);
+            controllerHandler.unregisterCompanionWaveformSink(slot, failedSink);
+            controllerHandler.setHardwareWaveformActive(slot, false);
+            catalog.updateAvailability(
+                    key, token, WaveformBackendRegistry.Availability.FAILED, slot, false, false);
+            catalog.updateActivity(key, token, false, false);
+            notifyChanged();
+        }
     }
 
     private long ensureRouteTokenLocked(
@@ -426,6 +466,9 @@ public final class UsbWaveformCompanion {
     private void teardownCompanionLocked(String deviceKey) {
         CompanionBinding binding = activeCompanions.remove(deviceKey);
         if (binding != null) {
+            binding.sink.setOnFailure(null);
+            binding.sink.setOnTestStateChanged(null);
+            binding.sink.setOnPlaybackChanged(null);
             controllerHandler.unregisterCompanionWaveformSink(binding.playerSlot, binding.sink);
             controllerHandler.setHardwareWaveformActive(binding.playerSlot, false);
             binding.sink.stop();

@@ -26,6 +26,7 @@ final class DualSenseHaptics implements AutoCloseable {
     private volatile boolean playbackActive;
     private volatile boolean testing;
     private volatile boolean testCancelRequested;
+    private volatile Runnable testStateListener;
     private Thread testThread;
 
     DualSenseHaptics(DualSenseUsbAudio audio, Consumer<Boolean> mode) {
@@ -49,13 +50,28 @@ final class DualSenseHaptics implements AutoCloseable {
         return testing;
     }
 
+    void setOnTestStateChanged(Runnable listener) {
+        this.testStateListener = listener;
+    }
+
+    private void updateTesting(boolean active) {
+        if (testing == active) {
+            return;
+        }
+        testing = active;
+        Runnable listener = testStateListener;
+        if (listener != null) {
+            listener.run();
+        }
+    }
+
     synchronized void testChannels() {
         if (stopped) {
             return;
         }
         cancelTest();
         testCancelRequested = false;
-        testing = true;
+        updateTesting(true);
         Thread t = new Thread(this::runChannelTest, "DualSense waveform test");
         t.setDaemon(true);
         testThread = t;
@@ -74,7 +90,7 @@ final class DualSenseHaptics implements AutoCloseable {
                 Thread.currentThread().interrupt();
             }
         }
-        testing = false;
+        updateTesting(false);
     }
 
     private void runChannelTest() {
@@ -88,7 +104,7 @@ final class DualSenseHaptics implements AutoCloseable {
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         } finally {
-            testing = false;
+            updateTesting(false);
         }
     }
 
@@ -195,7 +211,7 @@ final class DualSenseHaptics implements AutoCloseable {
         finally {
             stopped = true;
             playbackActive = false;
-            testing = false;
+            updateTesting(false);
             queue.clear(); speaker.clear(); headphones.clear();
             microphoneWorker.interrupt();
             boolean interrupted = false;

@@ -35,14 +35,16 @@ public class AudioHapticsEngineTest {
 
     @Test
     public void nativeTapIsNoopWhenDisabledAndProcessesNonBlockinglyWhenEnabled() {
-        NightjarInputJni.audioHapticsConfigure(false, 1, 2, 100, 10);
+        int gameOrd = AudioHapticsEngine.sceneToOrdinal(AudioHapticsEngine.SCENE_GAME);
+        int bothOrd = AudioHapticsEngine.targetToOrdinal(AudioHapticsEngine.TARGET_BOTH);
+        NightjarInputJni.audioHapticsConfigure(false, gameOrd, bothOrd, 100, 10);
         short[] bass = sineStereo(65.0, 2400, 28_000);
         assertEquals(0, NightjarInputJni.audioHapticsPushPcm(bass, bass.length, 2, 48_000));
         int[] out = new int[6];
         assertEquals(0, NightjarInputJni.audioHapticsStep(out));
         assertEquals(0, out[0]);
 
-        NightjarInputJni.audioHapticsConfigure(true, 1, 2, 100, 10);
+        NightjarInputJni.audioHapticsConfigure(true, gameOrd, bothOrd, 100, 10);
         int pushed = NightjarInputJni.audioHapticsPushPcm(bass, bass.length, 2, 48_000);
         assertEquals(2400, pushed);
         int peakDevice = 0;
@@ -53,12 +55,75 @@ public class AudioHapticsEngineTest {
         }
         assertTrue("expected strong bass device amplitude, got " + peakDevice, peakDevice > 100);
         assertTrue("expected strong bass low motor, got " + peakLow, peakLow > 20_000);
+        assertEquals("Game ordinal must report Game (0)", 0, out[5]);
+    }
+
+    @Test
+    public void realJniSceneOrdinalsMatchRustAndAutoDetectTransitionsBetweenMusicAndGame() {
+        assertEquals(0, AudioHapticsEngine.sceneToOrdinal(AudioHapticsEngine.SCENE_GAME));
+        assertEquals(1, AudioHapticsEngine.sceneToOrdinal(AudioHapticsEngine.SCENE_MUSIC));
+        assertEquals(2, AudioHapticsEngine.sceneToOrdinal(AudioHapticsEngine.SCENE_AUTO));
+        assertEquals(AudioHapticsEngine.SCENE_GAME, AudioHapticsEngine.ordinalToScene(0));
+        assertEquals(AudioHapticsEngine.SCENE_MUSIC, AudioHapticsEngine.ordinalToScene(1));
+        assertEquals(AudioHapticsEngine.SCENE_AUTO, AudioHapticsEngine.ordinalToScene(2));
+
+        // Drive real NightjarInputJni through AudioHapticsEngine (no worker thread) in SCENE_AUTO.
+        FakeOutputSink sink = new FakeOutputSink();
+        AudioHapticsEngine engine = new AudioHapticsEngine(
+                new AudioHapticsEngine.NativeBridge() {
+                    @Override public void configure(boolean e, int s, int t, int i, int g) {
+                        NightjarInputJni.audioHapticsConfigure(e, s, t, i, g);
+                    }
+                    @Override public void reset() { NightjarInputJni.audioHapticsReset(); }
+                    @Override public int pushPcm(short[] p, int l, int c, int r) {
+                        return NightjarInputJni.audioHapticsPushPcm(p, l, c, r);
+                    }
+                    @Override public int step(int[] o) { return NightjarInputJni.audioHapticsStep(o); }
+                    @Override public long droppedFrames() { return NightjarInputJni.audioHapticsDroppedFrames(); }
+                },
+                sink,
+                false);
+        List<String> transitions = new ArrayList<>();
+        engine.setOnDetectedSceneChanged(transitions::add);
+        try {
+            engine.updateConfig(new AudioHapticsEngine.Config(
+                    true, AudioHapticsEngine.SCENE_AUTO, AudioHapticsEngine.TARGET_DEVICE, 100, 10));
+            int[] scratch = new int[6];
+
+            // 120 BPM rhythmic kick beats (500 ms period = 50 blocks of 10 ms): 40 ms kick + 460 ms quiet.
+            short[] kick = sineStereo(85.0, 480, 29_000);
+            short[] quiet = new short[480 * 2];
+            for (int beat = 0; beat < 12; beat++) {
+                for (int b = 0; b < 50; b++) {
+                    short[] block = (b < 4) ? kick : quiet;
+                    engine.pushPcm(block, block.length, 2, 48_000);
+                    engine.stepOnce(scratch);
+                }
+            }
+            assertEquals("Auto-detect over JNI must classify rhythmic beats as music",
+                    AudioHapticsEngine.SCENE_MUSIC, engine.getDetectedScene());
+            assertTrue("detected scene listener should observe music",
+                    transitions.contains(AudioHapticsEngine.SCENE_MUSIC));
+
+            // 3.5 seconds of sustained rumble drone -> Auto-detect returns smoothly to game.
+            short[] drone = sineStereo(65.0, 480, 26_000);
+            for (int i = 0; i < 350; i++) {
+                engine.pushPcm(drone, drone.length, 2, 48_000);
+                engine.stepOnce(scratch);
+            }
+            assertEquals("Auto-detect over JNI must return to game on sustained bass drone",
+                    AudioHapticsEngine.SCENE_GAME, engine.getDetectedScene());
+            assertEquals(AudioHapticsEngine.SCENE_GAME, transitions.get(transitions.size() - 1));
+        } finally {
+            engine.stop();
+        }
     }
 
     @Test
     public void nativeNoiseGateSuppressesQuietAudioAndIntensityScalesOutput() {
+        int gameOrd = AudioHapticsEngine.sceneToOrdinal(AudioHapticsEngine.SCENE_GAME);
         short[] quiet = sineStereo(70.0, 2400, 1200);
-        NightjarInputJni.audioHapticsConfigure(true, 1, 0, 100, 50);
+        NightjarInputJni.audioHapticsConfigure(true, gameOrd, 0, 100, 50);
         NightjarInputJni.audioHapticsPushPcm(quiet, quiet.length, 2, 48_000);
         int[] out = new int[6];
         int peakQuiet = 0;
@@ -70,7 +135,7 @@ public class AudioHapticsEngineTest {
         // Compare 50% intensity vs 180% intensity on moderate signal.
         short[] mid = sineStereo(70.0, 2400, 9000);
         NightjarInputJni.audioHapticsReset();
-        NightjarInputJni.audioHapticsConfigure(true, 1, 0, 50, 5);
+        NightjarInputJni.audioHapticsConfigure(true, gameOrd, 0, 50, 5);
         NightjarInputJni.audioHapticsPushPcm(mid, mid.length, 2, 48_000);
         int peakLowGain = 0;
         while (NightjarInputJni.audioHapticsStep(out) > 0) {
@@ -78,7 +143,7 @@ public class AudioHapticsEngineTest {
         }
 
         NightjarInputJni.audioHapticsReset();
-        NightjarInputJni.audioHapticsConfigure(true, 1, 0, 180, 5);
+        NightjarInputJni.audioHapticsConfigure(true, gameOrd, 0, 180, 5);
         NightjarInputJni.audioHapticsPushPcm(mid, mid.length, 2, 48_000);
         int peakHighGain = 0;
         while (NightjarInputJni.audioHapticsStep(out) > 0) {
@@ -132,7 +197,8 @@ public class AudioHapticsEngineTest {
         AudioHapticsEngine engine = new AudioHapticsEngine(bridge, sink, false);
         try {
             bridge.nextProcessed = 480;
-            bridge.nextOut = new int[]{180, 32000, 12000, 1, 25, 2};
+            // Rust SceneMode::Music ordinal is 1.
+            bridge.nextOut = new int[]{180, 32000, 12000, 1, 25, 1};
             // Enable device-only while host owns device vibrator -> must NOT vibrate or cancel device.
             sink.hostOwnsDevice = true;
             engine.updateConfig(new AudioHapticsEngine.Config(true, "auto", "device", 100, 15));
@@ -143,6 +209,10 @@ public class AudioHapticsEngineTest {
             assertTrue("must yield when host owns device vibrator", sink.deviceAmplitudes.isEmpty());
             assertEquals("must not cancel host device vibration", 0, sink.deviceCancels);
             assertEquals("music", engine.getDetectedScene());
+
+            // Switching target from device -> controller while host owns device vibrator must NOT cancel host rumble!
+            engine.updateConfig(new AudioHapticsEngine.Config(true, "auto", "controller", 100, 15));
+            assertEquals("switching target away from device must not cancel host rumble", 0, sink.deviceCancels);
 
             // Release host ownership and switch target to Both -> drives both device and controller.
             sink.hostOwnsDevice = false;

@@ -828,9 +828,15 @@ final class GameHostActions {
 
                     @Override
                     public void onClosed() {
+                        engine.setOnDetectedSceneChanged(null);
                     }
                 });
-        menu.showStreamDialog(sheet.dialog());
+        engine.setOnDetectedSceneChanged(scene -> game.runOnUiThread(() -> {
+            if (!game.isFinishing()) {
+                sheet.updateDetectedScene(scene);
+            }
+        }));
+        menu.showStreamDialog(sheet.dialog(), () -> engine.setOnDetectedSceneChanged(null));
     }
 
     /** Opens the in-stream Android microphone input switcher sheet with opt-in Bluetooth capture. */

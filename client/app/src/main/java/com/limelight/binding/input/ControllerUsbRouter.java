@@ -562,8 +562,10 @@ final class ControllerUsbRouter {
             handler.waveformControllers.remove((short) context.controllerNumber, context.device);
             handler.waveformControllers.values().removeIf(c -> c == context.device);
             if (context.device instanceof com.limelight.binding.input.driver.DualSenseController) {
-                ((com.limelight.binding.input.driver.DualSenseController) context.device)
-                        .setWaveformActivityListener(null);
+                com.limelight.binding.input.driver.DualSenseController ds =
+                        (com.limelight.binding.input.driver.DualSenseController) context.device;
+                ds.setWaveformActivityListener(null);
+                ds.setWaveformUiListener(null);
             }
             if (context.assignedControllerNumber) {
                 handler.setHardwareWaveformActive(context.controllerNumber, false);

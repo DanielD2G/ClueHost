@@ -16,6 +16,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
 /**
@@ -23,8 +24,9 @@ import java.util.function.Consumer;
  *
  * <p>Claims ONLY the dedicated haptics interface (interface 3, alt 0, HID, 1x 64-byte OUT
  * interrupt endpoint) with {@code force = false} so Android's kernel input driver retains normal
- * gamepad ownership and no second gamepad slot is ever created. Uses API 26+ {@link UsbRequest}
- * with bounded {@code requestWait(100)} and 30 ms staleness/idle bounds.
+ * gamepad ownership and no second gamepad slot is ever created. Initializes {@link UsbRequest} and
+ * verifies control-pipe motor-off state synchronously inside {@link #open} before returning ready,
+ * paces 3 ms packets against a monotonic deadline, and notifies failure/test listeners cleanly.
  *
  * <p>Wire-format constants originate from {@code Geocld/PeaSyo} (AGPL-3.0, wire-format facts only);
  * output-only companion architecture follows {@code qiin2333/moonlight-vplus}
@@ -55,7 +57,7 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
 
     private final UsbDeviceConnection connection;
     private final UsbInterface hapticsInterface;
-    private final UsbEndpoint outEndpoint;
+    private final UsbRequest usbRequest;
     private final KishiPcmEncoder encoder = new KishiPcmEncoder();
     private final Object queueLock = new Object();
     private final ArrayDeque<QueuedPacket> queue = new ArrayDeque<>();
@@ -69,15 +71,19 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
     private volatile boolean testing;
     private volatile boolean testCancelRequested;
     private volatile Consumer<Boolean> playbackListener;
+    private volatile Consumer<Boolean> testStateListener;
+    private volatile Runnable failureListener;
 
     private final Thread worker;
     private Thread testThread;
 
     private KishiUsbHapticsSink(
-            UsbDeviceConnection connection, UsbInterface hapticsInterface, UsbEndpoint outEndpoint) {
+            UsbDeviceConnection connection,
+            UsbInterface hapticsInterface,
+            UsbRequest usbRequest) {
         this.connection = connection;
         this.hapticsInterface = hapticsInterface;
-        this.outEndpoint = outEndpoint;
+        this.usbRequest = usbRequest;
         this.worker = new Thread(this::runOutput, "Kishi waveform output");
         this.worker.setDaemon(true);
         this.worker.start();
@@ -85,8 +91,8 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
 
     /**
      * Opens an output-only Kishi HID-PCM sink without detaching any kernel input driver.
-     * Returns null if API < 26, permission is absent, the interface cannot be claimed cleanly
-     * ({@code force = false}), or the HID-PCM endpoint is missing.
+     * Synchronously verifies {@link UsbRequest#initialize} and the initial motor-off control
+     * transfer before returning non-null so callers never advertise a dead sink as READY.
      */
     public static KishiUsbHapticsSink open(UsbManager usbManager, UsbDevice device) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || usbManager == null || device == null) {
@@ -111,8 +117,21 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
             conn.close();
             return null;
         }
+        UsbRequest request = new UsbRequest();
+        if (!request.initialize(conn, endpoint)) {
+            LimeLog.warning("Kishi USB haptics: UsbRequest.initialize failed");
+            request.close();
+            releaseQuietly(conn, target);
+            return null;
+        }
+        if (!setMotorsEnabled(conn, target.getId(), false)) {
+            LimeLog.warning("Kishi USB haptics: initial motor-off feature report failed");
+            request.close();
+            releaseQuietly(conn, target);
+            return null;
+        }
         LimeLog.info("Kishi USB waveform companion ready on interface " + target.getId());
-        return new KishiUsbHapticsSink(conn, target, endpoint);
+        return new KishiUsbHapticsSink(conn, target, request);
     }
 
     static UsbInterface findHapticsInterface(UsbDevice device) {
@@ -147,6 +166,19 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
     @Override
     public void setOnPlaybackChanged(Consumer<Boolean> listener) {
         this.playbackListener = listener;
+    }
+
+    /** Registers a callback invoked when the local L -> R test pulse starts or finishes. */
+    public void setOnTestStateChanged(Consumer<Boolean> listener) {
+        this.testStateListener = listener;
+    }
+
+    /** Registers a callback invoked if USB output fails unexpectedly while running. */
+    public void setOnFailure(Runnable listener) {
+        this.failureListener = listener;
+        if (!operational && !stopped && listener != null) {
+            listener.run();
+        }
     }
 
     @Override
@@ -199,7 +231,7 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
         }
         cancelTest();
         testCancelRequested = false;
-        testing = true;
+        updateTesting(true);
         Thread t = new Thread(this::runChannelTest, "Kishi waveform test");
         t.setDaemon(true);
         testThread = t;
@@ -219,7 +251,7 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
                 Thread.currentThread().interrupt();
             }
         }
-        testing = false;
+        updateTesting(false);
     }
 
     private void runChannelTest() {
@@ -237,7 +269,7 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         } finally {
-            testing = false;
+            updateTesting(false);
         }
     }
 
@@ -280,16 +312,11 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
     }
 
     private void runOutput() {
-        UsbRequest request = new UsbRequest();
-        if (!request.initialize(connection, outEndpoint)) {
-            LimeLog.warning("Kishi USB haptics: UsbRequest.initialize failed");
-            operational = false;
-            cleanupUsb();
-            return;
-        }
         ByteBuffer txBuf = ByteBuffer.allocateDirect(KishiPcmEncoder.PACKET_BYTES);
         boolean motorsEnabled = false;
+        boolean failed = false;
         long lastPacketSentNs = 0L;
+        long nextDeadlineNs = 0L;
         try {
             while (!stopped) {
                 QueuedPacket next = null;
@@ -328,9 +355,14 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
                 }
 
                 if (next == null) {
+                    nextDeadlineNs = 0L;
                     if (motorsEnabled && (System.nanoTime() - lastPacketSentNs) >= IDLE_DISABLE_NS) {
-                        sendPacket(request, txBuf, silence);
-                        setMotorsEnabled(false);
+                        if (!sendPacket(usbRequest, txBuf, silence)
+                                || !setMotorsEnabled(connection, hapticsInterface.getId(), false)) {
+                            operational = false;
+                            failed = true;
+                            break;
+                        }
                         motorsEnabled = false;
                         updatePlaybackActive(false);
                     }
@@ -338,36 +370,52 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
                 }
 
                 if (!motorsEnabled) {
-                    if (!setMotorsEnabled(true)) {
+                    if (!setMotorsEnabled(connection, hapticsInterface.getId(), true)) {
                         operational = false;
+                        failed = true;
                         break;
                     }
                     motorsEnabled = true;
+                    nextDeadlineNs = 0L;
                     updatePlaybackActive(true);
                 }
 
-                if (!sendPacket(request, txBuf, next.data)) {
+                // Pace 12-frame 4 kHz packets to their exact 3 ms period, resetting on underrun.
+                long nowNs = System.nanoTime();
+                if (nextDeadlineNs == 0L || (nowNs - nextDeadlineNs) > PACKET_PERIOD_NS * 2) {
+                    nextDeadlineNs = nowNs;
+                }
+                long remainingNs = nextDeadlineNs - nowNs;
+                if (remainingNs > 0L) {
+                    LockSupport.parkNanos(remainingNs);
+                }
+                if (stopped) {
+                    break;
+                }
+
+                if (!sendPacket(usbRequest, txBuf, next.data)) {
                     operational = false;
+                    failed = true;
                     break;
                 }
                 lastPacketSentNs = System.nanoTime();
-                long waitNs = PACKET_PERIOD_NS / 2;
-                if (waitNs > 0) {
-                    try {
-                        Thread.sleep(1);
-                    } catch (InterruptedException ignored) {
-                        // Exit check at loop top.
-                    }
-                }
+                nextDeadlineNs += PACKET_PERIOD_NS;
             }
         } finally {
-            if (motorsEnabled) {
-                sendPacket(request, txBuf, silence);
-                setMotorsEnabled(false);
+            if (motorsEnabled && operational) {
+                sendPacket(usbRequest, txBuf, silence);
+                setMotorsEnabled(connection, hapticsInterface.getId(), false);
             }
             updatePlaybackActive(false);
-            request.close();
-            cleanupUsb();
+            updateTesting(false);
+            usbRequest.close();
+            releaseQuietly(connection, hapticsInterface);
+            if (failed && !stopped) {
+                Runnable onFail = failureListener;
+                if (onFail != null) {
+                    onFail.run();
+                }
+            }
         }
     }
 
@@ -393,26 +441,25 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
         }
     }
 
-    private boolean setMotorsEnabled(boolean enabled) {
-        int ifaceId = hapticsInterface.getId();
+    private static boolean setMotorsEnabled(UsbDeviceConnection conn, int ifaceId, boolean enabled) {
         if (enabled) {
             boolean ok = true;
             for (byte channel = 1; channel <= 2; channel++) {
-                ok &= sendMotorControl(ifaceId, channel, (byte) 0x01);
-                ok &= sendMotorControl(ifaceId, channel, (byte) 0x21);
+                ok &= sendMotorControl(conn, ifaceId, channel, (byte) 0x01);
+                ok &= sendMotorControl(conn, ifaceId, channel, (byte) 0x21);
             }
             return ok;
         }
         boolean ok = true;
         for (byte channel = 1; channel <= 2; channel++) {
-            ok &= sendMotorControl(ifaceId, channel, (byte) 0x00);
+            ok &= sendMotorControl(conn, ifaceId, channel, (byte) 0x00);
         }
         return ok;
     }
 
-    private boolean sendMotorControl(int ifaceId, byte channel, byte level) {
+    private static boolean sendMotorControl(UsbDeviceConnection conn, int ifaceId, byte channel, byte level) {
         byte[] report = new byte[]{0x00, channel, level};
-        int sent = connection.controlTransfer(
+        int sent = conn.controlTransfer(
                 0x21, 0x09, 0x0300, ifaceId, report, report.length, CONTROL_TIMEOUT_MS);
         return sent == report.length;
     }
@@ -428,13 +475,24 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
         }
     }
 
-    private void cleanupUsb() {
+    private void updateTesting(boolean active) {
+        if (testing == active) {
+            return;
+        }
+        testing = active;
+        Consumer<Boolean> listener = testStateListener;
+        if (listener != null) {
+            listener.accept(active);
+        }
+    }
+
+    private static void releaseQuietly(UsbDeviceConnection conn, UsbInterface iface) {
         try {
-            connection.releaseInterface(hapticsInterface);
+            conn.releaseInterface(iface);
         } catch (RuntimeException ignored) {
         }
         try {
-            connection.close();
+            conn.close();
         } catch (RuntimeException ignored) {
         }
     }
@@ -452,6 +510,7 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
             queueLock.notifyAll();
         }
         worker.interrupt();
+        LockSupport.unpark(worker);
         if (Thread.currentThread() != worker) {
             try {
                 worker.join(300);

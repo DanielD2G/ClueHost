@@ -40,6 +40,7 @@ public class DualSenseController extends AbstractController {
     private boolean batteryReported;
     private boolean waveformReported, triggersReported;
     private volatile java.util.function.Consumer<Boolean> waveformActivityListener;
+    private volatile Runnable waveformUiListener;
     private volatile com.limelight.nvstream.NvConnection audioConnection;
     private volatile boolean audioNegotiated, microphoneAccepted, headphonesConnected, hostMicMuted;
     private volatile Object microphoneOwner;
@@ -130,6 +131,15 @@ public class DualSenseController extends AbstractController {
         this.waveformActivityListener = listener;
     }
 
+    /** Registers a UI listener notified when DualSense waveform activity or test pulse state changes. */
+    public void setWaveformUiListener(Runnable listener) {
+        this.waveformUiListener = listener;
+        DualSenseHaptics playback = haptics;
+        if (playback != null) {
+            playback.setOnTestStateChanged(listener);
+        }
+    }
+
     private int readFeature(int reportId, byte[] data) {
         return connection.controlTransfer(0xA1, 0x01, 0x0300 | reportId,
                 hidInterface.getId(), data, data.length, 1000);
@@ -187,6 +197,7 @@ public class DualSenseController extends AbstractController {
                 DualSenseUsbAudio audio = DualSenseUsbAudio.open(waveformUsbManager, device);
                 if (audio != null) {
                     haptics = new DualSenseHaptics(audio, this::setWaveformMode);
+                    haptics.setOnTestStateChanged(waveformUiListener);
                     capabilities |= MoonBridge.LI_CCAP_HAPTICS_PCM;
                     LimeLog.info("DualSense USB waveform backend ready");
                 }
@@ -387,6 +398,10 @@ public class DualSenseController extends AbstractController {
         java.util.function.Consumer<Boolean> listener = waveformActivityListener;
         if (listener != null) {
             listener.accept(enabled);
+        }
+        Runnable uiListener = waveformUiListener;
+        if (uiListener != null) {
+            uiListener.run();
         }
     }
 

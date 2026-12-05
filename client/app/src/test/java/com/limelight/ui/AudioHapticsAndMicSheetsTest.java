@@ -90,7 +90,30 @@ public class AudioHapticsAndMicSheetsTest {
                     @Override public void onClosed() {}
                 });
         assertNotNull(waveformSheet.dialog());
-        waveformSheet.update(Collections.singletonList(kishi), true);
+        com.google.android.material.button.MaterialButton initialTestBtn = waveformSheet.testButtonFor("/dev/usb/1");
+        assertNotNull(initialTestBtn);
+        assertEquals(activity.getString(R.string.waveform_haptics_test_pulse), initialTestBtn.getText().toString());
+        // Live playbackActive / testing updates patch in place without rebuilding the button tree.
+        WaveformBackendRegistry.RouteSnapshot kishiPlaying = new WaveformBackendRegistry.RouteSnapshot(
+                1L, "/dev/usb/1", WaveformBackendRegistry.PROFILE_RAZER_KISHI_USB,
+                "Razer Kishi Ultra", WaveformBackendRegistry.TRANSPORT_KISHI_HID_PCM,
+                WaveformBackendRegistry.Ownership.OUTPUT_COMPANION,
+                WaveformBackendRegistry.Availability.READY,
+                (short) 0, true, true, false, true);
+        waveformSheet.update(Collections.singletonList(kishiPlaying), true);
+        assertSame("in-place patch must preserve exact test button View for D-pad focus",
+                initialTestBtn, waveformSheet.testButtonFor("/dev/usb/1"));
+        assertEquals(activity.getString(R.string.waveform_haptics_stop_test), initialTestBtn.getText().toString());
+
+        WaveformBackendRegistry.RouteSnapshot kishiDoneTesting = new WaveformBackendRegistry.RouteSnapshot(
+                1L, "/dev/usb/1", WaveformBackendRegistry.PROFILE_RAZER_KISHI_USB,
+                "Razer Kishi Ultra", WaveformBackendRegistry.TRANSPORT_KISHI_HID_PCM,
+                WaveformBackendRegistry.Ownership.OUTPUT_COMPANION,
+                WaveformBackendRegistry.Availability.READY,
+                (short) 0, false, false, false, true);
+        waveformSheet.update(Collections.singletonList(kishiDoneTesting), true);
+        assertSame(initialTestBtn, waveformSheet.testButtonFor("/dev/usb/1"));
+        assertEquals(activity.getString(R.string.waveform_haptics_test_pulse), initialTestBtn.getText().toString());
 
         // MicInputSheet
         MicRoute route = new MicRoute(activity, MicRoute.InputMode.AUTO, false);

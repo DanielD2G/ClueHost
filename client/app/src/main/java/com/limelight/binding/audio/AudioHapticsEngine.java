@@ -13,6 +13,7 @@ import com.limelight.nvstream.jni.NightjarInputJni;
 
 import java.util.Objects;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 
 /**
  * Client-side real-time audio-to-haptics engine driving Android device vibration motors and/or
@@ -157,7 +158,9 @@ public final class AudioHapticsEngine {
     private volatile Config config = Config.disabled();
     private volatile boolean paused;
     private volatile boolean stopped;
-    private volatile int detectedSceneOrdinal = 1; // Game by default until Auto observes rhythm
+    // Matches Rust SceneMode ordinals: 0 = Game, 1 = Music, 2 = Auto.
+    private volatile int detectedSceneOrdinal = 0;
+    private volatile Consumer<String> onDetectedSceneChanged;
     private Thread worker;
 
     // Accessed only from worker thread or under lock when worker is stopped.
@@ -192,15 +195,17 @@ public final class AudioHapticsEngine {
         return TARGET_DEVICE;
     }
 
+    /** Maps scene key to Rust {@code nightjar_policy::audio_haptics::SceneMode} ordinal (Game=0, Music=1, Auto=2). */
     public static int sceneToOrdinal(String scene) {
-        if (SCENE_GAME.equals(scene)) return 1;
-        if (SCENE_MUSIC.equals(scene)) return 2;
-        return 0;
+        if (SCENE_GAME.equals(scene)) return 0;
+        if (SCENE_MUSIC.equals(scene)) return 1;
+        return 2;
     }
 
+    /** Maps Rust {@code SceneMode} ordinal (Game=0, Music=1, Auto=2) back to its key. */
     public static String ordinalToScene(int ordinal) {
-        if (ordinal == 2) return SCENE_MUSIC;
-        if (ordinal == 1) return SCENE_GAME;
+        if (ordinal == 0) return SCENE_GAME;
+        if (ordinal == 1) return SCENE_MUSIC;
         return SCENE_AUTO;
     }
 
@@ -224,7 +229,12 @@ public final class AudioHapticsEngine {
         if (!SCENE_AUTO.equals(c.scene)) {
             return c.scene;
         }
-        return detectedSceneOrdinal == 2 ? SCENE_MUSIC : SCENE_GAME;
+        return detectedSceneOrdinal == 1 ? SCENE_MUSIC : SCENE_GAME;
+    }
+
+    /** Registers an optional listener invoked when Auto-detect switches between "game" and "music". */
+    public void setOnDetectedSceneChanged(Consumer<String> listener) {
+        this.onDetectedSceneChanged = listener;
     }
 
     public boolean isRunning() {
@@ -264,7 +274,9 @@ public final class AudioHapticsEngine {
                     normalized.intensityPct,
                     normalized.noiseGatePct);
             if (!normalized.drivesDevice() && prev.drivesDevice()) {
-                outputSink.cancelDevice();
+                if (!outputSink.isDeviceHostRumbleActive()) {
+                    outputSink.cancelDevice();
+                }
                 lastDeviceAmplitude = 0;
             }
             if (!normalized.drivesController() && prev.drivesController()) {
@@ -325,10 +337,12 @@ public final class AudioHapticsEngine {
             }
             stopped = true;
             config = Config.disabled();
+            onDetectedSceneChanged = null;
             toJoin = detachWorkerLocked();
         }
-        nativeBridge.reset();
+        // Join worker before resetting native SPSC ring / DSP so no concurrent step_internal runs.
         joinQuietly(toJoin);
+        nativeBridge.reset();
         synchronized (lock) {
             cancelOutputsLocked();
         }
@@ -355,8 +369,12 @@ public final class AudioHapticsEngine {
         boolean hasTransient = outScratch[3] != 0;
         int transientDurationMs = clamp(outScratch[4], 15, 60);
         int detected = outScratch[5];
-        if (detected == 1 || detected == 2) {
+        if ((detected == 0 || detected == 1) && detected != detectedSceneOrdinal) {
             detectedSceneOrdinal = detected;
+            Consumer<String> listener = onDetectedSceneChanged;
+            if (listener != null && SCENE_AUTO.equals(c.scene)) {
+                listener.accept(detected == 1 ? SCENE_MUSIC : SCENE_GAME);
+            }
         }
 
         dispatchDevice(c, deviceAmp, hasTransient, transientDurationMs);

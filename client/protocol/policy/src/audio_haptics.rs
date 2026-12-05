@@ -16,7 +16,7 @@
 //!   fallback) always takes priority over audio-derived haptics without fighting.
 
 use std::f32::consts::PI;
-use std::sync::atomic::{AtomicI16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::controller::MAX_GAMEPADS;
 
@@ -626,6 +626,8 @@ pub struct SpscPcmRing {
     slots: Box<[AtomicI16]>,
     write_pos: AtomicUsize,
     read_pos: AtomicUsize,
+    clear_to: AtomicUsize,
+    clear_pending: AtomicBool,
     sample_rate: AtomicU32,
     dropped_frames: AtomicU64,
 }
@@ -646,6 +648,8 @@ impl SpscPcmRing {
             slots: vec.into_boxed_slice(),
             write_pos: AtomicUsize::new(0),
             read_pos: AtomicUsize::new(0),
+            clear_to: AtomicUsize::new(0),
+            clear_pending: AtomicBool::new(false),
             sample_rate: AtomicU32::new(48_000),
             dropped_frames: AtomicU64::new(0),
         }
@@ -687,13 +691,27 @@ impl SpscPcmRing {
     }
 
     /// Pops up to `dst.len()` mono samples and returns `(count, sample_rate_hz)`.
+    ///
+    /// Must be called only by the single consumer (or serialized by the caller). Honors any
+    /// cross-thread [`Self::request_clear`] watermark safely on the consumer side.
     pub fn pop_into(&self, dst: &mut [i16]) -> (usize, u32) {
         let rate = self.sample_rate.load(Ordering::Relaxed);
+        let mut read = self.read_pos.load(Ordering::Relaxed);
+        let write = self.write_pos.load(Ordering::Acquire);
+        if self.clear_pending.swap(false, Ordering::AcqRel) {
+            let target = self.clear_to.load(Ordering::Acquire);
+            let dist_r_to_target = target.wrapping_sub(read);
+            let dist_r_to_w = write.wrapping_sub(read);
+            read = if dist_r_to_target <= dist_r_to_w {
+                target
+            } else {
+                write
+            };
+            self.read_pos.store(read, Ordering::Release);
+        }
         if dst.is_empty() {
             return (0, rate);
         }
-        let read = self.read_pos.load(Ordering::Relaxed);
-        let write = self.write_pos.load(Ordering::Acquire);
         let avail = write.wrapping_sub(read);
         let to_read = avail.min(dst.len());
         if to_read == 0 {
@@ -707,8 +725,17 @@ impl SpscPcmRing {
         (to_read, rate)
     }
 
-    /// Discards all buffered samples from the consumer side.
+    /// Requests that the consumer discard all samples written up to this point without touching
+    /// `read_pos` from a non-consumer thread. Samples pushed after this call are preserved.
+    pub fn request_clear(&self) {
+        let write = self.write_pos.load(Ordering::Acquire);
+        self.clear_to.store(write, Ordering::Release);
+        self.clear_pending.store(true, Ordering::Release);
+    }
+
+    /// Discards all buffered samples immediately. Caller must guarantee single-consumer exclusion.
     pub fn clear(&self) {
+        self.clear_pending.store(false, Ordering::Release);
         let write = self.write_pos.load(Ordering::Acquire);
         self.read_pos.store(write, Ordering::Release);
     }
@@ -1199,5 +1226,21 @@ mod tests {
         assert!(OutputTarget::Controller.routes_to_controller());
         assert!(OutputTarget::Both.routes_to_device());
         assert!(OutputTarget::Both.routes_to_controller());
+    }
+
+    #[test]
+    fn request_clear_discards_old_samples_while_preserving_subsequent_writes() {
+        let ring = SpscPcmRing::new();
+        assert_eq!(
+            ring.try_push_interleaved(&[1000, 1000, 2000, 2000], 2, 48_000),
+            2
+        );
+        ring.request_clear();
+        assert_eq!(ring.try_push_interleaved(&[5000, 5000], 2, 48_000), 1);
+        let mut out = [0i16; 8];
+        let (n, rate) = ring.pop_into(&mut out);
+        assert_eq!(rate, 48_000);
+        assert_eq!(n, 1);
+        assert_eq!(out[0], 5000);
     }
 }

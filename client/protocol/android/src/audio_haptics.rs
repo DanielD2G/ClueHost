@@ -16,6 +16,7 @@ use nightjar_policy::audio_haptics::{
 };
 
 static AUDIO_HAPTICS_ACTIVE: AtomicBool = AtomicBool::new(false);
+static DSP_RESET_PENDING: AtomicBool = AtomicBool::new(false);
 static TAP_RING: OnceLock<SpscPcmRing> = OnceLock::new();
 static DSP_STATE: OnceLock<Mutex<AudioHapticsDsp>> = OnceLock::new();
 
@@ -38,14 +39,13 @@ pub fn tap_pcm(pcm: &[i16], channels: usize, sample_rate: u32) {
     }
 }
 
-/// Clears any buffered PCM samples on stream audio cleanup without tearing down user config.
+/// Wait-free cleanup invoked from `renderers::Audio::cleanup` on the audio producer thread.
+/// Requests consumer-side ring drain and DSP reset without touching `read_pos` or locking `DSP_STATE`.
 pub fn on_audio_cleanup() {
     if let Some(r) = TAP_RING.get() {
-        r.clear();
+        r.request_clear();
     }
-    if let Some(state) = DSP_STATE.get() {
-        state.lock().unwrap_or_else(|e| e.into_inner()).reset();
-    }
+    DSP_RESET_PENDING.store(true, Ordering::Release);
 }
 
 fn configure_internal(
@@ -62,16 +62,21 @@ fn configure_internal(
         intensity_pct: intensity_pct.clamp(10, 200) as u16,
         noise_gate_pct: noise_gate_pct.clamp(0, 100) as u8,
     };
-    if enabled {
+    if !enabled {
+        AUDIO_HAPTICS_ACTIVE.store(false, Ordering::Release);
+    } else {
         let _ = ring();
     }
     {
         let mut guard = dsp().lock().unwrap_or_else(|e| e.into_inner());
         guard.set_config(config);
+        if !enabled && let Some(r) = TAP_RING.get() {
+            // Serialized with `step_internal` under `DSP_STATE`.
+            r.clear();
+        }
     }
-    AUDIO_HAPTICS_ACTIVE.store(enabled, Ordering::Release);
-    if !enabled && let Some(r) = TAP_RING.get() {
-        r.clear();
+    if enabled {
+        AUDIO_HAPTICS_ACTIVE.store(true, Ordering::Release);
     }
 }
 
@@ -81,12 +86,15 @@ fn step_internal(out: &mut [i32; 6]) -> usize {
         return 0;
     };
     let mut scratch = [0i16; 1920];
+    let mut guard = dsp().lock().unwrap_or_else(|e| e.into_inner());
+    if DSP_RESET_PENDING.swap(false, Ordering::AcqRel) {
+        guard.reset();
+    }
     let (count, rate) = r.pop_into(&mut scratch);
     if count == 0 {
         *out = [0; 6];
         return 0;
     }
-    let mut guard = dsp().lock().unwrap_or_else(|e| e.into_inner());
     let mut latest = HapticFrame::default();
     let mut any_transient = false;
     let mut max_trans_dur = 0u16;
@@ -136,7 +144,12 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_audioHap
     _: JClass,
 ) {
     AUDIO_HAPTICS_ACTIVE.store(false, Ordering::Release);
-    on_audio_cleanup();
+    DSP_RESET_PENDING.store(false, Ordering::Release);
+    let mut guard = dsp().lock().unwrap_or_else(|e| e.into_inner());
+    guard.reset();
+    if let Some(r) = TAP_RING.get() {
+        r.clear();
+    }
 }
 
 #[unsafe(no_mangle)]
