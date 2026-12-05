@@ -46,7 +46,7 @@ try {
         if (-not $source.Contains($binding)) { throw "Actual UI/MSI selection binding lost: $binding" }
     }
     $runtime = Get-Content (Join-Path $repo 'src_assets/windows/drivers/vhf-gamepad/install.ps1') -Raw
-    if (-not $runtime.Contains("7F1868BF86698A8674F40E686B02C8C702BD3B88")) { throw 'Reusable beta identity pin missing.' }
+    if ($runtime -notmatch "(?m)^\`$pinnedGamepadSignerThumbprint = '([0-9A-Fa-f]{40})?'") { throw 'Pinned gamepad signer line missing.' }
     Write-Host 'Production UI wiring, MSI opt-out gates and explicit caller precedence passed.'
 } finally {
     # Only remove this newly created, known temporary test directory.

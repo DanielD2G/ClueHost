@@ -7,6 +7,14 @@
 # ClueHost listens on base port 57989 (Apollo keeps 47989), under the name "ClueHost".
 # Usage: tools/clue/install.sh [build-dir=build] [prefix=C:/ClueHost]
 set -euo pipefail
+
+# The install folder is writable only by Administrators and SYSTEM (the service runs these
+# binaries as SYSTEM), so copying into it needs an elevated shell.
+if ! net session >/dev/null 2>&1; then
+  echo "Run this from an elevated MSYS2 UCRT64 shell (Run as administrator), or install with ClueHostSetup.exe." >&2
+  exit 1
+fi
+
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 build="${1:-$here/build}"
 prefix="${2:-C:/ClueHost}"
@@ -36,6 +44,14 @@ for exe in cluehost-app cluehostctl cluehost-xbox-mode; do
 done
 cfg="$prefix/config"
 mkdir -p "$cfg"
+# Lock the folder down: no inheritance from C:\ (Authenticated Users can modify there); SYSTEM and
+# Administrators full control, Users read and run; the host's keys for SYSTEM and Administrators only.
+# Same as ClueHostSetup.exe and setup-admin.ps1.
+icacls="$(cygpath -u "$SYSTEMROOT")/System32/icacls.exe"
+MSYS2_ARG_CONV_EXCL='*' "$icacls" "$(cygpath -w "$prefix")" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q >/dev/null
+if [ -d "$cfg/credentials" ]; then
+  MSYS2_ARG_CONV_EXCL='*' "$icacls" "$(cygpath -w "$cfg/credentials")" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q >/dev/null
+fi
 if [ ! -f "$cfg/sunshine.conf" ]; then
   cat > "$cfg/sunshine.conf" <<'EOF'
 # ClueHost: same capture/encoder settings as the measured Vibepollo setup, own name and ports.
