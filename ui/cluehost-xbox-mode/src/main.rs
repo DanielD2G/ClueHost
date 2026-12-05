@@ -1,6 +1,7 @@
 //! Switches Windows into and out of its Xbox mode (the "full screen experience") for ClueHost's
 //! Xbox mode launch mode. The host runs `enter` as the last preparation of the session and `exit`
-//! when the session ends, both as the user that owns the desktop.
+//! when the session ends, both as the user that owns the desktop. When the host starts it runs
+//! `recover`, for the session whose `exit` never ran because the host died.
 //!
 //! Leaving the mode makes Windows minimize every window and leaves the Xbox app open, so `enter`
 //! saves the desktop and `exit` puts it back.
@@ -24,6 +25,7 @@ Commands:
   status   Print what Windows says about its Xbox mode, as JSON
   enter    Save the open windows and switch Windows to Xbox mode
   exit     Leave Xbox mode and put the saved windows back
+  recover  Undo an Xbox mode session that never ended; does nothing otherwise
   --help   Show this help
 
 Exit codes: 0 done, 2 bad usage, 3 Xbox mode is not available, 4 Windows refused, 5 timed out.";
@@ -52,6 +54,7 @@ enum Command {
     Status,
     Enter,
     Exit,
+    Recover,
     Help,
 }
 
@@ -61,6 +64,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
             "status" => Ok(Command::Status),
             "enter" => Ok(Command::Enter),
             "exit" => Ok(Command::Exit),
+            "recover" => Ok(Command::Recover),
             "--help" | "-h" => Ok(Command::Help),
             other => Err(format!("unknown command '{other}'")),
         },
@@ -151,6 +155,26 @@ fn plan_exit(active: bool, saved: Option<&State>) -> ExitPlan {
             leave_mode: active,
             restore_desktop: false,
         },
+    }
+}
+
+/// What `recover` does about the saved desktop of a session, when no session is running.
+#[derive(Debug, PartialEq, Eq)]
+enum RecoverPlan {
+    /// No session left anything behind. A mode that is on is the user's own.
+    Nothing,
+    /// The session's mode is not on any more, or was the user's to begin with: only its file
+    /// is left over. The windows are where the user has put them since.
+    ForgetSavedDesktop,
+    /// The session's `exit` never ran and Windows is still in the mode it entered.
+    LeaveModeAndRestore,
+}
+
+fn plan_recover(active: bool, saved: Option<&State>) -> RecoverPlan {
+    match saved {
+        None => RecoverPlan::Nothing,
+        Some(state) if active && !state.was_active => RecoverPlan::LeaveModeAndRestore,
+        Some(_) => RecoverPlan::ForgetSavedDesktop,
     }
 }
 
@@ -274,6 +298,22 @@ fn exit(fse: Option<&Fse>, store: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+fn recover(fse: Option<&Fse>, store: &Path) -> Result<(), Failure> {
+    let saved = state::load(store);
+    match plan_recover(fse.is_some_and(Fse::active), saved.as_ref()) {
+        RecoverPlan::Nothing => {
+            println!("No Xbox mode session to recover");
+            Ok(())
+        }
+        RecoverPlan::ForgetSavedDesktop => {
+            state::remove(store);
+            println!("Nothing to undo; the leftover saved desktop was dropped");
+            Ok(())
+        }
+        RecoverPlan::LeaveModeAndRestore => exit(fse, store),
+    }
+}
+
 fn save(store: &Path, state: &State) -> Result<(), Failure> {
     state::save(store, state).map_err(|error| {
         Failure::new(
@@ -343,6 +383,7 @@ fn main() -> ExitCode {
         }
         Command::Enter => enter(fse.as_ref(), &store),
         Command::Exit => exit(fse.as_ref(), &store),
+        Command::Recover => recover(fse.as_ref(), &store),
         Command::Help => Ok(()),
     };
     match result {
@@ -373,6 +414,7 @@ mod tests {
         assert_eq!(parse(&args(&["status"])), Ok(Command::Status));
         assert_eq!(parse(&args(&["enter"])), Ok(Command::Enter));
         assert_eq!(parse(&args(&["exit"])), Ok(Command::Exit));
+        assert_eq!(parse(&args(&["recover"])), Ok(Command::Recover));
         assert_eq!(parse(&args(&["--help"])), Ok(Command::Help));
         assert!(parse(&args(&[])).is_err());
         assert!(parse(&args(&["toggle"])).is_err());
@@ -477,6 +519,40 @@ mod tests {
                 leave_mode: false,
                 restore_desktop: false
             }
+        );
+    }
+
+    #[test]
+    fn recover_undoes_a_session_that_never_ended() {
+        let saved = State::default();
+        assert_eq!(
+            plan_recover(true, Some(&saved)),
+            RecoverPlan::LeaveModeAndRestore
+        );
+    }
+
+    #[test]
+    fn recover_never_touches_a_mode_the_user_entered() {
+        // No session left a file: the mode that is on is the user's own.
+        assert_eq!(plan_recover(true, None), RecoverPlan::Nothing);
+        assert_eq!(plan_recover(false, None), RecoverPlan::Nothing);
+        // The user was in the mode before the session that never ended.
+        let was_on = State {
+            was_active: true,
+            ..State::default()
+        };
+        assert_eq!(
+            plan_recover(true, Some(&was_on)),
+            RecoverPlan::ForgetSavedDesktop
+        );
+    }
+
+    #[test]
+    fn recover_drops_a_saved_desktop_whose_mode_is_already_off() {
+        // The user left the mode by hand, or the PC restarted: the windows are not moved again.
+        assert_eq!(
+            plan_recover(false, Some(&State::default())),
+            RecoverPlan::ForgetSavedDesktop
         );
     }
 

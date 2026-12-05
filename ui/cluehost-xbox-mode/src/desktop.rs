@@ -5,12 +5,12 @@ use crate::state::SavedWindow;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, BOOL, HANDLE, HWND, LPARAM, POINT, RECT, WAIT_TIMEOUT,
+    CloseHandle, BOOL, FILETIME, HANDLE, HWND, LPARAM, POINT, RECT, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
+    WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
 use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -118,6 +118,7 @@ pub fn snapshot() -> Snapshot {
         windows.push(SavedWindow {
             hwnd: hwnd as isize,
             pid,
+            started: process_started(pid),
             show: if placement.showCmd == SW_SHOWMAXIMIZED as u32 {
                 SW_SHOWMAXIMIZED as u32
             } else {
@@ -313,7 +314,36 @@ fn empty_placement() -> WINDOWPLACEMENT {
 fn still_open(window: &SavedWindow) -> bool {
     let hwnd = window.hwnd as HWND;
     // SAFETY: IsWindow accepts any value; the process check rules out a reused handle.
-    unsafe { IsWindow(hwnd) != 0 && process_of(hwnd) == window.pid }
+    let same_process_id = unsafe { IsWindow(hwnd) != 0 && process_of(hwnd) == window.pid };
+    same_process_id && same_process(window.started, process_started(window.pid))
+}
+
+/// Whether the process that owns a handle now is the one that owned it when it was saved. A file
+/// from before the start time was saved (`None`) is trusted on the process ID alone.
+fn same_process(saved: Option<u64>, now: Option<u64>) -> bool {
+    saved.is_none() || saved == now
+}
+
+/// When a process started, in the 100 ns units Windows counts from 1601. `None` when Windows does
+/// not let this program look at that process.
+fn process_started(pid: u32) -> Option<u64> {
+    let unset = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut created, mut exited, mut kernel, mut user) = (unset, unset, unset, unset);
+    // SAFETY: the handle is closed before returning; the four out-parameters are valid FILETIMEs.
+    let found = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let found =
+            GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) != 0;
+        CloseHandle(process);
+        found
+    };
+    found.then(|| u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
 }
 
 fn top_level_windows() -> Vec<HWND> {
@@ -455,6 +485,7 @@ mod tests {
         SavedWindow {
             hwnd,
             pid: 1,
+            started: None,
             show: 1,
             flags: 0,
             min: [0, 0],
@@ -470,6 +501,17 @@ mod tests {
             .map(|w| w.hwnd)
             .collect();
         assert_eq!(order, [3, 2, 1]);
+    }
+
+    #[test]
+    fn a_handle_that_another_process_reused_is_not_the_saved_window() {
+        assert!(same_process(Some(10), Some(10)));
+        assert!(!same_process(Some(10), Some(11)));
+        // The saved process is gone, or Windows no longer lets this program look at it.
+        assert!(!same_process(Some(10), None));
+        // A file from before the start time was saved.
+        assert!(same_process(None, Some(11)));
+        assert!(same_process(None, None));
     }
 
     #[test]

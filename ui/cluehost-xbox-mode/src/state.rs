@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 pub struct SavedWindow {
     pub hwnd: isize,
     pub pid: u32,
+    /// When that process started, as Windows reports it. With the process ID it tells this window
+    /// from one of a later process that got the same handle and ID, after a restart of the PC.
+    pub started: Option<u64>,
     /// `SW_SHOWNORMAL` or `SW_SHOWMAXIMIZED`.
     pub show: u32,
     pub flags: u32,
@@ -40,6 +43,7 @@ impl State {
             "windows": self.windows.iter().map(|w| json!({
                 "hwnd": w.hwnd,
                 "pid": w.pid,
+                "started": w.started,
                 "show": w.show,
                 "flags": w.flags,
                 "min": w.min,
@@ -62,6 +66,8 @@ impl State {
                 Some(SavedWindow {
                     hwnd: isize::try_from(w.get("hwnd")?.as_i64()?).ok()?,
                     pid: u32::try_from(w.get("pid")?.as_u64()?).ok()?,
+                    // Absent in files written before this field existed.
+                    started: w.get("started").and_then(Value::as_u64),
                     show: u32::try_from(w.get("show")?.as_u64()?).ok()?,
                     flags: u32::try_from(w.get("flags")?.as_u64()?).ok()?,
                     min: numbers(w.get("min")?)?,
@@ -131,6 +137,7 @@ mod tests {
                 SavedWindow {
                     hwnd: 0x2044a,
                     pid: 4321,
+                    started: Some(134_100_000_000_000_000),
                     show: 3,
                     flags: 2,
                     min: [-1, -1],
@@ -140,6 +147,7 @@ mod tests {
                 SavedWindow {
                     hwnd: 0x30cde,
                     pid: 77,
+                    started: None,
                     show: 1,
                     flags: 0,
                     min: [-32000, -32000],
