@@ -73,11 +73,16 @@ objects and `ui/target` for the Rust workspace. Only CI runs on `master` (and re
 `master`) save them; pull requests, including ones from forks, can read them but never write them,
 so everything a release reuses was compiled by our own workflows from merged code. The release
 still compiles every file whose source, flags or compiler changed, stamps its own version, signs
-the gamepad package with ClueHost's certificate, runs the tests, and records the hashes in
-`SHA256SUMS.txt`, exactly as a cold build does.
+the gamepad package with ClueHost's certificate, checks that the host reports that version, and
+records the hashes in `SHA256SUMS.txt`, exactly as a cold build does.
 
-To build a release from scratch instead, with no cache at all, run **Actions → Release → Run
-workflow** with **cold_build** ticked. A tag push always uses the caches. `CI` has the same switch
+The tests depend on the source, not on the version. When a CI run on `master` (a push or a manual
+run, never a pull request) already passed on the exact commit being released, with every job
+succeeded and the Windows build not skipped as docs-only, the release builds without the tests and
+its summary links that run. Otherwise it runs them all.
+
+To build a release from scratch instead, with no cache and every test, run **Actions → Release →
+Run workflow** with **cold_build** ticked. A tag push always uses the caches. `CI` has the same switch
 (**cold**) for a one-off cold build of `master` or a branch.
 
 ## The release page
