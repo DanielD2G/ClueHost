@@ -27,7 +27,11 @@ const MAX_DIGITS: usize = 10;
 /// fine `step`.
 pub fn coarse_step_for(min: f64, max: f64, step: f64) -> f64 {
     let span = (max - min).abs();
-    let base = if step.is_finite() && step > 0.0 { step } else { 1.0 };
+    let base = if step.is_finite() && step > 0.0 {
+        step
+    } else {
+        1.0
+    };
     let ten_x = base * 10.0;
     if span <= 0.0 {
         return base;
@@ -59,14 +63,25 @@ pub struct NumpadState {
 }
 
 impl NumpadState {
-    pub fn open(owner: Id, current: f64, min: f64, max: f64, step: f64, allow_decimal: bool) -> Self {
+    pub fn open(
+        owner: Id,
+        current: f64,
+        min: f64,
+        max: f64,
+        step: f64,
+        allow_decimal: bool,
+    ) -> Self {
         let coarse_step = coarse_step_for(min, max, step);
         Self {
             owner,
             buffer: format_number(current, allow_decimal),
             min,
             max,
-            step: if step.is_finite() && step > 0.0 { step } else { 1.0 },
+            step: if step.is_finite() && step > 0.0 {
+                step
+            } else {
+                1.0
+            },
             coarse_step,
             allow_decimal,
             original: current,
@@ -298,13 +313,9 @@ pub fn show(ctx: &Context) {
                 let gap = 8.0;
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing = vec2(gap, gap);
-                    for (row_idx, row) in [
-                        ['1', '2', '3'],
-                        ['4', '5', '6'],
-                        ['7', '8', '9'],
-                    ]
-                    .iter()
-                    .enumerate()
+                    for (row_idx, row) in [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9']]
+                        .iter()
+                        .enumerate()
                     {
                         ui.horizontal(|ui| {
                             let pad = ((ui.available_width() - key_size.x * 3.0 - gap * 2.0) / 2.0)

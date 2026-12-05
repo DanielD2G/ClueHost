@@ -125,7 +125,9 @@ impl ImeBackend for Win32ImeBackend {
             use windows::Win32::UI::Input::Ime::{HIMC, ImmAssociateContextEx};
             // SAFETY: `self.hwnd` is the main SDL window handle; passing null HIMC with flags=0
             // disassociates IME from this window without allocating or leaking an HIMC.
-            unsafe { ImmAssociateContextEx(HWND(self.hwnd as *mut _), HIMC::default(), 0).as_bool() }
+            unsafe {
+                ImmAssociateContextEx(HWND(self.hwnd as *mut _), HIMC::default(), 0).as_bool()
+            }
         }
         #[cfg(not(windows))]
         {
@@ -143,12 +145,9 @@ impl ImeBackend for Win32ImeBackend {
             use windows::Win32::UI::Input::Ime::{HIMC, IACE_DEFAULT, ImmAssociateContextEx};
             // SAFETY: `self.hwnd` is the main SDL window handle; `IACE_DEFAULT` restores the
             // system default IME context association cleanly.
+            let hwnd = HWND(self.hwnd as *mut _);
             unsafe {
-                let _ = ImmAssociateContextEx(
-                    HWND(self.hwnd as *mut _),
-                    HIMC::default(),
-                    IACE_DEFAULT,
-                );
+                let _ = ImmAssociateContextEx(hwnd, HIMC::default(), IACE_DEFAULT);
             }
         }
     }
@@ -196,11 +195,26 @@ mod tests {
     #[test]
     fn state_predicate_suspends_only_when_stream_captures_keyboard() {
         assert!(should_suspend_ime(true, true, false, false, false));
-        assert!(!should_suspend_ime(false, true, false, false, false), "uncaptured");
-        assert!(!should_suspend_ime(true, false, false, false, false), "unfocused");
-        assert!(!should_suspend_ime(true, true, true, false, false), "Control Center open");
-        assert!(!should_suspend_ime(true, true, false, true, false), "host text field OSK active");
-        assert!(!should_suspend_ime(true, true, false, false, true), "mic-only session");
+        assert!(
+            !should_suspend_ime(false, true, false, false, false),
+            "uncaptured"
+        );
+        assert!(
+            !should_suspend_ime(true, false, false, false, false),
+            "unfocused"
+        );
+        assert!(
+            !should_suspend_ime(true, true, true, false, false),
+            "Control Center open"
+        );
+        assert!(
+            !should_suspend_ime(true, true, false, true, false),
+            "host text field OSK active"
+        );
+        assert!(
+            !should_suspend_ime(true, true, false, false, true),
+            "mic-only session"
+        );
     }
 
     #[test]
