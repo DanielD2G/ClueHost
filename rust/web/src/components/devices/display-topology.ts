@@ -288,8 +288,8 @@ export function nudgeBox(movingId: string, dx: number, dy: number, boxes: readon
   const moving = boxes.find((b) => b.id === movingId);
   if (!moving || boxes.length <= 1) return boxes.map((b) => ({ ...b }));
 
-  // Try direct step first with smaller threshold so fine nudges along an edge don't get pulled back.
-  let next = snapBox(movingId, moving.x + dx, moving.y + dy, boxes, 24);
+  // Try direct step first with zero magnetic pull so arrow-key steps stay exact and predictable.
+  let next = snapBox(movingId, moving.x + dx, moving.y + dy, boxes, 0);
   if (next.x === moving.x && next.y === moving.y && (dx !== 0 || dy !== 0)) {
     // Stepping directly into an adjacent monitor: leap past the opposite side of the target in that direction.
     const jumpX = dx !== 0 ? moving.x + Math.sign(dx) * (moving.width + Math.abs(dx) * 4) : moving.x;
