@@ -640,7 +640,7 @@ impl BtAudio {
     /// Opens `pad`'s HID device and starts the reports, if a silent one goes through.
     pub fn open(pad: *mut SDL_Gamepad) -> Result<Self, String> {
         // SAFETY: an open gamepad on the UI thread; SDL owns the returned path.
-        let mut hid = unsafe {
+        let hid = unsafe {
             let path = SDL_GetGamepadPath(pad);
             if path.is_null() {
                 std::ptr::null_mut()
@@ -649,11 +649,13 @@ impl BtAudio {
             }
         };
         #[cfg(target_os = "macos")]
-        if hid.is_null() {
+        let hid = if hid.is_null() {
             // SAFETY: `pad` is an open gamepad on the UI thread; fallback enumerates Sony BT HID
             // devices when macOS GameController/MFI owns the gamepad and exposes no path.
-            hid = unsafe { open_macos_bt_fallback(pad) };
-        }
+            unsafe { open_macos_bt_fallback(pad) }
+        } else {
+            hid
+        };
         if hid.is_null() {
             return Err(format!("no HID device: {}", crate::sdl::error()));
         }
