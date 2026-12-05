@@ -43,6 +43,7 @@ pub mod presets;
 pub mod pyrowave;
 pub mod quality;
 pub mod quick_suspend;
+pub mod reanchor_gate;
 pub mod recovery;
 pub mod resolution_scale;
 pub mod roaming;

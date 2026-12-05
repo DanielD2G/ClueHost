@@ -32,6 +32,8 @@ pub(super) trait AudioSink {
     fn ready(&mut self) -> bool;
     /// Start one audio capture pass so its datagrams share a single transient-buffer wait.
     fn begin_pass(&mut self) {}
+    /// Turn loss-gated audio packet repeats on or off (`x-rl-audio.redundancy:1`).
+    fn set_redundant(&mut self, _on: bool) {}
     /// Send one encoded Opus packet. Returns how many packets did not go out and why, which the
     /// caller counts as loss; only a broken transport is an error. `position` is where the packet
     /// starts in the audio thread's stream, in 48 kHz samples, counting every packet and any audio
@@ -674,6 +676,10 @@ impl AudioSink for GameStreamAudio<'_> {
     fn begin_pass(&mut self) {
         self.pass =
             butterpollo_win_io::net::DatagramPass::new(butterpollo_win_io::net::AUDIO_ENOBUFS_WAIT);
+    }
+
+    fn set_redundant(&mut self, on: bool) {
+        self.packetizer.set_redundant(on);
     }
 
     fn send(&mut self, opus: &[u8], _captured: Instant, _position: u64) -> Result<AudioSendLoss> {

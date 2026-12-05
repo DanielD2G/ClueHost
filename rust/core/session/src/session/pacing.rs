@@ -114,10 +114,21 @@ impl<P, A> Session<P, A> {
             self.request_recovery_keyframe();
             return;
         }
+        self.ltr_acks.lock().unwrap().on_loss(Instant::now());
         let mut pending = self.invalidation.lock().unwrap();
         *pending = Some(pending.map_or((first, last), |(a, b)| (a.min(first), b.max(last))));
         drop(pending);
         self.wake_recovery();
+    }
+    /// `SS_LTR_FRAME_ACK` (0x0350): the client decoded the long-term reference frame named in
+    /// `payload`. Kept for the next repair ([`butterpollo_media_policy::ltr::AckedRefs`]).
+    pub fn acknowledge_reference(&self, payload: &[u8]) {
+        if self.config.codec == 3 {
+            return;
+        }
+        if !self.ltr_acks.lock().unwrap().on_ack_payload(payload) {
+            tracing::trace!(bytes = payload.len(), "long-term reference ack ignored");
+        }
     }
     fn wake_recovery(&self) {
         if let Some(wake) = self.recovery_wake.lock().unwrap().as_ref() {

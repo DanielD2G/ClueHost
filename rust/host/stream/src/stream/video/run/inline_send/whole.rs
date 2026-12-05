@@ -59,7 +59,6 @@ impl InlineSender {
         let plan = self
             .packetizer
             .conventional_plan_for_header(frame.bytes.len(), header_bytes);
-        let fec_limited = plan.limited(self.packetizer.fec_percent);
         let packet_bytes =
             self.packetizer.packet_size + 16 + if self.packetizer.key.is_some() { 32 } else { 0 };
         // A client that roamed takes another route.
@@ -110,23 +109,92 @@ impl InlineSender {
         // session.
         let packetize_started = Instant::now();
         let processing = micros(packetize_started.saturating_duration_since(processing_started));
-        let prepared_blocks = self.packetizer.conventional_blocks_planned_with_capture(
-            &frame.bytes,
-            frame.idr,
-            frame.after_invalidation,
-            timestamp,
-            processing,
-            capture_start_us,
-            &plan,
-        );
-        if let Err(error) = &prepared_blocks {
-            ctx.s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within Moonlight's packet limit."), butterpollo_session::session::EVENT_PERIOD);
-            ctx.s.request_host_keyframe();
-            drop(prepared_blocks);
-            self.next_wire_frame.set(u64::from(self.packetizer.frame));
-            return Ok(());
-        }
-        let (packet_count, mut next_block) = prepared_blocks?;
+        let options = ctx
+            .s
+            .frame_options(frame.ltr_marked, packetize_started)
+            .with_capture_start(capture_start_us);
+        let fec_limited;
+        let send_layout: butterpollo_media_policy::packet::InlineBlocks<(usize, usize)>;
+        let (packet_count, mut next_block): (
+            usize,
+            Box<dyn FnMut(&mut Vec<Vec<u8>>) -> Result<usize> + '_>,
+        ) = if ctx.s.config.fec_gf16 {
+            fec_limited = false;
+            let fec = butterpollo_media_policy::fec_gf16::Gf16Fec::of(&self.packetizer);
+            let built = self.packetizer.encode_gf16_with_options(
+                &frame.bytes,
+                frame.idr,
+                frame.after_invalidation,
+                timestamp,
+                processing,
+                fec,
+                options,
+            );
+            let all_packets = match built {
+                Ok(packets) => packets,
+                Err(error) => {
+                    ctx.s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit."), butterpollo_session::session::EVENT_PERIOD);
+                    ctx.s.request_host_keyframe();
+                    self.next_wire_frame.set(u64::from(self.packetizer.frame));
+                    return Ok(());
+                }
+            };
+            let slice =
+                butterpollo_media_policy::fec_gf16::slice_bytes(self.packetizer.packet_size)
+                    .unwrap_or(1);
+            let total_shards = (frame.bytes.len() + 8).div_ceil(slice);
+            let gf_blocks = butterpollo_media_policy::fec_gf16::plan(total_shards, fec)?;
+            let mut layout = butterpollo_media_policy::packet::InlineBlocks::new();
+            let mut chunks: std::collections::VecDeque<Vec<Vec<u8>>> =
+                std::collections::VecDeque::new();
+            let total_packets = all_packets.len();
+            if gf_blocks.len() <= 4 {
+                let mut iter = all_packets.into_iter();
+                for block in gf_blocks {
+                    let n = block.data + block.parity;
+                    chunks.push_back(iter.by_ref().take(n).collect());
+                    layout.push((block.data, block.parity));
+                }
+            } else {
+                let total_data = gf_blocks.iter().map(|b| b.data).sum();
+                let total_parity = gf_blocks.iter().map(|b| b.parity).sum();
+                chunks.push_back(all_packets);
+                layout.push((total_data, total_parity));
+            }
+            send_layout = layout;
+            (
+                total_packets,
+                Box::new(move |out: &mut Vec<Vec<u8>>| {
+                    let Some(chunk) = chunks.pop_front() else {
+                        return Ok(0);
+                    };
+                    let n = chunk.len();
+                    *out = chunk;
+                    Ok(n)
+                }),
+            )
+        } else {
+            fec_limited = plan.limited(self.packetizer.fec_percent);
+            send_layout = plan.layout;
+            let prepared_blocks = self.packetizer.conventional_blocks_planned_with_options(
+                &frame.bytes,
+                frame.idr,
+                frame.after_invalidation,
+                timestamp,
+                processing,
+                &plan,
+                options,
+            );
+            if let Err(error) = &prepared_blocks {
+                ctx.s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within Moonlight's packet limit."), butterpollo_session::session::EVENT_PERIOD);
+                ctx.s.request_host_keyframe();
+                drop(prepared_blocks);
+                self.next_wire_frame.set(u64::from(self.packetizer.frame));
+                return Ok(());
+            }
+            let (count, next) = prepared_blocks?;
+            (count, Box::new(next))
+        };
         let mut packetize_time = packetize_started.elapsed();
         tracing::trace!(
             target: "pacing",
@@ -154,7 +222,7 @@ impl InlineSender {
         let mut first_send = None;
         let mut last_send = None;
         let mut first_sent = None;
-        let mut lost = butterpollo_media_policy::stream_policy::SendLoss::new(plan.layout);
+        let mut lost = butterpollo_media_policy::stream_policy::SendLoss::new(send_layout);
         let mut abandoned = 0;
         let mut sent_packets = 0;
         let mut sent_bytes = 0;

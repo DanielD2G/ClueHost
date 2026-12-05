@@ -32,6 +32,11 @@ const ALL_ON: Offered = Offered {
     away_wake_relay: true,
     party_audio: true,
     party_audio_stream: true,
+    fec_gf16: true,
+    hires_pcm: Some(audio_ext::PcmFormat::MAX),
+    pake_pairing: true,
+    session_ciphers: session_cipher::MASK_ALL,
+    ltr_ack: true,
 };
 
 #[test]
@@ -78,6 +83,11 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("HdrDynamicControl", "1"),
             ("AwayWakeRelayVersion", "1"),
             ("PartyAudioVersion", "1"),
+            ("FecGf16Version", "1"),
+            ("AudioHiResPcmVersion", "1"),
+            ("PairingPakeVersion", "1"),
+            ("SessionCiphers", "7"),
+            ("LtrAckVersion", "1"),
         ]
     );
     assert_eq!(
@@ -90,6 +100,9 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
              a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=fmtp:97 surround-params=12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=x-ss-general.penBarrelRoll:1\r\n\
+             a=x-rl-video.fecGf16:1\r\n\
+             a=x-rl-audio.pcmFormats:176400,24\r\n\
+             a=x-rl-cipher:7\r\n\
              a=x-rl-control:0x5508,0x5539,0x553a,0x553b,0x553c,0x553d,0x553e,0x5540,0x5542,0x5543,\
              0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b,0x554c\r\n"
     );

@@ -151,6 +151,24 @@ pub struct Negotiated {
     /// at SDR white. The encoder sets it, not the client.
     #[serde(default)]
     pub sdr_tone_map: bool,
+    /// Client opted into GF(2^16) Leopard-RS video FEC (`x-rl-video[0].fecGf16:1`).
+    #[serde(default)]
+    pub fec_gf16: bool,
+    /// Negotiated Hi-Res PCM sample rate in Hz (`x-rl-audio.pcmFormat`); 0 keeps legacy 48 kHz s16le.
+    #[serde(default)]
+    pub audio_pcm_rate_hz: u32,
+    /// Negotiated Hi-Res PCM bit depth (16 or 24); 0 keeps legacy 48 kHz s16le.
+    #[serde(default)]
+    pub audio_pcm_bits: u8,
+    /// Client accepts loss-gated repeated audio packets (`x-rl-audio.redundancy:1`).
+    #[serde(default)]
+    pub audio_redundancy: bool,
+    /// Negotiated session cipher bit (`x-rl-cipher.choice`: 0/1 = AES-128-GCM, 2 = ChaCha20-Poly1305).
+    #[serde(default)]
+    pub cipher_choice: u8,
+    /// Client opted into AEAD authentication for audio and microphone datagrams (`x-rl-audio.aead:1`).
+    #[serde(default)]
+    pub audio_aead: bool,
 }
 /// `fec_percentage`'s default.
 fn default_launch_fec() -> u8 {
@@ -204,6 +222,12 @@ impl Default for Negotiated {
             audio_unchunked: false,
             capture_timing: false,
             sdr_tone_map: false,
+            fec_gf16: false,
+            audio_pcm_rate_hz: 0,
+            audio_pcm_bits: 0,
+            audio_redundancy: false,
+            cipher_choice: 0,
+            audio_aead: false,
         }
     }
 }
@@ -348,6 +372,29 @@ impl Negotiated {
             self.fps.saturating_mul(1000)
         }
     }
+    /// Negotiated video FEC scheme (`Gf16` when the client opted in, else Moonlight `Gf8`).
+    pub fn fec_scheme(&self) -> crate::fec_gf16::FecScheme {
+        if self.fec_gf16 {
+            crate::fec_gf16::FecScheme::Gf16
+        } else {
+            crate::fec_gf16::FecScheme::Gf8
+        }
+    }
+    /// Whether the client opted into ChaCha20-Poly1305 for video/control (and AEAD media).
+    pub fn uses_chacha20(&self) -> bool {
+        self.cipher_choice == rubylight_protocol::session_cipher::MASK_CHACHA20_POLY1305
+    }
+    /// Negotiated Hi-Res PCM format, or `None` for legacy 48 kHz s16le / non-PCM streams.
+    pub fn audio_pcm_format(&self) -> Option<rubylight_protocol::audio_ext::PcmFormat> {
+        if self.audio_pcm_rate_hz == 0 || self.audio_pcm_bits == 0 {
+            return None;
+        }
+        let fmt = rubylight_protocol::audio_ext::PcmFormat {
+            rate_hz: self.audio_pcm_rate_hz,
+            bits: self.audio_pcm_bits,
+        };
+        fmt.supported().then_some(fmt)
+    }
     pub fn from_sdp(b: &[u8]) -> Result<Self> {
         let mut attrs = BTreeMap::new();
         for l in std::str::from_utf8(b)?.lines() {
@@ -443,6 +490,69 @@ impl Negotiated {
         }
         n.mic_single_pkcs7 =
             mic_framing == u32::from(rubylight_protocol::mic::FRAMING_SINGLE_PKCS7);
+        // 7.4 parity extensions: strictly opt-in, validated here and against host offers in check_announce.
+        if let Some(raw) = attrs.get(rubylight_protocol::fec_gf16::ANNOUNCE_ATTRIBUTE) {
+            match raw.trim() {
+                "0" => n.fec_gf16 = false,
+                "1" => n.fec_gf16 = true,
+                other => bail!(
+                    "invalid {} {other:?}",
+                    rubylight_protocol::fec_gf16::ANNOUNCE_ATTRIBUTE
+                ),
+            }
+        }
+        if let Some(raw) = attrs.get(rubylight_protocol::audio_ext::PCM_FORMAT_ANNOUNCE_ATTRIBUTE) {
+            let Some(fmt) = rubylight_protocol::audio_ext::PcmFormat::parse(raw) else {
+                bail!(
+                    "invalid {} {raw:?}",
+                    rubylight_protocol::audio_ext::PCM_FORMAT_ANNOUNCE_ATTRIBUTE
+                );
+            };
+            n.audio_pcm_rate_hz = fmt.rate_hz;
+            n.audio_pcm_bits = fmt.bits;
+        }
+        if let Some(raw) = attrs.get(rubylight_protocol::audio_ext::REDUNDANCY_ANNOUNCE_ATTRIBUTE) {
+            match raw.trim() {
+                "0" => n.audio_redundancy = false,
+                "1" => n.audio_redundancy = true,
+                other => bail!(
+                    "invalid {} {other:?}",
+                    rubylight_protocol::audio_ext::REDUNDANCY_ANNOUNCE_ATTRIBUTE
+                ),
+            }
+        }
+        if let Some(raw) = attrs.get(rubylight_protocol::session_cipher::CHOICE_ANNOUNCE_ATTRIBUTE)
+        {
+            let choice: u8 = raw.trim().parse().map_err(|_| {
+                anyhow::anyhow!(
+                    "invalid {} {raw:?}",
+                    rubylight_protocol::session_cipher::CHOICE_ANNOUNCE_ATTRIBUTE
+                )
+            })?;
+            if !matches!(
+                choice,
+                0 | rubylight_protocol::session_cipher::MASK_AES_128_GCM
+                    | rubylight_protocol::session_cipher::MASK_CHACHA20_POLY1305
+            ) {
+                bail!(
+                    "invalid {} {choice}",
+                    rubylight_protocol::session_cipher::CHOICE_ANNOUNCE_ATTRIBUTE
+                );
+            }
+            n.cipher_choice = choice;
+        }
+        if let Some(raw) =
+            attrs.get(rubylight_protocol::session_cipher::AUDIO_AEAD_ANNOUNCE_ATTRIBUTE)
+        {
+            match raw.trim() {
+                "0" => n.audio_aead = false,
+                "1" => n.audio_aead = true,
+                other => bail!(
+                    "invalid {} {other:?}",
+                    rubylight_protocol::session_cipher::AUDIO_AEAD_ANNOUNCE_ATTRIBUTE
+                ),
+            }
+        }
         n.validate()?;
         Ok(n)
     }
@@ -484,6 +594,12 @@ impl Negotiated {
             || self.min_fec > 255
         {
             bail!("invalid packet size or FEC count");
+        }
+        if self.fec_gf16
+            && !crate::fec_gf16::slice_bytes(self.packet_size)
+                .is_some_and(rubylight_protocol::fec_gf16::shard_bytes_ok)
+        {
+            bail!("GF(2^16) FEC requires an even shard payload size");
         }
         // 12 is 7.1.4, which `extensions::Offered::check_announce` refuses unless offered.
         if !matches!(self.audio_channels, 2 | 6 | 8 | 12)

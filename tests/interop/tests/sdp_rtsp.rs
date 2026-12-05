@@ -41,8 +41,12 @@ fn sdp_for(
         audio_codec_accept: None,
         video_fec_percentage: None,
         max_video_packet: 0,
+        capture_timing: false,
         host_control_messages: &[],
         host_feature_flags: 0,
+        fec_gf16_offered: false,
+        hires_pcm_offered: None,
+        cipher_mask_offered: 0,
     })
     .text
 }

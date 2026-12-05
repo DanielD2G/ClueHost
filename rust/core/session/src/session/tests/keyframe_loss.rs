@@ -468,6 +468,32 @@ fn inter_frame_recovery_keeps_invalidation_ranges_and_idr_fallback() {
         );
     }
 }
+#[test]
+fn ltr_acks_are_kept_for_the_repair_that_follows_a_loss() {
+    let session = Session::new(launch("ltr-ack", Role::Stream), Negotiated::default());
+    session.acknowledge_reference(&12u32.to_le_bytes());
+    session.acknowledge_reference(&[1, 2]);
+    let now = std::time::Instant::now();
+    assert!(
+        !session.ltr_acks.lock().unwrap().engaged(now),
+        "a clean stream prefers nothing"
+    );
+    session.request_invalidation(14, 15);
+    let repair = session.ltr_acks.lock().unwrap().for_repair(now);
+    assert!(repair.engaged, "an invalidation is loss");
+    assert_eq!(repair.confirmed, [12]);
+    assert_eq!(session.ltr_acks.lock().unwrap().counts(), (1, 1));
+    // PyroWave pictures are all intra: nothing to confirm.
+    let pyrowave = Session::new(
+        launch("ltr-ack-pyrowave", Role::Stream),
+        Negotiated {
+            codec: 3,
+            ..Default::default()
+        },
+    );
+    pyrowave.acknowledge_reference(&12u32.to_le_bytes());
+    assert_eq!(pyrowave.ltr_acks.lock().unwrap().counts(), (0, 0));
+}
 
 #[test]
 fn a_stream_dvr_keyframe_is_no_recovery() {

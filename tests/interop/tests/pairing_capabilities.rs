@@ -259,6 +259,12 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("StreamDvrVersion", Reading::Read),
     ("HdrDynamicControl", Reading::Read),
     ("PartyAudioVersion", Reading::Read),
+    ("FecGf16Version", Reading::Read),
+    ("AudioHiResPcmVersion", Reading::Read),
+    ("PairingPakeVersion", Reading::Read),
+    ("SessionCiphers", Reading::Read),
+    ("LtrAckVersion", Reading::Read),
+    ("HostPlatform", Reading::Read),
     ("RustHostInternetPlayVersion", Reading::Read),
     (
         "RustHostSessionCount",
@@ -438,6 +444,14 @@ fn expected(feature: Feature) -> Availability {
         Feature::LaunchCurtain => Unsupported(None),
         // Host Hub Sync is always listed when the host supports it.
         Feature::HubSync => Supported,
+        // 7.4 transport, crypto, and recovery parity: offered by default on Rubylight 7.4+.
+        Feature::Gf16Fec
+        | Feature::HiResPcm
+        | Feature::AudioRedundancy
+        | Feature::PakePairing
+        | Feature::ChaChaCipher
+        | Feature::AeadAudio
+        | Feature::AckedLtr => Supported,
     }
 }
 

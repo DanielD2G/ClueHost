@@ -7,6 +7,11 @@ use std::{
 mod fec;
 mod framing;
 mod pack;
+/// The bits-per-pixel rate and the 8 Gbit/s ceiling GF(2^16) framing allows.
+pub use crate::fec_gf16::{
+    BPP_FLOOR_X100, BPP_MAX_X100, FecScheme, PYROWAVE_GF16_MAX_KBPS, bpp_kbps, bpp_of_x100,
+    pyrowave_kbps, pyrowave_max_kbps,
+};
 pub use fec::{DetailFec, FecBlock, minimum_parity, parity, plan};
 pub(crate) use fec::{fec_parameters, plan_inline};
 #[cfg(test)]
@@ -113,6 +118,30 @@ pub fn max_frame_bytes_for_header(
 ) -> usize {
     (packet_size.saturating_sub(16) * if critical_fec { 3000 } else { 4000 })
         .saturating_sub(header_bytes)
+}
+/// [`max_frame_bytes`] for the stream's FEC scheme and frame header size. A GF(2^16) stream is
+/// held to its own frame limit instead of Moonlight's four blocks; it frames no critical block.
+pub fn max_frame_bytes_for(packet_size: usize, critical_fec: bool, scheme: FecScheme) -> usize {
+    max_frame_bytes_for_header_and_scheme(
+        packet_size,
+        critical_fec,
+        BASE_FRAME_HEADER_BYTES,
+        scheme,
+    )
+}
+/// [`max_frame_bytes_for`] accounting for variable frame header size (8 B or 16 B with capture timing).
+pub fn max_frame_bytes_for_header_and_scheme(
+    packet_size: usize,
+    critical_fec: bool,
+    header_bytes: usize,
+    scheme: FecScheme,
+) -> usize {
+    match scheme {
+        FecScheme::Gf8 => max_frame_bytes_for_header(packet_size, critical_fec, header_bytes),
+        FecScheme::Gf16 => scheme
+            .max_frame_bytes(packet_size)
+            .saturating_sub(header_bytes.saturating_sub(BASE_FRAME_HEADER_BYTES)),
+    }
 }
 /// Wire bytes a packet costs beyond its packet size: RTP, encryption, UDP,
 /// IPv6 and Ethernet preamble, gap and FCS.
@@ -253,7 +282,7 @@ pub fn budget_with_minimum(
     critical_fec_percentage: u32,
     minimum: usize,
 ) -> usize {
-    budget_with_header(
+    budget_with_header_and_scheme(
         kbps,
         interval,
         packet_size,
@@ -261,6 +290,7 @@ pub fn budget_with_minimum(
         critical_fec_percentage,
         minimum,
         BASE_FRAME_HEADER_BYTES,
+        FecScheme::Gf8,
     )
 }
 pub fn budget_with_header(
@@ -272,14 +302,81 @@ pub fn budget_with_header(
     minimum: usize,
     header_bytes: usize,
 ) -> usize {
+    budget_with_header_and_scheme(
+        kbps,
+        interval,
+        packet_size,
+        records,
+        critical_fec_percentage,
+        minimum,
+        header_bytes,
+        FecScheme::Gf8,
+    )
+}
+/// [`budget_with_minimum`] bounded by `scheme`'s frame limit so GF(2^16) PyroWave
+/// streams can use bitrates beyond Moonlight's four-block GF(2^8) ceiling.
+pub fn budget_with_minimum_for(
+    kbps: u32,
+    interval: Duration,
+    packet_size: usize,
+    records: bool,
+    critical_fec_percentage: u32,
+    minimum: usize,
+    scheme: FecScheme,
+) -> usize {
+    budget_with_header_and_scheme(
+        kbps,
+        interval,
+        packet_size,
+        records,
+        critical_fec_percentage,
+        minimum,
+        BASE_FRAME_HEADER_BYTES,
+        scheme,
+    )
+}
+/// [`budget_with_header`] combined with `scheme` (GF(2^8) or GF(2^16)).
+#[allow(clippy::too_many_arguments)]
+pub fn budget_with_header_and_scheme(
+    kbps: u32,
+    interval: Duration,
+    packet_size: usize,
+    records: bool,
+    critical_fec_percentage: u32,
+    minimum: usize,
+    header_bytes: usize,
+    scheme: FecScheme,
+) -> usize {
     let minimum = minimum.clamp(MIN_PARITY_SHARDS, 255);
-    let limit = max_frame_bytes_for_header(
+    let limit = max_frame_bytes_for_header_and_scheme(
         packet_size,
         records && critical_fec_percentage > 0,
         header_bytes,
+        scheme,
     );
     let allowance = (f64::from(kbps) * 125. * interval.as_secs_f64()) as usize;
-    if records {
+    if scheme == FecScheme::Gf16 {
+        let pct = (critical_fec_percentage as usize).min(100);
+        if records {
+            let slice = crate::fec_gf16::slice_bytes(packet_size).unwrap_or(1);
+            let wire_per_pkt = packet_size + WIRE_OVERHEAD;
+            let max_packets = allowance / wire_per_pkt.max(1);
+            let data_packets = (max_packets * 100 / (100 + pct))
+                .saturating_sub(minimum)
+                .min(rubylight_protocol::fec_gf16::MAX_FRAME_SHARDS);
+            (data_packets * slice)
+                .saturating_sub(header_bytes)
+                .min(limit * 95 / 100)
+                & !3
+        } else {
+            let base = allowance.min(limit.saturating_sub(4) / 12 * 8) & !3;
+            if pct == 0 {
+                base
+            } else {
+                (base * 100 / (100 + pct)) & !3
+            }
+        }
+    } else if records {
         image_bytes_with_header(
             allowance,
             packet_size,

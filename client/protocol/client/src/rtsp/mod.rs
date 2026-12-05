@@ -235,6 +235,16 @@ pub struct RtspOutcome {
     /// `x-ml-video.captureTiming:1` sent): video frame headers include an 8-byte LE
     /// capture-start timestamp (us).
     pub capture_timing: bool,
+    /// Negotiated GF(2^16) Leopard-RS video FEC (`x-rl-video[0].fecGf16:1`).
+    pub fec_gf16: bool,
+    /// Negotiated Hi-Res PCM format (`x-rl-audio.pcmFormat`), or `None` for legacy 48 kHz s16le.
+    pub audio_pcm_format: Option<rubylight_protocol::audio_ext::PcmFormat>,
+    /// Negotiated loss-gated repeated-packet audio redundancy (`x-rl-audio.redundancy:1`).
+    pub audio_redundancy: bool,
+    /// Negotiated session cipher bit (`x-rl-cipher.choice`: 0/1 = AES-128-GCM, 2 = ChaCha20-Poly1305).
+    pub cipher_choice: u8,
+    /// Negotiated authenticated AEAD encryption for audio and microphone packets (`x-rl-audio.aead:1`).
+    pub audio_aead: bool,
 }
 
 impl RtspOutcome {

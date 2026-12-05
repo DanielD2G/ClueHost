@@ -116,14 +116,15 @@ impl Streams {
     pub fn begin(&mut self, s: &Session, packetizer: &mut VideoPacketizer, start: Start) {
         let wire = packetizer.clone();
         let cap = start.cap.unwrap_or(0) as usize;
-        match packetizer.streamed_in_with_capture(
+        match packetizer.streamed_in_with_options(
             std::mem::take(&mut self.spare),
             start.timestamp,
             start.processing,
-            start.capture_start_us,
             start.blocks,
             start.blocks.max(self.slices),
             cap,
+            s.frame_options(false, start.packetized)
+                .with_capture_start(start.capture_start_us),
         ) {
             Ok(frame) => {
                 self.open = Some(Open {

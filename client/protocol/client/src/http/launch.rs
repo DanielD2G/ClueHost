@@ -486,6 +486,12 @@ impl LaunchRequest {
                 rubylight_protocol::party_audio::LAUNCH_PARAMETER
             ));
         }
+        if self.role == AppRole::Stream && caps.has(Feature::AckedLtr) {
+            q.push_str(&format!(
+                "&{}=1",
+                rubylight_protocol::session_cipher::LTR_ACK_LAUNCH_PARAMETER
+            ));
+        }
         if !input_only {
             for (name, value) in rubylight_protocol::nvidia_enhance::launch_parameters(
                 caps.nvidia_enhancements(),

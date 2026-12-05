@@ -137,6 +137,7 @@ fn sender_handoff_benchmark() -> Result<()> {
                 unit: butterpollo_win_graphics::encoder::Unit::Whole,
                 idr: index == 0,
                 after_invalidation: false,
+                ltr_marked: false,
                 frame_cap_bytes: None,
                 reencoded: false,
                 frame_cap_target: None,

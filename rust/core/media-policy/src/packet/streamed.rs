@@ -1,12 +1,13 @@
 //! Streamed P-frame packetization: emitting FEC blocks as encoder slices arrive.
 
 use anyhow::{Result, bail};
-use butterpollo_crypto::crypto;
-use std::sync::Arc;
 
 use crate::pyrowave::PayloadCursor;
 
-use super::{BlockFill, PacketBlock, VideoPacketizer, block_parity, conventional_fec};
+use super::{
+    BlockFill, FrameOptions, PacketBlock, VideoPacketizer, VideoSealer, block_parity,
+    conventional_fec,
+};
 
 /// A streamed frame's encoder output passed the cap its block plan relied on.
 /// The frame cannot be finished in the block count already announced.
@@ -92,14 +93,22 @@ impl VideoPacketizer {
         slices: usize,
         cap: usize,
     ) -> Result<StreamedFrame> {
-        self.streamed_in_with_capture(buffer, timestamp, latency_us, None, blocks, slices, cap)
+        self.streamed_in_with_options(
+            buffer,
+            timestamp,
+            latency_us,
+            blocks,
+            slices,
+            cap,
+            FrameOptions::default(),
+        )
     }
     /// Like [`Self::streamed_in`], appending a 64-bit LE capture-start timestamp to the frame
     /// header when `capture_start_us` is `Some`.
     #[allow(clippy::too_many_arguments)]
     pub fn streamed_in_with_capture(
         &self,
-        mut buffer: Vec<Vec<u8>>,
+        buffer: Vec<Vec<u8>>,
         timestamp: u32,
         latency_us: u64,
         capture_start_us: Option<u64>,
@@ -107,8 +116,31 @@ impl VideoPacketizer {
         slices: usize,
         cap: usize,
     ) -> Result<StreamedFrame> {
+        self.streamed_in_with_options(
+            buffer,
+            timestamp,
+            latency_us,
+            blocks,
+            slices,
+            cap,
+            FrameOptions::default().with_capture_start(capture_start_us),
+        )
+    }
+    /// [`Self::streamed_in`] with [`FrameOptions`] (LTR `extra_flags`, optional ChaCha20 key,
+    /// and optional capture-start timestamp).
+    #[allow(clippy::too_many_arguments)]
+    pub fn streamed_in_with_options(
+        &self,
+        mut buffer: Vec<Vec<u8>>,
+        timestamp: u32,
+        latency_us: u64,
+        blocks: usize,
+        slices: usize,
+        cap: usize,
+        options: FrameOptions,
+    ) -> Result<StreamedFrame> {
         buffer.clear();
-        let header_len = crate::pyrowave::frame_header_bytes(capture_start_us.is_some());
+        let header_len = crate::pyrowave::frame_header_bytes(options.capture_start_us.is_some());
         if !self.streamable_for_header(blocks, cap, header_len) {
             bail!("video frame cannot be streamed in {blocks} blocks");
         }
@@ -120,7 +152,7 @@ impl VideoPacketizer {
         // The last payload length is not known yet. Receivers read it only
         // for codecs other than H.264 and HEVC; every shard is full.
         header[4..6].copy_from_slice(&(slice as u16).to_le_bytes());
-        if let Some(ts) = capture_start_us {
+        if let Some(ts) = options.capture_start_us {
             header[8..16].copy_from_slice(&ts.to_le_bytes());
         }
         let (percentage, minimum) = (self.fec_percent, self.min_fec);
@@ -134,7 +166,8 @@ impl VideoPacketizer {
                 .unwrap_or(0)
         };
         Ok(StreamedFrame {
-            sealer: self.sealer(),
+            sealer: self.video_sealer(options.chacha_key.as_ref()),
+            extra_flags: options.extra_flags,
             header,
             header_len,
             pieces: buffer,
@@ -200,7 +233,8 @@ fn tail_split(
 /// remaining blocks like a whole frame. If the cap was too small, the frame
 /// fails with [`SliceOverflow`], the caller's cue to ask for a recovery frame.
 pub struct StreamedFrame {
-    sealer: Option<Arc<crypto::PacketSealer>>,
+    sealer: Option<VideoSealer>,
+    extra_flags: u8,
     header: [u8; 16],
     header_len: usize,
     /// The encoder's units, moved in as they arrive and read in order, so the
@@ -429,7 +463,8 @@ impl StreamedFrame {
                 minimum: self.minimum,
                 header: &self.header[..self.header_len],
                 layout: None,
-                sealer: self.sealer.as_deref(),
+                sealer: self.sealer.as_ref(),
+                extra_flags: self.extra_flags,
                 timestamp: self.timestamp,
                 frame: self.frame,
             },

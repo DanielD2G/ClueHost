@@ -608,3 +608,20 @@ fn client_recv_buf_kib_parses_and_defaults_to_zero() {
     let old: Negotiated = serde_json::from_value(old).unwrap();
     assert_eq!(old.client_recv_buf_kib, 0);
 }
+
+#[test]
+fn fec_gf16_rejects_odd_packet_size() {
+    let odd = Negotiated {
+        fec_gf16: true,
+        packet_size: 1391,
+        ..Default::default()
+    };
+    assert!(odd.validate().is_err());
+
+    let even = Negotiated {
+        fec_gf16: true,
+        packet_size: 1392,
+        ..Default::default()
+    };
+    assert!(even.validate().is_ok());
+}

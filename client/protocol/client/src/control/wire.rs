@@ -1,6 +1,6 @@
 //! Control stream framing: message types, ENet channels and the encrypted envelope.
 
-use crate::crypto::{Gcm, Key, Origin, TAG_BYTES, control_iv};
+use crate::crypto::{ChaCha, Gcm, Key, Origin, TAG_BYTES, control_iv};
 
 /// Control message types of the encrypted (Gen 7, 7.1.431+) control stream.
 pub mod ptype {
@@ -142,10 +142,15 @@ pub enum OpenError {
     Replay(u32),
 }
 
+enum WireCipher {
+    Aes(Gcm),
+    ChaCha(ChaCha),
+}
+
 /// Seals client messages. One sequence counter runs across every message and channel,
-/// input included, and supplies the AES-GCM IV.
+/// input included, and supplies the AEAD IV.
 pub struct Sealer {
-    gcm: Gcm,
+    cipher: WireCipher,
     v2: bool,
     next_sequence: u32,
 }
@@ -153,8 +158,16 @@ pub struct Sealer {
 impl Sealer {
     pub fn new(key: &Key, v2: bool) -> Self {
         Self {
-            gcm: Gcm::new(key),
+            cipher: WireCipher::Aes(Gcm::new(key)),
             v2,
+            next_sequence: 0,
+        }
+    }
+
+    pub fn new_chacha20(key: &[u8; 32]) -> Self {
+        Self {
+            cipher: WireCipher::ChaCha(ChaCha::new(key)),
+            v2: true,
             next_sequence: 0,
         }
     }
@@ -190,7 +203,14 @@ impl Sealer {
         out.extend_from_slice(&(payload.len() as u16).to_le_bytes());
         out.extend_from_slice(payload);
         let start = ENCRYPTED_HEADER_BYTES + TAG_BYTES;
-        let Ok(tag) = self.gcm.seal_in_place(iv.as_slice(), &mut out[start..]) else {
+        let sealed = match &self.cipher {
+            WireCipher::Aes(gcm) => gcm.seal_in_place(iv.as_slice(), &mut out[start..]),
+            WireCipher::ChaCha(chacha) => {
+                let nonce: &[u8; 12] = iv.as_slice().try_into().expect("12-byte v2 IV");
+                chacha.seal_in_place(nonce, &[], &mut out[start..])
+            }
+        };
+        let Ok(tag) = sealed else {
             out.clear();
             return false;
         };
@@ -202,7 +222,7 @@ impl Sealer {
 
 /// Opens host messages.
 pub struct Opener {
-    gcm: Gcm,
+    cipher: WireCipher,
     v2: bool,
     replay: ReplayWindow,
     /// Decryption target kept across messages ([`Opener::open_into`]).
@@ -212,8 +232,17 @@ pub struct Opener {
 impl Opener {
     pub fn new(key: &Key, v2: bool) -> Self {
         Self {
-            gcm: Gcm::new(key),
+            cipher: WireCipher::Aes(Gcm::new(key)),
             v2,
+            replay: ReplayWindow::default(),
+            scratch: Vec::new(),
+        }
+    }
+
+    pub fn new_chacha20(key: &[u8; 32]) -> Self {
+        Self {
+            cipher: WireCipher::ChaCha(ChaCha::new(key)),
+            v2: true,
             replay: ReplayWindow::default(),
             scratch: Vec::new(),
         }
@@ -247,9 +276,16 @@ impl Opener {
         let iv = control_iv(sequence, self.v2, Origin::Host);
         let tag = &datagram[ENCRYPTED_HEADER_BYTES..ENCRYPTED_HEADER_BYTES + TAG_BYTES];
         let ciphertext = &datagram[ENCRYPTED_HEADER_BYTES + TAG_BYTES..length + 4];
-        self.gcm
-            .open_into(iv.as_slice(), tag, ciphertext, &mut self.scratch)
-            .map_err(|_| OpenError::Authentication)?;
+        let opened = match &self.cipher {
+            WireCipher::Aes(gcm) => {
+                gcm.open_into(iv.as_slice(), tag, ciphertext, &mut self.scratch)
+            }
+            WireCipher::ChaCha(chacha) => {
+                let nonce: &[u8; 12] = iv.as_slice().try_into().expect("12-byte v2 IV");
+                chacha.open_into(nonce, &[], tag, ciphertext, &mut self.scratch)
+            }
+        };
+        opened.map_err(|_| OpenError::Authentication)?;
         if !self.replay.accept(sequence) {
             return Err(OpenError::Replay(sequence));
         }

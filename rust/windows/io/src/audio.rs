@@ -52,6 +52,16 @@ impl Loopback {
     }
     /// [`Self::new_sink`], recording every captured packet for `drain_trace` when `trace` is set.
     pub fn new_sink_traced(output_channels: usize, sink: &str, trace: bool) -> Result<Self> {
+        Self::new_sink_rate_traced(output_channels, 48_000, sink, trace)
+    }
+    /// [`Self::new_sink_traced`], resampling captured WASAPI audio to `output_rate` Hz (48 kHz
+    /// for Opus/standard PCM, or 96/176.4 kHz for negotiated Hi-Res PCM passthrough).
+    pub fn new_sink_rate_traced(
+        output_channels: usize,
+        output_rate: u32,
+        sink: &str,
+        trace: bool,
+    ) -> Result<Self> {
         // SAFETY: COM calls only fail if the thread lacks COM, `id` outlives GetDevice, and the mix
         // format is read within its header plus cbSize bytes and freed once.
         unsafe {
@@ -83,8 +93,11 @@ impl Loopback {
                 mask,
                 output_channels,
             );
-            let resampler =
-                butterpollo_media_policy::audio::Resampler::new(f.nSamplesPerSec, output_channels);
+            let resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
+                f.nSamplesPerSec,
+                output_rate,
+                output_channels,
+            );
             // Event mode wakes the sender the moment audio is captured, as the
             // C++ host does; a 1 ms poll cost 0.6 ms on average. Where Windows
             // refuses it for loopback, a fresh client polls as before.
@@ -196,6 +209,7 @@ impl Loopback {
     /// devices. It never switches/mutes endpoints or captures other processes.
     fn from_process_client(
         output_channels: usize,
+        output_rate: u32,
         process: crate::process::AudioProcess,
         client: IAudioClient,
     ) -> Result<Self> {
@@ -243,8 +257,11 @@ impl Loopback {
                 });
             let capture = client.GetService()?;
             let matrix = butterpollo_media_policy::audio::mix_matrix(2, 3, output_channels)?;
-            let resampler =
-                butterpollo_media_policy::audio::Resampler::new(48_000, output_channels)?;
+            let resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
+                48_000,
+                output_rate,
+                output_channels,
+            )?;
             client.Start()?;
             Ok(Self {
                 client,

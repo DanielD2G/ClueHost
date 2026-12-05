@@ -14,7 +14,7 @@ use crate::video::{
 impl Depacketizer {
     /// Appends one packet to the records envelope: a zero container count once, then each
     /// packet's length, flags and payload (little endian).
-    fn append_pyrowave_packet(&mut self, payload: &[u8], flags: u32) -> bool {
+    pub(super) fn append_pyrowave_packet(&mut self, payload: &[u8], flags: u32) -> bool {
         let first = self.buffers.is_empty();
         let added = if first { 4 } else { 0 } + 8 + payload.len();
         if self.data.len() > self.max_frame_bytes - added {

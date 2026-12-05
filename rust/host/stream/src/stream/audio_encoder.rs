@@ -177,7 +177,10 @@ fn dolby_ready(directory: &Path, codec: Codec, channels: u8) -> Result<()> {
 
 pub(super) enum AudioEncoder {
     Opus(Opus),
-    Pcm(Vec<u8>),
+    Pcm {
+        buf: Vec<u8>,
+        format: Option<audio_passthrough::PcmFormat>,
+    },
     Dolby {
         encoder: Box<Ac3Encoder>,
         /// True when negotiated via `x-ss-audio-codec-accept` (one whole syncframe per datagram).
@@ -194,22 +197,31 @@ pub(super) enum AudioEncoder {
 impl AudioEncoder {
     /// The passthrough encoder for `codec` (chunked high quality); Opus is opened by `open_audio_encoder`.
     #[allow(dead_code)]
-    pub(super) fn passthrough(directory: &Path, codec: Codec, channels: u8) -> Result<Self> {
-        Self::passthrough_with_quality(directory, codec, channels, true, false)
+    pub(super) fn passthrough(
+        directory: &Path,
+        codec: Codec,
+        channels: u8,
+        pcm_format: Option<audio_passthrough::PcmFormat>,
+    ) -> Result<Self> {
+        Self::passthrough_with_quality(directory, codec, channels, true, false, pcm_format)
     }
 
-    /// The passthrough encoder for `codec`, honoring client-selected Dolby `high_quality` and
-    /// unchunked (`x-ss-audio`) vs chunked (`x-rl-audio`) framing.
+    /// The passthrough encoder for `codec`, honoring client-selected Dolby `high_quality`,
+    /// unchunked (`x-ss-audio`) vs chunked (`x-rl-audio`) framing, and Hi-Res PCM format.
     pub(super) fn passthrough_with_quality(
         directory: &Path,
         codec: Codec,
         channels: u8,
         high_quality: bool,
         unchunked: bool,
+        pcm_format: Option<audio_passthrough::PcmFormat>,
     ) -> Result<Self> {
         Ok(match codec {
             Codec::Opus => bail!("Opus is not a passthrough codec"),
-            Codec::Pcm => Self::Pcm(Vec::new()),
+            Codec::Pcm => Self::Pcm {
+                buf: Vec::new(),
+                format: pcm_format,
+            },
             Codec::Ac3 | Codec::Eac3 => Self::Dolby {
                 encoder: Box::new(dolby_with_quality(
                     directory,
@@ -243,8 +255,11 @@ impl AudioEncoder {
                 dvr.audio(packet, captured, position, samples.len());
                 output.send(packet, captured, position)
             }
-            Self::Pcm(buf) => {
-                audio_passthrough::pcm_s16le_into(samples, buf);
+            Self::Pcm { buf, format } => {
+                match format {
+                    Some(fmt) => audio_passthrough::pcm_into(samples, *fmt, buf),
+                    None => audio_passthrough::pcm_s16le_into(samples, buf),
+                }
                 output.send(buf, captured, position)
             }
             Self::Dolby {

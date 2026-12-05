@@ -140,6 +140,7 @@ struct Submitted {
     presentation: Instant,
     idr: bool,
     after_invalidation: bool,
+    ltr_marked: bool,
     frame_cap_bytes: Option<u64>,
     frame_cap_target: Option<u64>,
     reencoded: bool,
@@ -153,6 +154,7 @@ struct Submission {
     presentation: Instant,
     idr: bool,
     after_invalidation: bool,
+    ltr_marked: bool,
     frame_cap_bytes: Option<u64>,
     /// The last [`Encoder::set_frame_cap`] request when it was submitted.
     frame_cap_target: Option<u64>,
@@ -431,6 +433,12 @@ impl Encoder {
     /// ([`butterpollo_media_policy::ltr::Counter`]).
     pub fn invalidate_ref_frames(&mut self, first: u64, last: u64) -> bool {
         self.references.invalidate(first, last)
+    }
+    /// The client's long-term reference confirmations (0x0350) since the last repair, and
+    /// whether the next repair prefers a confirmed anchor
+    /// ([`butterpollo_media_policy::ltr::AckedRefs`]).
+    pub fn acknowledge_references(&mut self, repair: &butterpollo_media_policy::ltr::Repair) {
+        self.references.acknowledge_all(repair);
     }
 }
 /// The statistics pass behind the conversion a frame takes: the compute

@@ -57,6 +57,7 @@ pub(super) struct Depacketizer {
     last_packet_in_stream: u32,
     decoding_frame: bool,
     frame_type: FrameType,
+    frame_after_invalidation: bool,
     last_packet_payload_length: u16,
     strict_idr_frame_wait: bool,
     synthetic_pts_base_us: u64,
@@ -99,6 +100,7 @@ struct Rewind {
     last_packet_in_stream: u32,
     decoding_frame: bool,
     frame_type: FrameType,
+    frame_after_invalidation: bool,
     last_packet_payload_length: u16,
     synthetic_pts_base_us: u64,
     frame_host_processing_latency: u16,
@@ -148,6 +150,7 @@ impl Depacketizer {
             last_packet_in_stream: u32::MAX,
             decoding_frame: false,
             frame_type: FrameType::P,
+            frame_after_invalidation: false,
             last_packet_payload_length: 0,
             strict_idr_frame_wait: !config.rfi,
             synthetic_pts_base_us: 0,
@@ -171,6 +174,14 @@ impl Depacketizer {
 
     pub(super) fn reserve(&mut self, bytes: usize) {
         self.data.reserve(bytes);
+    }
+
+    /// Raises the PyroWave envelope cap when GF(2^16) FEC is active so frames above the legacy
+    /// 4092-packet limit are not truncated on reassembly.
+    pub(super) fn enable_gf16(&mut self) {
+        self.max_frame_bytes = self
+            .max_frame_bytes
+            .max(rubylight_protocol::pyrowave::MAX_FRAME_BYTES);
     }
 
     /// The largest frame this stream may assemble: 4092 packets of its negotiated size.
@@ -282,6 +293,7 @@ impl Depacketizer {
         let frame = Frame {
             number: frame_number,
             frame_type,
+            after_invalidation: self.frame_after_invalidation,
             host_processing_latency: self.frame_host_processing_latency,
             receive_time_us: self.first_packet_receive_time_us,
             enqueue_time_us: io.now_us,
@@ -385,6 +397,7 @@ impl Depacketizer {
 
             self.decoding_frame = true;
             self.frame_type = FrameType::P;
+            self.frame_after_invalidation = false;
             self.first_packet_receive_time_us = receive_time_us;
 
             // Some Sunshine versions send no PTS; synthesize one from the receive time.
@@ -414,6 +427,9 @@ impl Depacketizer {
                             self.waiting_for_idr_frame = false;
                             self.waiting_for_next_successful_frame = false;
                             self.frame_type = FrameType::Idr;
+                        }
+                        if data[cur.offset + 3] == 5 {
+                            self.frame_after_invalidation = true;
                         }
                         if self.waiting_for_ref_inval_frame {
                             self.waiting_for_ref_inval_frame = false;
@@ -566,6 +582,179 @@ impl Depacketizer {
         }
     }
 
+    /// Processes a whole frame reassembled from GF(2^16) FEC blocks.
+    pub(super) fn process_gf16_frame<S: VideoSink>(
+        &mut self,
+        gf: crate::fec_gf16::Gf16Frame,
+        extra_flags: u8,
+        receive_time_us: u64,
+        rtp_timestamp: u32,
+        io: &mut Io<S>,
+    ) {
+        let frame_index = gf.frame_index;
+        if is_before32(frame_index, self.next_frame_number) {
+            return;
+        }
+        if is_before32(self.next_frame_number, frame_index) {
+            self.next_frame_number = frame_index;
+            self.waiting_for_next_successful_frame = true;
+            self.drop_frame_state(io);
+        }
+        self.cleanup_frame_state();
+        self.decoding_frame = true;
+        self.frame_type = FrameType::P;
+        self.frame_after_invalidation = false;
+        self.frame_capture_start_host_us = 0;
+        self.first_packet_receive_time_us = receive_time_us;
+        if self.synthetic_pts_base_us == 0 {
+            self.synthetic_pts_base_us = receive_time_us;
+        }
+        self.first_packet_presentation_time = receive_time_us.wrapping_sub(self.synthetic_pts_base_us);
+        self.first_packet_rtp_timestamp = rtp_timestamp;
+        if self.sunshine {
+            self.frame_host_processing_latency = gf.host_latency;
+        }
+        match gf.frame_type {
+            2 | 4 | 5 => {
+                if gf.frame_type == 2 && self.codec == Codec::Opaque {
+                    self.waiting_for_idr_frame = false;
+                    self.waiting_for_next_successful_frame = false;
+                    self.frame_type = FrameType::Idr;
+                }
+                if gf.frame_type == 5 {
+                    self.frame_after_invalidation = true;
+                }
+                if self.waiting_for_ref_inval_frame {
+                    self.waiting_for_ref_inval_frame = false;
+                    self.waiting_for_next_successful_frame = false;
+                }
+            }
+            _ => {}
+        }
+        let data = gf.data.as_slice();
+        if self.records {
+            let chunk_cap = self.max_packet_bytes.max(16);
+            let total_len = 8 + data.len();
+            let last_rem = total_len % chunk_cap;
+            let last_len = if last_rem == 0 { chunk_cap } else { last_rem };
+            let latency_bytes = gf.host_latency.to_le_bytes();
+            let last_len_bytes = (last_len as u16).to_le_bytes();
+            let nv_header = [
+                1,
+                latency_bytes[0],
+                latency_bytes[1],
+                2,
+                last_len_bytes[0],
+                last_len_bytes[1],
+                0,
+                0,
+            ];
+            let first_take = data.len().min(chunk_cap - 8);
+            let mut first_chunk = Vec::with_capacity(8 + first_take);
+            first_chunk.extend_from_slice(&nv_header);
+            first_chunk.extend_from_slice(&data[..first_take]);
+            let mut first_flags = PYRO_PACKET_FRAME_START | PYRO_PACKET_RECORD_START;
+            if first_take == data.len() {
+                first_flags |= PYRO_PACKET_FRAME_END;
+            }
+            if !self.append_pyrowave_packet(&first_chunk, first_flags) {
+                self.cleanup_frame_state();
+                return;
+            }
+            if self.early {
+                io.sink.chunk(true, first_flags, &first_chunk);
+            }
+            let mut offset = first_take;
+            while offset < data.len() {
+                let end = (offset + chunk_cap).min(data.len());
+                let mut flags = PYRO_PACKET_CONTIGUOUS;
+                if end == data.len() {
+                    flags |= PYRO_PACKET_FRAME_END;
+                }
+                if !self.append_pyrowave_packet(&data[offset..end], flags) {
+                    self.cleanup_frame_state();
+                    return;
+                }
+                if self.early {
+                    io.sink.chunk(false, flags, &data[offset..end]);
+                }
+                offset = end;
+            }
+            self.frame_type = FrameType::Idr;
+            self.waiting_for_idr_frame = false;
+            self.waiting_for_next_successful_frame = false;
+            self.decoding_frame = false;
+            self.next_frame_number = frame_index.wrapping_add(1);
+            self.reassemble_frame(frame_index, false, io);
+            self.cleanup_frame_state();
+            return;
+        }
+        if self.codec != Codec::Opaque {
+            let mut cur = Desc {
+                offset: 0,
+                length: data.len(),
+            };
+            if Self::start_sequence(data, cur).is_none() {
+                Self::skip_to_next_nal_or_end(data, &mut cur);
+            }
+            if self.is_access_unit_delimiter(data, cur) {
+                Self::skip_to_next_nal_or_end(data, &mut cur);
+            }
+            let mut sei = cur.offset..cur.offset;
+            while self.is_sei_nal(data, cur) {
+                Self::skip_to_next_nal_or_end(data, &mut cur);
+            }
+            sei.end = cur.offset;
+            if self.is_idr_frame_start(data, cur) {
+                self.process_avc_hevc_payload_slow(data, cur, sei);
+            } else {
+                if self.is_picture_parameter_set_nal(data, cur) {
+                    if !sei.is_empty() {
+                        self.queue_fragment(&data[sei]);
+                    }
+                    Self::skip_to_next_nal_or_end(data, &mut cur);
+                } else {
+                    cur.length += cur.offset - sei.start;
+                    cur.offset = sei.start;
+                }
+                self.queue_fragment(&data[cur.offset..cur.offset + cur.length]);
+            }
+        } else {
+            self.queue_fragment(data);
+        }
+        self.decoding_frame = false;
+        self.next_frame_number = frame_index.wrapping_add(1);
+        if self.waiting_for_idr_frame || self.waiting_for_ref_inval_frame {
+            if self.waiting_for_idr_frame {
+                if self.waiting_for_next_successful_frame {
+                    io.sink.signal(VideoSignal::RequestIdr);
+                }
+            } else {
+                self.detected_frame_loss(io, frame_index);
+            }
+            self.waiting_for_next_successful_frame = false;
+            if self.decoder_overflow && self.waiting_for_idr_frame {
+                self.drop_frame_state_for_decoder(io);
+            } else {
+                self.drop_frame_state(io);
+            }
+            return;
+        }
+        if self.drop_state_pending {
+            if !self.buffers.is_empty() && self.frame_type == FrameType::Idr {
+                self.drop_state_pending = false;
+            } else {
+                self.drop_frame_state(io);
+                return;
+            }
+        }
+        self.reassemble_frame(
+            frame_index,
+            extra_flags & NV_VIDEO_PACKET_EXTRA_FLAG_LTR_FRAME != 0,
+            io,
+        );
+    }
+
     /// `queueRtpPacket`: consumes a data packet in frame order.
     pub(super) fn queue_rtp_packet<S: VideoSink>(&mut self, packet: Packet, io: &mut Io<S>) {
         if self.records {
@@ -634,6 +823,7 @@ impl Depacketizer {
                 last_packet_in_stream: self.last_packet_in_stream,
                 decoding_frame: self.decoding_frame,
                 frame_type: self.frame_type,
+                frame_after_invalidation: self.frame_after_invalidation,
                 last_packet_payload_length: self.last_packet_payload_length,
                 synthetic_pts_base_us: self.synthetic_pts_base_us,
                 frame_host_processing_latency: self.frame_host_processing_latency,
@@ -679,6 +869,7 @@ impl Depacketizer {
         self.last_packet_in_stream = r.last_packet_in_stream;
         self.decoding_frame = r.decoding_frame;
         self.frame_type = r.frame_type;
+        self.frame_after_invalidation = r.frame_after_invalidation;
         self.last_packet_payload_length = r.last_packet_payload_length;
         self.synthetic_pts_base_us = r.synthetic_pts_base_us;
         self.frame_host_processing_latency = r.frame_host_processing_latency;

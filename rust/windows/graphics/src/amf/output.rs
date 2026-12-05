@@ -105,6 +105,7 @@ fn match_in_flight(
         presentation: s.presentation,
         idr: s.idr,
         after_invalidation: s.after_invalidation,
+        ltr_marked: s.ltr_marked,
         frame_cap_bytes: s.frame_cap_bytes,
         frame_cap_target: s.frame_cap_target,
         reencoded: s.reencoded,
@@ -308,6 +309,7 @@ impl Encoder {
             let frame_cap_target = submission.as_ref().and_then(|s| s.frame_cap_target);
             let reencoded = submission.as_ref().is_some_and(|s| s.reencoded);
             let after_invalidation = submission.is_some_and(|s| s.after_invalidation);
+            let ltr_marked = submission.is_some_and(|s| s.ltr_marked);
             let skipped = submission.map_or(0, |s| s.skipped);
             let release_raw = |raw_buffer: *mut AMFBuffer| {
                 if !raw_buffer.is_null() {
@@ -483,6 +485,7 @@ impl Encoder {
                     unit,
                     idr: whole && pushed.meta.idr,
                     after_invalidation: whole && after_invalidation,
+                    ltr_marked: whole && ltr_marked,
                     frame_cap_bytes,
                     reencoded: whole && reencoded,
                     frame_cap_target,
@@ -528,6 +531,7 @@ impl Encoder {
                 unit: Unit::Whole,
                 idr,
                 after_invalidation,
+                ltr_marked,
                 frame_cap_bytes,
                 reencoded,
                 frame_cap_target,
@@ -748,6 +752,7 @@ mod output_tests {
             presentation: now,
             idr,
             after_invalidation: false,
+            ltr_marked: false,
             frame_cap_bytes: Some(100_000),
             frame_cap_target: Some(100_000),
             skipped: 0,

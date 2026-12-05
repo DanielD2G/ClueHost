@@ -4,7 +4,7 @@
 mod tls;
 mod transfer;
 
-pub(crate) use tls::{io_tls_error, tls_config, tls_error};
+pub(crate) use tls::{io_tls_error, tls_config, tls_config_observe_server_cert, tls_error};
 pub(crate) use transfer::{Upload, download, download_optional, upload};
 use transfer::{CONTINUE_WAIT, ContinueBy, continue_elapsed};
 #[cfg(test)]
@@ -314,6 +314,46 @@ pub(crate) fn send(request: &Request<'_>, cancel: &Cancel, body: Option<Body<'_>
 
 pub(crate) fn send_request(method: &str, request: &Request<'_>, cancel: &Cancel, extra_headers: &[(&str, &str)], body: Option<Body<'_>>) -> Result<Response, Error> {
     send_inner(Some(method), request, cancel, extra_headers, body, None, &mut |_, _, _| Ok(()))
+}
+
+/// Performs a TLS handshake against `host:port` to observe the peer server certificate DER
+/// (verifying `expected_fingerprint` if supplied), returning it for SPAKE2 binding and pinning.
+pub(crate) fn probe_server_certificate(
+    host: &Host,
+    port: u16,
+    expected_fingerprint: Option<[u8; 32]>,
+    client_certificate: &[u8],
+    client_key_pkcs8: &[u8],
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, Error> {
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    let (tls, observed) =
+        tls_config_observe_server_cert(expected_fingerprint, client_certificate, client_key_pkcs8)?;
+    let mut tcp = connect_with_cancels(host, port, timeout, None, &[cancel])?;
+    let _ = tcp.set_read_timeout(Some(timeout));
+    let _ = tcp.set_write_timeout(Some(timeout));
+    let abort = Abort::new(&tcp)?;
+    let id = cancel.register(&abort)?;
+    let server_name = ServerName::try_from("moonlight").expect("static server name");
+    let result = (|| -> Result<Vec<u8>, Error> {
+        let mut conn = ClientConnection::new(tls, server_name).map_err(tls_error)?;
+        while conn.is_handshaking() {
+            conn.complete_io(&mut tcp).map_err(io_tls_error)?;
+        }
+        observed
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(|| Error::Tls("server presented no certificate".into()))
+    })();
+    cancel.unregister(id);
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    result
 }
 
 type HeaderHook<'a> = dyn FnMut(u16, &[(String, String)], SocketAddr) -> Result<(), Error> + 'a;

@@ -70,6 +70,13 @@
     "stream_doctor_v2": "unsupported",
     "launch_curtain": "unsupported",
     "hub_sync": "unsupported",
-    "party_audio": "unsupported"
+    "party_audio": "unsupported",
+    "gf16_fec": "unsupported",
+    "hi_res_pcm": "unsupported",
+    "audio_redundancy": "unsupported",
+    "pake_pairing": "unsupported",
+    "chacha_cipher": "unsupported",
+    "aead_audio": "unsupported",
+    "acked_ltr": "unsupported"
   }
 }

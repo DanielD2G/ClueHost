@@ -49,6 +49,7 @@ mod launch_steps;
 pub mod pairing;
 #[cfg(not(any(test, feature = "test-support")))]
 mod pairing;
+pub(crate) mod pake;
 mod probe;
 mod quit;
 mod serverinfo;
@@ -414,6 +415,14 @@ pub fn router_with(h: Shared, https: bool, extra: Option<Router<Shared>>) -> Rou
             .route(
                 "/power-actions/v1/sleep",
                 axum::routing::any(crate::power_action::sleep),
+            )
+            .route(
+                rubylight_protocol::session_cipher::PAKE_START_PATH,
+                axum::routing::post(pake::pake_start),
+            )
+            .route(
+                rubylight_protocol::session_cipher::PAKE_FINISH_PATH,
+                axum::routing::post(pake::pake_finish),
             );
         if let Some(extra) = extra {
             r.merge(extra)

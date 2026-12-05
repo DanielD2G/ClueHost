@@ -22,6 +22,7 @@ fn audio_setup(codec: u8) -> AudioSetup {
         codec,
         packet_duration_ms: 5,
         samples_per_frame: 240,
+        pcm_format: None,
     }
 }
 

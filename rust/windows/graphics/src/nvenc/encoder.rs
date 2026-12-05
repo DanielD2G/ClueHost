@@ -995,6 +995,7 @@ mod repeat_dynamic_tests {
             unit: Unit::Whole,
             idr: true,
             after_invalidation: false,
+            ltr_marked: false,
             frame_cap_bytes: Some(5000),
             reencoded: false,
             frame_cap_target: None,

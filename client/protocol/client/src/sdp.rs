@@ -205,6 +205,18 @@ pub struct StreamConfig {
     /// The video FEC to ask a Foundation Sunshine host for in the ANNOUNCE
     /// ([`SdpParams::video_fec_percentage`]); Rubylight hosts take it at launch instead.
     pub video_fec: FecChoice,
+    /// Opt into GF(2^16) Leopard-RS video FEC when the host offers it (and PyroWave record
+    /// framing is not active).
+    pub fec_gf16: bool,
+    /// Requested Hi-Res PCM format (`x-rl-audio.pcmFormat`) when PCM passthrough is selected;
+    /// `None` keeps legacy 48 kHz s16le.
+    pub audio_pcm_format: Option<rubylight_protocol::audio_ext::PcmFormat>,
+    /// Accept loss-gated repeated audio packets (`x-rl-audio.redundancy:1`) when the host offers it.
+    pub audio_redundancy: bool,
+    /// Preference for ChaCha20-Poly1305 (`None` = auto based on target HW AES support).
+    pub prefer_chacha20: Option<bool>,
+    /// Opt into authenticated AEAD encryption for audio and microphone packets when offered.
+    pub audio_aead: bool,
 }
 
 impl Default for StreamConfig {
@@ -243,6 +255,11 @@ impl Default for StreamConfig {
             hdr_format: 0,
             dolby_vision_full_range: false,
             video_fec: FecChoice::Host,
+            fec_gf16: false,
+            audio_pcm_format: None,
+            audio_redundancy: true,
+            prefer_chacha20: None,
+            audio_aead: true,
         }
     }
 }
@@ -307,6 +324,12 @@ pub struct SdpParams<'a> {
     pub host_control_messages: &'a [u16],
     /// The DESCRIBE answer's `x-ss-general.featureFlags`.
     pub host_feature_flags: u32,
+    /// The DESCRIBE answer offered `a=x-rl-video.fecGf16:1`.
+    pub fec_gf16_offered: bool,
+    /// The DESCRIBE answer offered `a=x-rl-audio.pcmFormats:<hz>,<bits>` (and redundancy).
+    pub hires_pcm_offered: Option<rubylight_protocol::audio_ext::PcmFormat>,
+    /// The DESCRIBE answer offered `a=x-rl-cipher:<mask>`.
+    pub cipher_mask_offered: u8,
 }
 
 /// `asked` when it is exactly one bit of `offered`.
@@ -385,6 +408,16 @@ pub struct Sdp {
     pub ps_speaker_pcm: bool,
     /// The description selected single-PKCS#7 microphone framing (`x-rl-mic.framing:1`).
     pub mic_single_pkcs7: bool,
+    /// The description selected GF(2^16) Leopard-RS video FEC (`x-rl-video[0].fecGf16:1`).
+    pub fec_gf16: bool,
+    /// The description selected Hi-Res PCM (`x-rl-audio.pcmFormat`).
+    pub audio_pcm_format: Option<rubylight_protocol::audio_ext::PcmFormat>,
+    /// The description opted into loss-gated audio redundancy (`x-rl-audio.redundancy:1`).
+    pub audio_redundancy: bool,
+    /// The description selected a session cipher (`x-rl-cipher.choice`: 0/1 AES-GCM, 2 ChaCha20).
+    pub cipher_choice: u8,
+    /// The description opted into AEAD audio and microphone encryption (`x-rl-audio.aead:1`).
+    pub audio_aead: bool,
 }
 
 /// The URL form of an address: IPv6 in brackets.
@@ -613,6 +646,63 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
         bit & (rubylight_protocol::audio_ext::CODEC_AC3 | rubylight_protocol::audio_ext::CODEC_EAC3)
             != 0
     }) || p.audio_codec_accept.is_some();
+    // 7.4 parity extensions: strictly capability-gated on DESCRIBE offers so stock/older hosts
+    // never see them.
+    let wants_gf16 = c.fec_gf16
+        || (format & VIDEO_FORMAT_MASK_PYROWAVE != 0 && c.bitrate_kbps > 2_000_000);
+    let fec_gf16 = p.fec_gf16_offered && wants_gf16;
+    if fec_gf16 {
+        a.add(rubylight_protocol::fec_gf16::ANNOUNCE_ATTRIBUTE, 1);
+    }
+    let audio_pcm_format = c
+        .audio_pcm_format
+        .filter(|fmt| {
+            p.audio_codec == rubylight_protocol::audio_ext::CODEC_PCM
+                && p.hires_pcm_offered
+                    .is_some_and(|max| max.covers(fmt) && fmt.fits(channels as u8))
+        });
+    if let Some(fmt) = audio_pcm_format {
+        a.add(
+            rubylight_protocol::audio_ext::PCM_FORMAT_ANNOUNCE_ATTRIBUTE,
+            fmt.to_attr(),
+        );
+    }
+    let audio_redundancy = p.hires_pcm_offered.is_some() && c.audio_redundancy;
+    if audio_redundancy {
+        a.add(rubylight_protocol::audio_ext::REDUNDANCY_ANNOUNCE_ATTRIBUTE, 1);
+    }
+    let prefer_chacha = c
+        .prefer_chacha20
+        .unwrap_or_else(rubylight_wire::aead_media::current_target_prefers_chacha20);
+    let cipher_choice = if prefer_chacha
+        && p.cipher_mask_offered & rubylight_protocol::session_cipher::MASK_CHACHA20_POLY1305 != 0
+        && (enabled & (SS_ENC_CONTROL_V2 | SS_ENC_VIDEO) != 0)
+    {
+        a.add(
+            rubylight_protocol::session_cipher::CHOICE_ANNOUNCE_ATTRIBUTE,
+            rubylight_protocol::session_cipher::MASK_CHACHA20_POLY1305,
+        );
+        rubylight_protocol::session_cipher::MASK_CHACHA20_POLY1305
+    } else {
+        0
+    };
+    // Chunked AC3/E-AC3 shares one RTP timestamp across a frame's chunks, which disagrees with
+    // Moonlight's 4+2 RS-FEC constant-step header reconstruction; keep it on legacy CBC so
+    // FEC-recovered chunks stay valid.
+    let chunked_dolby = matches!(
+        p.audio_codec,
+        rubylight_protocol::audio_ext::CODEC_AC3 | rubylight_protocol::audio_ext::CODEC_EAC3
+    ) && p.audio_codec_accept.is_none();
+    let audio_aead = c.audio_aead
+        && !chunked_dolby
+        && p.cipher_mask_offered & rubylight_protocol::session_cipher::MASK_AEAD_AUDIO_MIC != 0
+        && (audio_encryption || (p.mic_port != 0 && enabled & SS_ENC_MICROPHONE != 0));
+    if audio_aead {
+        a.add(
+            rubylight_protocol::session_cipher::AUDIO_AEAD_ANNOUNCE_ATTRIBUTE,
+            1,
+        );
+    }
     a.add(
         "x-nv-video[0].dynamicRangeMode",
         u8::from(format & VIDEO_FORMAT_MASK_10BIT != 0),
@@ -692,6 +782,11 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
         dolby_vision_full_range,
         ps_speaker_pcm,
         mic_single_pkcs7,
+        fec_gf16,
+        audio_pcm_format,
+        audio_redundancy,
+        cipher_choice,
+        audio_aead,
     }
 }
 

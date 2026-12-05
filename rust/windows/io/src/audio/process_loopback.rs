@@ -112,6 +112,14 @@ impl Activation {
     /// Poll without waiting so a slow activation keeps sending silence at the
     /// negotiated packet cadence. Dropping this also safely discards late results.
     pub fn poll(&self, output_channels: usize) -> Result<Option<super::Loopback>> {
+        self.poll_rate(output_channels, 48_000)
+    }
+
+    pub fn poll_rate(
+        &self,
+        output_channels: usize,
+        output_rate: u32,
+    ) -> Result<Option<super::Loopback>> {
         match self.receiver.try_recv() {
             Ok(()) => {
                 let mut result = windows::core::HRESULT(0);
@@ -131,9 +139,14 @@ impl Activation {
                     .context("Windows process audio activation returned no interface")?
                     .cast::<IAudioClient>()
                     .context("opening the process audio client")?;
-                super::Loopback::from_process_client(output_channels, self.process.clone(), client)
-                    .context("initializing Windows process audio capture")
-                    .map(Some)
+                super::Loopback::from_process_client(
+                    output_channels,
+                    output_rate,
+                    self.process.clone(),
+                    client,
+                )
+                .context("initializing Windows process audio capture")
+                .map(Some)
             }
             Err(mpsc::TryRecvError::Empty) if self.started.elapsed() < Duration::from_secs(3) => {
                 Ok(None)

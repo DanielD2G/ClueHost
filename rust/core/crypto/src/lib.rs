@@ -5,6 +5,8 @@
     clippy::undocumented_unsafe_blocks
 )]
 
+pub mod aead_media;
 pub mod auth;
 pub mod crypto;
 pub mod pairing;
+pub mod spake2;

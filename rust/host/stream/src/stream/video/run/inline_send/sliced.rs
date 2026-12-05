@@ -77,14 +77,16 @@ impl InlineSender {
                 .packetizer
                 .streamable_for_header(blocks, cap, header_bytes)
             {
-                self.packetizer.streamed_in_with_capture(
+                self.packetizer.streamed_in_with_options(
                     std::mem::take(&mut self.slice_spare),
                     timestamp,
                     processing,
-                    capture_start_us,
                     blocks,
                     blocks.max(ctx.s.config.slices as usize),
                     cap,
+                    ctx.s
+                        .frame_options(false, packetize_started)
+                        .with_capture_start(capture_start_us),
                 )
             } else {
                 Err(anyhow::anyhow!(

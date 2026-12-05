@@ -51,6 +51,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <HardwareMetricsVersion>1</HardwareMetricsVersion>\
              <NativeApiVersion>1</NativeApiVersion>\
              <hostname>{hostname}</hostname>\
+             <HostPlatform>windows</HostPlatform>\
              <appversion>7.1.431.-1</appversion>\
              <GfeVersion>3.23.0.74</GfeVersion>\
              <uniqueid>{unique_id}</uniqueid>\
@@ -110,6 +111,11 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <StreamDvrVersion>1</StreamDvrVersion>\
              <HdrDynamicControl>1</HdrDynamicControl>\
              <PartyAudioVersion>1</PartyAudioVersion>\
+             <FecGf16Version>1</FecGf16Version>\
+             <AudioHiResPcmVersion>1</AudioHiResPcmVersion>\
+             <PairingPakeVersion>1</PairingPakeVersion>\
+             <SessionCiphers>7</SessionCiphers>\
+             <LtrAckVersion>1</LtrAckVersion>\
              </root>"
         ),
         "{paired}"
@@ -122,6 +128,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <HardwareMetricsVersion>0</HardwareMetricsVersion>\
              <NativeApiVersion>0</NativeApiVersion>\
              <hostname>{hostname}</hostname>\
+             <HostPlatform>windows</HostPlatform>\
              <appversion>7.1.431.-1</appversion>\
              <GfeVersion>3.23.0.74</GfeVersion>\
              <uniqueid>{unique_id}</uniqueid>\
@@ -177,6 +184,11 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <StreamDvrVersion>1</StreamDvrVersion>\
              <HdrDynamicControl>1</HdrDynamicControl>\
              <PartyAudioVersion>1</PartyAudioVersion>\
+             <FecGf16Version>1</FecGf16Version>\
+             <AudioHiResPcmVersion>1</AudioHiResPcmVersion>\
+             <PairingPakeVersion>1</PairingPakeVersion>\
+             <SessionCiphers>7</SessionCiphers>\
+             <LtrAckVersion>1</LtrAckVersion>\
              </root>"
         ),
         "{unpaired}"

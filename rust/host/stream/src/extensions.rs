@@ -38,6 +38,7 @@ pub async fn probe_serverinfo_audio(_config: &Config) -> anyhow::Result<()> {
 /// for the launch's channels (`audio_encoder::dolby_codecs`) and `launch` the
 /// launch, whose parameters ask for the per-stream offers.
 pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -> Offered {
+    let channels = crate::stream::audio_encoder::launch_channels(&launch.options);
     Offered {
         max_video_packet: max_video_packet(launch.peer),
         rate_change: rate_change(&launch.options),
@@ -45,6 +46,9 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         launch_curtain_stream: launch_curtain_stream(config, launch),
         party_audio_stream: party_audio_stream(launch),
         cursor_shape: cursor_shape_for_launch(h, config, launch),
+        hires_pcm: Some(rubylight_protocol::audio_ext::PcmFormat::max_for_channels(
+            channels,
+        )),
         ..offer(h, config, dolby)
     }
 }
@@ -161,7 +165,25 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         away_wake_relay: crate::wake_relay::offered(config),
         party_audio: true,
         party_audio_stream: false,
+        fec_gf16: true,
+        hires_pcm: Some(rubylight_protocol::audio_ext::PcmFormat::MAX),
+        pake_pairing: config.boolean("enable_pairing", true),
+        session_ciphers: session_ciphers(config),
+        ltr_ack: true,
     }
+}
+
+/// Session cipher capabilities (`SessionCiphers` / `a=x-rl-cipher`): ChaCha20-Poly1305 (gated by
+/// the host `chacha20` toggle, default true) and authenticated AEAD audio/microphone packets.
+fn session_ciphers(config: &Config) -> u8 {
+    let chacha_enabled = butterpollo_crypto::aead_media::parse_chacha20_toggle(
+        config
+            .values
+            .get(butterpollo_crypto::aead_media::CHACHA20_SETTING_KEY)
+            .map(String::as_str),
+    )
+    .unwrap_or(butterpollo_crypto::aead_media::CHACHA20_DEFAULT);
+    butterpollo_crypto::aead_media::offered_cipher_mask(chacha_enabled, true)
 }
 
 /// AMF signals transfer 18 (`amf::transfer_characteristic`) and the colour

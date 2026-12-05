@@ -1,5 +1,123 @@
 //! Long-term reference recovery, using Moonlight's one-based wire frame indexes.
+//!
+//! [`AckedRefs`] and the acknowledged-slot preference in [`References::invalidate`] adapt
+//! Punktfunk's loss-triggered acked-reference model (`PUNKTFUNK_ACKED_REFS`,
+//! <https://github.com/punktfunk/punktfunk>, Copyright (c) 2026 unom - Enrico Bühler, used under
+//! the MIT license); modified for Rubylight in 2026.
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+/// `SS_LTR_FRAME_ACK`: a client confirms it decoded a long-term reference frame, the
+/// frame's wire index as a little-endian `u32` (Sunshine's control message, which Nightjar
+/// sends for every frame whose video header carries [`EXTRA_FLAG_LTR_FRAME`]).
+pub const LTR_FRAME_ACK_MESSAGE_TYPE: u16 = 0x0350;
+/// `NV_VIDEO_PACKET_EXTRA_FLAG_LTR_FRAME`, the video packet header's `extra_flags` bit that
+/// asks the client to acknowledge this frame ([`LTR_FRAME_ACK_MESSAGE_TYPE`]).
+pub const EXTRA_FLAG_LTR_FRAME: u8 = 0x1;
+/// How long acknowledged references stay preferred after the last loss: a link that has been
+/// clean this long repairs from the newest reference again, as Punktfunk's `LOSS_MODE_HOLD`.
+pub const ACKED_HOLD: Duration = Duration::from_secs(10);
+/// Acknowledged frames kept for the encoder between two repairs, newest last.
+const CONFIRMED_CAP: usize = 16;
+
+/// The client's confirmations of long-term reference frames, and whether the link has lost
+/// recently enough for a repair to prefer them.
+///
+/// The host only knows a client *received* the packets of a frame it marked; a reference
+/// that arrived during a burst can still have been concealed. While engaged (loss within
+/// [`ACKED_HOLD`]) a repair anchors on a frame the client confirmed it decoded, when one is
+/// old enough, and otherwise falls back to the newest reference as before. On a clean link
+/// nothing is asked of the client and the repair path is unchanged.
+///
+/// Wiring: the control thread calls [`Self::on_ack`] for each 0x0350 and [`Self::on_loss`]
+/// for each reference invalidation; the encode thread takes [`Self::for_repair`] when it
+/// plans a repair and hands it to [`References::acknowledge_all`]. The packetizer sets
+/// [`Self::extra_flags`] on a frame the encoder marked as a long-term reference, so a client
+/// that opted into `rlLtrAck=1` acknowledges it with `0x0350`.
+#[derive(Clone, Debug, Default)]
+pub struct AckedRefs {
+    loss_at: Option<Instant>,
+    confirmed: VecDeque<u64>,
+    newest: u64,
+    acks: u64,
+    refused: u64,
+}
+
+/// What [`AckedRefs::for_repair`] hands the encoder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Repair {
+    /// Loss within [`ACKED_HOLD`]: prefer a confirmed anchor.
+    pub engaged: bool,
+    /// Frames the client confirmed since the last repair, oldest first.
+    pub confirmed: Vec<u64>,
+}
+
+impl AckedRefs {
+    /// The link lost a frame (a reference invalidation or keyframe request for loss).
+    pub fn on_loss(&mut self, now: Instant) {
+        self.loss_at = Some(now);
+    }
+
+    /// Whether a repair now should prefer a confirmed anchor.
+    pub fn engaged(&self, now: Instant) -> bool {
+        self.loss_at
+            .is_some_and(|at| now.saturating_duration_since(at) < ACKED_HOLD)
+    }
+
+    /// One 0x0350 payload. Returns whether it was a new confirmation: a short payload, frame
+    /// 0 and a repeat of the newest one confirmed are refused.
+    pub fn on_ack_payload(&mut self, payload: &[u8]) -> bool {
+        let Some(bytes) = payload.get(..4) else {
+            self.refused += 1;
+            return false;
+        };
+        self.on_ack(u32::from_le_bytes(bytes.try_into().unwrap()))
+    }
+
+    /// The client confirmed it decoded wire frame `frame`. The control stream is reliable and
+    /// ordered, so a frame below the newest one means the wire counter restarted (a rebuilt
+    /// stream): what was confirmed before names other pictures and is forgotten.
+    pub fn on_ack(&mut self, frame: u32) -> bool {
+        let frame = u64::from(frame);
+        if frame == 0 || frame == self.newest {
+            self.refused += 1;
+            return false;
+        }
+        if frame < self.newest {
+            self.confirmed.clear();
+        }
+        self.newest = frame;
+        self.acks += 1;
+        if self.confirmed.len() >= CONFIRMED_CAP {
+            self.confirmed.pop_front();
+        }
+        self.confirmed.push_back(frame);
+        true
+    }
+
+    /// The video header's `extra_flags` for a frame: [`EXTRA_FLAG_LTR_FRAME`] on a frame the
+    /// encoder marked as a long-term reference while engaged, so the client confirms it.
+    pub fn extra_flags(&self, long_term_mark: bool, now: Instant) -> u8 {
+        if long_term_mark && self.engaged(now) {
+            EXTRA_FLAG_LTR_FRAME
+        } else {
+            0
+        }
+    }
+
+    /// Whether repairs prefer confirmed anchors now, and the confirmations since the last call.
+    pub fn for_repair(&mut self, now: Instant) -> Repair {
+        Repair {
+            engaged: self.engaged(now),
+            confirmed: self.confirmed.drain(..).collect(),
+        }
+    }
+
+    /// Confirmations accepted and refused over the stream, for the log.
+    pub fn counts(&self) -> (u64, u64) {
+        (self.acks, self.refused)
+    }
+}
 
 /// The picture counter a decoder that never saw the lost frames has to infer
 /// from the low bits the recovery frame carries, which bounds how long after
@@ -80,11 +198,17 @@ pub struct References {
     keyframe_bytes: u64,
     inter_bytes: u64,
     whatever_it_costs: bool,
+    /// Per slot: the client confirmed decoding the frame it holds ([`AckedRefs`]).
+    acked: Vec<bool>,
+    /// Repairs anchor on a confirmed slot when one is old enough ([`Self::acknowledge_all`]).
+    prefer_acked: bool,
 }
 impl References {
     pub fn new(count: usize, counter: Counter) -> Self {
+        let count = count.min(4);
         Self {
-            slots: vec![None; count.min(4)],
+            slots: vec![None; count],
+            acked: vec![false; count],
             counter,
             ..Default::default()
         }
@@ -125,6 +249,34 @@ impl References {
     /// would be smaller: for measuring what [`Self::invalidate`] weighs.
     pub fn repair_whatever_it_costs(&mut self) {
         self.whatever_it_costs = true;
+    }
+    /// The client confirmed decoding wire frame `frame` (0x0350). True when a slot still holds
+    /// it; a confirmation of a frame since replaced is dropped.
+    pub fn acknowledge(&mut self, frame: u64) -> bool {
+        let Some(slot) = self.slots.iter().position(|held| *held == Some(frame)) else {
+            return false;
+        };
+        self.acked[slot] = true;
+        true
+    }
+    /// Hands over [`AckedRefs::for_repair`]: the confirmations since the last repair, and
+    /// whether repairs prefer a confirmed anchor (loss within [`ACKED_HOLD`]).
+    pub fn acknowledge_all(&mut self, repair: &Repair) {
+        self.prefer_acked = repair.engaged;
+        for frame in &repair.confirmed {
+            self.acknowledge(*frame);
+        }
+    }
+    /// Whether the slot holding `frame` is confirmed; for tests and logs.
+    pub fn acknowledged(&self, frame: u64) -> bool {
+        self.slots
+            .iter()
+            .zip(&self.acked)
+            .any(|(held, acked)| *held == Some(frame) && *acked)
+    }
+    fn set_slot(&mut self, slot: usize, frame: Option<u64>) {
+        self.slots[slot] = frame;
+        self.acked[slot] = false;
     }
     /// The size of each encoded frame, in order.
     pub fn encoded(&mut self, idr: bool, bytes: usize) {
@@ -227,15 +379,15 @@ impl References {
                 self.skipped_base = (frame, 0);
                 1
             };
-            for (slot, value) in self.slots.iter_mut().enumerate() {
+            for slot in 0..self.slots.len() {
                 if Some(slot) != plan.reference {
-                    *value = None;
+                    self.set_slot(slot, None);
                 }
             }
             self.pending = None;
         }
         if let Some(slot) = plan.mark {
-            self.slots[slot] = Some(frame);
+            self.set_slot(slot, Some(frame));
         }
         self.next = plan.next;
         self.submitted = frame;
@@ -274,16 +426,25 @@ impl References {
             }
             return false;
         }
-        let reference = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, frame)| {
-                frame
-                    .filter(|frame| *frame < first)
-                    .map(|frame| (slot, frame))
-            })
-            .max_by_key(|(_, frame)| *frame);
+        let newest_before = |acked_only: bool| {
+            self.slots
+                .iter()
+                .zip(&self.acked)
+                .enumerate()
+                .filter_map(|(slot, (frame, acked))| {
+                    frame
+                        .filter(|frame| *frame < first && (*acked || !acked_only))
+                        .map(|frame| (slot, frame))
+                })
+                .max_by_key(|(_, frame)| *frame)
+        };
+        // After recent loss a reference the client only received may have been concealed:
+        // anchor on one it confirmed decoding, when one is old enough, else as before.
+        let reference = if self.prefer_acked {
+            newest_before(true).or_else(|| newest_before(false))
+        } else {
+            newest_before(false)
+        };
         let Some((reference, anchor)) = reference else {
             if self.enabled() {
                 tracing::info!(
@@ -318,9 +479,10 @@ impl References {
             );
             return false;
         }
-        for frame in &mut self.slots {
-            if frame.is_some_and(|frame| frame >= first && frame <= last.max(self.submitted)) {
-                *frame = None;
+        let newest = last.max(self.submitted);
+        for slot in 0..self.slots.len() {
+            if self.slots[slot].is_some_and(|frame| frame >= first && frame <= newest) {
+                self.set_slot(slot, None);
             }
         }
         self.pending = Some((reference, first, skipped));

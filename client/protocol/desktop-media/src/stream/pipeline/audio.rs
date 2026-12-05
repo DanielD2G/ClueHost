@@ -16,13 +16,15 @@ pub(in crate::stream) enum AudioDecoder {
     Opus(media::OpusDecoder),
     /// s16le samples, `channels` interleaved.
     Pcm { channels: usize },
+    /// s24le samples (packed 3 bytes/sample), `channels` interleaved.
+    Pcm24 { channels: usize },
 }
 
 impl AudioDecoder {
     pub(in crate::stream) fn channels(&self) -> usize {
         match self {
             Self::Opus(decoder) => decoder.channels,
-            Self::Pcm { channels } => *channels,
+            Self::Pcm { channels } | Self::Pcm24 { channels } => *channels,
         }
     }
 
@@ -31,6 +33,25 @@ impl AudioDecoder {
     pub(in crate::stream) fn decode(&mut self, packet: Option<&[u8]>, pcm: &mut [f32]) -> i32 {
         match self {
             Self::Opus(decoder) => decoder.decode(packet, pcm),
+            Self::Pcm24 { channels } => {
+                let ch = (*channels).max(1);
+                let max_frames = pcm.len() / ch;
+                let Some(bytes) = packet else {
+                    pcm[..max_frames * ch].fill(0.0);
+                    return max_frames as i32;
+                };
+                let frame_bytes = ch * 3;
+                let frames = (bytes.len() / frame_bytes).min(max_frames);
+                for (i, chunk) in bytes[..frames * frame_bytes].chunks_exact(3).enumerate() {
+                    let raw = (i32::from(chunk[0])
+                        | (i32::from(chunk[1]) << 8)
+                        | (i32::from(chunk[2]) << 16))
+                        << 8
+                        >> 8;
+                    pcm[i] = (raw as f32) / 8_388_608.0;
+                }
+                frames as i32
+            }
             Self::Pcm { channels } => {
                 media::pcm_s16le(packet, *channels, pcm.len() / (*channels).max(1), pcm) as i32
             }
@@ -114,11 +135,11 @@ pub fn audio_renderer(
     }
 }
 
-/// How many 48 kHz frames the SDL stream's bound output device pulls at once (0 when unknown).
+/// How many stream-rate frames the SDL stream's bound output device pulls at once (0 when unknown).
 ///
 /// # Safety
 /// `stream` must be a live, non-null `SDL_AudioStream`.
-unsafe fn sdl_device_frames(stream: *mut SDL_AudioStream) -> usize {
+unsafe fn sdl_device_frames(stream: *mut SDL_AudioStream, sample_rate: u32) -> usize {
     // SAFETY: caller guarantees `stream` is live; `device` and `device_frames` are valid out-pointers.
     unsafe {
         let mut device = std::mem::zeroed::<SDL_AudioSpec>();
@@ -130,7 +151,7 @@ unsafe fn sdl_device_frames(stream: *mut SDL_AudioStream) -> usize {
         ) {
             return 0;
         }
-        device_frames.max(0) as usize * 48000 / device.freq.max(1) as usize
+        device_frames.max(0) as usize * (sample_rate as usize).max(1) / device.freq.max(1) as usize
     }
 }
 
@@ -148,6 +169,8 @@ pub struct Audio {
     opened_device_id: SDL_AudioDeviceID,
     /// Stream channel count once initialized, for reopening SDL output on hotplug.
     channels: usize,
+    /// Stream sample rate in Hz once initialized, for reopening SDL output on hotplug.
+    sample_rate: u32,
     /// Last observed `shared.audio_devices_changed` generation.
     last_device_gen: u64,
     /// 7.1.4's output instead of `stream`: SDL opens at most 8 channels.
@@ -172,6 +195,7 @@ impl Audio {
             stream: std::ptr::null_mut(),
             opened_device_id: SDL_AudioDeviceID(0),
             channels: 0,
+            sample_rate: 48_000,
             last_device_gen,
             #[cfg(windows)]
             wasapi: None,
@@ -198,7 +222,7 @@ impl Audio {
         let spec = SDL_AudioSpec {
             format: SDL_AUDIO_F32,
             channels: self.channels as i32,
-            freq: 48000,
+            freq: self.sample_rate as i32,
         };
         // SAFETY: SDL audio subsystem is active; `spec` outlives the call.
         unsafe {
@@ -214,7 +238,7 @@ impl Audio {
                 return;
             }
             self.opened_device_id = device_id;
-            let device_frames = sdl_device_frames(self.stream);
+            let device_frames = sdl_device_frames(self.stream, self.sample_rate);
             {
                 let mut guard = lock(&playout);
                 guard.set_device_frames(device_frames);
@@ -258,7 +282,7 @@ impl Audio {
             if let Some(playout) = self.playout.as_ref() {
                 let _locked = StreamLock::new(self.stream);
                 // SAFETY: `self.stream` was checked non-null above.
-                let device_frames = unsafe { sdl_device_frames(self.stream) };
+                let device_frames = unsafe { sdl_device_frames(self.stream, self.sample_rate) };
                 lock(playout).set_device_frames(device_frames);
             }
             return;
@@ -272,7 +296,7 @@ impl Audio {
             if let Some(playout) = self.playout.as_ref() {
                 let _locked = StreamLock::new(self.stream);
                 // SAFETY: `self.stream` was checked non-null above.
-                let device_frames = unsafe { sdl_device_frames(self.stream) };
+                let device_frames = unsafe { sdl_device_frames(self.stream, self.sample_rate) };
                 lock(playout).set_device_frames(device_frames);
             }
             return;
@@ -298,11 +322,16 @@ impl Audio {
     /// 7.1.4 through WASAPI (`wasapi`); without an output the stream goes on without sound, as
     /// it does on SDL.
     #[cfg(windows)]
-    fn init_wasapi(&mut self, decoder: AudioDecoder, packet_ms: u32) {
+    fn init_wasapi(&mut self, decoder: AudioDecoder, frame_samples: usize) {
         match super::super::wasapi::Output::open() {
             Ok(output) => {
                 let period = output.period_frames();
-                let playout = Arc::new(Mutex::new(Playout::new(decoder, packet_ms, period)));
+                let playout = Arc::new(Mutex::new(Playout::with_sample_rate(
+                    decoder,
+                    48_000,
+                    frame_samples,
+                    period,
+                )));
                 lock(&output.queue).playout = Some(playout.clone());
                 eprintln!("nightjar: audio: 7.1.4 through WASAPI, {} frames a period", period);
                 self.playout = Some(playout);
@@ -310,7 +339,12 @@ impl Audio {
             }
             Err(e) => {
                 eprintln!("nightjar: no 7.1.4 audio output ({e})");
-                self.playout = Some(Arc::new(Mutex::new(Playout::new(decoder, packet_ms, 0))));
+                self.playout = Some(Arc::new(Mutex::new(Playout::with_sample_rate(
+                    decoder,
+                    48_000,
+                    frame_samples,
+                    0,
+                ))));
             }
         }
     }
@@ -413,8 +447,14 @@ impl AudioRenderer for Audio {
         let opus = &setup.opus;
         let channels = setup.configuration.channel_count;
         let name = nightjar_core::audio::passthrough::codec_name(setup.codec);
+        let pcm_bits = setup.pcm_format.map_or(16, |fmt| fmt.bits);
         let decoder = match setup.codec {
-            CODEC_PCM => AudioDecoder::Pcm { channels: usize::from(channels) },
+            CODEC_PCM if pcm_bits == 24 => AudioDecoder::Pcm24 {
+                channels: usize::from(channels),
+            },
+            CODEC_PCM => AudioDecoder::Pcm {
+                channels: usize::from(channels),
+            },
             CODEC_OPUS => AudioDecoder::Opus(media::OpusDecoder::new(
                 opus.channel_count,
                 opus.streams,
@@ -428,30 +468,43 @@ impl AudioRenderer for Audio {
             }
         };
         if setup.codec == CODEC_PCM {
-            eprintln!("nightjar: audio: PCM passthrough, {channels} channels, {} ms packets", setup.packet_duration_ms);
+            eprintln!("nightjar: audio: PCM passthrough, {channels} channels, {pcm_bits}-bit, {} ms packets", setup.packet_duration_ms);
         } else if self.passthrough != 0 {
             eprintln!("nightjar: audio: the PC did not offer PCM audio for {channels} channels; playing Opus");
             self.shared.notify(Notice::PassthroughOpus);
         }
         let channels = decoder.channels();
-        let sample_rate = if setup.opus.sample_rate > 0 { setup.opus.sample_rate } else { 48_000 };
-        let bit_depth = if setup.codec == CODEC_PCM { 16 } else { 32 };
+        let sample_rate = if setup.codec == CODEC_PCM
+            && let Some(fmt) = setup.pcm_format
+        {
+            fmt.rate_hz
+        } else if setup.opus.sample_rate > 0 {
+            setup.opus.sample_rate
+        } else {
+            48_000
+        };
+        let bit_depth = if setup.codec == CODEC_PCM {
+            pcm_bits
+        } else {
+            32
+        };
         self.shared.counters.audio_codec.store(setup.codec, Ordering::Relaxed);
         self.shared.counters.audio_sample_rate.store(sample_rate, Ordering::Relaxed);
         self.shared.counters.audio_bit_depth.store(bit_depth, Ordering::Relaxed);
         self.shared.counters.audio_bytes.store(0, Ordering::Relaxed);
         self.channels = channels;
+        self.sample_rate = sample_rate;
         self.last_device_gen = self.shared.audio_devices_changed.load(Ordering::Acquire);
         #[cfg(windows)]
-        if channels == super::super::wasapi::CHANNELS {
-            self.init_wasapi(decoder, setup.packet_duration_ms);
+        if channels == super::super::wasapi::CHANNELS && sample_rate == 48_000 {
+            self.init_wasapi(decoder, setup.samples_per_frame as usize);
             self.shared.counters.audio_channels.store(channels as u64, Ordering::Relaxed);
             return Ok(());
         }
         let spec = SDL_AudioSpec {
             format: SDL_AUDIO_F32,
             channels: channels as i32,
-            freq: 48000,
+            freq: sample_rate as i32,
         };
         // SAFETY: SDL's audio subsystem is initialised; the spec outlives the call. The
         // callback's reference is released in cleanup, after the stream is destroyed.
@@ -470,15 +523,21 @@ impl AudioRenderer for Audio {
             if self.stream.is_null() {
                 // No audio device: keep streaming without sound.
                 eprintln!("nightjar: no audio output ({})", crate::sdl::error());
-                self.playout = Some(Arc::new(Mutex::new(Playout::new(decoder, setup.packet_duration_ms, 0))));
+                self.playout = Some(Arc::new(Mutex::new(Playout::with_sample_rate(
+                    decoder,
+                    sample_rate,
+                    setup.samples_per_frame as usize,
+                    0,
+                ))));
                 return Ok(());
             }
             self.opened_device_id = device_id;
             // How much the device takes at once: the cushion led with must cover it.
-            let playout = Arc::new(Mutex::new(Playout::new(
+            let playout = Arc::new(Mutex::new(Playout::with_sample_rate(
                 decoder,
-                setup.packet_duration_ms,
-                sdl_device_frames(self.stream),
+                sample_rate,
+                setup.samples_per_frame as usize,
+                sdl_device_frames(self.stream, sample_rate),
             )));
             self.playout = Some(playout.clone());
             self.callback = Arc::into_raw(playout);
@@ -614,5 +673,24 @@ mod drop_tests {
         audio.cleanup();
         drop(audio);
         assert_eq!(weak.strong_count(), 0);
+    }
+
+    #[test]
+    fn hires_pcm24_decodes_signed_samples_and_scales_96khz_playout() {
+        let mut decoder = AudioDecoder::Pcm24 { channels: 2 };
+        // +0.5 (+4194304 = 0x400000 -> [0x00, 0x00, 0x40]) and -1.0 (-8388608 = 0x800000 -> [0x00, 0x00, 0x80])
+        let packet = [0x00, 0x00, 0x40, 0x00, 0x00, 0x80];
+        let mut out = [0.0f32; 4];
+        assert_eq!(decoder.decode(Some(&packet), &mut out), 1);
+        assert!((out[0] - 0.5).abs() < 1e-6, "got {}", out[0]);
+        assert!((out[1] - (-1.0)).abs() < 1e-6, "got {}", out[1]);
+
+        // Stereo 24-bit Hi-Res PCM carries 200 frames/packet (1200 bytes) on the wire.
+        let mut playout = Playout::with_sample_rate(AudioDecoder::Pcm24 { channels: 2 }, 96_000, 200, 0);
+        let wire_pkt = vec![0u8; 200 * 2 * 3];
+        let fed = playout.packet(Some(&wire_pkt), 0);
+        // 10 ms lead at 96 kHz = 960 frames, plus 200 decoded frames = 1160 frames (2320 samples).
+        assert_eq!(fed, Fed::Play { lead: 960, underrun: false });
+        assert_eq!(playout.pcm().len(), (960 + 200) * 2);
     }
 }

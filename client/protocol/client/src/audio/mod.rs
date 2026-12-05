@@ -62,10 +62,17 @@ pub struct AudioStats {
     pub decrypt_failures: u32,
 }
 
+/// How an encrypted audio stream's packets are opened: legacy Moonlight AES-128-CBC or
+/// authenticated AEAD (`x-rl-audio.aead:1`) with sliding replay protection.
+enum AudioDecryptor {
+    Cbc(aes::Aes128, u32),
+    Aead(Box<rubylight_wire::aead_media::AudioAeadOpener>),
+}
+
 /// The audio receive path of one stream. No sockets or threads: feed it each datagram.
 pub struct AudioReceiver {
     queue: AudioQueue,
-    decryptor: Option<(aes::Aes128, u32)>,
+    decryptor: Option<AudioDecryptor>,
     packets_to_drop: u32,
     received_data: bool,
     packet: Vec<u8>,
@@ -89,7 +96,7 @@ impl AudioReceiver {
         Self {
             queue: AudioQueue::new(config.packet_duration_ms),
             decryptor: config.encryption.map(|e| {
-                (
+                AudioDecryptor::Cbc(
                     aes::Aes128::new(&e.key.into()),
                     u32::from_be_bytes([e.iv[0], e.iv[1], e.iv[2], e.iv[3]]),
                 )
@@ -101,6 +108,26 @@ impl AudioReceiver {
             frames: None,
             max_packet: MAX_PACKET_SIZE,
         }
+    }
+
+    /// Switches encrypted audio decryption from legacy AES-128-CBC to authenticated AEAD
+    /// (`x-rl-audio.aead:1`) with replay protection and AAD-bound 12-byte RTP headers.
+    pub fn enable_aead(
+        &mut self,
+        suite: rubylight_wire::aead_media::MediaSuite,
+        key: [u8; 16],
+        key_id: u32,
+    ) {
+        self.decryptor = Some(AudioDecryptor::Aead(Box::new(
+            rubylight_wire::aead_media::AudioAeadOpener::new(suite, &key, key_id),
+        )));
+    }
+
+    /// Sets the RTP timestamp step per audio packet when it differs from `packet_duration_ms`
+    /// (e.g. Hi-Res PCM stepping by `samples_per_frame`) so RS-FEC recovery reconstructs exact
+    /// RTP headers for AEAD AAD authentication.
+    pub fn set_timestamp_step(&mut self, step: u32) {
+        self.queue.set_timestamp_step(step);
     }
 
     /// An AC3 or E-AC3 stream: `receive` hands on whole frames, put together from their
@@ -164,7 +191,7 @@ impl AudioReceiver {
 
         match self.queue.add_packet(&header, datagram, now_us) {
             AddResult::HandleNow => Self::play(
-                &self.decryptor,
+                &mut self.decryptor,
                 &mut self.plain,
                 &mut self.queue.stats,
                 header.seq,
@@ -173,7 +200,7 @@ impl AudioReceiver {
             ),
             AddResult::HandleNowAndDrain => {
                 Self::play(
-                    &self.decryptor,
+                    &mut self.decryptor,
                     &mut self.plain,
                     &mut self.queue.stats,
                     header.seq,
@@ -192,7 +219,7 @@ impl AudioReceiver {
             match next {
                 Queued::Lost => out(AudioOutput::Lost),
                 Queued::Packet { seq } => Self::play(
-                    &self.decryptor,
+                    &mut self.decryptor,
                     &mut self.plain,
                     &mut self.queue.stats,
                     seq,
@@ -225,7 +252,7 @@ impl AudioReceiver {
 
     /// `decodeInputData`: decrypts if needed and hands the Opus payload on.
     fn play(
-        decryptor: &Option<(aes::Aes128, u32)>,
+        decryptor: &mut Option<AudioDecryptor>,
         plain: &mut Vec<u8>,
         stats: &mut AudioStats,
         seq: u16,
@@ -233,19 +260,27 @@ impl AudioReceiver {
         out: &mut impl FnMut(AudioOutput<'_>),
     ) {
         let payload = &packet[12..];
-        let Some((cipher, key_id)) = decryptor else {
+        let Some(mode) = decryptor.as_mut() else {
             out(AudioOutput::Packet(payload));
             return;
         };
-        // The IV is the key id plus the sequence number, big endian, then zeros.
-        let mut iv = [0u8; 16];
-        iv[..4].copy_from_slice(&key_id.wrapping_add(u32::from(seq)).to_be_bytes());
-        plain.clear();
-        plain.extend_from_slice(payload);
-        let cipher = cbc::Decryptor::<&aes::Aes128>::inner_iv_init(cipher, &iv.into());
-        match cipher.decrypt_padded_mut::<Pkcs7>(plain) {
-            Ok(opus) => out(AudioOutput::Packet(opus)),
-            Err(_) => stats.decrypt_failures += 1,
+        match mode {
+            AudioDecryptor::Cbc(cipher, key_id) => {
+                // The IV is the key id plus the sequence number, big endian, then zeros.
+                let mut iv = [0u8; 16];
+                iv[..4].copy_from_slice(&key_id.wrapping_add(u32::from(seq)).to_be_bytes());
+                plain.clear();
+                plain.extend_from_slice(payload);
+                let cipher = cbc::Decryptor::<&aes::Aes128>::inner_iv_init(cipher, &iv.into());
+                match cipher.decrypt_padded_mut::<Pkcs7>(plain) {
+                    Ok(opus) => out(AudioOutput::Packet(opus)),
+                    Err(_) => stats.decrypt_failures += 1,
+                }
+            }
+            AudioDecryptor::Aead(opener) => match opener.open_rtp(packet, plain) {
+                Ok((_, _, opus)) => out(AudioOutput::Packet(opus)),
+                Err(_) => stats.decrypt_failures += 1,
+            },
         }
     }
 }

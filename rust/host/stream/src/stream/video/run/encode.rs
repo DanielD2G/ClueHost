@@ -149,6 +149,10 @@ pub(super) fn encode_frame(
         .is_none_or(|previous| !std::ptr::eq(previous.as_ptr(), Arc::as_ptr(raw_image)));
     let invalidation = s.invalidation.lock().unwrap().take();
     if let Some((first, last)) = invalidation {
+        // The client's 0x0350 confirmations since the last repair: after recent loss AMF
+        // anchors the repair on a reference the client confirmed decoding.
+        let repair = s.ltr_acks.lock().unwrap().for_repair(Instant::now());
+        active.acknowledge_references(&repair);
         if !active.invalidate_ref_frames(first, last) {
             s.request_recovery_keyframe();
         } else if active.needs_recovery_confirmation() {

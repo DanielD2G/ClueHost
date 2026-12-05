@@ -242,6 +242,9 @@ fn confirm_audio_quality_and_dolby_sdp_audio_quality_negotiation() {
         capture_timing: false,
         host_control_messages: &[],
         host_feature_flags: 0,
+        fec_gf16_offered: false,
+        hires_pcm_offered: None,
+        cipher_mask_offered: 0,
     };
     let sdp_hq = crate::sdp::generate(&params);
     assert!(

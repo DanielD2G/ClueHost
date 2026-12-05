@@ -200,6 +200,9 @@ pub struct Session<P = (), A = ()> {
     pub source_checked: AtomicBool,
     pub idr: AtomicBool,
     pub invalidation: std::sync::Mutex<Option<(u64, u64)>>,
+    /// The client's long-term reference confirmations (0x0350) and recent loss; the encode
+    /// thread takes them when it plans a repair ([`butterpollo_media_policy::ltr::AckedRefs`]).
+    pub ltr_acks: std::sync::Mutex<butterpollo_media_policy::ltr::AckedRefs>,
     pub recovery_wake: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub bitrate: AtomicU32,
     /// Set once a client takes bitrate ownership (`take_client_bitrate_if`); host bitrate
@@ -341,6 +344,11 @@ pub struct Session<P = (), A = ()> {
     pub couch_menu: Arc<butterpollo_input_policy::couch_menu::Shared>,
     /// Stream DVR's copy of the encoded stream; off unless the host armed it for this stream.
     pub dvr: dvr_tap::DvrTap,
+    /// Loss-gated audio redundancy controller (for clients announcing `x-rl-audio.redundancy:1`).
+    pub audio_redundancy:
+        std::sync::Mutex<butterpollo_media_policy::audio_passthrough::AudioRedundancy>,
+    /// Atomic mirror of `audio_redundancy.active()` read lock-free on the audio thread.
+    pub audio_redundancy_active: AtomicBool,
 }
 /// The client's address after its roams.
 struct Roam {
@@ -361,6 +369,19 @@ impl<P, A> Session<P, A> {
         );
         let reconfigure = butterpollo_media_policy::reconfigure::Reconfiguration::of(&config);
         let hdr = config.hdr;
+        let audio_kbps = config
+            .audio_pcm_format()
+            .map(|fmt| fmt.kbps(config.audio_channels))
+            .unwrap_or_else(|| {
+                butterpollo_media_policy::rtsp::webrtc_audio_kbps(config.audio_channels)
+            });
+        let audio_redundancy = butterpollo_media_policy::audio_passthrough::AudioRedundancy::new(
+            butterpollo_media_policy::audio_passthrough::AudioRedundancyMode::Auto,
+            config.audio_redundancy,
+            audio_kbps,
+            bitrate,
+        );
+        let audio_redundancy_active = audio_redundancy.active();
         Arc::new(Self {
             encoder: Default::default(),
             capture_warnings: Default::default(),
@@ -373,6 +394,7 @@ impl<P, A> Session<P, A> {
             source_checked: AtomicBool::new(false),
             idr: AtomicBool::new(true),
             invalidation: Default::default(),
+            ltr_acks: Default::default(),
             recovery_wake: Default::default(),
             bitrate: AtomicU32::new(bitrate),
             client_bitrate_owned: AtomicBool::new(false),
@@ -438,7 +460,47 @@ impl<P, A> Session<P, A> {
                 "couch menu: this stream's control connection has not started",
             )),
             dvr: Default::default(),
+            audio_redundancy: std::sync::Mutex::new(audio_redundancy),
+            audio_redundancy_active: AtomicBool::new(audio_redundancy_active),
         })
+    }
+    /// Derived 32-byte ChaCha20-Poly1305 session key when the client negotiated
+    /// `x-rl-cipher.choice:2`; `None` keeps stock AES-128-GCM.
+    pub fn chacha20_session_key(&self) -> Option<[u8; 32]> {
+        self.config.uses_chacha20().then(|| {
+            *butterpollo_crypto::aead_media::derive_chacha20_session_key(
+                &self.launch.key,
+                self.launch.key_id,
+            )
+        })
+    }
+    /// Whether the client opted into host LTR frame marking (`rlLtrAck=1`) for `0x0350` acks.
+    pub fn ltr_ack_enabled(&self) -> bool {
+        rubylight_protocol::session_cipher::ltr_ack_requested(
+            self.launch
+                .options
+                .get(rubylight_protocol::session_cipher::LTR_ACK_LAUNCH_PARAMETER)
+                .map(String::as_str),
+        )
+    }
+    /// Per-frame wire options for [`butterpollo_media_policy::packet::VideoPacketizer`]:
+    /// LTR `extra_flags` (when `rlLtrAck=1` and `AckedRefs` is engaged after loss) and
+    /// negotiated ChaCha20-Poly1305 key.
+    pub fn frame_options(
+        &self,
+        ltr_marked: bool,
+        now: Instant,
+    ) -> butterpollo_media_policy::packet::FrameOptions {
+        let extra_flags = if self.ltr_ack_enabled() {
+            self.ltr_acks.lock().unwrap().extra_flags(ltr_marked, now)
+        } else {
+            0
+        };
+        butterpollo_media_policy::packet::FrameOptions {
+            extra_flags,
+            chacha_key: self.chacha20_session_key(),
+            capture_start_us: None,
+        }
     }
     /// Monotonic revision bumped whenever `self.output` is written.
     pub fn output_revision(&self) -> u64 {

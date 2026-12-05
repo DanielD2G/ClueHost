@@ -8,6 +8,7 @@ fn unit(unit: Unit, bytes: &[u8]) -> Encoded {
         unit,
         idr: false,
         after_invalidation: false,
+        ltr_marked: false,
         frame_cap_bytes: Some(1000),
         reencoded: false,
         frame_cap_target: None,

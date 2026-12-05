@@ -203,6 +203,11 @@ impl Handshake {
                 dolby_vision_full_range: false,
                 fec_summaries: false,
                 capture_timing: false,
+                fec_gf16: false,
+                audio_pcm_format: None,
+                audio_redundancy: false,
+                cipher_choice: 0,
+                audio_aead: false,
             },
         })
     }
@@ -355,6 +360,9 @@ impl Handshake {
             capture_timing: self.out.capture_timing,
             host_control_messages: &describe.control_messages,
             host_feature_flags: describe.sunshine_feature_flags,
+            fec_gf16_offered: describe.fec_gf16,
+            hires_pcm_offered: describe.hires_pcm,
+            cipher_mask_offered: describe.cipher_mask,
         });
         self.out.ps_speaker_pcm = sdp.ps_speaker_pcm;
         self.out.mic_single_pkcs7 = sdp.mic_single_pkcs7;
@@ -367,6 +375,11 @@ impl Handshake {
         self.out.hdr_format = sdp.hdr_format;
         self.out.dolby_vision_full_range = sdp.dolby_vision_full_range;
         self.out.config.color_range = sdp.color_range;
+        self.out.fec_gf16 = sdp.fec_gf16;
+        self.out.audio_pcm_format = sdp.audio_pcm_format;
+        self.out.audio_redundancy = sdp.audio_redundancy;
+        self.out.cipher_choice = sdp.cipher_choice;
+        self.out.audio_aead = sdp.audio_aead;
         self.out.sdp = sdp.text.clone();
         sdp.text
     }

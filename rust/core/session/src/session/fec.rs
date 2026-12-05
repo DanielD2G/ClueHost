@@ -29,6 +29,17 @@ impl<P, A> Session<P, A> {
         if let Some(block) = block {
             // Parsing and sent-frame/block validation above succeeded. The
             // additional controller fence rejects feedback from an older rate.
+            if let Ok(status) = rubylight_wire::fec_status::Status::parse(payload) {
+                let received = u32::from(status.received_data) + u32::from(status.received_parity);
+                let lost = u32::from(status.missing_before_highest);
+                let active =
+                    self.audio_redundancy
+                        .lock()
+                        .unwrap()
+                        .report(Instant::now(), received, lost);
+                self.audio_redundancy_active
+                    .store(active, Ordering::Relaxed);
+            }
             let frame = u32::from_be_bytes(payload[..4].try_into().unwrap());
             let period = self.stream_mode().period();
             self.link_status(payload, frame, block);

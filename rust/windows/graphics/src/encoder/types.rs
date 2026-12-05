@@ -26,6 +26,9 @@ pub struct Encoded {
     pub unit: Unit,
     pub idr: bool,
     pub after_invalidation: bool,
+    /// AMF marked this frame into a long-term reference slot (`ltr::Plan::mark.is_some()`),
+    /// eligible for `EXTRA_FLAG_LTR_FRAME` (`0x01`) when `rlLtrAck=1` is negotiated.
+    pub ltr_marked: bool,
     /// Driver-read AMF frame limit, or NVENC's VBV bound, at submission. None
     /// means unavailable or unsupported; Some(0) means AMF's
     /// unrestricted/default setting.

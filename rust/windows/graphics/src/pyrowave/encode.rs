@@ -197,7 +197,7 @@ impl Encoder {
         let repeat = std::mem::take(&mut self.repeat);
         let interval = self.interval.next(begin, repeat);
         let header_bytes = pyrowave::frame_header_bytes(self.config.capture_timing);
-        let budget = pyrowave::budget_with_header(
+        let budget = pyrowave::budget_with_header_and_scheme(
             kbps,
             interval,
             self.config.packet_size,
@@ -205,15 +205,17 @@ impl Encoder {
             self.critical_fec_percentage,
             self.config.min_fec,
             header_bytes,
+            self.config.fec_scheme(),
         );
         if budget < 16 {
             frames.extend(self.collect(false)?);
             return Ok(frames);
         }
-        let limit = pyrowave::max_frame_bytes_for_header(
+        let limit = pyrowave::max_frame_bytes_for_header_and_scheme(
             self.config.packet_size,
             self.critical_fec,
             header_bytes,
+            self.config.fec_scheme(),
         );
         let cache_repeat = if !repeat {
             self.repeat_cache.clear();
@@ -239,6 +241,7 @@ impl Encoder {
                     unit: crate::encoder::Unit::Whole,
                     idr: true,
                     after_invalidation: false,
+                    ltr_marked: false,
                     frame_cap_bytes: None,
                     reencoded: false,
                     frame_cap_target: None,
@@ -498,10 +501,11 @@ impl Encoder {
             (bytes, written)
         };
         let header_bytes = pyrowave::frame_header_bytes(self.config.capture_timing);
-        let limit = pyrowave::max_frame_bytes_for_header(
+        let limit = pyrowave::max_frame_bytes_for_header_and_scheme(
             self.config.packet_size,
             self.critical_fec,
             header_bytes,
+            self.config.fec_scheme(),
         );
         let framing = if self.config.pyrowave_records {
             if written != 1 {
@@ -585,6 +589,7 @@ impl Encoder {
             unit: crate::encoder::Unit::Whole,
             idr: true,
             after_invalidation: false,
+            ltr_marked: false,
             frame_cap_bytes: None,
             reencoded: false,
             frame_cap_target: None,

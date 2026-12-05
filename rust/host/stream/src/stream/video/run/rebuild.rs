@@ -398,10 +398,11 @@ pub(super) fn rebuild_encoder_now(
             *s.encoder.write().unwrap() = created.backend().into();
             created.set_hdr_target(s.hdr_target_nits());
             // A mode switch can turn `auto` slices on or off.
-            if inline_sender
-                .delivery
-                .follow(usize::from(created.slice_delivery()))
-            {
+            if inline_sender.delivery.follow(if s.config.fec_gf16 {
+                0
+            } else {
+                usize::from(created.slice_delivery())
+            }) {
                 tracing::info!(
                     client = %s.launch.client.name,
                     slice_blocks = inline_sender.delivery.blocks(),
