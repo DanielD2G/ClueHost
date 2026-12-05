@@ -1,4 +1,4 @@
-//! Herramienta de linea de comandos para el canal de control de ClueHost.
+//! Command-line tool for ClueHost's control channel.
 
 use cluehost_client::{ClientEvent, ClientHandle, ConnectionState};
 use cluehost_proto::PIPE_NAME;

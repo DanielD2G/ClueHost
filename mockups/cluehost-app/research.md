@@ -1,133 +1,133 @@
-# Investigación de referencias: ClueHost (shell + Emparejar)
+# Reference research: ClueHost (shell + Pair)
 
-Alcance: solo ESTRUCTURA e INTERACCIÓN. Paletas y tipografías de las referencias se ignoran; la identidad sale de `identity.md` (fondo #0B0F14 con glow azul, píldoras, tarjeta-portada con trazo blanco, botón primario píldora blanca, hints circulares abajo a la derecha).
+Scope: STRUCTURE and INTERACTION only. The references' palettes and typefaces are ignored; the identity comes from `identity.md` (#0B0F14 background with a blue glow, pills, cover card with a white stroke, white pill primary button, circular hints at the bottom right).
 
-## Nota de honestidad sobre el método
+## Honesty note on the method
 
-Los sitios de galerías (Dribbble, Behance, Mobbin) no dejan ver imágenes con las herramientas disponibles (WebFetch devuelve texto; en la colección de Dribbble solo había miniaturas). Por eso:
-- Lo marcado **[verificado]** viene de texto real de las páginas citadas (docs, artículos, páginas de soporte).
-- Lo marcado **[conocimiento]** es mi conocimiento del producto, no confirmado en esta sesión. Conviene que el usuario abra los links para ver las imágenes.
-- No hice login, descargas ni formularios.
+Gallery sites (Dribbble, Behance, Mobbin) don't let the available tools see images (WebFetch returns text; the Dribbble collection only had thumbnails). So:
+- What is marked **[verified]** comes from real text on the cited pages (docs, articles, support pages).
+- What is marked **[knowledge]** is my knowledge of the product, not confirmed in this session. The user should open the links to see the images.
+- I did not log in, download anything or fill in forms.
 
 ---
 
-## Referencias (11)
+## References (11)
 
-### 1. Sunshine (host de Moonlight): flujo PIN en la web UI
-- URL: https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide (y https://github.com/LizardByte/Sunshine/pull/2042 para nombrar al cliente)
-- Organización [verificado]: el cliente (Moonlight) muestra el PIN; el host recibe una notificación de emparejamiento que redirige a una página "PIN" de la UI web (pestaña/botón PIN en la barra superior). Se escribe el PIN y, desde un PR de 2024, un nombre de dispositivo; sin nombre queda "Unknown".
-- Interacción: el PIN viaja en dirección cliente → host. Formulario de dos campos (PIN + nombre), un botón. Es exactamente el flujo de ClueHost.
-- Estados: sin solicitud, la página PIN sigue disponible igual (no hay estado "esperando"); con error, la doc solo remite a troubleshooting. Es el punto débil: no distingue "nadie pidió emparejar" de "listo para PIN".
-- Qué resuelve en ClueHost: confirma el modelo mental (notificación en el host → PIN → nombre). Lo que hay que mejorar respecto a Sunshine: estado explícito de "esperando solicitud" vs "solicitud entrante de X".
+### 1. Sunshine (Moonlight host): PIN flow in the web UI
+- URL: https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide (and https://github.com/LizardByte/Sunshine/pull/2042 for naming the client)
+- Organization [verified]: the client (Moonlight) shows the PIN; the host gets a pairing notification that redirects to a "PIN" page in the web UI (PIN tab/button in the top bar). You type the PIN and, since a 2024 PR, a device name; without a name it stays "Unknown".
+- Interaction: the PIN travels client → host. A two-field form (PIN + name), one button. It is exactly the ClueHost flow.
+- States: with no request, the PIN page is still available all the same (there is no "waiting" state); on error, the docs only point to troubleshooting. That is the weak spot: it doesn't tell "nobody asked to pair" apart from "ready for PIN".
+- What it solves in ClueHost: it confirms the mental model (notification on the host → PIN → name). What needs to improve over Sunshine: an explicit "waiting for request" state vs "incoming request from X".
 
-### 2. GeForce Experience / diálogo de emparejamiento de GFE
-- URL: https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide (sección GeForce Experience)
-- Organización [verificado]: en el host aparece un diálogo modal que pide el PIN y se acepta; no hay pantalla permanente.
-- Interacción: un momento modal que interrumpe, resuelve y desaparece. Si el diálogo no aparece, la doc manda a troubleshooting (fallo silencioso).
-- Qué resuelve: el patrón "momento modal/takeover" para cuando el host está en bandeja. Lección negativa: el fallo silencioso; ClueHost debe poder reabrir la solicitud pendiente desde la bandeja/ventana.
+### 2. GeForce Experience / GFE pairing dialog
+- URL: https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide (GeForce Experience section)
+- Organization [verified]: a modal dialog appears on the host asking for the PIN, and you accept; there is no permanent screen.
+- Interaction: a modal moment that interrupts, resolves and goes away. If the dialog doesn't appear, the docs send you to troubleshooting (silent failure).
+- What it solves: the "modal/takeover moment" pattern for when the host is in the tray. Negative lesson: the silent failure; ClueHost must be able to reopen the pending request from the tray/window.
 
-### 3. Parsec (app de escritorio)
-- URL: https://support.parsec.app/hc/en-us/articles/32381199341716-Parsec-App-for-Windows y https://support.parsec.app/hc/en-us/articles/32381587698196-Add-Remove-and-Manage-Friends
-- Organización [verificado]: barra lateral izquierda con Computers, Settings, Friends, Help, Log out. La pestaña Computers lista máquinas; la propia lleva botón "Share", las demás "Connect". Friends: solicitudes enviar/aceptar/rechazar, permisos por defecto (nuevos amigos solo con "Gamepad"), "Unfriend" desde el menú del amigo. Campo para pegar enlace o peer ID abajo a la derecha (Linux).
-- Interacción: lista con una acción primaria por fila y acciones destructivas en menú, no a la vista.
-- Estados: la lista tiene botón Reload; solicitudes pendientes viven en Friends con aceptar/rechazar.
-- Qué resuelve: patrón de fila con acción única visible y "desemparejar" escondido en menú "..." (hoy es un botón suelto por fila). Permisos por dispositivo como columna futura.
+### 3. Parsec (desktop app)
+- URL: https://support.parsec.app/hc/en-us/articles/32381199341716-Parsec-App-for-Windows and https://support.parsec.app/hc/en-us/articles/32381587698196-Add-Remove-and-Manage-Friends
+- Organization [verified]: left sidebar with Computers, Settings, Friends, Help, Log out. The Computers tab lists machines; your own has a "Share" button, the others "Connect". Friends: send/accept/decline requests, default permissions (new friends only with "Gamepad"), "Unfriend" from the friend's menu. A field to paste a link or peer ID at the bottom right (Linux).
+- Interaction: a list with one primary action per row and destructive actions in a menu, not in view.
+- States: the list has a Reload button; pending requests live in Friends with accept/decline.
+- What it solves: the row pattern with a single visible action and "unpair" hidden in a "..." menu (today it is a loose button per row). Per-device permissions as a future column.
 
-### 4. NVIDIA app (reemplazo de GeForce Experience): sidebar + overlay lateral
-- URL: https://www.tomshardware.com/pc-components/gpus/new-nvidia-app-unifies-geforce-experience-and-ancient-control-panel-currently-in-beta-but-for-how-long y https://www.nvidia.com/en-eu/geforce/news/nvidia-app-download-and-features/
-- Organización [verificado]: sidebar con inicio, drivers, ajustes gráficos, Redeem, Settings; el overlay (Alt+Z) pasó de menú a pantalla completa a un sidebar acotado. Control Panel migrando a la app por secciones.
-- Interacción: Home como resumen de estado + secciones técnicas detrás; el overlay no tapa todo.
-- Qué resuelve: ClueHost hoy tiene nav con una sola entrada; esta referencia valida un "Inicio/Estado" como primera pestaña y secciones técnicas (Video, Display, Audio, Avanzado) después, y un modo compacto/superpuesto para el momento de emparejar.
+### 4. NVIDIA app (GeForce Experience replacement): sidebar + side overlay
+- URL: https://www.tomshardware.com/pc-components/gpus/new-nvidia-app-unifies-geforce-experience-and-ancient-control-panel-currently-in-beta-but-for-how-long and https://www.nvidia.com/en-eu/geforce/news/nvidia-app-download-and-features/
+- Organization [verified]: sidebar with home, drivers, graphics settings, Redeem, Settings; the overlay (Alt+Z) went from a full-screen menu to a narrow sidebar. Control Panel migrating into the app section by section.
+- Interaction: Home as a status summary + technical sections behind it; the overlay doesn't cover everything.
+- What it solves: ClueHost today has a nav with a single entry; this reference validates a "Home/Status" as the first tab and technical sections (Video, Display, Audio, Advanced) after it, and a compact/overlaid mode for the pairing moment.
 
-### 5. Steam Big Picture / UI Steam Deck
-- URL: https://www.pcgamer.com/at-long-last-the-steam-deck-ui-has-replaced-steams-big-picture-mode y https://gamingonlinux.com/2026/05/steam-beta-brings-big-picture-mode-tweaks-linux-improvements-and-steam-controller-fixes
-- Organización [verificado en titulares/resúmenes]: menú principal de secciones (Tienda, Biblioteca, Descargas, Ajustes) con un menú de acceso rápido superpuesto (notificaciones, amigos, ajustes rápidos). Cambio de mayo 2026: ajustes con diseño actualizado; navegar a una página de ajustes enfoca el primer ajuste, no el menú.
-- Interacción [conocimiento]: ajustes en dos paneles (lista de categorías a la izquierda, filas de preferencia a la derecha), hints de botones abajo, foco siempre visible.
-- Qué resuelve: la regla "al abrir una sección, el foco cae en el primer control útil" (para Emparejar: la primera casilla del PIN). Y el layout categorías + filas con radio 14 que ya está en la identidad de Clue.
+### 5. Steam Big Picture / Steam Deck UI
+- URL: https://www.pcgamer.com/at-long-last-the-steam-deck-ui-has-replaced-steams-big-picture-mode and https://gamingonlinux.com/2026/05/steam-beta-brings-big-picture-mode-tweaks-linux-improvements-and-steam-controller-fixes
+- Organization [verified in headlines/summaries]: a main menu of sections (Store, Library, Downloads, Settings) with an overlaid quick access menu (notifications, friends, quick settings). May 2026 change: settings with an updated design; navigating to a settings page focuses the first setting, not the menu.
+- Interaction [knowledge]: two-pane settings (list of categories on the left, preference rows on the right), button hints at the bottom, focus always visible.
+- What it solves: the rule "when you open a section, focus lands on the first useful control" (for Pair: the first PIN box). And the categories + rows layout with radius 14 that is already in Clue's identity.
 
-### 6. Tema de Playnite que imita el dashboard de Xbox Series X|S
+### 6. Playnite theme that imitates the Xbox Series X|S dashboard
 - URL: https://www.windowscentral.com/gaming/xbox/series-x-s-playnite-dashboard-on-pc-handhelds
-- Organización [verificado solo el titular; detalle por conocimiento]: barra de navegación vertical, fila de "reciente", Guide overlay.
-- Interacción [conocimiento]: tiles grandes enfocables en filas horizontales; un overlay "Guide" lateral para acciones rápidas sin perder contexto.
-- Qué resuelve: confirma que en Windows un estilo consola es aceptable; fuente para el patrón "hero tile + fila secundaria".
+- Organization [only the headline verified; detail from knowledge]: vertical navigation bar, "recent" row, Guide overlay.
+- Interaction [knowledge]: large focusable tiles in horizontal rows; a side "Guide" overlay for quick actions without losing context.
+- What it solves: confirms that a console style is acceptable on Windows; source for the "hero tile + secondary row" pattern.
 
-### 7. OrbisPro (launcher estilo PS4 para Windows)
+### 7. OrbisPro (PS4-style launcher for Windows)
 - URL: https://github.com/svengdk/orbispro
-- Organización [verificado]: ajustes con emparejado Bluetooth, gestión de Wi-Fi e indicador de estado.
-- Interacción: lista de dispositivos con estado y acción, en estética de consola (referencia de aspecto, repositorio archivado).
-- Qué resuelve: ejemplo de que "dispositivos emparejados" puede vivir en una pantalla de ajustes de consola, no como tabla de admin.
+- Organization [verified]: settings with Bluetooth pairing, Wi-Fi management and a status indicator.
+- Interaction: a list of devices with status and action, in a console aesthetic (a look reference, archived repository).
+- What it solves: an example that "paired devices" can live in a console settings screen, not as an admin table.
 
 ### 8. Apple HIG: Digit entry views (tvOS)
 - URL: https://developer.apple.com/design/human-interface-guidelines/digit-entry-views.md
-- Organización [verificado]: vista de entrada de dígitos para un código de 5 cifras en Apple TV; el código aparece en el televisor durante el emparejamiento (Screen Mirroring) y se escribe en el dispositivo. Para AirPlay, un PIN de 4 dígitos.
-- Interacción [conocimiento]: casillas grandes, un dígito enfocado a la vez, el teclado numérico es la entrada; la vista ocupa toda la pantalla (momento dedicado), con título corto arriba.
-- Estados [conocimiento]: error = sacudida de las casillas y se vacían; éxito = la vista se cierra.
-- Qué resuelve: el "momento de emparejar" a pantalla completa con PIN gigante, y la animación de error.
+- Organization [verified]: a digit entry view for a 5-digit code on Apple TV; the code appears on the TV during pairing (Screen Mirroring) and is typed on the device. For AirPlay, a 4-digit PIN.
+- Interaction [knowledge]: large boxes, one digit focused at a time, the number pad is the input; the view takes the whole screen (a dedicated moment), with a short title on top.
+- States [knowledge]: error = the boxes shake and empty; success = the view closes.
+- What it solves: the full-screen "pairing moment" with a giant PIN, and the error animation.
 
-### 9. Homey: vista de pincode para emparejar
+### 9. Homey: pincode view for pairing
 - URL: https://apps.developer.homey.app/the-basics/devices/pairing/system-views/pincode
-- Organización [verificado]: título ("Enter pincode:"), pista opcional debajo, campo de N casillas (4 por defecto, teclado numérico). Si es correcto, avanza solo a la siguiente vista.
-- Interacción: sin botón de confirmar; la validación ocurre al completar la última casilla. La doc no define error ni bloqueo.
-- Qué resuelve: "auto-enviar al completar 4 dígitos" (el botón Emparejar queda para el nombre) y recordatorio de que el error y el reintento hay que diseñarlos.
+- Organization [verified]: title ("Enter pincode:"), optional hint below, a field of N boxes (4 by default, number pad). If correct, it moves on to the next view by itself.
+- Interaction: no confirm button; validation happens when the last box is filled. The docs don't define error or lockout.
+- What it solves: "auto-submit on completing 4 digits" (the Pair button stays for the name) and a reminder that the error and the retry have to be designed.
 
-### 10. Screenly: códigos de emparejamiento
+### 10. Screenly: pairing codes
 - URL: https://www.screenly.io/docs/screens/reference/pairing-codes/
-- Organización [verificado]: el dispositivo muestra un código de 8 caracteres, otra persona lo escribe en el panel. Caduca a 30 días; alfabeto sin caracteres confusos (0/o, 1/l/i, m/n). Tres motivos de rechazo enumerados: caducado o mal leído, workspace equivocado, sin licencia libre.
-- Interacción: errores con causa concreta y acción sugerida ("reinicia y lee el código actual"), no "error".
-- Qué resuelve: mensajes de error accionables en ClueHost ("PIN incorrecto o caducado: vuelve a mirar el PIN en el cliente") y mostrar caducidad.
+- Organization [verified]: the device shows an 8-character code, another person types it in the panel. It expires after 30 days; an alphabet without confusable characters (0/o, 1/l/i, m/n). Three listed rejection reasons: expired or misread, wrong workspace, no free license.
+- Interaction: errors with a concrete cause and a suggested action ("restart and read the current code"), not "error".
+- What it solves: actionable error messages in ClueHost ("Wrong or expired PIN: look at the PIN on the client again") and showing expiry.
 
-### 11. Dribbble / SaaS Frame: pantallas de código y de dispositivos (galerías)
+### 11. Dribbble / SaaS Frame: code and device screens (galleries)
 - URLs: https://dribbble.com/krisQT/collections/4922580-Pairing-Devices (shot "Connecting New Devices", Qubstudio, https://dribbble.com/shots/5906738-Connecting-New-Devices), https://dribbble.com/Supriya_224/tags/otp-screen, https://dribbble.com/mustafa_mahmoud/tags/otp, https://www.saasframe.io/examples/unkey-verification
-- Organización [verificado de listados; imagen no vista salvo Unkey]: la colección agrupa pantallas de conexión de dispositivos (escaneo, conectando, conectado). Unkey: fondo casi negro con glow suave arriba y seis casillas centradas.
-- Interacción [verificado Unkey]: un solo foco centrado, nada más compite. Dribbble tiene mucho "dribbble-ware": tomar la composición, no los datos.
-- Qué resuelve: composición de "un solo elemento con glow" para la pantalla de PIN, que casa con la regla de la identidad (una cosa destacada por pantalla).
+- Organization [verified from listings; image not seen except Unkey]: the collection groups device connection screens (scanning, connecting, connected). Unkey: near-black background with a soft glow on top and six centered boxes.
+- Interaction [verified Unkey]: a single centered focus, nothing else competes. Dribbble has a lot of "dribbble-ware": take the composition, not the data.
+- What it solves: the "single element with a glow" composition for the PIN screen, which matches the identity's rule (one highlighted thing per screen).
 
 ---
 
-## Patrones transversales observados
+## Cross-cutting patterns observed
 
-1. El PIN es un momento, no un formulario permanente (GFE, Apple TV, Homey). Hoy ClueHost lo trata como formulario siempre visible.
-2. Estados explícitos: Sunshine falla en distinguir "inactivo" de "listo". Screenly muestra errores con causa.
-3. Entrada de código: casillas separadas, autoavance, autoenvío al completar, pegado de 4 dígitos (Apple, Homey, Unkey).
-4. Listas de dispositivos: una acción primaria visible por fila y las destructivas en menú (Parsec); la acción masiva ("Desemparejar todos") separada y con confirmación.
-5. Shell: sidebar con un Inicio/estado primero, secciones técnicas después (NVIDIA, Parsec, Steam).
-6. Foco y hints: al entrar a una sección, el foco cae en el primer control; hints de teclas abajo (Steam).
+1. The PIN is a moment, not a permanent form (GFE, Apple TV, Homey). Today ClueHost treats it as an always-visible form.
+2. Explicit states: Sunshine fails to tell "idle" apart from "ready". Screenly shows errors with a cause.
+3. Code entry: separate boxes, auto-advance, auto-submit on completion, pasting 4 digits (Apple, Homey, Unkey).
+4. Device lists: one visible primary action per row and the destructive ones in a menu (Parsec); the bulk action ("Unpair all") separate and with confirmation.
+5. Shell: sidebar with a Home/status first, technical sections after (NVIDIA, Parsec, Steam).
+6. Focus and hints: when entering a section, focus lands on the first control; key hints at the bottom (Steam).
 
 ---
 
-## Direcciones estructurales candidatas (shell + pantalla Emparejar)
+## Candidate structural directions (shell + Pair screen)
 
-### A. "Consola con hero PC" (barra superior)
+### A. "Console with a PC hero" (top bar)
 - Refs: Clue Android (clue-now.png), Xbox/Playnite, OrbisPro, Steam Deck UI.
-- Cambios vs hoy: se elimina el sidebar. Barra superior de 72 px con íconos + píldoras (Inicio, Emparejar, Apps, Video, ... "Más"). Home = tarjeta-portada enorme con degradado y trazo blanco que ES "esta PC" (nombre PC-DE-PRUEBA, versión, chip "En línea", n.º de dispositivos) y debajo una fila de tarjetas de dispositivos emparejados. Hints circulares abajo a la derecha.
-- Problema que resuelve: la identidad idéntica a Clue y la sensación de consola; reemplaza el aspecto de panel de admin. Riesgo: 9 secciones no caben como píldoras en 1000 px (necesita overflow "Más").
+- Changes vs today: the sidebar is removed. A 72 px top bar with icons + pills (Home, Pair, Apps, Video, ... "More"). Home = a huge cover card with a gradient and white stroke that IS "this PC" (name TEST-PC, version, "Online" chip, number of devices) and below it a row of paired device cards. Circular hints at the bottom right.
+- Problem it solves: an identity identical to Clue and the console feel; it replaces the admin panel look. Risk: 9 sections don't fit as pills in 1000 px (needs a "More" overflow).
 
-### B. "Sidebar + cabecera de estado + takeover de PIN"
-- Refs: NVIDIA app, Parsec, GFE (diálogo modal).
-- Cambios: se mantiene el sidebar pero con píldoras (selección blanco 12 %) y una cabecera de estado fija (PC, versión, chip). Emparejar muestra la lista de dispositivos como pantalla principal; cuando entra una solicitud, un panel/diálogo de 22 px de radio con scrim 70 % se superpone con el PIN y el nombre del dispositivo solicitante.
-- Problema que resuelve: el momento clave deja de competir con la lista; escala bien a 9 secciones; es el cambio más barato de implementar.
+### B. "Sidebar + status header + PIN takeover"
+- Refs: NVIDIA app, Parsec, GFE (modal dialog).
+- Changes: the sidebar stays but with pills (12 % white selection) and a fixed status header (PC, version, chip). Pair shows the device list as the main screen; when a request comes in, a 22 px radius panel/dialog with a 70 % scrim overlays with the PIN and the requesting device's name.
+- Problem it solves: the key moment stops competing with the list; it scales well to 9 sections; it is the cheapest change to implement.
 
-### C. "Dos estados: calma / momento de emparejar a pantalla completa"
-- Refs: Apple HIG digit entry, Unkey (un foco con glow), Homey.
-- Cambios: la ventana tiene dos modos. Reposo: estado de la PC y lista de dispositivos, casi vacío, tranquilo. Con solicitud (o al pulsar "Emparejar nuevo"): toma toda la ventana con un PIN gigante de cuatro casillas con glow, el nombre del dispositivo solicitante arriba, autoenvío al completar, animación de error y de éxito, y salida con Esc. Al llegar la solicitud con la ventana en bandeja, se abre directamente en este modo.
-- Problema que resuelve: la pregunta central "¿qué hago ahora?" tiene una sola respuesta visible. Riesgo: oculta el resto de la app mientras dura; hay que permitir cancelarlo.
+### C. "Two states: calm / full-screen pairing moment"
+- Refs: Apple HIG digit entry, Unkey (one focus with a glow), Homey.
+- Changes: the window has two modes. Rest: PC status and device list, almost empty, calm. With a request (or when pressing "Pair new"): it takes the whole window with a giant four-box PIN with a glow, the requesting device's name on top, auto-submit on completion, error and success animations, and exit with Esc. When the request arrives with the window in the tray, it opens directly in this mode.
+- Problem it solves: the central question "what do I do now?" has a single visible answer. Risk: it hides the rest of the app while it lasts; it has to be cancelable.
 
-### D. "Dashboard de tarjetas"
+### D. "Card dashboard"
 - Refs: NVIDIA app Home, Parsec Computers, Xbox dashboard.
-- Cambios: Inicio es una cuadrícula de tarjetas enfocables (Estado de la PC, Emparejar con contador "2 dispositivos / 1 solicitud", Apps, Video, Display, Audio, Logs, Mantenimiento). Pulsar una abre su pantalla con botón Atrás (círculo con hint "B"). Sin nav persistente.
-- Problema que resuelve: descubribilidad de las secciones futuras y un resumen de un vistazo; la tarjeta Emparejar puede pulsar con glow cuando hay solicitud. Coste: un clic más para llegar a cada ajuste; mala para usuarios de ratón que cambian mucho de sección.
+- Changes: Home is a grid of focusable cards (PC status, Pair with a "2 devices / 1 request" counter, Apps, Video, Display, Audio, Logs, Maintenance). Pressing one opens its screen with a Back button (circle with a "B" hint). No persistent nav.
+- Problem it solves: discoverability of the future sections and an at-a-glance summary; the Pair card can pulse with a glow when there is a request. Cost: one more click to reach each setting; bad for mouse users who switch sections a lot.
 
-### E. "Ajustes de consola en dos paneles"
-- Refs: Steam Deck UI (categorías + filas), Clue settings nav (radio 26), OrbisPro.
-- Cambios: izquierda, lista corta de categorías con píldora seleccionada; derecha, filas de preferencia de 52–60 px (radio 14, blanco 8 %). Emparejar deja de ser tarjeta de formulario y pasa a filas: "PIN de solicitud" (fila que se expande en casillas), "Nombre del dispositivo" (fila con campo), cada dispositivo emparejado como fila con chip "Conectado" y menú "...". Foco al primer control al entrar.
-- Problema que resuelve: coherencia total con el resto de ajustes futuros (Video, Audio, Avanzado serán del mismo tipo de filas) y navegación por teclado/mando. Menos dramática en el momento del PIN que A o C.
+### E. "Two-pane console settings"
+- Refs: Steam Deck UI (categories + rows), Clue settings nav (radius 26), OrbisPro.
+- Changes: on the left, a short list of categories with a selected pill; on the right, 52–60 px preference rows (radius 14, 8 % white). Pair stops being a form card and becomes rows: "Request PIN" (a row that expands into boxes), "Device name" (a row with a field), each paired device as a row with a "Connected" chip and a "..." menu. Focus on the first control on entering.
+- Problem it solves: total consistency with the rest of the future settings (Video, Audio, Advanced will be the same kind of rows) and keyboard/controller navigation. Less dramatic at the PIN moment than A or C.
 
-### F. "Bandeja primero": mini-ventana de emparejar + app completa
-- Refs: GFE (diálogo en host), Steam quick access overlay, overlay NVIDIA (Alt+Z).
-- Cambios: dos superficies. Una tarjeta compacta (~420x300) anclada junto a la bandeja que aparece sola al entrar una solicitud con el nombre del dispositivo, el PIN y Emparejar / Rechazar; la ventana grande de 1000x720 queda para mantenimiento, con Inicio de estado + secciones.
-- Problema que resuelve: el caso real de la ventana oculta en bandeja; el usuario no tiene que abrir la app entera para un PIN de 4 dígitos. Coste: dos superficies que mantener y probar.
+### F. "Tray first": pairing mini-window + full app
+- Refs: GFE (dialog on the host), Steam quick access overlay, NVIDIA overlay (Alt+Z).
+- Changes: two surfaces. A compact card (~420x300) anchored next to the tray that appears by itself when a request comes in, with the device name, the PIN and Pair / Decline; the large 1000x720 window is left for maintenance, with a status Home + sections.
+- Problem it solves: the real case of the window hidden in the tray; the user doesn't have to open the whole app for a 4-digit PIN. Cost: two surfaces to maintain and test.
 
-### Combinaciones sugeridas
-- B + C (sidebar de píldoras con cabecera de estado, y el momento de emparejar como takeover de PIN gigante) cubre el 90 % del problema con poco riesgo.
-- A es la más fiel a Clue pero necesita resolver el desborde de píldoras.
-- F es ortogonal y puede sumarse a cualquiera.
+### Suggested combinations
+- B + C (pill sidebar with a status header, and the pairing moment as a giant PIN takeover) covers 90 % of the problem with little risk.
+- A is the most faithful to Clue but needs to solve the pill overflow.
+- F is orthogonal and can be added to any of them.

@@ -1,109 +1,109 @@
-# Estudio: activar el "modo Xbox" de Windows desde ClueHost
+# Study: turning on Windows "Xbox mode" from ClueHost
 
-Fecha: 2026-12-04 · Rama: `feat/xbox-mode-study-129542` (basada en `origin/master` `0f226c53d`) · Estado: **estudio de viabilidad; la primera implementación está en [§11](#11-implementación) y su prueba con un stream real en [§11.1](#111-prueba-con-stream-2026-12-04)**. La investigación fue de solo lectura; después, con aprobación de Daniel, se corrió la prueba T1 (entrar y salir del modo dos veces, [§8](#8-prueba-en-vivo)).
+Date: 2026-12-04 · Branch: `feat/xbox-mode-study-129542` (based on `origin/master` `0f226c53d`) · Status: **feasibility study; the first implementation is in [§11](#11-implementation) and its test with a real stream in [§11.1](#111-test-with-a-stream-2026-12-04)**. The research was read-only; afterwards, with Daniel's approval, test T1 was run (entering and exiting the mode twice, [§8](#8-live-test)).
 
-Nombres: Microsoft lo lanzó en 2025 como "Xbox full screen experience" (FSE) y lo rebautizó "Xbox mode" el 2026-04-30. Por dentro, Windows lo sigue llamando `GamingFullScreenExperience` y `GamingPosture`. En este documento "modo Xbox" y "FSE" son lo mismo.
+Names: Microsoft launched it in 2025 as "Xbox full screen experience" (FSE) and renamed it "Xbox mode" on 2026-04-30. Internally, Windows still calls it `GamingFullScreenExperience` and `GamingPosture`. In this document "Xbox mode" and "FSE" mean the same thing.
 
-Cómo leer las marcas de evidencia:
+How to read the evidence tags:
 
-- **[LOCAL]** lo leí en esta PC el 2026-12-04, en solo lectura (registro, paquetes, cadenas dentro de binarios, llamadas de consulta).
-- **[MS]** lo dice Microsoft (Learn, soporte, blogs, o un header del SDK).
-- **[COMUNIDAD]** ingeniería inversa o código de terceros.
-- **[PROBADO]** lo vi en la prueba en vivo del 2026-12-04 ([§8](#8-prueba-en-vivo)).
-- **[SIN PROBAR]** inferencia mía; necesita las pruebas pendientes de [§8.3](#83-pruebas-pendientes).
+- **[LOCAL]** I read it on this PC on 2026-12-04, read-only (registry, packages, strings inside binaries, query calls).
+- **[MS]** Microsoft says so (Learn, support, blogs, or an SDK header).
+- **[COMMUNITY]** reverse engineering or third-party code.
+- **[TESTED]** I saw it in the live test of 2026-12-04 ([§8](#8-live-test)).
+- **[UNTESTED]** my own inference; needs the pending tests in [§8.3](#83-pending-tests).
 
-## Veredicto en 30 segundos
+## Verdict in 30 seconds
 
-- **Es posible, y sin trucos.** Windows trae una API Win32 para entrar y salir del modo: `SetGamingFullScreenExperience(TRUE/FALSE)`, declarada en el header público `gamingexperience.h` del SDK. No hace falta simular Win+F11, ni tocar el registro, ni flags de características.
-- **En esta PC el modo ya está disponible de fábrica.** Windows 11 26H2 (build 26300.9974) lo trae nativo. Las consultas de la API devuelven: soportado = sí, activo = no, se puede cambiar = sí.
-- **Es la misma llamada que usan la app de Xbox y Game Bar** para su botón de entrar y salir: los dos binarios instalados importan esa función **[LOCAL]**.
-- **Probado en vivo en esta PC:** la llamada entra en menos de 0,1 s y sale en unos 0,2 s, devuelve éxito, no muestra ningún diálogo, y funciona igual desde un proceso sin privilegios elevados. Explorer sigue corriendo; las demás ventanas quedan ocultas, no cerradas ([§8.1](#81-resultado-de-t1)).
-- **La salida no deja el escritorio como estaba:** Windows minimiza todas las ventanas que había abiertas y deja la app de Xbox abierta. El ejecutable auxiliar tiene que recordar las ventanas y restaurarlas ([§8.2](#82-efectos-secundarios-de-la-salida)).
-- **Falta probar con stream:** que el modo salga en la pantalla virtual a la resolución de la tablet, que funcione lanzado por el host, y el mando. Necesita la tablet ([§8.3](#83-pruebas-pendientes)).
-- **Encaja sin tocar el host en C++ para el MVP:** una app más en `apps.json` cuyo comando previo entra al modo y cuyo comando posterior sale. Solo hay que escribir un ejecutable chico en Rust que haga la llamada.
-- **Dificultad: baja.** MVP en 1 a 2 días; versión prolija (opción en la app, detección, recuperación tras un cuelgue) en 4 a 6 días.
-- **Expectativa correcta:** en una PC de escritorio el modo Xbox es un cambio de interfaz, no de rendimiento. El ahorro de memoria que publicita Microsoft aplica a handhelds que arrancan directo en el modo.
+- **It is possible, with no tricks.** Windows ships a Win32 API to enter and exit the mode: `SetGamingFullScreenExperience(TRUE/FALSE)`, declared in the SDK's public header `gamingexperience.h`. No need to simulate Win+F11, touch the registry, or use feature flags.
+- **On this PC the mode is already available out of the box.** Windows 11 26H2 (build 26300.9974) ships it natively. The API queries return: supported = yes, active = no, can be changed = yes.
+- **It is the same call the Xbox app and Game Bar use** for their enter and exit button: both installed binaries import that function **[LOCAL]**.
+- **Tested live on this PC:** the call enters in under 0.1 s and exits in about 0.2 s, returns success, shows no dialog, and works the same from a non-elevated process. Explorer keeps running; the other windows are hidden, not closed ([§8.1](#81-t1-result)).
+- **Exiting does not leave the desktop as it was:** Windows minimizes every window that was open and leaves the Xbox app open. The helper executable has to remember the windows and restore them ([§8.2](#82-side-effects-of-exiting)).
+- **Still to test with a stream:** that the mode shows on the virtual display at the tablet's resolution, that it works when launched by the host, and the controller. Needs the tablet ([§8.3](#83-pending-tests)).
+- **It fits without touching the C++ host for the MVP:** one more app in `apps.json` whose prep command enters the mode and whose undo command exits it. All that is needed is a small Rust executable that makes the call.
+- **Difficulty: low.** MVP in 1 to 2 days; polished version (option in the app, detection, recovery after a hang) in 4 to 6 days.
+- **Right expectation:** on a desktop PC, Xbox mode is an interface change, not a performance one. The memory savings Microsoft advertises apply to handhelds that boot straight into the mode.
 
 ---
 
-## 1. Estado en esta PC
+## 1. State on this PC
 
-### 1.1 Versiones [LOCAL]
+### 1.1 Versions [LOCAL]
 
-| Qué | Valor |
+| What | Value |
 |---|---|
-| Windows | Windows 11 Pro, versión **26H2**, build **26300.9974** |
-| Canal | Sin inscripción en Insider (`HKLM\SOFTWARE\Microsoft\WindowsSelfHost\Applicability` vacío) |
-| App de Xbox (`Microsoft.GamingApp`) | 2612.1001.25.0 |
+| Windows | Windows 11 Pro, version **26H2**, build **26300.9974** |
+| Channel | Not enrolled in Insider (`HKLM\SOFTWARE\Microsoft\WindowsSelfHost\Applicability` empty) |
+| Xbox app (`Microsoft.GamingApp`) | 2612.1001.25.0 |
 | Gaming Services | 39.119.25001.0 |
 | Game Bar (`Microsoft.XboxGamingOverlay`) | 7.326.11042.0 |
-| `gamemode.dll` (implementa la API) | 10.0.26100.9818 |
-| Equipo | ASUS de escritorio (chasis tipo 3), NVIDIA GeForce RTX 5080 |
-| SDK de Windows instalado | 10.0.26100.0, incluye `gamingexperience.h` |
+| `gamemode.dll` (implements the API) | 10.0.26100.9818 |
+| Machine | ASUS desktop (chassis type 3), NVIDIA GeForce RTX 5080 |
+| Installed Windows SDK | 10.0.26100.0, includes `gamingexperience.h` |
 
-El build 26300 **no es un build Insider**: es la versión 26H2. Estuvo en el canal Dev/Experimental de enero a julio de 2026 y pasó a Release Preview el 2026-08-27 ([Flight Hub](https://learn.microsoft.com/en-us/windows-insider/flight-hub/), actualizado 2026-11-20) **[MS]**. La prensa ubica la disponibilidad general entre el 2026-09-29 y el 2026-10-21.
+Build 26300 **is not an Insider build**: it is version 26H2. It was in the Dev/Experimental channel from January to July 2026 and moved to Release Preview on 2026-08-27 ([Flight Hub](https://learn.microsoft.com/en-us/windows-insider/flight-hub/), updated 2026-11-20) **[MS]**. The press puts general availability between 2026-09-29 and 2026-10-21.
 
-### 1.2 ¿Aparece el modo? [LOCAL]
+### 1.2 Does the mode show up? [LOCAL]
 
-| Señal | Resultado |
+| Signal | Result |
 |---|---|
-| `IsGamingFullScreenExperienceSupported()` | **1** (soportado) |
-| `IsGamingFullScreenExperienceActive()` | **0** (ahora no está activo) |
-| `CanSetGamingFullScreenExperience()` | **1** (se puede cambiar) |
-| Página de Configuración | Existe: `SettingsPageGamingPosture`, identificador `gaming-fullscreen` |
-| `HKCU\…\GamingConfiguration\ShowOnDesktopSwitcher` | `1`. Por el nombre, es "Mostrar el modo Xbox en la vista de tareas" (inferencia) |
+| `IsGamingFullScreenExperienceSupported()` | **1** (supported) |
+| `IsGamingFullScreenExperienceActive()` | **0** (not active right now) |
+| `CanSetGamingFullScreenExperience()` | **1** (can be changed) |
+| Settings page | Exists: `SettingsPageGamingPosture`, identifier `gaming-fullscreen` |
+| `HKCU\…\GamingConfiguration\ShowOnDesktopSwitcher` | `1`. Judging by the name, it is "Show Xbox mode in Task View" (inference) |
 | `HKCU\…\GamingConfiguration\SystemDialogResults` | `EnterGamingPostureConfirmation_NoReboot = 1`, `ExitGamingPostureConfirmation_Minimal = 1` |
-| `GamingHomeApp`, `StartupToGamingHome` | No existen (son de la edición handheld) |
-| `DeviceForm` en `HKLM\…\Windows NT\CurrentVersion\OEM` | No existe: Windows no trata a esta PC como handheld |
-| Flags forzados (58989070, 59765208, 52580392, 50902630) | Ninguno: el modo llegó por la vía oficial |
-| Política `DisableGamingFullScreenExperience` | No configurada |
+| `GamingHomeApp`, `StartupToGamingHome` | Do not exist (they belong to the handheld edition) |
+| `DeviceForm` in `HKLM\…\Windows NT\CurrentVersion\OEM` | Does not exist: Windows does not treat this PC as a handheld |
+| Forced flags (58989070, 59765208, 52580392, 50902630) | None: the mode arrived through the official route |
+| `DisableGamingFullScreenExperience` policy | Not configured |
 
-Las tres consultas las hice desde PowerShell, con tu usuario, en tu sesión (sesión 1), con privilegios elevados. Son funciones sin argumentos que solo leen estado.
+I ran the three queries from PowerShell, as your user, in your session (session 1), elevated. They are argument-less functions that only read state.
 
-**No abrí** Configuración, la vista de tareas ni Game Bar para verlo con mis ojos, y no probé Win+F11. Por eso "aparece en Configuración → Juegos" es una conclusión a partir de la API y del registro, no una captura. Lo que sí vi, en la prueba, es el modo funcionando y el botón "Exit XBOX mode" de la app de Xbox.
+**I did not open** Settings, Task View or Game Bar to see it with my own eyes, and I did not try Win+F11. So "it shows up in Settings → Gaming" is a conclusion drawn from the API and the registry, not a screenshot. What I did see, in the test, is the mode working and the Xbox app's "Exit XBOX mode" button.
 
-Los dos valores de `SystemDialogResults` sugieren que **ya entraste y saliste del modo a mano alguna vez** y contestaste los diálogos de confirmación. Es una inferencia. Importa porque en la prueba no apareció ningún diálogo: en una PC donde nadie los contestó todavía, la primera entrada podría mostrarlo.
+The two `SystemDialogResults` values suggest that **you have already entered and exited the mode by hand at some point** and answered the confirmation dialogs. This is an inference. It matters because no dialog appeared in the test: on a PC where nobody has answered them yet, the first entry might show one.
 
-### 1.3 ¿Microsoft lo habilita en PCs de escritorio?
+### 1.3 Does Microsoft enable it on desktop PCs?
 
-Sí, oficialmente **[MS]**:
+Yes, officially **[MS]**:
 
-- **2025-10-20:** sale para handhelds (artículo de soporte [KB5070297](https://support.microsoft.com/en-us/topic/windows-gaming-full-screen-experience-67fb8d12-5467-4a95-8adf-0a10789576ab)).
-- **2025-11-21:** vista previa para notebooks, escritorios y tablets en el build Insider 26220.7271 ([Windows Insider Blog](https://blogs.windows.com/windows-insider/2025/11/21/full-screen-experience-expands-to-more-windows-11-pc-form-factors-for-windows-insiders/)).
-- **2026-04-30:** pasa a llamarse "Xbox mode" y empieza el despliegue estable en Windows 11 24H2 y 25H2 ([Xbox Wire](https://news.xbox.com/en-us/2026/04/30/xbox-mode-pc-windows-11/)).
-- **26H2 (build 26300):** viene nativo en toda la línea.
+- **2025-10-20:** ships for handhelds (support article [KB5070297](https://support.microsoft.com/en-us/topic/windows-gaming-full-screen-experience-67fb8d12-5467-4a95-8adf-0a10789576ab)).
+- **2025-11-21:** preview for laptops, desktops and tablets in Insider build 26220.7271 ([Windows Insider Blog](https://blogs.windows.com/windows-insider/2025/11/21/full-screen-experience-expands-to-more-windows-11-pc-form-factors-for-windows-insiders/)).
+- **2026-04-30:** renamed "Xbox mode", and the stable rollout begins on Windows 11 24H2 and 25H2 ([Xbox Wire](https://news.xbox.com/en-us/2026/04/30/xbox-mode-pc-windows-11/)).
+- **26H2 (build 26300):** ships natively across the whole line.
 
-Los requisitos que publica Microsoft son dos: Windows 11 24H2 o posterior, y estar en un "mercado soportado". No publica la lista de mercados, ni versiones mínimas de la app de Xbox, ni pide un mando o una GPU en particular. El despliegue es gradual: el último cambio del modo (KB5132057, 2026-11-13) sigue bajo "Gradual rollout".
+Microsoft publishes two requirements: Windows 11 24H2 or later, and being in a "supported market". It does not publish the list of markets, nor minimum Xbox app versions, nor does it require a particular controller or GPU. The rollout is gradual: the latest change to the mode (KB5132057, 2026-11-13) is still under "Gradual rollout".
 
-Consecuencia para ClueHost: **no se puede asumir que el modo existe por el número de build**. Hay que preguntarle a la API en cada PC.
+Consequence for ClueHost: **you cannot assume the mode exists based on the build number**. The API has to be asked on each PC.
 
-### 1.4 Edición de escritorio contra edición handheld [MS]
+### 1.4 Desktop edition versus handheld edition [MS]
 
-| | Escritorio (esta PC) | Handheld |
+| | Desktop (this PC) | Handheld |
 |---|---|---|
-| Opciones en Configuración | "Enable Xbox mode", "Show Xbox mode in Task View" | "Choose home app", "Enter Xbox mode on startup" |
-| App de inicio | La app de Xbox, fija | Elegible (Xbox, Armoury Crate, etc.) |
-| Arrancar directo en el modo | No | Sí |
-| Apps de inicio diferidas, procesos en segundo plano limitados | No documentado | Sí, cuando arranca en el modo |
+| Options in Settings | "Enable Xbox mode", "Show Xbox mode in Task View" | "Choose home app", "Enter Xbox mode on startup" |
+| Home app | The Xbox app, fixed | Selectable (Xbox, Armoury Crate, etc.) |
+| Boot straight into the mode | No | Yes |
+| Deferred startup apps, limited background processes | Not documented | Yes, when booting into the mode |
 
 ---
 
-## 2. Cómo se activa de verdad
+## 2. How it is actually turned on
 
-### 2.1 Qué hace Windows al entrar
+### 2.1 What Windows does on entering
 
-- **Es una "postura" del shell, no otro shell.** El controlador vive en `twinui.pcshell.dll`, un módulo de Explorer (`pcshell\twinui\gamingposture\lib\gamingposturecontroller.cpp`, clase interna `Windows.Internal.GamingExperiences.Posture.GamingPostureController`) **[LOCAL]**.
-- **Explorer sigue corriendo [PROBADO].** El mismo proceso `explorer.exe` (mismo PID) antes, durante y después. La barra de tareas y el escritorio quedan ocultos (`DWMWA_CLOAKED = 1`) y las demás ventanas también (`DWMWA_CLOAKED = 2`): no se cierran ni se minimizan al entrar. Que "reemplaza a Explorer" lo repite la prensa sin evidencia.
-- **Arrancan procesos nuevos [PROBADO]:** `XboxPcApp`, `GameBar`, `GameBarFTServer` y `XboxGameBarWidgets`.
-- **Lanza la app de inicio a pantalla completa.** El AUMID por defecto está escrito dentro del binario: `Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App` **[LOCAL]**.
-- **Avisa a Game Bar** con `ms-gamebar://launch/?gamingFullScreen=shellReady` **[LOCAL]**. Es un aviso interno del shell, no una forma de entrar.
-- **Cambia las reglas de ventanas [MS]:** se oculta la barra de tareas, se ve una sola ventana a la vez, las apps van a pantalla completa cuando pueden, las que no pueden quedan sobre fondo negro, y minimizar o maximizar no hacen nada.
-- **Cambia el botón Guide del mando [MS]:** Windows se lo queda en exclusiva. Pulsación corta abre Game Bar, pulsación larga abre la vista de tareas.
-- **Apps de inicio:** existe `HKCU\…\GamingConfiguration\Startup` (vacía acá) **[LOCAL]**. La opción "iniciar al salir al escritorio" solo está documentada para handhelds que arrancan en el modo **[MS]**. En un escritorio se entra con la sesión ya iniciada, así que las apps de inicio ya corrieron.
+- **It is a shell "posture", not a different shell.** The controller lives in `twinui.pcshell.dll`, an Explorer module (`pcshell\twinui\gamingposture\lib\gamingposturecontroller.cpp`, internal class `Windows.Internal.GamingExperiences.Posture.GamingPostureController`) **[LOCAL]**.
+- **Explorer keeps running [TESTED].** The same `explorer.exe` process (same PID) before, during and after. The taskbar and desktop are hidden (`DWMWA_CLOAKED = 1`) and so are the other windows (`DWMWA_CLOAKED = 2`): they are neither closed nor minimized on entering. The claim that it "replaces Explorer" is repeated by the press without evidence.
+- **New processes start [TESTED]:** `XboxPcApp`, `GameBar`, `GameBarFTServer` and `XboxGameBarWidgets`.
+- **It launches the home app full screen.** The default AUMID is written inside the binary: `Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App` **[LOCAL]**.
+- **It notifies Game Bar** with `ms-gamebar://launch/?gamingFullScreen=shellReady` **[LOCAL]**. This is an internal shell notification, not a way to enter.
+- **It changes the window rules [MS]:** the taskbar is hidden, only one window is visible at a time, apps go full screen when they can, those that cannot sit on a black background, and minimize and maximize do nothing.
+- **It changes the controller's Guide button [MS]:** Windows takes it exclusively. A short press opens Game Bar, a long press opens Task View.
+- **Startup apps:** `HKCU\…\GamingConfiguration\Startup` exists (empty here) **[LOCAL]**. The "start when exiting to the desktop" option is only documented for handhelds that boot into the mode **[MS]**. On a desktop you enter with the session already signed in, so startup apps have already run.
 
-### 2.2 La API (la vía recomendada)
+### 2.2 The API (the recommended route)
 
-`C:\Program Files (x86)\Windows Kits\10\Include\10.0.26100.0\um\gamingexperience.h`, contrato `api-ms-win-gaming-experience-l1-1-*`, implementado en `System32\gamemode.dll` **[LOCAL]**:
+`C:\Program Files (x86)\Windows Kits\10\Include\10.0.26100.0\um\gamingexperience.h`, contract `api-ms-win-gaming-experience-l1-1-*`, implemented in `System32\gamemode.dll` **[LOCAL]**:
 
 ```c
 BOOL    IsGamingFullScreenExperienceSupported();
@@ -114,140 +114,140 @@ HRESULT RegisterGamingFullScreenExperienceChangeNotification(routine, context, &
 VOID    UnregisterGamingFullScreenExperienceChangeNotification(registration);
 ```
 
-Qué está respaldado por quién:
+What is backed by whom:
 
-| Parte | Respaldo |
+| Part | Backing |
 |---|---|
-| Las seis funciones existen y tienen esta firma | **[MS]** header del SDK y [win32metadata PR #2354](https://github.com/microsoft/win32metadata/pull/2354) (2026-10-05) |
-| `IsGamingFullScreenExperienceActive` y las dos de notificación | **[MS]** explicadas en [GDK: Game launchers and handhelds](https://learn.microsoft.com/en-us/gaming/gdk/docs/gdk-dev/pc-dev/handheld/handheld-launchers?view=gdk-2510) |
-| Qué hace exactamente `Set…`, qué devuelve, quién puede llamarla | **Sin documentar.** Microsoft la declara pero no la describe |
-| Game Bar la usa para su botón | **[LOCAL]** `GameBar.exe` contiene `ToggleFullScreenExperience: HRESULT: 0x%X, FSE %i -> %i` e importa `SetGamingFullScreenExperience` |
-| La app de Xbox la usa | **[LOCAL]** `XboxPcAppCE.exe` tiene `WindowsFullScreenExperienceController` y carga las seis funciones |
-| Un exe común, sin empaquetar y sin privilegios, puede llamarla | **[PROBADO]** desde PowerShell sin elevar devolvió `S_OK`. **[COMUNIDAD]** [DockSense](https://github.com/rozx/DockSense) y [AnyFSE](https://github.com/ashpynov/AnyFSE) hacen lo mismo |
+| The six functions exist and have this signature | **[MS]** SDK header and [win32metadata PR #2354](https://github.com/microsoft/win32metadata/pull/2354) (2026-10-05) |
+| `IsGamingFullScreenExperienceActive` and the two notification functions | **[MS]** explained in [GDK: Game launchers and handhelds](https://learn.microsoft.com/en-us/gaming/gdk/docs/gdk-dev/pc-dev/handheld/handheld-launchers?view=gdk-2510) |
+| What exactly `Set…` does, what it returns, who can call it | **Undocumented.** Microsoft declares it but does not describe it |
+| Game Bar uses it for its button | **[LOCAL]** `GameBar.exe` contains `ToggleFullScreenExperience: HRESULT: 0x%X, FSE %i -> %i` and imports `SetGamingFullScreenExperience` |
+| The Xbox app uses it | **[LOCAL]** `XboxPcAppCE.exe` has `WindowsFullScreenExperienceController` and loads all six functions |
+| A plain exe, unpackaged and unprivileged, can call it | **[TESTED]** from non-elevated PowerShell it returned `S_OK`. **[COMMUNITY]** [DockSense](https://github.com/rozx/DockSense) and [AnyFSE](https://github.com/ashpynov/AnyFSE) do the same |
 
-Comportamientos conocidos de `SetGamingFullScreenExperience(TRUE)` **[COMUNIDAD]**:
+Known behaviors of `SetGamingFullScreenExperience(TRUE)` **[COMMUNITY]**:
 
-- **Puede mostrar un diálogo de confirmación y quedarse bloqueada** hasta que el usuario conteste. Si elige "quedarse en el escritorio" devuelve `0x80004004` (`E_ABORT`).
-- **La respuesta se guarda** en `HKCU\…\GamingConfiguration\SystemDialogResults`. Los nombres de los valores cambian según el build: AnyFSE usa `EnterGamingPostureConfirmation`; esta PC tiene `EnterGamingPostureConfirmation_NoReboot`.
-- **En handhelds que arrancan en el modo** puede devolver `ERROR_FAIL_NOACTION_REBOOT` ("se aplica al reiniciar"). No aplica a un escritorio.
+- **It can show a confirmation dialog and block** until the user answers. If they choose "stay on the desktop" it returns `0x80004004` (`E_ABORT`).
+- **The answer is saved** in `HKCU\…\GamingConfiguration\SystemDialogResults`. The value names change between builds: AnyFSE uses `EnterGamingPostureConfirmation`; this PC has `EnterGamingPostureConfirmation_NoReboot`.
+- **On handhelds that boot into the mode** it can return `ERROR_FAIL_NOACTION_REBOOT` ("applies on restart"). Does not apply to a desktop.
 
-### 2.3 Todas las vías que busqué
+### 2.3 Every route I looked at
 
-| Vía | ¿Entra al modo? | Respaldo |
+| Route | Does it enter the mode? | Backing |
 |---|---|---|
-| `SetGamingFullScreenExperience(TRUE)` | **Sí** | Header **[MS]**, semántica **[COMUNIDAD]** y **[LOCAL]** |
-| Win+F11 | Sí, pero **alterna**: hay que saber el estado antes | **[MS]** |
-| Vista de tareas (Win+Tab) → "Xbox mode" | Sí, solo interfaz | **[MS]** |
-| Game Bar → Configuración → botón | Sí, solo interfaz | **[MS]** |
-| Botón en la app de Xbox | Sí, solo interfaz | Prensa |
-| Pulsación larga del botón Xbox | Abre la vista de tareas, desde ahí se entra | **[MS]** |
-| `ms-settings:gaming-fullscreen` | No, solo abre la página de Configuración | **[COMUNIDAD]** y **[LOCAL]** |
+| `SetGamingFullScreenExperience(TRUE)` | **Yes** | Header **[MS]**, semantics **[COMMUNITY]** and **[LOCAL]** |
+| Win+F11 | Yes, but it **toggles**: you need to know the state first | **[MS]** |
+| Task View (Win+Tab) → "Xbox mode" | Yes, UI only | **[MS]** |
+| Game Bar → Settings → button | Yes, UI only | **[MS]** |
+| Button in the Xbox app | Yes, UI only | Press |
+| Long press of the Xbox button | Opens Task View, you enter from there | **[MS]** |
+| `ms-settings:gaming-fullscreen` | No, it only opens the Settings page | **[COMMUNITY]** and **[LOCAL]** |
 | `ms-gamebar:`, `ms-gamingoverlay:` | No. Microsoft: "Game Bar currently doesn't support URI activation" | **[MS]** |
-| `xbox:`, `msxbox:`, `msgamingapp:`, `msgamepass:`, `msgamelaunch:` | No encontré ninguno que entre. Solo está documentado `msxbox://game/?productId=…` | **[LOCAL]** manifiesto |
-| Argumentos o AUMID de la app de Xbox | Ninguno la arranca en el modo | Sin fuente |
-| `windows.gaming:///home` | Activa la app de inicio; no está claro que entre al modo | **[COMUNIDAD]**, una sola fuente |
-| WinRT o COM | Solo clases internas (`Windows.Internal.GamingExperiences.Posture.*`). No usar | **[LOCAL]** |
-| Registro (`GamingHomeApp`, `StartupToGamingHome`) | No en caliente: se leen cuando arranca el shell, y son de la edición handheld | **[MS]** unattend, **[COMUNIDAD]** |
-| Tareas programadas | No hay ninguna | **[LOCAL]** |
+| `xbox:`, `msxbox:`, `msgamingapp:`, `msgamepass:`, `msgamelaunch:` | I found none that enters. Only `msxbox://game/?productId=…` is documented | **[LOCAL]** manifest |
+| Xbox app arguments or AUMID | None starts it in the mode | No source |
+| `windows.gaming:///home` | Activates the home app; unclear whether it enters the mode | **[COMMUNITY]**, a single source |
+| WinRT or COM | Internal classes only (`Windows.Internal.GamingExperiences.Posture.*`). Do not use | **[LOCAL]** |
+| Registry (`GamingHomeApp`, `StartupToGamingHome`) | Not live: they are read when the shell starts, and they belong to the handheld edition | **[MS]** unattend, **[COMMUNITY]** |
+| Scheduled tasks | There are none | **[LOCAL]** |
 
-Simular Win+F11 queda como último recurso. Como alterna, un envío a ciegas puede sacarte del modo en vez de meterte. Además `SendInput` no atraviesa la pantalla de bloqueo ni UAC.
+Simulating Win+F11 stays as a last resort. Since it toggles, a blind send can take you out of the mode instead of into it. Also, `SendInput` does not get through the lock screen or UAC.
 
-### 2.4 Detectar el estado [MS]
+### 2.4 Detecting the state [MS]
 
-`IsGamingFullScreenExperienceActive()` para consultar y `RegisterGamingFullScreenExperienceChangeNotification()` para enterarse de los cambios. Es la parte mejor documentada.
+`IsGamingFullScreenExperienceActive()` to query and `RegisterGamingFullScreenExperienceChangeNotification()` to learn about changes. This is the best-documented part.
 
 ---
 
-## 3. Si una PC no lo trae de fábrica
+## 3. If a PC does not ship with it
 
-En esta PC no hace falta nada de esto. Lo dejo para otras PCs donde corra ClueHost.
+None of this is needed on this PC. I am leaving it here for other PCs where ClueHost runs.
 
-| Método | Qué cambia | Riesgo | Cómo se revierte |
+| Method | What it changes | Risk | How to revert |
 |---|---|---|---|
-| Activar "Recibir las actualizaciones más recientes…" en Windows Update | Adelanta el despliegue gradual | Ninguno, es oficial **[MS]** | Apagar la opción |
-| `vivetool /enable /id:58989070,59765208` y reiniciar | Fuerza dos flags de características | Medio. No soportado. Los identificadores cambiaron tres veces en un año | `vivetool /disable /id:58989070,59765208` |
-| `DeviceForm = 0x2e` en `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\OEM` | Hace que Windows crea que la PC es un handheld. Hoy solo sirve para desbloquear "Choose home app" y el arranque en el modo | Alto. Cambia cómo se comporta el teclado en pantalla; la herramienta de la comunidad instala un parche de toque simulado para compensar | Borrar el valor y reiniciar |
-| Falsear el tamaño del panel (`physpanel`, o un driver de kernel) | Necesario solo en builds viejos (anteriores a 26100.8328, 26200.8328, 26300.7674) | Alto. APIs no documentadas o driver de kernel | Borrar la tarea programada |
-| [XboxFullScreenExperienceTool](https://github.com/8bit2qubit/XboxFullScreenExperienceTool) | Automatiza todo lo anterior | Su propio README avisa de inestabilidad y posible reinstalación | Botón "Disable & Restore" |
+| Turn on "Get the latest updates as soon as they're available" in Windows Update | Moves the gradual rollout forward | None, it is official **[MS]** | Turn the option off |
+| `vivetool /enable /id:58989070,59765208` and restart | Forces two feature flags | Medium. Unsupported. The identifiers changed three times in one year | `vivetool /disable /id:58989070,59765208` |
+| `DeviceForm = 0x2e` in `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\OEM` | Makes Windows believe the PC is a handheld. Today it only serves to unlock "Choose home app" and booting into the mode | High. Changes how the on-screen keyboard behaves; the community tool installs a simulated-touch patch to compensate | Delete the value and restart |
+| Faking the panel size (`physpanel`, or a kernel driver) | Only needed on old builds (earlier than 26100.8328, 26200.8328, 26300.7674) | High. Undocumented APIs or a kernel driver | Delete the scheduled task |
+| [XboxFullScreenExperienceTool](https://github.com/8bit2qubit/XboxFullScreenExperienceTool) | Automates all of the above | Its own README warns of instability and a possible reinstall | "Disable & Restore" button |
 
-Todo salvo la primera fila es **[COMUNIDAD]**. **No encontré ninguna fuente que diga si los flags o `DeviceForm` sobreviven a las actualizaciones de Windows.** Por el historial de cambios de identificadores, yo asumiría que no.
+Everything except the first row is **[COMMUNITY]**. **I found no source saying whether the flags or `DeviceForm` survive Windows updates.** Given the history of identifier changes, I would assume they do not.
 
-Recomendación: **ClueHost no debería forzar nada de esto en la PC de un usuario.** Si la API dice "no soportado", el modo no se ofrece y listo.
+Recommendation: **ClueHost should not force any of this on a user's PC.** If the API says "not supported", the mode is not offered, and that is that.
 
 ---
 
-## 4. Cómo salir
+## 4. How to exit
 
-### 4.1 Por programa
+### 4.1 Programmatically
 
-`SetGamingFullScreenExperience(FALSE)`. Es lo que hacen AnyFSE y DockSense **[COMUNIDAD]**. En PCs la salida es en caliente, sin reiniciar **[MS]**.
+`SetGamingFullScreenExperience(FALSE)`. This is what AnyFSE and DockSense do **[COMMUNITY]**. On PCs, exiting happens live, without a restart **[MS]**.
 
-En la prueba **[PROBADO]** devolvió `S_OK` en unos 0,2 s, sin diálogo, y `IsActive` pasó a 0 enseguida. Pero el escritorio no vuelve tal cual: Windows minimiza las ventanas que había y deja la app de Xbox abierta. Detalle en [§8.2](#82-efectos-secundarios-de-la-salida).
+In the test **[TESTED]** it returned `S_OK` in about 0.2 s, with no dialog, and `IsActive` went to 0 right away. But the desktop does not come back as it was: Windows minimizes the windows that were open and leaves the Xbox app open. Details in [§8.2](#82-side-effects-of-exiting).
 
-El valor `ExitGamingPostureConfirmation_Minimal` de esta PC sugiere que existe un diálogo de salida que acá ya estaba contestado. En otra PC podría aparecer **[SIN PROBAR]**.
+This PC's `ExitGamingPostureConfirmation_Minimal` value suggests that there is an exit dialog that had already been answered here. It might appear on another PC **[UNTESTED]**.
 
-### 4.2 A mano (para cuando algo falla)
+### 4.2 By hand (for when something fails)
 
 - Win+F11.
-- Win+Tab → "Windows desktop". En builds nuevos la vista de tareas tiene una barra con "Exit to Desktop" **[MS]**.
-- Pulsación larga del botón Xbox del mando → vista de tareas → salir. **Esto se puede hacer desde la tablet con el mando.**
-- Game Bar → Configuración.
-- Reiniciar: en un escritorio el modo no persiste entre reinicios, porque no existe "entrar al iniciar".
+- Win+Tab → "Windows desktop". On new builds Task View has a bar with "Exit to Desktop" **[MS]**.
+- Long press of the controller's Xbox button → Task View → exit. **This can be done from the tablet with the controller.**
+- Game Bar → Settings.
+- Restart: on a desktop the mode does not persist across restarts, because there is no "enter on startup".
 
-### 4.3 Si la sesión de streaming se corta con el modo activo
+### 4.3 If the streaming session drops with the mode active
 
-El modo es estado local de la PC. No depende de que haya un cliente conectado: **si el stream se corta, la PC sigue en modo Xbox.** Lo que pase después depende de cómo termina la sesión en el host:
+The mode is local PC state. It does not depend on a client being connected: **if the stream drops, the PC stays in Xbox mode.** What happens next depends on how the session ends on the host:
 
-| Cómo termina | Qué hace el host hoy | Efecto sobre el modo |
+| How it ends | What the host does today | Effect on the mode |
 |---|---|---|
-| "Salir de la app" desde Clue | `/cancel` → `proc_t::terminate()` (`src/process.cpp:3318`) corre los comandos posteriores enseguida | Sale al instante |
-| Corte de red o cierre abrupto | `proc_t::pause()` (`src/process.cpp:3153`): la app y sus comandos previos **quedan vivos** para poder reanudar | **Sigue en modo Xbox** |
-| Nadie reanuda | El vigilante de `src/clue_idle_session.cpp:25-52` llama a `terminate()` a los 10 minutos (`dd_paused_virtual_display_timeout_secs`, 600 por defecto) | Sale a los 10 minutos |
-| Se cuelga `Sunshine.exe` | Los comandos posteriores viven solo en memoria: **se pierden** | Queda en modo Xbox hasta que alguien salga a mano o reinicie |
+| "Quit app" from Clue | `/cancel` → `proc_t::terminate()` (`src/process.cpp:3318`) runs the undo commands right away | Exits immediately |
+| Network drop or abrupt close | `proc_t::pause()` (`src/process.cpp:3153`): the app and its prep commands **stay alive** so the session can be resumed | **Stays in Xbox mode** |
+| Nobody resumes | The watchdog in `src/clue_idle_session.cpp:25-52` calls `terminate()` after 10 minutes (`dd_paused_virtual_display_timeout_secs`, 600 by default) | Exits after 10 minutes |
+| `Sunshine.exe` hangs | The undo commands live only in memory: **they are lost** | Stays in Xbox mode until someone exits by hand or restarts |
 
-El caso del corte abrupto es coherente con lo que ya pasa hoy: con la disposición por defecto (`exclusive`) los monitores físicos también quedan apagados hasta que la sesión termina. El modo Xbox no empeora eso.
+The abrupt-drop case is consistent with what already happens today: with the default layout (`exclusive`) the physical monitors also stay off until the session ends. Xbox mode does not make that worse.
 
-El caso del cuelgue sí necesita trabajo: ver [§5.5](#55-recuperación-si-el-host-se-cuelga).
+The hang case does need work: see [§5.5](#55-recovery-if-the-host-hangs).
 
 ---
 
-## 5. Encaje con ClueHost
+## 5. Fit with ClueHost
 
-### 5.1 ¿Desde el servicio (SYSTEM) se puede disparar algo en la sesión del usuario?
+### 5.1 Can the service (SYSTEM) trigger something in the user's session?
 
-Sí, y la infraestructura ya existe:
+Yes, and the infrastructure already exists:
 
-- `ClueHostService` (`tools/sunshinesvc.cpp`) corre en la sesión 0, pero lanza `Sunshine.exe` **dentro de la sesión interactiva**, con identidad SYSTEM (`sunshinesvc.cpp:103-125` y `:452-474`). Lo confirmé en vivo: `sunshine.exe` está en la sesión 1 como `NT AUTHORITY\SYSTEM` **[LOCAL]**.
-- `platf::run_command` (`src/platform/windows/misc.cpp:1509-1615`) lanza procesos **con el token del usuario** (`WTSQueryUserToken` + `CreateProcessAsUserW`). Así corren hoy los comandos previos y posteriores no elevados.
+- `ClueHostService` (`tools/sunshinesvc.cpp`) runs in session 0, but launches `Sunshine.exe` **inside the interactive session**, with SYSTEM identity (`sunshinesvc.cpp:103-125` and `:452-474`). I confirmed it live: `sunshine.exe` is in session 1 as `NT AUTHORITY\SYSTEM` **[LOCAL]**.
+- `platf::run_command` (`src/platform/windows/misc.cpp:1509-1615`) launches processes **with the user's token** (`WTSQueryUserToken` + `CreateProcessAsUserW`). This is how non-elevated prep and undo commands run today.
 
-La API es por usuario, así que hay que llamarla con el token del usuario. Dos formas:
+The API is per user, so it has to be called with the user's token. Two ways:
 
-| Forma | Precedente en el código | Riesgo |
+| Way | Precedent in the code | Risk |
 |---|---|---|
-| **A. Ejecutable auxiliar** lanzado con `platf::run_command` | El auxiliar del atajo de fin de stream (`src/platform/windows/end_stream_hotkey.cpp:114-170`) | Bajo. Es lo mismo que hace DockSense |
-| **B. Llamar dentro de `Sunshine.exe` suplantando al usuario** | El estado del protector de pantalla (`misc.cpp:250-279`) | No sé si la API respeta la suplantación de hilo **[SIN PROBAR]** |
+| **A. Helper executable** launched with `platf::run_command` | The end-of-stream hotkey helper (`src/platform/windows/end_stream_hotkey.cpp:114-170`) | Low. It is the same thing DockSense does |
+| **B. Call inside `Sunshine.exe` impersonating the user** | The screensaver state (`misc.cpp:250-279`) | I don't know whether the API honors thread impersonation **[UNTESTED]** |
 
-Recomiendo **A**. Además cumple con la regla de la casa de mantener el C++ del host al mínimo.
+I recommend **A**. It also follows the house rule of keeping the host's C++ to a minimum.
 
-**No sirve pedírselo a `cluehost-app`:** el canal `\\.\pipe\ClueHost.Control` solo va de la app al host, el host no puede pedirle nada a la app, y no encontré nada que arranque la app al iniciar sesión, así que puede no estar abierta durante un stream.
+**Asking `cluehost-app` to do it does not work:** the `\\.\pipe\ClueHost.Control` channel only goes from the app to the host, the host cannot ask the app for anything, and I found nothing that starts the app at sign-in, so it may not be open during a stream.
 
-### 5.2 Dónde entra como modo
+### 5.2 Where it fits as a mode
 
-Hoy el concepto más parecido es "Steam Big Picture al transmitir": la opción `steam_big_picture_on_stream`, la clase `src/steam_big_picture_stream_policy.h`, que se abre en `process.cpp:2817-2825` y se cierra en `:3437-3441`.
+Today the closest concept is "Steam Big Picture when streaming": the `steam_big_picture_on_stream` option, the class `src/steam_big_picture_stream_policy.h`, which opens in `process.cpp:2817-2825` and closes in `:3437-3441`.
 
-Tres formas de sumar el modo Xbox, de menor a mayor trabajo:
+Three ways to add Xbox mode, from least to most work:
 
-| Opción | Qué es | Cambios en C++ |
+| Option | What it is | C++ changes |
 |---|---|---|
-| **1. App en `apps.json`** | Una app "Modo Xbox" sin `cmd` (como "Desktop"), con comando previo `cluehost-fse enter` y comando posterior `cluehost-fse exit` | **Ninguno** |
-| **2. Opción global** `xbox_mode_on_stream` | Copia el patrón de Big Picture: entra al lanzar cualquier app, sale en `terminate()` | Chicos: `config.cpp`, `process.cpp`, y el esquema en `tools/clue/gen_settings_schema.py` (la app Rust lo dibuja sola) |
-| **3. Casilla por app** | "Lanzar en modo Xbox" en el editor de apps | Medianos: `process_context.h`, `parse()`, `control_apps.cpp`, `apps_store_json.cpp`, y `apps/model.rs` + `apps/mod.rs` en Rust |
+| **1. App in `apps.json`** | An "Xbox mode" app with no `cmd` (like "Desktop"), with prep command `cluehost-fse enter` and undo command `cluehost-fse exit` | **None** |
+| **2. Global option** `xbox_mode_on_stream` | Copies the Big Picture pattern: enters when any app launches, exits in `terminate()` | Small: `config.cpp`, `process.cpp`, and the schema in `tools/clue/gen_settings_schema.py` (the Rust app draws it on its own) |
+| **3. Per-app checkbox** | "Launch in Xbox mode" in the app editor | Medium: `process_context.h`, `parse()`, `control_apps.cpp`, `apps_store_json.cpp`, and `apps/model.rs` + `apps/mod.rs` in Rust |
 
-La opción 1 sale directo del formato que ya existe. Así quedaría la entrada, calcada de la de Big Picture que viene en `src_assets/windows/assets/apps.json`:
+Option 1 comes straight out of the existing format. This is what the entry would look like, modeled on the Big Picture one that ships in `src_assets/windows/assets/apps.json`:
 
 ```json
 {
-  "name": "Modo Xbox",
+  "name": "Xbox Mode",
   "prep-cmd": [
     { "do": "C:\\ClueHost\\tools\\cluehost-fse.exe enter",
       "undo": "C:\\ClueHost\\tools\\cluehost-fse.exe exit",
@@ -257,159 +257,159 @@ La opción 1 sale directo del formato que ya existe. Así quedaría la entrada, 
 }
 ```
 
-> **Ojo:** el editor de apps de `cluehost-app` solo maneja nombre, comando y carpeta de trabajo (`ui/cluehost-app/src/apps/model.rs:70-78`). Los comandos previos y posteriores hoy solo se editan en la interfaz web vieja o a mano en `C:\ClueHost\config\apps.json`. Para el MVP alcanza con agregar la entrada a mano o en el archivo semilla.
+> **Note:** the `cluehost-app` app editor only handles name, command and working directory (`ui/cluehost-app/src/apps/model.rs:70-78`). Prep and undo commands can only be edited today in the old web UI or by hand in `C:\ClueHost\config\apps.json`. For the MVP it is enough to add the entry by hand or in the seed file.
 
-### 5.3 Pantalla virtual y resolución del cliente
+### 5.3 Virtual display and client resolution
 
-El orden de arranque ya es el correcto (`src/nvhttp.cpp`):
+The startup order is already right (`src/nvhttp.cpp`):
 
-1. Se crea la pantalla virtual con la resolución y los Hz del cliente (`:5978`).
-2. El auxiliar de pantallas aplica la topología (`:6062-6091`).
-3. Recién ahí corre `execute()` → comandos previos → `cmd` (`:6248`, `process.cpp:2571-2601`).
+1. The virtual display is created with the client's resolution and refresh rate (`:5978`).
+2. The display helper applies the topology (`:6062-6091`).
+3. Only then does `execute()` run → prep commands → `cmd` (`:6248`, `process.cpp:2571-2601`).
 
-Y al terminar, los comandos posteriores corren **antes** de quitar la pantalla virtual (`process.cpp:3528-3546`). O sea: se entra al modo con la pantalla ya lista y se sale antes de desarmarla.
+And on shutdown, the undo commands run **before** the virtual display is removed (`process.cpp:3528-3546`). In other words: the mode is entered with the display already set up and exited before it is torn down.
 
-- **Disposición `exclusive` (la de por defecto):** la pantalla virtual es la única activa. El modo Xbox no tiene otra donde ir, y sale a la resolución del cliente **[SIN PROBAR, pero es el caso favorable]**.
-- **Disposiciones `extended…`:** riesgo. La prensa (mayo de 2026) reporta que el modo usa la pantalla principal y **deja en negro las demás**. Con `extended_primary` la virtual es la principal, así que debería ir bien; con `extended` a secas, el modo saldría en el monitor físico.
-- **Sin datos:** qué pasa si la resolución o la topología cambian con el modo activo (por ejemplo, al reanudar desde otro cliente). Una herramienta de la comunidad espera 5 segundos tras un cambio de pantallas antes de tocar el modo, lo que sugiere que es delicado.
+- **`exclusive` layout (the default):** the virtual display is the only active one. Xbox mode has nowhere else to go, and shows at the client's resolution **[UNTESTED, but it is the favorable case]**.
+- **`extended…` layouts:** a risk. The press (May 2026) reports that the mode uses the primary display and **blanks the others**. With `extended_primary` the virtual display is the primary, so it should be fine; with plain `extended`, the mode would show on the physical monitor.
+- **No data:** what happens if the resolution or topology changes with the mode active (for example, when resuming from another client). A community tool waits 5 seconds after a display change before touching the mode, which suggests it is delicate.
 
-### 5.4 Sesión de usuario, mando y teclado
+### 5.4 User session, controller and keyboard
 
-- **Hace falta sesión iniciada.** El modo es del shell del usuario. El host ya difiere el lanzamiento si no hay nadie con sesión (`process.cpp:2405-2426`). Con la PC bloqueada no sé qué pasa **[SIN PROBAR]**.
-- **El mando virtual se crea después de entrar al modo.** Los mandos nacen cuando llega el paquete de "mando conectado" del cliente (`src/input.cpp:1265-1306`), ya con el stream andando. Para la app de Xbox es como enchufar un mando con el modo ya abierto. Microsoft no exige un mando para entrar.
-- **El botón Guide deja de llegarle al juego.** En el modo, pulsación corta abre Game Bar y larga abre la vista de tareas. Esto afecta a la emulación de Guide de ClueHost (`back_button_timeout`, `guide_button_key`). Lado bueno: desde la tablet se puede salir del modo solo con el mando.
-- **Tipos de mando:** `x360`, `vhf_xbox` y `vhf_xbox_one` son los naturales. Sin datos sobre DualSense virtual dentro del modo.
-- **Teclado:** si Clue manda Win+F11, alterna el modo. El host no intercepta esa combinación.
-- **Con solo teclado y ratón** el modo se usa mal, según la prensa.
+- **A signed-in session is required.** The mode belongs to the user's shell. The host already defers the launch if nobody is signed in (`process.cpp:2405-2426`). I don't know what happens with the PC locked **[UNTESTED]**.
+- **The virtual controller is created after entering the mode.** Controllers are created when the client's "controller connected" packet arrives (`src/input.cpp:1265-1306`), with the stream already running. To the Xbox app it is like plugging in a controller with the mode already open. Microsoft does not require a controller to enter.
+- **The Guide button no longer reaches the game.** In the mode, a short press opens Game Bar and a long press opens Task View. This affects ClueHost's Guide emulation (`back_button_timeout`, `guide_button_key`). Upside: from the tablet you can exit the mode with just the controller.
+- **Controller types:** `x360`, `vhf_xbox` and `vhf_xbox_one` are the natural ones. No data on a virtual DualSense inside the mode.
+- **Keyboard:** if Clue sends Win+F11, it toggles the mode. The host does not intercept that combination.
+- **With only keyboard and mouse** the mode is awkward to use, according to the press.
 
-### 5.5 Recuperación si el host se cuelga
+### 5.5 Recovery if the host hangs
 
-Lo que hace falta:
+What is needed:
 
-1. Al entrar, el auxiliar anota en un archivo que **fue ClueHost** el que entró (y solo si el modo no estaba ya activo).
-2. Al salir, borra la marca. Si el modo ya estaba activo antes de la sesión, no lo toca.
-3. Al arrancar el host, `cluehost-fse revert-pending` sale del modo si encuentra la marca.
+1. On entering, the helper writes to a file that **ClueHost** was the one that entered (and only if the mode was not already active).
+2. On exiting, it deletes the marker. If the mode was already active before the session, it leaves it alone.
+3. When the host starts, `cluehost-fse revert-pending` exits the mode if it finds the marker.
 
-La rama `feat/playnite-study-4bd7e7` tiene el mismo patrón para otra cosa (`cluehost-optimize revert-pending`, commit `aa5681474`). No está en `master`; lo cito solo como modelo.
+The branch `feat/playnite-study-4bd7e7` has the same pattern for something else (`cluehost-optimize revert-pending`, commit `aa5681474`). It is not in `master`; I cite it only as a model.
 
-Red de seguridad que ya existe sin hacer nada: un reinicio devuelve el escritorio normal.
+A safety net that already exists with no work: a restart brings back the normal desktop.
 
-### 5.6 El ejecutable auxiliar
+### 5.6 The helper executable
 
-`cluehost-fse.exe`, un crate chico en `ui/`, con cuatro órdenes: `status`, `enter`, `exit`, `revert-pending`.
+`cluehost-fse.exe`, a small crate in `ui/`, with four commands: `status`, `enter`, `exit`, `revert-pending`.
 
-- `ui/cluehost-app` usa `windows-sys 0.59`, que todavía no trae estas funciones (los metadatos se sumaron el 2026-10-05). Hay que declararlas a mano, o mejor **cargarlas en tiempo de ejecución** (`LoadLibraryExW` + `GetProcAddress` sobre `api-ms-win-gaming-experience-l1-1-0.dll`), así el exe no falla en un Windows que no las tenga.
-- Antes de entrar: `IsSupported` y `CanSet`. Si alguna da falso, termina con error y un mensaje claro en el log.
-- `Set…(TRUE)` puede bloquearse por el diálogo: el auxiliar necesita un tiempo límite. El host espera a cada comando previo, así que un auxiliar colgado frenaría el lanzamiento.
-- Después de `Set…`, confirmar con `IsActive` (con unos reintentos).
-- **Al entrar, guardar la lista de ventanas abiertas y no minimizadas; al salir, restaurarlas en el mismo orden.** Sin esto, cada sesión deja el escritorio con todo minimizado ([§8.2](#82-efectos-secundarios-de-la-salida)).
-- Al salir, decidir qué hacer con la ventana de la app de Xbox, que queda abierta. Lo razonable: cerrarla solo si no estaba abierta antes de entrar.
+- `ui/cluehost-app` uses `windows-sys 0.59`, which does not include these functions yet (the metadata was added on 2026-10-05). They have to be declared by hand, or better, **loaded at runtime** (`LoadLibraryExW` + `GetProcAddress` on `api-ms-win-gaming-experience-l1-1-0.dll`), so the exe does not fail on a Windows that lacks them.
+- Before entering: `IsSupported` and `CanSet`. If either returns false, exit with an error and a clear message in the log.
+- `Set…(TRUE)` can block on the dialog: the helper needs a timeout. The host waits for each prep command, so a hung helper would stall the launch.
+- After `Set…`, confirm with `IsActive` (with a few retries).
+- **On entering, save the list of open, non-minimized windows; on exiting, restore them in the same order.** Without this, every session leaves the desktop with everything minimized ([§8.2](#82-side-effects-of-exiting)).
+- On exiting, decide what to do with the Xbox app window, which stays open. The sensible choice: close it only if it was not open before entering.
 
 ---
 
-## 6. Alternativas si no se puede
+## 6. Alternatives if it can't be done
 
-| Alternativa | Entrar | Salir | Notas |
+| Alternative | Enter | Exit | Notes |
 |---|---|---|---|
-| **Steam Big Picture** | `steam://open/bigpicture` | `steam://close/bigpicture` | **Ya está en ClueHost**: app semilla y opción `steam_big_picture_on_stream`. Problemas conocidos: se abre en el monitor físico si la virtual no es la principal ([Apollo #387](https://github.com/ClassicOldSong/Apollo/issues/387)); mandos duplicados con Steam Input |
-| **Playnite Fullscreen** | `Playnite.FullscreenApp.exe --startfullscreen --hidesplashscreen` | `--shutdown` | Documentado ([argumentos de Playnite](https://api.playnite.link/docs/manual/advanced/cmdlineArguments.html)). El host ya tiene `playnite-fullscreen` (`process.cpp:2756-2794`) |
-| **App de Xbox como ventana** | `explorer.exe shell:AppsFolder\Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App` | Sin orden de cierre limpia | No hay forma de forzar pantalla completa ni el modo compacto: no encontré clave de registro, archivo de ajustes ni argumento. El modo compacto es un botón dentro de la app |
-| **Game Bar** | Solo Win+G o el botón Xbox | — | No admite activación por URI **[MS]** |
-| **Reemplazar el shell** (GamesDows y similares) | Cambia `Winlogon\Shell` | Otro cambio de registro y cerrar sesión | Descartado: se aplica al iniciar sesión, afecta a toda la máquina, y si Explorer no arranca queda pantalla negra |
+| **Steam Big Picture** | `steam://open/bigpicture` | `steam://close/bigpicture` | **Already in ClueHost**: seed app and `steam_big_picture_on_stream` option. Known problems: it opens on the physical monitor if the virtual display is not the primary ([Apollo #387](https://github.com/ClassicOldSong/Apollo/issues/387)); duplicate controllers with Steam Input |
+| **Playnite Fullscreen** | `Playnite.FullscreenApp.exe --startfullscreen --hidesplashscreen` | `--shutdown` | Documented ([Playnite arguments](https://api.playnite.link/docs/manual/advanced/cmdlineArguments.html)). The host already has `playnite-fullscreen` (`process.cpp:2756-2794`) |
+| **Xbox app as a window** | `explorer.exe shell:AppsFolder\Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App` | No clean close command | There is no way to force full screen or compact mode: I found no registry key, settings file or argument. Compact mode is a button inside the app |
+| **Game Bar** | Only Win+G or the Xbox button | — | Does not support URI activation **[MS]** |
+| **Replacing the shell** (GamesDows and similar) | Changes `Winlogon\Shell` | Another registry change and signing out | Ruled out: it applies at sign-in, affects the whole machine, and if Explorer does not start you get a black screen |
 
-Si el modo Xbox no funcionara, **Big Picture es el equivalente que ya tenés**, y la opción 1 de [§5.2](#52-dónde-entra-como-modo) es exactamente como está definido hoy.
+If Xbox mode did not work, **Big Picture is the equivalent you already have**, and option 1 in [§5.2](#52-where-it-fits-as-a-mode) is exactly how it is defined today.
 
-Un dato que vale para cualquier combinación: dentro del modo Xbox, Playnite Fullscreen (y según el reporte también la app de Xbox) puede arrancar en negro hasta que se selecciona su ventana ([issue #38](https://github.com/8bit2qubit/XboxFullScreenExperienceTool/issues/38)).
-
----
-
-## 7. Veredicto
-
-**Posible.** Sin trucos en esta PC: API de Microsoft en el SDK público, modo soportado de fábrica, sin flags ni registro. La única salvedad es que Microsoft declara la función pero no documenta cómo se comporta, así que el comportamiento fino hay que confirmarlo probando.
-
-**Dificultad: baja.**
-
-### Riesgos
-
-| Riesgo | Gravedad | Mitigación |
-|---|---|---|
-| `Set…` sin documentar: Microsoft puede cambiarla | Media | La usan sus propias apps y está en los metadatos oficiales desde octubre de 2026. Cargarla en tiempo de ejecución y degradar si falta |
-| Diálogo de confirmación que bloquea la primera entrada | Media | Tiempo límite en el auxiliar; pedir al usuario que entre una vez a mano. **No** escribir `SystemDialogResults`: los nombres cambian entre builds |
-| No disponible en todas las PCs (despliegue gradual, mercados) | Media | Ofrecer el modo solo si `IsSupported` y `CanSet` dan verdadero |
-| El modo queda activo si el host se cuelga | Media | Marca en disco + `revert-pending` al arrancar ([§5.5](#55-recuperación-si-el-host-se-cuelga)) |
-| La salida deja todas las ventanas minimizadas y la app de Xbox abierta **[PROBADO]** | Media | El auxiliar guarda las ventanas al entrar y las restaura al salir. En la prueba, restaurarlas a mano funcionó |
-| Algunas ventanas vuelven con otro tamaño **[PROBADO]** (NVIDIA App y Administrador de tareas, 1,5 veces más grandes) | Baja | Guardar también posición y tamaño, y reponerlos |
-| Pantallas secundarias en negro con disposiciones `extended` | Media | Documentarlo; recomendar `exclusive` |
-| Cambio de resolución o topología con el modo activo | Desconocida | Probarlo ([§8.3](#83-pruebas-pendientes), T5) |
-| El botón Guide no llega al juego | Baja | Documentarlo. Es comportamiento de Windows |
-| Ventanas extra de un juego (launchers, anticheat) ocultas o en negro | Baja a media | Es la regla de "una ventana a la vez" del modo |
-| Sin reportes de nadie usando el modo con Sunshine, Apollo o Moonlight | — | Ausencia de reportes no es evidencia de que ande ni de que falle. Seríamos los primeros en documentarlo |
-
-### Plan mínimo de implementación
-
-Este era el plan antes de implementar. Lo que se hizo al final, como modo de inicio y no como app, está en [§11](#11-implementación).
-
-1. **Pruebas con stream** ([§8.3](#83-pruebas-pendientes)): T2 a T6, con la tablet. Media hora. La parte sin stream (T1) ya pasó.
-2. **`cluehost-fse.exe`** en `ui/` (Rust): `status`, `enter`, `exit`, con carga dinámica, tiempo límite, verificación, y guardado y restauración de ventanas. Un día a un día y medio.
-3. **App "Modo Xbox"** en `apps.json` con comando previo y posterior. Sin tocar C++. Una hora. **Acá termina el MVP.**
-4. **Recuperación:** marca en disco + `revert-pending` al arrancar el host (un cambio chico en `main.cpp`). Medio día.
-5. **Producto:** opción global `xbox_mode_on_stream` copiando el patrón de Big Picture, o casilla por app. La app Rust muestra la opción solo si la API dice que está soportado. De 2 a 4 días según cuál de las dos.
+One fact that applies to any combination: inside Xbox mode, Playnite Fullscreen (and, according to the report, the Xbox app too) can start black until its window is selected ([issue #38](https://github.com/8bit2qubit/XboxFullScreenExperienceTool/issues/38)).
 
 ---
 
-## 8. Prueba en vivo
+## 7. Verdict
 
-### 8.1 Resultado de T1
+**Possible.** With no tricks on this PC: a Microsoft API in the public SDK, the mode supported out of the box, no flags or registry. The only caveat is that Microsoft declares the function but does not document how it behaves, so the fine-grained behavior has to be confirmed by testing.
 
-Corrida el 2026-12-04 a las 13:27, con aprobación de Daniel. Un monitor físico de 3840×2160, sin pantalla virtual y **sin stream activo**: el host reportaba un stream un minuto antes, pero su log muestra que ese cliente se desconectó solo a las 13:26:46, 39 segundos antes de la prueba. El log del host no registró nada durante la prueba.
+**Difficulty: low.**
 
-Dos corridas, cada una entra, espera y sale:
+### Risks
 
-| | Corrida 1 (PowerShell elevado) | Corrida 2 (PowerShell sin elevar) |
+| Risk | Severity | Mitigation |
 |---|---|---|
-| `CanSet…()` antes | 1 | 1 |
-| `Set…(1)` | `0x00000000` (`S_OK`) en 93 ms | `0x00000000` en 76 ms |
-| `IsActive()` después de entrar | 1, de inmediato | 1, de inmediato |
-| Diálogo de confirmación | No apareció | No apareció |
-| Tiempo dentro del modo | 20 s | 12 s |
-| `Set…(0)` | `0x00000000` en 164 ms | `0x00000000` en 215 ms |
-| `IsActive()` después de salir | 0, de inmediato | 0, de inmediato |
+| `Set…` is undocumented: Microsoft may change it | Medium | Its own apps use it and it has been in the official metadata since October 2026. Load it at runtime and degrade if missing |
+| Confirmation dialog that blocks the first entry | Medium | Timeout in the helper; ask the user to enter once by hand. Do **not** write `SystemDialogResults`: the names change between builds |
+| Not available on every PC (gradual rollout, markets) | Medium | Offer the mode only if `IsSupported` and `CanSet` return true |
+| The mode stays active if the host hangs | Medium | Marker on disk + `revert-pending` at startup ([§5.5](#55-recovery-if-the-host-hangs)) |
+| Exiting leaves all windows minimized and the Xbox app open **[TESTED]** | Medium | The helper saves the windows on entering and restores them on exiting. In the test, restoring them by hand worked |
+| Some windows come back at a different size **[TESTED]** (NVIDIA App and Task Manager, 1.5 times larger) | Low | Also save position and size, and restore them |
+| Secondary displays blanked with `extended` layouts | Medium | Document it; recommend `exclusive` |
+| Resolution or topology change with the mode active | Unknown | Test it ([§8.3](#83-pending-tests), T5) |
+| The Guide button does not reach the game | Low | Document it. It is Windows behavior |
+| Extra game windows (launchers, anti-cheat) hidden or black | Low to medium | It is the mode's "one window at a time" rule |
+| No reports of anyone using the mode with Sunshine, Apollo or Moonlight | — | Absence of reports is not evidence that it works or that it fails. We would be the first to document it |
 
-La corrida 2 se lanzó con `runas /trustlevel:0x20000`, que es lo más parecido a cómo el host lanza un comando previo no elevado.
+### Minimal implementation plan
 
-Lo que se vio con el modo activo:
+This was the plan before implementing. What was finally done, as a launch mode rather than an app, is in [§11](#11-implementation).
 
-- **La app de Xbox a pantalla completa** (3840×2160), en primer plano, con su biblioteca y un botón "Exit XBOX mode" arriba a la derecha.
-- **`explorer.exe` con el mismo PID** (12568) antes, durante y después.
-- **Barra de tareas y escritorio ocultos** (`DWMWA_CLOAKED = 1`). **Las otras diez ventanas abiertas ocultas** (`DWMWA_CLOAKED = 2`), sin minimizar y sin cerrar.
-- **Procesos nuevos:** `XboxPcApp`, `GameBar`, `GameBarFTServer`, `XboxGameBarWidgets`.
+1. **Tests with a stream** ([§8.3](#83-pending-tests)): T2 to T6, with the tablet. Half an hour. The no-stream part (T1) already passed.
+2. **`cluehost-fse.exe`** in `ui/` (Rust): `status`, `enter`, `exit`, with dynamic loading, timeout, verification, and saving and restoring windows. One to one and a half days.
+3. **"Xbox mode" app** in `apps.json` with prep and undo commands. No C++ changes. One hour. **The MVP ends here.**
+4. **Recovery:** marker on disk + `revert-pending` when the host starts (a small change in `main.cpp`). Half a day.
+5. **Product:** global option `xbox_mode_on_stream` copying the Big Picture pattern, or a per-app checkbox. The Rust app shows the option only if the API says it is supported. 2 to 4 days depending on which of the two.
 
-### 8.2 Efectos secundarios de la salida
+---
 
-`Set…(0)` devuelve el escritorio, pero no como estaba:
+## 8. Live test
 
-- **Todas las ventanas que estaban abiertas quedan minimizadas.** Después de la primera salida se salvó solo la de ClueHost; después de la segunda, ninguna.
-- **La app de Xbox queda abierta**, con su ventana y sus procesos (`XboxPcApp`, `GameBar` y compañía). Antes de la prueba solo corría `XboxPcAppFT` en segundo plano.
-- **Apareció una ventana de Configuración** que antes estaba oculta. AnyFSE mata `SystemSettings.exe` antes de salir justamente por esto.
-- **Dos ventanas cambiaron de tamaño:** NVIDIA App pasó de 1706×927 a 2559×1391 y el Administrador de tareas de 1381×844 a 2072×1266. Es un factor de 1,5, igual que la escala del monitor.
+### 8.1 T1 result
 
-Lo que hice para dejarlo como estaba: restauré las diez ventanas con `ShowWindow(SW_RESTORE)`, de la de más abajo a la de más arriba según la foto previa. Volvieron a su posición y orden. **Quedaron sin revertir:** el tamaño de NVIDIA App y del Administrador de tareas, y la app de Xbox y Configuración, que siguen abiertas y minimizadas.
+Run on 2026-12-04 at 13:27, with Daniel's approval. One 3840×2160 physical monitor, no virtual display and **no active stream**: the host reported a stream a minute earlier, but its log shows that client disconnected on its own at 13:26:46, 39 seconds before the test. The host log recorded nothing during the test.
 
-Conclusión para el diseño: el ejecutable auxiliar tiene que guardar ventanas, posiciones y tamaños al entrar y reponerlos al salir ([§5.6](#56-el-ejecutable-auxiliar)).
+Two runs, each one enters, waits and exits:
 
-### 8.3 Pruebas pendientes
+| | Run 1 (elevated PowerShell) | Run 2 (non-elevated PowerShell) |
+|---|---|---|
+| `CanSet…()` before | 1 | 1 |
+| `Set…(1)` | `0x00000000` (`S_OK`) in 93 ms | `0x00000000` in 76 ms |
+| `IsActive()` after entering | 1, immediately | 1, immediately |
+| Confirmation dialog | Did not appear | Did not appear |
+| Time in the mode | 20 s | 12 s |
+| `Set…(0)` | `0x00000000` in 164 ms | `0x00000000` in 215 ms |
+| `IsActive()` after exiting | 0, immediately | 0, immediately |
 
-Necesitan la tablet conectada, así que no las puedo correr solo. Entran al modo de verdad: se ve en la tablet y tapa el escritorio.
+Run 2 was launched with `runas /trustlevel:0x20000`, which is the closest thing to how the host launches a non-elevated prep command.
 
-#### Qué cambia y cómo se revierte
+What was seen with the mode active:
 
-- **Cambia:** el estado del shell de tu sesión (escritorio ↔ modo Xbox). Al salir, las ventanas quedan minimizadas ([§8.2](#82-efectos-secundarios-de-la-salida)).
-- **No cambia:** flags de características, claves de `HKLM`, apps de inicio. No reinicia.
-- **Revertir**, en orden de preferencia: el paso 3 de abajo; el botón "Exit XBOX mode" de la app de Xbox; Win+F11; Win+Tab → "Windows desktop"; cerrar sesión o reiniciar.
+- **The Xbox app full screen** (3840×2160), in the foreground, with its library and an "Exit XBOX mode" button at the top right.
+- **`explorer.exe` with the same PID** (12568) before, during and after.
+- **Taskbar and desktop hidden** (`DWMWA_CLOAKED = 1`). **The other ten open windows hidden** (`DWMWA_CLOAKED = 2`), neither minimized nor closed.
+- **New processes:** `XboxPcApp`, `GameBar`, `GameBarFTServer`, `XboxGameBarWidgets`.
 
-#### Cómo llamar a la API a mano
+### 8.2 Side effects of exiting
 
-Abrir PowerShell **sin elevar** y pegar el bloque de definición:
+`Set…(0)` gives the desktop back, but not as it was:
+
+- **Every window that was open ends up minimized.** After the first exit only the ClueHost window was spared; after the second, none.
+- **The Xbox app stays open**, with its window and its processes (`XboxPcApp`, `GameBar` and company). Before the test only `XboxPcAppFT` was running in the background.
+- **A Settings window appeared** that had been hidden before. AnyFSE kills `SystemSettings.exe` before exiting precisely because of this.
+- **Two windows changed size:** NVIDIA App went from 1706×927 to 2559×1391 and Task Manager from 1381×844 to 2072×1266. That is a factor of 1.5, the same as the monitor's scaling.
+
+What I did to put things back: I restored the ten windows with `ShowWindow(SW_RESTORE)`, from bottom to top according to the earlier snapshot. They returned to their position and order. **Left unreverted:** the size of NVIDIA App and Task Manager, and the Xbox app and Settings, which are still open and minimized.
+
+Design takeaway: the helper executable has to save windows, positions and sizes on entering and restore them on exiting ([§5.6](#56-the-helper-executable)).
+
+### 8.3 Pending tests
+
+They need the tablet connected, so I can't run them on my own. They really enter the mode: it shows on the tablet and covers the desktop.
+
+#### What changes and how to revert it
+
+- **Changes:** the shell state of your session (desktop ↔ Xbox mode). On exiting, windows end up minimized ([§8.2](#82-side-effects-of-exiting)).
+- **Does not change:** feature flags, `HKLM` keys, startup apps. No restart.
+- **Revert**, in order of preference: step 3 below; the Xbox app's "Exit XBOX mode" button; Win+F11; Win+Tab → "Windows desktop"; sign out or restart.
+
+#### How to call the API by hand
+
+Open PowerShell **non-elevated** and paste the definition block:
 
 ```powershell
 Add-Type -Namespace W -Name Fse -MemberDefinition @'
@@ -419,148 +419,148 @@ Add-Type -Namespace W -Name Fse -MemberDefinition @'
 '@
 ```
 
-1. Consultar (no cambia nada): `[W.Fse]::CanSetGamingFullScreenExperience()` debe dar `1`.
-2. Entrar: `'{0:X8}' -f [W.Fse]::SetGamingFullScreenExperience(1)`. Anotar el valor devuelto, si apareció un diálogo, y cuánto tardó.
-3. Salir: `'{0:X8}' -f [W.Fse]::SetGamingFullScreenExperience(0)`. Como el modo tapa la ventana, conviene dejar el paso 2 y el 3 en una sola línea con una espera en el medio:
+1. Query (changes nothing): `[W.Fse]::CanSetGamingFullScreenExperience()` should return `1`.
+2. Enter: `'{0:X8}' -f [W.Fse]::SetGamingFullScreenExperience(1)`. Note the returned value, whether a dialog appeared, and how long it took.
+3. Exit: `'{0:X8}' -f [W.Fse]::SetGamingFullScreenExperience(0)`. Since the mode covers the window, it is best to put steps 2 and 3 on a single line with a wait in between:
 
 ```powershell
 '{0:X8}' -f [W.Fse]::SetGamingFullScreenExperience(1); Start-Sleep 30; '{0:X8}' -f [W.Fse]::SetGamingFullScreenExperience(0)
 ```
 
-#### Qué falta mirar
+#### What is left to check
 
-| Prueba | Pregunta que contesta |
+| Test | Question it answers |
 |---|---|
-| ~~**T1.** Sin stream~~ | **Hecha**, ver [§8.1](#81-resultado-de-t1) |
-| ~~**T2.** Lo mismo con un stream activo a la tablet (disposición `exclusive`)~~ | **Hecha** con el modo ya implementado, ver [§11.1](#111-prueba-con-stream-2026-12-04) |
-| ~~**T3.** Como comando previo y posterior de una app de prueba~~ | **Hecha** con el modo ya implementado, ver [§11.1](#111-prueba-con-stream-2026-12-04) |
-| **T4.** Mando desde la tablet | ¿La app de Xbox ve el mando virtual? ¿Guide corto abre Game Bar y largo la vista de tareas? ¿Se puede salir solo con el mando? |
-| **T5.** Cortar el stream (modo avión en la tablet) y reanudar | ¿El modo sigue ahí? ¿Aguanta el cambio de topología? ¿Sale a los 10 minutos? Desconectar y reanudar ya pasó ([§11.1](#111-prueba-con-stream-2026-12-04)); falta el corte de red y los 10 minutos. |
-| **T6.** Bloquear la PC (Win+L) con el modo activo | ¿Qué se ve al desbloquear? |
-| **T7.** (Opcional) La misma llamada suplantando al usuario desde un proceso SYSTEM | Solo si se quisiera la forma B de [§5.1](#51-desde-el-servicio-system-se-puede-disparar-algo-en-la-sesión-del-usuario) |
-| **T8.** En una PC (u otro usuario) que nunca entró al modo | ¿Aparece el diálogo de confirmación en la primera entrada? ¿Qué devuelve `Set…` mientras espera? |
+| ~~**T1.** No stream~~ | **Done**, see [§8.1](#81-t1-result) |
+| ~~**T2.** The same with an active stream to the tablet (`exclusive` layout)~~ | **Done** with the mode already implemented, see [§11.1](#111-test-with-a-stream-2026-12-04) |
+| ~~**T3.** As the prep and undo command of a test app~~ | **Done** with the mode already implemented, see [§11.1](#111-test-with-a-stream-2026-12-04) |
+| **T4.** Controller from the tablet | Does the Xbox app see the virtual controller? Does a short Guide press open Game Bar and a long one Task View? Can you exit with just the controller? |
+| **T5.** Drop the stream (airplane mode on the tablet) and resume | Is the mode still there? Does it survive the topology change? Does it exit after 10 minutes? Disconnecting and resuming already passed ([§11.1](#111-test-with-a-stream-2026-12-04)); the network drop and the 10 minutes are still missing. |
+| **T6.** Lock the PC (Win+L) with the mode active | What is shown on unlocking? |
+| **T7.** (Optional) The same call impersonating the user from a SYSTEM process | Only if way B of [§5.1](#51-can-the-service-system-trigger-something-in-the-users-session) were wanted |
+| **T8.** On a PC (or another user) that has never entered the mode | Does the confirmation dialog appear on the first entry? What does `Set…` return while it waits? |
 
 ---
 
-## 9. Qué no pude confirmar
+## 9. What I could not confirm
 
-- **Nada de diciembre de 2026.** Las fuentes más nuevas son del 2026-11-13 y 2026-11-20.
-- **La lista de mercados soportados:** Microsoft no la publica.
-- **Semántica oficial de `SetGamingFullScreenExperience`:** no existe documentación.
-- **Si la API funciona bajo suplantación o desde la sesión 0:** sin fuente. Asumo que no desde la sesión 0.
-- **Persistencia de los flags forzados** tras actualizaciones: sin fuente.
-- **Páginas que no se pudieron abrir:** el artículo de Windows Central sobre doble monitor, "We Tried Xbox Mode" de LTT Labs, la wiki de Valve (los argumentos de Steam vienen de extractos de búsqueda) y los hilos de Reddit.
-- **Proyectos de la comunidad:** leí el código de AnyFSE. De DockSense solo el README y un PR. OmniConsole no publica la parte que hace la llamada.
+- **Nothing from December 2026.** The newest sources are from 2026-11-13 and 2026-11-20.
+- **The list of supported markets:** Microsoft does not publish it.
+- **Official semantics of `SetGamingFullScreenExperience`:** no documentation exists.
+- **Whether the API works under impersonation or from session 0:** no source. I assume not from session 0.
+- **Persistence of forced flags** across updates: no source.
+- **Pages that could not be opened:** the Windows Central article on dual monitors, LTT Labs' "We Tried Xbox Mode", the Valve wiki (the Steam arguments come from search excerpts) and the Reddit threads.
+- **Community projects:** I read the AnyFSE code. For DockSense, only the README and one PR. OmniConsole does not publish the part that makes the call.
 
-## 10. Fuentes principales
+## 10. Main sources
 
 Microsoft:
 
-- [Soporte: Xbox mode / Windows Gaming full screen experience (KB5070297)](https://support.microsoft.com/en-us/topic/windows-gaming-full-screen-experience-67fb8d12-5467-4a95-8adf-0a10789576ab)
+- [Support: Xbox mode / Windows Gaming full screen experience (KB5070297)](https://support.microsoft.com/en-us/topic/windows-gaming-full-screen-experience-67fb8d12-5467-4a95-8adf-0a10789576ab)
 - [GDK: Game launchers and handhelds](https://learn.microsoft.com/en-us/gaming/gdk/docs/gdk-dev/pc-dev/handheld/handheld-launchers?view=gdk-2510)
 - [win32metadata PR #2354: Add gaming full-screen experience APIs](https://github.com/microsoft/win32metadata/pull/2354)
-- [Xbox Wire, 2026-04-30: Xbox mode en PCs con Windows 11](https://news.xbox.com/en-us/2026/04/30/xbox-mode-pc-windows-11/)
+- [Xbox Wire, 2026-04-30: Xbox mode on Windows 11 PCs](https://news.xbox.com/en-us/2026/04/30/xbox-mode-pc-windows-11/)
 - [Windows Insider Blog, 2025-11-21](https://blogs.windows.com/windows-insider/2025/11/21/full-screen-experience-expands-to-more-windows-11-pc-form-factors-for-windows-insiders/)
-- [Flight Hub](https://learn.microsoft.com/en-us/windows-insider/flight-hub/) y [notas de KB5132057](https://learn.microsoft.com/en-us/windows-insider/release-notes/release-preview-24h2-25h2/build-26200-10066-26300-10066)
+- [Flight Hub](https://learn.microsoft.com/en-us/windows-insider/flight-hub/) and [KB5132057 notes](https://learn.microsoft.com/en-us/windows-insider/release-notes/release-preview-24h2-25h2/build-26200-10066-26300-10066)
 - [Unattend: Microsoft-Windows-Gaming-Configuration](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-gaming-configuration)
 - [Policy CSP – Games (`DisableGamingFullScreenExperience`)](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-games)
-- [Game Bar: XboxGameBarWidgetControl (límite de activación por URI)](https://learn.microsoft.com/en-us/gaming/game-bar/api/xgb-widgetcontrol)
+- [Game Bar: XboxGameBarWidgetControl (URI activation limit)](https://learn.microsoft.com/en-us/gaming/game-bar/api/xgb-widgetcontrol)
 
-Comunidad:
+Community:
 
 - [AnyFSE](https://github.com/ashpynov/AnyFSE) ([GamingExperience.cpp](https://raw.githubusercontent.com/ashpynov/AnyFSE/main/src/App/GamingExperience.cpp)), [DockSense](https://github.com/rozx/DockSense), [OmniConsole](https://github.com/8bit2qubit/OmniConsole)
 - [XboxFullScreenExperienceTool](https://github.com/8bit2qubit/XboxFullScreenExperienceTool), [fse-multimonitor](https://github.com/dizzi1222/fse-multimonitor)
 - [Windows Latest, 2026-05-02](https://windowslatest.com/2026/05/02/how-to-force-enable-xbox-mode-in-windows-11-and-why-microsoft-hides-it-explained), [Pureinfotech, 2026-08-13](https://pureinfotech.com/windows-11-enable-xbox-full-screen-experience-any-pc/)
-- [KitGuru, 2026-05-10 (monitores secundarios)](https://www.kitguru.net/gaming/joao-silva/early-xbox-mode-testing-reveals-single-monitor-limitation-for-windows-gamers/), [XDA, 2026-06-08](https://www.xda-developers.com/xbox-mode-is-perfect-for-handhelds-but-pc-gamers-should-skip-it/)
-- [Gist AutoHotkey "XBOX FSE + Moonlight"](https://gist.github.com/smromain/a1e722f05958d82e87aacfe94d35acf5) (el único antecedente con streaming; usa Win+F11 con esperas fijas)
+- [KitGuru, 2026-05-10 (secondary monitors)](https://www.kitguru.net/gaming/joao-silva/early-xbox-mode-testing-reveals-single-monitor-limitation-for-windows-gamers/), [XDA, 2026-06-08](https://www.xda-developers.com/xbox-mode-is-perfect-for-handhelds-but-pc-gamers-should-skip-it/)
+- [AutoHotkey gist "XBOX FSE + Moonlight"](https://gist.github.com/smromain/a1e722f05958d82e87aacfe94d35acf5) (the only precedent involving streaming; it uses Win+F11 with fixed waits)
 
-Las notas completas de la investigación web, con todas las citas, quedaron en la carpeta de notas compartida del grupo de sesiones (`xbox-mode-study/`). Ahí también están los logs, las capturas y los dos scripts de la prueba T1 (`xbox-mode-study/prueba-t1/`).
+The full notes from the web research, with all the citations, were left in the session group's shared notes folder (`xbox-mode-study/`). The logs, screenshots and the two scripts from test T1 are there too (`xbox-mode-study/prueba-t1/`).
 
-## 11. Implementación
+## 11. Implementation
 
-Sobre este estudio y sobre el trabajo de los modos de inicio (`src/launch_modes.h`) quedó hecho el modo **Xbox mode**:
+On top of this study and the launch modes work (`src/launch_modes.h`), the **Xbox mode** was built:
 
-- **Host.** Es un cuarto modo de inicio, con ID fijo `2147483623`. Usa la misma pantalla que Desktop (virtual, layout `exclusive`). El host lo publica solo si el driver de pantalla está bien, si `cluehost-xbox-mode.exe` está junto a `sunshine.exe` y si `IsGamingFullScreenExperienceSupported()` responde que sí (`src/platform/windows/xbox_mode.cpp`).
-- **Auxiliar.** `ui/cluehost-xbox-mode` (Rust) tiene tres comandos: `status`, `enter` y `exit`. El host corre `enter` como la última preparación de la sesión y `exit` como la primera al terminar, los dos con el token del usuario y sin elevar. Así reusa el ciclo de vida de los comandos de preparación de [§5.2](#52-dónde-entra-como-modo): la pantalla ya está lista al entrar, una desconexión no saca el modo, y el corte por inactividad sí.
-- **Ventanas.** `enter` guarda las ventanas abiertas (posición, tamaño, orden) en `%LOCALAPPDATA%\ClueHost\xbox-mode.json`. `exit` las vuelve a poner después de salir, y cierra la app de Xbox si no estaba abierta antes: le pide que cierre si está a la vista y, si Windows ya la minimizó o no cerró en 2 segundos, termina su proceso. Como corre sin elevar, no puede reponer las ventanas de programas que corren como administrador: esas quedan minimizadas. Es la respuesta a los efectos de [§8.2](#82-efectos-secundarios-de-la-salida).
-- **Si el modo ya estaba puesto** antes de la sesión, `exit` lo deja puesto.
-- **Si el host se cuelga** con el modo activo, el modo queda puesto y el archivo guardado también. Al volver a arrancar, el host lo deshace ([§11.2](#112-recuperación-al-arrancar-el-host)).
-- **Si Windows pide confirmación** y nadie responde en 20 segundos, `enter` falla y el inicio del modo falla con él: el cliente todavía no muestra la pantalla en ese momento.
-- **Cliente.** Clue muestra el modo como un botón verde justo después de Desktop, en la fila de modos (`LaunchModes.XBOX_ID`).
+- **Host.** It is a fourth launch mode, with fixed ID `2147483623`. It uses the same display as Desktop (virtual, `exclusive` layout). The host publishes it only if the display driver is healthy, if `cluehost-xbox-mode.exe` sits next to `sunshine.exe`, and if `IsGamingFullScreenExperienceSupported()` says yes (`src/platform/windows/xbox_mode.cpp`).
+- **Helper.** `ui/cluehost-xbox-mode` (Rust) has three commands: `status`, `enter` and `exit`. The host runs `enter` as the last preparation step of the session and `exit` as the first step on shutdown, both with the user's token and non-elevated. This reuses the life cycle of the prep commands from [§5.2](#52-where-it-fits-as-a-mode): the display is already set up on entering, a disconnect does not exit the mode, and the idle timeout does.
+- **Windows.** `enter` saves the open windows (position, size, order) in `%LOCALAPPDATA%\ClueHost\xbox-mode.json`. `exit` puts them back after exiting, and closes the Xbox app if it was not open before: it asks it to close if it is visible and, if Windows already minimized it or it did not close within 2 seconds, terminates its process. Since it runs non-elevated, it cannot restore windows of programs running as administrator: those stay minimized. This is the answer to the effects in [§8.2](#82-side-effects-of-exiting).
+- **If the mode was already on** before the session, `exit` leaves it on.
+- **If the host hangs** with the mode active, the mode stays on and so does the saved file. When it starts again, the host undoes it ([§11.2](#112-recovery-when-the-host-starts)).
+- **If Windows asks for confirmation** and nobody answers within 20 seconds, `enter` fails and the mode launch fails with it: the client is not showing the display yet at that point.
+- **Client.** Clue shows the mode as a green button right after Desktop, in the modes row (`LaunchModes.XBOX_ID`).
 
-### 11.1 Prueba con stream (2026-12-04)
+### 11.1 Test with a stream (2026-12-04)
 
-Con aprobación de Daniel se instaló el host de esta rama en `C:\ClueHost` y la APK de `feat/xbox-mode` en la tablet (TB323FU, 3040×1904), y se corrió una sesión completa de Xbox mode. Todo lo que sigue salió del log del host, del auxiliar (`status`) y de capturas del escritorio y de la tablet.
+With Daniel's approval, this branch's host was installed in `C:\ClueHost` and the `feat/xbox-mode` APK on the tablet (TB323FU, 3040×1904), and a full Xbox mode session was run. Everything below comes from the host log, the helper (`status`), and screenshots of the desktop and the tablet.
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| El host publica el modo | Sí. `IsGamingFullScreenExperienceSupported()` responde bien desde el host, que corre como SYSTEM en la sesión del usuario. Clue muestra Desktop / Xbox mode / Second screen / Mirror. |
-| Entrar | El host creó la pantalla virtual (3040×1904, reemplaza al monitor) y después corrió `cluehost-xbox-mode.exe enter` sin elevar. De ese comando a "launch complete" pasaron 0,8 s. No apareció ningún diálogo. |
-| Qué se ve | La tablet muestra el inicio del modo Xbox a pantalla completa, a su resolución. La app de Xbox queda al frente y el resto de las ventanas ocultas. |
-| Desconectar (Quick Menu → Disconnect) | El modo sigue activo y la pantalla virtual sigue puesta. Clue muestra "Xbox mode is running". |
-| Reanudar | Tocar Xbox mode de nuevo reanuda en 1 s. El host no vuelve a correr `enter`. |
-| Terminar (Quick Menu → Quit Session) | El host corrió `cluehost-xbox-mode.exe exit` antes de quitar la pantalla virtual. A los 1,4 s ya estaba quitando la pantalla. |
-| Después | Modo inactivo, monitor de vuelta (`\\.\DISPLAY1`, 3840×2160), ninguna ventana minimizada de más, mismas posiciones y tamaños que antes, archivo de estado borrado. La app de Xbox ya estaba abierta antes de la sesión y quedó abierta, minimizada como estaba. |
+| The host publishes the mode | Yes. `IsGamingFullScreenExperienceSupported()` answers correctly from the host, which runs as SYSTEM in the user's session. Clue shows Desktop / Xbox mode / Second screen / Mirror. |
+| Enter | The host created the virtual display (3040×1904, replaces the monitor) and then ran `cluehost-xbox-mode.exe enter` non-elevated. From that command to "launch complete" took 0.8 s. No dialog appeared. |
+| What is shown | The tablet shows the Xbox mode home full screen, at its resolution. The Xbox app is in front and the rest of the windows are hidden. |
+| Disconnect (Quick Menu → Disconnect) | The mode stays active and the virtual display stays in place. Clue shows "Xbox mode is running". |
+| Resume | Tapping Xbox mode again resumes in 1 s. The host does not run `enter` again. |
+| Quit (Quick Menu → Quit Session) | The host ran `cluehost-xbox-mode.exe exit` before removing the virtual display. After 1.4 s it was already removing the display. |
+| Afterwards | Mode inactive, monitor back (`\\.\DISPLAY1`, 3840×2160), no extra minimized windows, same positions and sizes as before, state file deleted. The Xbox app was already open before the session and stayed open, minimized as it was. |
 
-Dos diferencias menores al volver:
+Two minor differences on coming back:
 
-- **Orden de las ventanas.** La ventana de Steam quedó arriba de las demás y la de ClueHost, que era la activa, quedó atrás. El resto mantuvo su orden. No se sabe si lo causa el auxiliar o las propias apps cuando vuelve el monitor.
-- **Riot Client** quedó corrido 16 px (de `5,0` a `-11,-11`), con el mismo tamaño.
+- **Window order.** The Steam window ended up on top of the others and the ClueHost window, which was the active one, ended up behind. The rest kept their order. It is not known whether the helper or the apps themselves cause it when the monitor comes back.
+- **Riot Client** ended up shifted by 16 px (from `5,0` to `-11,-11`), with the same size.
 
-Con esto quedan contestadas T2, T3 y la primera mitad de T5 de [§8.3](#83-pruebas-pendientes). Sigue sin probar:
+This answers T2, T3 and the first half of T5 from [§8.3](#83-pending-tests). Still untested:
 
-- **T4:** el mando. No había ninguno conectado a la tablet.
-- **T5, segunda mitad:** que el corte por inactividad saque el modo a los 10 minutos, y un corte de red de verdad (se probó Disconnect).
-- **T6:** bloquear la PC con el modo activo.
-- **T8:** el diálogo de confirmación de la primera entrada. En esta PC ya no aparece.
-- Que `exit` cierre la app de Xbox cuando no estaba abierta antes, y que respete un modo que ya estaba puesto. Las dos cosas están cubiertas solo por las pruebas unitarias del auxiliar.
+- **T4:** the controller. None was connected to the tablet.
+- **T5, second half:** that the idle timeout exits the mode after 10 minutes, and a real network drop (Disconnect was tested).
+- **T6:** locking the PC with the mode active.
+- **T8:** the confirmation dialog on the first entry. It no longer appears on this PC.
+- That `exit` closes the Xbox app when it was not open before, and that it respects a mode that was already on. Both are covered only by the helper's unit tests.
 
-### 11.2 Recuperación al arrancar el host
+### 11.2 Recovery when the host starts
 
-Es el punto 3 de [§5.5](#55-recuperación-si-el-host-se-cuelga). El auxiliar tiene un cuarto comando, `recover`, y el host lo corre al arrancar, como el usuario, antes de aceptar clientes (`platf::xbox_mode::recover()`, llamado desde `src/main.cpp`). El host espera a que termine, con un tope de 35 segundos, para que ninguna sesión nueva empiece en el medio.
+This is point 3 of [§5.5](#55-recovery-if-the-host-hangs). The helper has a fourth command, `recover`, and the host runs it at startup, as the user, before accepting clients (`platf::xbox_mode::recover()`, called from `src/main.cpp`). The host waits for it to finish, with a 35-second cap, so that no new session starts in the middle.
 
-Qué hace `recover` según lo que encuentra:
+What `recover` does depending on what it finds:
 
-| Archivo guardado | Modo Xbox | Qué hace |
+| Saved file | Xbox mode | What it does |
 |---|---|---|
-| No hay | Activo o no | Nada. Si el modo está activo, lo puso el usuario. |
-| Hay, de una sesión que entró al modo | Activo | Lo mismo que `exit`: sale del modo, repone las ventanas y borra el archivo. |
-| Hay, de una sesión que entró al modo | Inactivo | Solo borra el archivo. El usuario ya salió a mano o la PC se reinició, y las ventanas están donde él las dejó. |
-| Hay, y dice que el modo ya estaba puesto antes de la sesión | Activo o no | Solo borra el archivo. |
+| None | Active or not | Nothing. If the mode is active, the user turned it on. |
+| Present, from a session that entered the mode | Active | The same as `exit`: exits the mode, restores the windows and deletes the file. |
+| Present, from a session that entered the mode | Inactive | Only deletes the file. The user already exited by hand or the PC restarted, and the windows are where they left them. |
+| Present, and it says the mode was already on before the session | Active or not | Only deletes the file. |
 
-Otros detalles:
+Other details:
 
-- **Sin usuario con sesión iniciada** (el host arranca en la pantalla de inicio de sesión), el host no puede correr el auxiliar y sigue de largo. En ese momento Windows no está en modo Xbox. Si quedó un archivo viejo, lo borra un arranque posterior del host o lo reemplaza la siguiente sesión de Xbox mode.
-- **Ventanas de otro arranque.** Cada ventana guardada lleva ahora la hora de inicio de su proceso, además del ID. Un identificador de ventana que Windows reusó para otro proceso no se toca.
-- **Tamaños.** Las posiciones se guardan con la pantalla virtual ya puesta. Si el host se cuelga y la pantalla vuelve al monitor antes de la recuperación, las ventanas que no estaban maximizadas quedan con el tamaño que tenían en la pantalla virtual.
-- **No cubierto:** una PC configurada para iniciar Windows en modo Xbox, que se reinicia a mitad de una sesión. Al recuperar, el host no distingue ese modo del que puso la sesión y lo saca.
+- **With no signed-in user** (the host starts at the sign-in screen), the host cannot run the helper and moves on. At that point Windows is not in Xbox mode. If an old file was left behind, a later host start deletes it or the next Xbox mode session replaces it.
+- **Windows from another boot.** Each saved window now carries its process start time, in addition to the ID. A window handle that Windows reused for another process is left alone.
+- **Sizes.** Positions are saved with the virtual display already in place. If the host hangs and the display goes back to the monitor before recovery, windows that were not maximized keep the size they had on the virtual display.
+- **Not covered:** a PC configured to start Windows in Xbox mode that restarts in the middle of a session. When recovering, the host cannot tell that mode apart from the one the session set, and exits it.
 
-Probado:
+Tested:
 
-- Pruebas unitarias del auxiliar para los cuatro casos de la tabla y para el identificador reusado.
-- En esta PC, a mano, las filas que no tocan el escritorio: sin archivo (no hace nada) y con un archivo viejo sin modo activo (lo borra y no mueve nada).
-- Con el host instalado, la fila que sale del modo y la llamada del host al arrancar ([§11.3](#113-prueba-en-vivo-del-conjunto-2026-12-04)).
+- Helper unit tests for the four cases in the table and for the reused handle.
+- On this PC, by hand, the rows that don't touch the desktop: no file (does nothing) and an old file with no active mode (deletes it and moves nothing).
+- With the host installed, the row that exits the mode and the host's call at startup ([§11.3](#113-live-test-of-the-whole-set-2026-12-04)).
 
-### 11.3 Prueba en vivo del conjunto (2026-12-04)
+### 11.3 Live test of the whole set (2026-12-04)
 
-Se instaló en `C:\ClueHost` un build con los modos de inicio, el modo Xbox y la recuperación juntos, y se probó desde la tablet (TB323FU). Hubo cuatro rondas: las tres primeras encontraron fallas, que se arreglaron antes de reinstalar. Lo que sigue es el resultado de la última, salvo donde dice otra cosa.
+A build with the launch modes, Xbox mode and recovery together was installed in `C:\ClueHost` and tested from the tablet (TB323FU). There were four rounds: the first three found bugs, which were fixed before reinstalling. What follows is the result of the last one, except where noted.
 
-| Prueba | Resultado |
+| Test | Result |
 |---|---|
-| Desktop, Second screen, Mirror | Cada uno deja las pantallas esperadas en la PC y el monitor vuelve al hacer Quit Session. |
-| Una app de la lista (Clue Bitrate Test) | Se abre sobre la pantalla virtual, la tablet la muestra, y al hacer Quit Session se cierra y vuelve el monitor. |
-| Modo Xbox: entrar, desconectar, reanudar, salir | Entra en menos de 1 s. Disconnect deja el modo activo; reanudar no vuelve a correr `enter`. Quit Session corre `exit` y 1,2 s después el host ya quita la pantalla virtual. Queda el modo inactivo, la ventana abierta a la vista, la app de Xbox cerrada y el archivo de estado borrado. |
-| Matar el host con el modo activo (`taskkill /F` a `sunshine.exe`, 3 corridas) | El servicio levanta el host en 3 s, el host corre `recover` (2 s) y a los 10 s de matarlo vuelve el monitor. Queda el modo inactivo, la ventana abierta a la vista, la app de Xbox cerrada y el archivo de estado borrado. |
+| Desktop, Second screen, Mirror | Each one leaves the expected displays on the PC and the monitor comes back on Quit Session. |
+| An app from the list (Clue Bitrate Test) | Opens on the virtual display, the tablet shows it, and on Quit Session it closes and the monitor comes back. |
+| Xbox mode: enter, disconnect, resume, quit | Enters in under 1 s. Disconnect leaves the mode active; resuming does not run `enter` again. Quit Session runs `exit` and 1.2 s later the host is already removing the virtual display. The mode ends up inactive, the open window visible, the Xbox app closed and the state file deleted. |
+| Killing the host with the mode active (`taskkill /F` on `sunshine.exe`, 3 runs) | The service brings the host back up in 3 s, the host runs `recover` (2 s), and 10 s after the kill the monitor comes back. The mode ends up inactive, the open window visible, the Xbox app closed and the state file deleted. |
 
-Las fallas que aparecieron en las rondas anteriores, todas en el auxiliar:
+The bugs that showed up in the earlier rounds, all in the helper:
 
-- **La app de Xbox quedaba abierta.** Con la app a la vista, su ventana está dentro de un marco de `ApplicationFrameHost.exe` y el auxiliar la buscaba por proceso. Además, Windows suele minimizarla al salir del modo, y una app de la Store minimizada no responde al pedido de cierre. Ahora el auxiliar le pide que cierre si está a la vista y, si está minimizada o no cerró en 2 segundos, termina su proceso.
-- **Una ventana quedaba oculta después de matar el host.** No estaba minimizada, pero Windows no la dibujaba hasta que se la elegía en la barra de tareas. Pasó una vez, cuando el auxiliar repuso la ventana mientras Windows todavía salía del modo. Ahora el auxiliar repite el restaurado, con tope de 5 segundos, hasta que las ventanas quedan a la vista, y activa las que siguen ocultas. En las tres corridas de la última ronda no volvió a pasar.
-- **Un arreglo que hubo que deshacer.** En la primera ronda una ventana quedó minimizada después de matar el host, y se cambió el orden de arranque para quitar la pantalla virtual antes de `recover`. La causa era otra (el primer límite de abajo), y el orden nuevo dejaba las ventanas con el tamaño de la pantalla virtual. Se volvió al orden original: primero `recover`, después la limpieza de pantallas.
+- **The Xbox app stayed open.** With the app visible, its window sits inside an `ApplicationFrameHost.exe` frame, and the helper was looking for it by process. Also, Windows usually minimizes it when exiting the mode, and a minimized Store app does not respond to the close request. Now the helper asks it to close if it is visible and, if it is minimized or did not close within 2 seconds, terminates its process.
+- **A window stayed hidden after killing the host.** It was not minimized, but Windows did not draw it until it was selected in the taskbar. It happened once, when the helper restored the window while Windows was still exiting the mode. Now the helper repeats the restore, with a 5-second cap, until the windows are visible, and activates those that are still hidden. In the three runs of the last round it did not happen again.
+- **A fix that had to be undone.** In the first round a window stayed minimized after killing the host, and the startup order was changed to remove the virtual display before `recover`. The cause was something else (the first limit below), and the new order left windows at the virtual display's size. The original order was restored: `recover` first, then the display cleanup.
 
-Límites conocidos:
+Known limits:
 
-- **Ventanas de programas que corren como administrador.** El auxiliar corre sin elevar y Windows no lo deja mover esas ventanas: después de una sesión de modo Xbox pueden quedar minimizadas. Se decidió no elevar el auxiliar, porque sería un programa elevado que lee un archivo que el usuario puede escribir.
-- **Tamaño de las ventanas.** En cualquier sesión que reemplaza al monitor (Desktop, una app, modo Xbox), Windows agranda el Bloc de notas hasta llenar la pantalla virtual, y después queda llenando el monitor. Pasa sin el auxiliar. Se vio solo con el Bloc de notas.
+- **Windows of programs running as administrator.** The helper runs non-elevated and Windows does not let it move those windows: after an Xbox mode session they may stay minimized. It was decided not to elevate the helper, because it would be an elevated program reading a file the user can write.
+- **Window size.** In any session that replaces the monitor (Desktop, an app, Xbox mode), Windows enlarges Notepad to fill the virtual display, and afterwards it stays filling the monitor. It happens without the helper. It was seen only with Notepad.
 
-Sigue sin probar lo mismo que en [§11.1](#111-prueba-con-stream-2026-12-04), menos el cierre de la app de Xbox: el mando, el corte por inactividad, un corte de red de verdad, bloquear la PC con el modo activo y el diálogo de confirmación de la primera entrada.
+Still untested is the same as in [§11.1](#111-test-with-a-stream-2026-12-04), except for closing the Xbox app: the controller, the idle timeout, a real network drop, locking the PC with the mode active, and the confirmation dialog on the first entry.

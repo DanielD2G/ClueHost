@@ -1,7 +1,7 @@
-//! Instancia única de la app: un mutex con nombre y un evento para pedir "mostrate".
+//! Single instance of the app: a named mutex and an event to ask for "show yourself".
 //!
-//! La primera instancia crea el mutex `<name>` y espera el evento `<name>.Show`.
-//! Las siguientes ven que el mutex ya existe, disparan el evento y salen.
+//! The first instance creates the mutex `<name>` and waits on the event `<name>.Show`.
+//! Later ones see that the mutex already exists, fire the event and exit.
 
 use std::ptr;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
@@ -9,16 +9,16 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, CreateMutexW, SetEvent, WaitForSingleObject, INFINITE,
 };
 
-/// Nombre del mutex de la app; el evento es `<APP_MUTEX>.Show`.
+/// Name of the app's mutex; the event is `<APP_MUTEX>.Show`.
 pub const APP_MUTEX: &str = "Local\\ClueHost.App";
 
-/// Nombre de instancia única para un pipe. El pipe por defecto usa [`APP_MUTEX`]; un pipe
-/// alternativo (`CLUEHOST_PIPE`, servidor falso de pruebas) es otro host, así que su app
-/// es otra instancia y no le pasa la posta a la que ya corre contra el host real.
+/// Single-instance name for a pipe. The default pipe uses [`APP_MUTEX`]; an alternate
+/// pipe (`CLUEHOST_PIPE`, the fake test server) is another host, so its app is another
+/// instance and doesn't hand off to the one already running against the real host.
 pub fn instance_name(pipe: Option<&str>) -> String {
     match pipe {
         None => APP_MUTEX.to_owned(),
-        // `\` no vale en el nombre después de `Local\`.
+        // `\` isn't allowed in the name after `Local\`.
         Some(p) => format!("{APP_MUTEX}.{}", p.replace('\\', "_")),
     }
 }
@@ -28,22 +28,22 @@ pub enum Instance {
     Secondary,
 }
 
-/// Lo tiene la instancia principal mientras viva: el mutex y el evento "mostrate".
+/// Held by the main instance while it lives: the mutex and the "show yourself" event.
 pub struct ShowSignal {
     mutex: OwnedHandle,
     event: OwnedHandle,
 }
 
 impl ShowSignal {
-    /// Bloquea hasta que otra instancia pida mostrar la ventana. Se puede llamar en bucle.
+    /// Blocks until another instance asks to show the window. Can be called in a loop.
     pub fn wait_blocking(&self) {
         if self.event.0.is_null() {
-            // Sin evento nadie puede avisarnos: no volver nunca (y no girar en vacío).
+            // Without an event nobody can notify us: never return (and don't spin idle).
             loop {
                 std::thread::park();
             }
         }
-        // SAFETY: el handle del evento es válido mientras viva `self`.
+        // SAFETY: the event handle is valid while `self` lives.
         unsafe { WaitForSingleObject(self.event.0, INFINITE) };
     }
 }
@@ -58,14 +58,14 @@ impl std::fmt::Debug for ShowSignal {
 
 struct OwnedHandle(HANDLE);
 
-// SAFETY: los handles de kernel de Win32 se pueden usar desde cualquier hilo.
+// SAFETY: Win32 kernel handles can be used from any thread.
 unsafe impl Send for OwnedHandle {}
 unsafe impl Sync for OwnedHandle {}
 
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: el handle es nuestro.
+            // SAFETY: the handle is ours.
             unsafe { CloseHandle(self.0) };
         }
     }
@@ -75,25 +75,25 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Toma la instancia única `name` (por ejemplo [`APP_MUTEX`]). Si ya hay otra, le pide que
-/// se muestre y devuelve `Secondary`. Si Windows no deja crear los objetos, devuelve
-/// `Primary` igual: mejor arrancar sin instancia única que no arrancar.
+/// Takes the single instance `name` (for example [`APP_MUTEX`]). If another one exists, asks
+/// it to show itself and returns `Secondary`. If Windows won't create the objects, returns
+/// `Primary` anyway: better to start without a single instance than not to start.
 pub fn acquire(name: &str) -> Instance {
     let event_name = wide(&format!("{name}.Show"));
     let mutex_name = wide(name);
-    // El evento se crea antes que el mutex: así la segunda instancia nunca encuentra el
-    // mutex sin su evento. Auto-reset: cada SetEvent despierta una sola espera.
-    // SAFETY: nombres terminados en NUL; atributos de seguridad por defecto.
+    // The event is created before the mutex: that way the second instance never finds the
+    // mutex without its event. Auto-reset: each SetEvent wakes a single wait.
+    // SAFETY: NUL-terminated names; default security attributes.
     let event = unsafe { CreateEventW(ptr::null(), 0, 0, event_name.as_ptr()) };
     let event = OwnedHandle(event);
-    // SAFETY: igual que arriba; no tomamos posesión inicial del mutex.
+    // SAFETY: same as above; we don't take initial ownership of the mutex.
     let mutex = unsafe { CreateMutexW(ptr::null(), 0, mutex_name.as_ptr()) };
-    // GetLastError inmediatamente después de CreateMutexW.
+    // GetLastError right after CreateMutexW.
     let already = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     let mutex = OwnedHandle(mutex);
     if !mutex.0.is_null() && already {
         if !event.0.is_null() {
-            // SAFETY: handle válido.
+            // SAFETY: valid handle.
             unsafe { SetEvent(event.0) };
         }
         return Instance::Secondary;

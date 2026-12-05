@@ -1,13 +1,13 @@
 <!DOCTYPE html>
 <!--
-  Option 2 — Momento.
-  Two modes. Reposo: left sidebar of settings-nav pills (radius 26, selected white 14 %, icon + label,
-  all 9 sections), calm content: a large "Esperando solicitud" status block with chip, then paired devices
-  as preference rows (56 px, radius 14, white 8 %) with a "⋯" menu (Renombrar, Desemparejar) and a separate
-  dim "Desemparejar todos" row with inline confirmation; footer with the green status dot.
-  Solicitud: the whole window becomes a PIN stage (no nav, no footer): centered radial glow, headline,
+  Option 2 — Moment.
+  Two modes. Idle: left sidebar of settings-nav pills (radius 26, selected white 14 %, icon + label,
+  all 9 sections), calm content: a large "Waiting for request" status block with chip, then paired devices
+  as preference rows (56 px, radius 14, white 8 %) with a "⋯" menu (Rename, Unpair) and a separate
+  dim "Unpair all" row with inline confirmation; footer with the green status dot.
+  Request: the whole window becomes a PIN stage (no nav, no footer): centered radial glow, headline,
   4 boxes of 96 px, editable name row, white primary pill + secondary, "Esc" hint circle, thin status line.
-  Auto-submit at the 4th digit (demo: 1234 = éxito, otro = error). "Ahora no" leaves a pulsing "1 solicitud"
+  Auto-submit at the 4th digit (demo: 1234 = success, anything else = error). "Not now" leaves a pulsing "1 request"
   pill in the nav that reopens the stage.
   Identity: only tokens from identity.md / tokens.json (white alphas derived; #3DDC97 only for online/success;
   no error color: error = filled warning glyph in text-dim + shake + empty boxes + white text).
@@ -16,11 +16,11 @@
   Proposed tokens: none.
   Icons: Material Symbols (Apache-2.0), filled, via Iconify.
 -->
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ClueHost · Momento</title>
+<title>ClueHost · Moment</title>
 <style>
   :root{
     /* mirror ui/cluehost-app/src/theme.rs */
@@ -146,7 +146,7 @@
   .btn-sec:hover{background:var(--row-hover)}
   .btn:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 
-  /* ---------- SOLICITUD (stage) ---------- */
+  /* ---------- REQUEST (stage) ---------- */
   .stage{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 50% 44%,var(--bg-glow) 0%,rgba(28,53,80,.35) 34%,transparent 62%),var(--bg)}
   .stage-col{display:flex;flex-direction:column;align-items:center;text-align:center;padding:0 24px 40px;max-width:100%}
   .stage h2{font:600 34px/1.2 var(--font-display);margin:18px 0 34px}
@@ -222,15 +222,15 @@
   <symbol id="i-cloudoff" viewBox="0 0 24 24"><path d="M19.8 22.6L17.15 20H6.5q-2.3 0-3.9-1.6T1 14.5q0-1.925 1.188-3.425T5.25 9.15q.075-.2.15-.387t.15-.413L1.4 4.2l1.4-1.4l18.4 18.4zm1.8-3.850L8.05 5.225q.875-.6 1.863-.912T12 4q2.925 0 4.963 2.038T19 11q1.725.2 2.863 1.488T23 15.5q0 .975-.375 1.813T21.6 18.75"/></symbol>
 </svg>
 
-<div class="preview" role="group" aria-label="Estado de vista previa">
-  <strong>Estado de vista previa</strong>
-  <button type="button" data-preview="reposo">Reposo</button>
-  <button type="button" data-preview="solicitud">Solicitud</button>
+<div class="preview" role="group" aria-label="Preview state">
+  <strong>Preview state</strong>
+  <button type="button" data-preview="reposo">Idle</button>
+  <button type="button" data-preview="solicitud">Request</button>
   <button type="button" data-preview="error">Error</button>
-  <button type="button" data-preview="exito">Éxito</button>
-  <button type="button" data-preview="sinconexion">Sin conexión</button>
-  <button type="button" data-preview="vacio">Vacío</button>
-  <span class="demo">Demo: 1234 empareja, otro PIN da error</span>
+  <button type="button" data-preview="exito">Success</button>
+  <button type="button" data-preview="sinconexion">Offline</button>
+  <button type="button" data-preview="vacio">Empty</button>
+  <span class="demo">Demo: 1234 pairs, any other PIN gives an error</span>
 </div>
 
 <div class="win">
@@ -239,67 +239,67 @@
   <div class="app" id="app" data-mode="rest">
     <!-- REPOSO -->
     <div class="rest" id="rest">
-      <nav class="nav" aria-label="Secciones">
+      <nav class="nav" aria-label="Sections">
         <div class="brand">ClueHost</div>
-        <button class="req-pill" id="reqPill" type="button" hidden><i class="dot req"></i><span>1 solicitud</span></button>
-        <button class="navi" type="button" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg><span>Emparejar</span></button>
-        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-apps"/></svg><span>Apps</span></button>
-        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-videocam"/></svg><span>Video</span></button>
-        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-monitor"/></svg><span>Display</span></button>
-        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-esports"/></svg><span>Entrada</span></button>
-        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-volume"/></svg><span>Audio</span></button>
-        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-tune"/></svg><span>Avanzado</span></button>
-        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-description"/></svg><span>Logs</span></button>
-        <button class="navi" type="button" title="Próximamente"><svg class="ic" aria-hidden="true"><use href="#i-build"/></svg><span>Mantenimiento</span></button>
+        <button class="req-pill" id="reqPill" type="button" hidden><i class="dot req"></i><span>1 request</span></button>
+        <button class="navi" type="button" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg><span>Pair</span></button>
+        <button class="navi" type="button" title="Coming soon"><svg class="ic" aria-hidden="true"><use href="#i-apps"/></svg><span>Apps</span></button>
+        <button class="navi" type="button" title="Coming soon"><svg class="ic" aria-hidden="true"><use href="#i-videocam"/></svg><span>Video</span></button>
+        <button class="navi" type="button" title="Coming soon"><svg class="ic" aria-hidden="true"><use href="#i-monitor"/></svg><span>Display</span></button>
+        <button class="navi" type="button" title="Coming soon"><svg class="ic" aria-hidden="true"><use href="#i-esports"/></svg><span>Input</span></button>
+        <button class="navi" type="button" title="Coming soon"><svg class="ic" aria-hidden="true"><use href="#i-volume"/></svg><span>Audio</span></button>
+        <button class="navi" type="button" title="Coming soon"><svg class="ic" aria-hidden="true"><use href="#i-tune"/></svg><span>Advanced</span></button>
+        <button class="navi" type="button" title="Coming soon"><svg class="ic" aria-hidden="true"><use href="#i-description"/></svg><span>Logs</span></button>
+        <button class="navi" type="button" title="Coming soon"><svg class="ic" aria-hidden="true"><use href="#i-build"/></svg><span>Maintenance</span></button>
       </nav>
 
       <main class="content" id="content">
-        <h1>Emparejar</h1>
+        <h1>Pair</h1>
         <section class="hero" id="hero" aria-live="polite">
           <div class="hero-text">
-            <span class="chip"><i class="dot ok"></i>PC-DE-PRUEBA</span>
-            <h2>Esperando solicitud</h2>
-            <p>Abrí Clue en la tablet y elegí esta PC.</p>
+            <span class="chip"><i class="dot ok"></i>TEST-PC</span>
+            <h2>Waiting for request</h2>
+            <p>Open Clue on the tablet and choose this PC.</p>
           </div>
           <div class="beacon"><div class="core"><svg class="ic" aria-hidden="true"><use href="#i-tablet"/></svg></div></div>
         </section>
-        <div class="sec-label"><span>Dispositivos emparejados</span><span id="count">3</span></div>
+        <div class="sec-label"><span>Paired devices</span><span id="count">3</span></div>
         <div class="list" id="list"></div>
         <div id="allSlot"></div>
       </main>
 
-      <footer class="foot" id="foot"><i class="dot ok"></i>Conectado a PC-DE-PRUEBA · 2026.12.1-test</footer>
+      <footer class="foot" id="foot"><i class="dot ok"></i>Connected to TEST-PC · 2026.12.1-test</footer>
     </div>
 
-    <!-- SOLICITUD -->
-    <section class="stage" id="stage" data-phase="typing" aria-label="Solicitud de emparejamiento">
+    <!-- REQUEST -->
+    <section class="stage" id="stage" data-phase="typing" aria-label="Pairing request">
       <div class="stage-col">
         <div class="form">
-          <span class="chip"><i class="dot req"></i>Un dispositivo quiere emparejarse</span>
-          <h2>Escribí el PIN que muestra la tablet</h2>
-          <div class="pin" id="pin" tabindex="0" role="group" aria-label="PIN de 4 dígitos">
+          <span class="chip"><i class="dot req"></i>A device wants to pair</span>
+          <h2>Type the PIN the tablet shows</h2>
+          <div class="pin" id="pin" tabindex="0" role="group" aria-label="4-digit PIN">
             <div class="pinbox"></div><div class="pinbox"></div><div class="pinbox"></div><div class="pinbox"></div>
           </div>
           <div class="msg" id="msg" aria-live="assertive"></div>
           <div class="name-row" id="nameRow">
-            <label for="nameInput">Nombre del dispositivo</label>
+            <label for="nameInput">Device name</label>
             <input id="nameInput" value="Tablet" maxlength="40" autocomplete="off" spellcheck="false">
             <svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg>
           </div>
           <div class="actions">
-            <button class="btn btn-primary" id="btnPair" type="button">Emparejar</button>
-            <button class="btn btn-sec" id="btnLater" type="button">Ahora no</button>
+            <button class="btn btn-primary" id="btnPair" type="button">Pair</button>
+            <button class="btn btn-sec" id="btnLater" type="button">Not now</button>
           </div>
         </div>
         <div class="done">
           <svg class="ic check" aria-hidden="true"><use href="#i-check"/></svg>
-          <h2>Listo, dispositivo emparejado.</h2>
+          <h2>Done, device paired.</h2>
           <p id="doneName">Tablet</p>
-          <button class="btn btn-primary" id="btnDone" type="button">Listo</button>
+          <button class="btn btn-primary" id="btnDone" type="button">Done</button>
         </div>
       </div>
-      <div class="status-line"><i class="dot ok"></i>PC-DE-PRUEBA · conectado</div>
-      <button class="hint" id="hintEsc" type="button"><b>Esc</b><span id="hintLabel">Ahora no</span></button>
+      <div class="status-line"><i class="dot ok"></i>TEST-PC · connected</div>
+      <button class="hint" id="hintEsc" type="button"><b>Esc</b><span id="hintLabel">Not now</span></button>
     </section>
   </div>
 </div>
@@ -307,9 +307,9 @@
 <script>
 (function(){
   const DEF=[
-    {id:1,name:'Tablet de Daniel',icon:'tablet',online:true},
-    {id:2,name:'Tele del living',icon:'tv',online:false},
-    {id:3,name:'Notebook de la oficina con un nombre bastante largo',icon:'laptop',online:false}
+    {id:1,name:"Daniel's tablet",icon:'tablet',online:true},
+    {id:2,name:'Living room TV',icon:'tv',online:false},
+    {id:3,name:'Office notebook with a rather long name',icon:'laptop',online:false}
   ];
   const clone=a=>a.map(d=>Object.assign({},d));
   const S={mode:'rest',conn:true,pending:false,devices:clone(DEF),pin:'',name:'Tablet',phase:'typing',
@@ -333,17 +333,17 @@
   function renderHero(){
     let chip,h,p,btn='',beacon='',icon='tablet';
     if(!S.conn){
-      chip='<i class="dot off"></i>Sin conexión';h='Sin conexión al host';
-      p='Revisá que el servicio de ClueHost esté corriendo en esta PC.';
-      btn='<button class="btn btn-sec btn-sm" type="button" data-act="retry">Reintentar</button>';
+      chip='<i class="dot off"></i>Offline';h='No connection to the host';
+      p='Check that the ClueHost service is running on this PC.';
+      btn='<button class="btn btn-sec btn-sm" type="button" data-act="retry">Retry</button>';
       beacon='still';icon='cloudoff';
     }else if(S.pending){
-      chip='<i class="dot req"></i>1 solicitud';h='Un dispositivo quiere emparejarse.';
-      p='Ingresá el PIN que muestra la tablet.';
+      chip='<i class="dot req"></i>1 request';h='A device wants to pair.';
+      p='Enter the PIN the tablet shows.';
       btn='<button class="btn btn-primary btn-sm" type="button" data-act="open">Ingresar PIN</button>';
       beacon='hot';
     }else{
-      chip='<i class="dot ok"></i>PC-DE-PRUEBA';h='Esperando solicitud';p='Abrí Clue en la tablet y elegí esta PC.';
+      chip='<i class="dot ok"></i>TEST-PC';h='Waiting for request';p='Open Clue on the tablet and choose this PC.';
     }
     hero.innerHTML='<div class="hero-text"><span class="chip">'+chip+'</span><h2>'+h+'</h2><p>'+p+'</p>'+btn+'</div>'+
       '<div class="beacon '+beacon+'"><div class="core">'+ic(icon)+'</div></div>';
@@ -353,29 +353,29 @@
     const n=S.devices.length;
     $('count').textContent=n;
     if(!n){
-      list.innerHTML='<div class="row row-dim row-empty">Ningún dispositivo emparejado.</div>';
+      list.innerHTML='<div class="row row-dim row-empty">No paired devices.</div>';
       allSlot.innerHTML='';return;
     }
     list.innerHTML=S.devices.map(d=>{
       const open=S.menuFor===d.id;
       const nameHtml=S.renaming===d.id
-        ?'<input class="rename" data-id="'+d.id+'" value="'+esc(d.name)+'" aria-label="Nuevo nombre" maxlength="40">'
+        ?'<input class="rename" data-id="'+d.id+'" value="'+esc(d.name)+'" aria-label="New name" maxlength="40">'
         :'<span class="name" title="'+esc(d.name)+'">'+esc(d.name)+'</span>';
       return '<div class="row'+(S.conn?'':' muted')+(S.freshId===d.id?' fresh':'')+'" data-id="'+d.id+'">'+
         '<span class="lead">'+ic(d.icon)+'</span>'+nameHtml+
-        (d.online&&S.conn&&S.renaming!==d.id?'<span class="chip"><i class="dot ok"></i>Conectado</span>':'')+
-        '<button class="more" type="button" data-act="menu" aria-haspopup="menu" aria-expanded="'+open+'" aria-label="Opciones de '+esc(d.name)+'"'+(S.conn?'':' disabled')+'>'+ic('more')+'</button>'+
-        (open?'<div class="menu" role="menu"><button type="button" role="menuitem" data-act="rename">'+ic('edit')+'Renombrar</button>'+
-               '<button type="button" role="menuitem" data-act="unpair">'+ic('linkoff')+'Desemparejar</button></div>':'')+
+        (d.online&&S.conn&&S.renaming!==d.id?'<span class="chip"><i class="dot ok"></i>Connected</span>':'')+
+        '<button class="more" type="button" data-act="menu" aria-haspopup="menu" aria-expanded="'+open+'" aria-label="Options for '+esc(d.name)+'"'+(S.conn?'':' disabled')+'>'+ic('more')+'</button>'+
+        (open?'<div class="menu" role="menu"><button type="button" role="menuitem" data-act="rename">'+ic('edit')+'Rename</button>'+
+               '<button type="button" role="menuitem" data-act="unpair">'+ic('linkoff')+'Unpair</button></div>':'')+
         '</div>';
     }).join('');
     if(S.confirmAll){
-      const q=n===1?'¿Desemparejar el dispositivo? Va a tener que pedir PIN de nuevo.':'¿Desemparejar los '+n+' dispositivos? Van a tener que pedir PIN de nuevo.';
+      const q=n===1?'Unpair the device? It will have to ask for a PIN again.':'Unpair the '+n+' devices? They will have to ask for a PIN again.';
       allSlot.innerHTML='<div class="row row-dim confirm"><span class="txt" title="'+q+'">'+q+'</span>'+
-        '<button class="btn btn-sec btn-sm" type="button" data-act="cancel-all">Cancelar</button>'+
-        '<button class="btn btn-sec btn-sm" type="button" data-act="confirm-all">Desemparejar todos</button></div>';
+        '<button class="btn btn-sec btn-sm" type="button" data-act="cancel-all">Cancel</button>'+
+        '<button class="btn btn-sec btn-sm" type="button" data-act="confirm-all">Unpair all</button></div>';
     }else{
-      allSlot.innerHTML='<button class="row row-dim row-btn" type="button" data-act="ask-all"'+(S.conn?'':' disabled')+'>'+ic('linkoff')+'Desemparejar todos</button>';
+      allSlot.innerHTML='<button class="row row-dim row-btn" type="button" data-act="ask-all"'+(S.conn?'':' disabled')+'>'+ic('linkoff')+'Unpair all</button>';
     }
     if(S.menuFor!==null){
       const m=list.querySelector('.menu');
@@ -394,13 +394,13 @@
       b.classList.toggle('active',ph!=='busy'&&ph!=='success'&&i===S.pin.length&&!nameFocused);
     });
     msg.className='msg';
-    if(ph==='error'){msg.classList.add('alert');msg.innerHTML=ic('warning')+'El PIN no coincide. Revisalo en la tablet.';}
-    else if(ph==='needname'){msg.classList.add('alert');msg.innerHTML=ic('warning')+'Escribí un nombre para el dispositivo.';}
-    else if(ph==='busy'){msg.textContent='Emparejando…';}
-    else{msg.textContent='Se envía solo al completar los 4 dígitos.';}
+    if(ph==='error'){msg.classList.add('alert');msg.innerHTML=ic('warning')+'The PIN doesn\'t match. Check it on the tablet.';}
+    else if(ph==='needname'){msg.classList.add('alert');msg.innerHTML=ic('warning')+'Type a name for the device.';}
+    else if(ph==='busy'){msg.textContent='Pairing…';}
+    else{msg.textContent='It submits by itself once the 4 digits are filled in.';}
     btnPair.disabled=S.pin.length<4||ph==='busy'||!S.name.trim();
     $('doneName').textContent=S.name.trim()||'Tablet';
-    $('hintLabel').textContent=ph==='success'?'Volver':'Ahora no';
+    $('hintLabel').textContent=ph==='success'?'Back':'Not now';
   }
 
   function renderPreview(){
@@ -412,8 +412,8 @@
   function render(){
     app.dataset.mode=S.mode;
     $('reqPill').hidden=!(S.pending&&S.conn&&S.mode==='rest');
-    $('foot').innerHTML=S.conn?'<i class="dot ok"></i>Conectado a PC-DE-PRUEBA · 2026.12.1-test'
-                              :'<i class="dot off"></i>Sin conexión al host · 2026.12.1-test';
+    $('foot').innerHTML=S.conn?'<i class="dot ok"></i>Connected to TEST-PC · 2026.12.1-test'
+                              :'<i class="dot off"></i>No connection to the host · 2026.12.1-test';
     renderHero();renderList();renderStage();renderPreview();
   }
 

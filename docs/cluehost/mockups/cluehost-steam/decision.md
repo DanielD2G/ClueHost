@@ -30,7 +30,7 @@ Home** and **Friends column**. They also agreed on what to drop.
   - Existing pieces map well: `render_hero` + `beacon`, `cover_art`, `chip`/`dot`/`badge`, `group_rows`,
     `confirm_popover`, `section_header`.
 - **All three proposed the same missing element:** a **Steam-style bottom status strip** (like Steam's downloads
-  strip). It shows host status, the active stream ("Tablet de Daniel · 1080p60 HEVC · 24 Mbps"), the pending-request
+  strip). It shows host status, the active stream ("Daniel's tablet · 1080p60 HEVC · 24 Mbps"), the pending-request
   count, and a "Pair a device" button. All options share it, so the shells differ but this live-state home is common.
   Big Picture Home merges it with its key-hint bar.
 
@@ -45,10 +45,10 @@ Home** and **Friends column**. They also agreed on what to drop.
 ## Shared content spec (every option covers all of it)
 
 **Host:**
-- Name: **PC-DE-PRUEBA**
+- Name: **TEST-PC**
 - Version: **2026.12.1**
 - Status: Connected, Ready
-- Stream state: either "Not streaming", or "Streaming to Tablet de Daniel · 1920x1200 · 120 fps · HEVC Main10 ·
+- Stream state: either "Not streaming", or "Streaming to Daniel's tablet · 1920x1200 · 120 fps · HEVC Main10 ·
   40 Mbps"
 
 **Pairing:**
@@ -61,9 +61,9 @@ Home** and **Friends column**. They also agreed on what to drop.
 
 | Device | Status |
 |---|---|
-| Tablet de Daniel | Connected / streaming |
-| Tele del living | Paired, last seen yesterday |
-| Notebook de la oficina con un nombre bastante largo | Paired, last seen 12 days ago |
+| Daniel's tablet | Connected / streaming |
+| Living room TV | Paired, last seen yesterday |
+| Office notebook with a rather long name | Paired, last seen 12 days ago |
 
 - Per-device actions: Rename, Unpair (coral, with confirm).
 - Global action: Unpair all (destructive, with confirm "Unpair all devices? They will need to pair again.").
@@ -114,14 +114,14 @@ pages.
 ├─────────────────┬────────────────────────────────────────────────────┤
 │ ⌕ filter        │ HERO 220 (BG→SURFACE gradient, faint accent glow)  │
 │ THIS PC         │  THIS PC · READY        (eyebrow)                  │
-│ ● PC-DE-PRUEBA  │  PC-DE-PRUEBA           (32-36 px bold)            │
+│ ● TEST-PC  │  TEST-PC           (32-36 px bold)            │
 │ PENDING (1)     │  Waiting for a request / subtitle                  │
 │ ◆ Galaxy Tab S9 │ ┌toolbar: [▶ PAIR A DEVICE] (accent gradient 40px) │
 │ PAIRED (3)      │ │ chips: Paired 3 · Not streaming     [⟳] [⋯]      │
-│ ▢ Tablet de D.. │ ─ content: PAIRED DEVICES rows / activity          │
-│ ▢ Tele del liv. │                                                    │
+│ ▢ Daniel's ta.. │ ─ content: PAIRED DEVICES rows / activity          │
+│ ▢ Living room.. │                                                    │
 ├─────────────────┴────────────────────────────────────────────────────┤
-│ status strip 32: ● Connected · PC-DE-PRUEBA · 2026.12.1 | stream bar │
+│ status strip 32: ● Connected · TEST-PC · 2026.12.1 | stream bar │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -146,7 +146,7 @@ pages.
 
 ```
 ┌ title bar 40 ─────────────────────────────────────────────── – □ × ┐
-├ top bar 52: [≡] ◉  Home  Settings        [⌕ Ctrl+F]   ● PC-DE-PRUEBA ┤
+├ top bar 52: [≡] ◉  Home  Settings        [⌕ Ctrl+F]   ● TEST-PC ┤
 ├──────────────────────────────────────────────────────────────────────┤
 │ HERO capsule (full width, 240): eyebrow · big title · subtitle ·     │
 │   primary action; inline PIN when pending; stream stats when live    │
@@ -178,15 +178,15 @@ pages.
 ┌ title bar 40 ────────────────────────────────────────────── – □ × ┐
 ├──────────┬─────────────────────────────────────┬───────────────────┤
 │ nav 200  │ page header 56: title + actions      │ DEVICES 300       │
-│ ◉ClueHost│                                     │ ◉ PC-DE-PRUEBA    │
+│ ◉ClueHost│                                     │ ◉ TEST-PC    │
 │ Pair     │ Pair page = host overview:           │   ● Ready         │
 │ Apps     │  status card (beacon, title, sub)    │ PENDING (1) ▾     │
 │ Settings │  "How to pair" 3 steps               │  Galaxy Tab S9    │
 │ Logs     │  Network / host info rows            │  [PIN ____][Pair] │
 │ Maint.   │                                     │ STREAMING NOW     │
-│          │ Settings page = category pills +     │  Tablet de Daniel │
+│          │ Settings page = category pills +     │  Daniel's tablet  │
 │          │  rows, search                        │ PAIRED (2) ▾      │
-│          │                                     │  Tele del living  │
+│          │                                     │  Living room TV   │
 │          │                                     │ [+ Pair a device] │
 ├──────────┴─────────────────────────────────────┴───────────────────┤
 │ status strip 28                                                      │

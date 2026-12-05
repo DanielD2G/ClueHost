@@ -1,139 +1,139 @@
 # ClueHost — roadmap
 
-ClueHost es el host propio de [Clue](https://github.com/DanielD2G/Clue): un fork de Vibepollo (`Nonary/Vibepollo`, GPL-3.0) que parte del tag **2.24.0** de `canary`, la misma versión que corre hoy en la PC de referencia. Valen las reglas de `ClueClient/AGENTS.md`:
+ClueHost is [Clue](https://github.com/DanielD2G/Clue)'s own host: a fork of Vibepollo (`Nonary/Vibepollo`, GPL-3.0) starting from the **2.24.0** tag of `canary`, the same version running today on the reference PC. The rules from `ClueClient/AGENTS.md` apply:
 
-- Ninguna optimización entra sin medición contra la línea base.
-- La entrada tiene prioridad sobre el video y el audio.
-- Ninguna cola del pipeline crece más allá de un frame.
-- Los clientes Moonlight y Artemis de serie siguen funcionando. Toda mejora que necesite al cliente se negocia como extensión opcional.
+- No optimization goes in without a measurement against the baseline.
+- Input has priority over video and audio.
+- No pipeline queue grows beyond one frame.
+- The stock Moonlight and Artemis clients keep working. Any improvement that needs the client is negotiated as an optional extension.
 
-Acordado con el usuario el 2026-12-02: fase 0 primero, después **entrada**, después **captura y fluidez**, y al final las extensiones.
+Agreed with the user on 2026-12-02: phase 0 first, then **input**, then **capture and smoothness**, and finally the extensions.
 
-## Dónde está hoy la latencia
+## Where the latency is today
 
-Mediciones de Clue (TB323FU a 165 Hz, HEVC 150 Mbps, Vibepollo P1 con split-frame forzado):
+Clue measurements (TB323FU at 165 Hz, HEVC 150 Mbps, Vibepollo P1 with forced split-frame):
 
-| Tramo | p50 | Fuente |
+| Segment | p50 | Source |
 |---|---|---|
-| Host, de `snapshot` a antes del envío (`hostLatency01ms`) | 1.5 ms | `frames.csv` |
-| Red y ensamblado | ~0–2 ms | traza de Clue |
-| Decode | 2.7 ms | traza de Clue |
-| Frame completo → pantalla real | 17.4 ms | SurfaceFlinger |
-| Botón → frame en cola (POCO Pad, 120 Hz) | 33 ms, de los cuales ~22 ms son "host + red" sin desglosar | `photon.sh` |
+| Host, from `snapshot` to before sending (`hostLatency01ms`) | 1.5 ms | `frames.csv` |
+| Network and assembly | ~0–2 ms | Clue trace |
+| Decode | 2.7 ms | Clue trace |
+| Complete frame → actual display | 17.4 ms | SurfaceFlinger |
+| Button → queued frame (POCO Pad, 120 Hz) | 33 ms, of which ~22 ms are "host + network" without breakdown | `photon.sh` |
 
-`hostLatency01ms` **no incluye** la espera de la grilla de captura ni el envío, así que subestima la latencia real del host (ver F2).
+`hostLatency01ms` **does not include** the wait for the capture grid or the send, so it underestimates the host's real latency (see F2).
 
-## Camino caliente del host (2.24.0)
+## Host hot path (2.24.0)
 
-| Etapa | Qué hace | Archivo | Evaluación |
+| Stage | What it does | File | Assessment |
 |---|---|---|---|
-| Captura DDA | Duerme hasta una grilla fija a los fps del cliente y después hace `snapshot(0ms)` | `src/platform/windows/display_base.cpp:509-546` | Media espera de período en promedio (~3 ms a 165 fps), uno en el peor caso. No entra en `hostLatency` |
-| Captura DDA | `AcquireNextFrame` bloqueante, `CopyResource` con keyed mutex | `display_base.cpp:341`, `display_vram.cpp:2714` | Bien |
-| Captura WGC | Helper fuera de proceso: hasta 3 copias, 2 saltos y 2 keyed mutex | `tools/sunshine_wgc_capture.cpp:1867-2016` | Se usa `ddx`; fuera del camino |
-| Conversión | Pixel shader en otro dispositivo, `AcquireSync(0,3000)` | `display_vram.cpp:507-680` | Bien |
-| Prioridad de GPU | REALTIME (HIGH con HAGS salvo `nv_realtime_hags`) | `display_base.cpp:1134-1179` | Bien |
-| Captura → encode | `safe::event_t` de un solo lugar, el más nuevo pisa | `src/video.h:113`, `video.cpp:3424` | Bien (sin cola) |
-| NVENC | P1, ULL, CBR, VBV de 1 frame, sin B-frames, sincrónico con un frame en vuelo | `src/nvenc/nvenc_base.cpp:385-498, 940-1083` | Bien. Split-frame y two-pass ya configurados en `sunshine.conf` |
-| Encode → envío | `queue_t` de 32 que se vacía al desbordar; salto a `videoBroadcastThread` | `video.cpp:3737-3765`, `stream.cpp:2414` | Un salto de hilo; 2–3 memcpy de frame completo |
-| FEC | RS por bloque en el hilo de envío, asigna por bloque | `stream.cpp:1302-1378` | Bien |
-| Pacing | 800 Mbps fijos, el frame siguiente espera la cola del anterior | `stream.cpp:2752, 2955, 3102` | ~0.3 ms por frame a 1 GbE: bajo |
-| Entrada | Un solo hilo de `task_pool`, prioridad normal, compartido con otras tareas | `src/main.cpp:725`, `src/input.cpp:2081-2219` | **Riesgo**: la entrada puede esperar detrás de otras tareas |
-| Control ENet | `iterate(5ms o 150ms)`, un evento por pasada | `stream.cpp:2295` | El rumble puede esperar hasta 150 ms sin tráfico entrante |
-| Audio | WASAPI compartido (~10 ms), Opus de 5 ms | `platform/windows/audio.cpp:410` | Aceptable |
-| Extensiones | `x-ss-video.captureTiming` (timestamp de captura + sync de reloj), FEC status `0x5502`, RFI | `rtsp.cpp:2169`, `stream.cpp:1744` | Base para F3 |
+| DDA capture | Sleeps until a fixed grid at the client's fps and then does `snapshot(0ms)` | `src/platform/windows/display_base.cpp:509-546` | Half a period of waiting on average (~3 ms at 165 fps), one in the worst case. Not included in `hostLatency` |
+| DDA capture | Blocking `AcquireNextFrame`, `CopyResource` with keyed mutex | `display_base.cpp:341`, `display_vram.cpp:2714` | Fine |
+| WGC capture | Out-of-process helper: up to 3 copies, 2 hops and 2 keyed mutexes | `tools/sunshine_wgc_capture.cpp:1867-2016` | `ddx` is used; off the path |
+| Conversion | Pixel shader on another device, `AcquireSync(0,3000)` | `display_vram.cpp:507-680` | Fine |
+| GPU priority | REALTIME (HIGH with HAGS unless `nv_realtime_hags`) | `display_base.cpp:1134-1179` | Fine |
+| Capture → encode | Single-slot `safe::event_t`, newest overwrites | `src/video.h:113`, `video.cpp:3424` | Fine (no queue) |
+| NVENC | P1, ULL, CBR, 1-frame VBV, no B-frames, synchronous with one frame in flight | `src/nvenc/nvenc_base.cpp:385-498, 940-1083` | Fine. Split-frame and two-pass already configured in `sunshine.conf` |
+| Encode → send | 32-slot `queue_t` that is flushed on overflow; hop to `videoBroadcastThread` | `video.cpp:3737-3765`, `stream.cpp:2414` | One thread hop; 2–3 full-frame memcpys |
+| FEC | Per-block RS on the send thread, allocates per block | `stream.cpp:1302-1378` | Fine |
+| Pacing | Fixed 800 Mbps, the next frame waits for the previous one's tail | `stream.cpp:2752, 2955, 3102` | ~0.3 ms per frame at 1 GbE: low |
+| Input | A single `task_pool` thread, normal priority, shared with other tasks | `src/main.cpp:725`, `src/input.cpp:2081-2219` | **Risk**: input can wait behind other tasks |
+| ENet control | `iterate(5ms or 150ms)`, one event per pass | `stream.cpp:2295` | Rumble can wait up to 150 ms without incoming traffic |
+| Audio | Shared WASAPI (~10 ms), 5 ms Opus | `platform/windows/audio.cpp:410` | Acceptable |
+| Extensions | `x-ss-video.captureTiming` (capture timestamp + clock sync), FEC status `0x5502`, RFI | `rtsp.cpp:2169`, `stream.cpp:1744` | Basis for F3 |
 
-## Estado (2026-12-02)
+## Status (2026-12-02)
 
-| Fase | Estado | Detalle |
+| Phase | Status | Detail |
 |---|---|---|
-| F0 build e instalación | Hecho | MSYS2 UCRT64 + .NET 8 SDK; `tools/clue/install.sh`, `setup-admin.ps1` (firewall + `ClueHostService`), `switch.ps1` |
-| F0 línea base A/A | Hecho, 1 corrida por host | ClueHost = Apollo dentro de 0.1 ms. El contenido no llegó a 165 fps (ver informe) |
-| F0.4 instrumentación | Parcial | Logs present→snapshot y recepción→inyección. Falta el log por frame de encode/envío |
-| F1 entrada | Implementado | Hilo propio de alta prioridad. En reposo, recepción→inyección = 0.03 ms. Falta A/B con contención |
-| F2 follow-present | Implementado, apagado por defecto | En el host, −2 ms de present→snapshot. Con reloj sincronizado (F3), captura→pantalla no cambia (±1 ms entre rondas) |
-| F3 captureTiming | Hecho (instrumentación) | ClueHost manda el present de DWM y Clue (`feat/capture-timing`) negocia, sincroniza el reloj y registra captura→completo (p50 ~5 ms) y captura→pantalla. Falta el reporte de fase de vsync y el feedback por frame |
-| Solo Windows | Hecho (archivos enteros) | Rama `clue/windows-only` integrada. Quedan bloques `#ifdef` en archivos compartidos y submódulos de Linux |
-| App nativa, etapa 1 | Hecho | `cluehost-app.exe` (Rust/GPUI) con pipe de control `\\.\pipe\ClueHost.Control`, bandeja y la sección Emparejar (diseño "Momento"). `install.sh` la instala. A/B: el host no cambia (hostLatency 1.7 / 2.0 ms en los dos builds) |
-| App nativa, etapas 2–4 | Hecho | Páginas Apps, Video, Display, Input, Audio, Advanced, Logs y Maintenance, en inglés. Los ajustes salen de `assets/clue/settings_schema.json` (comandos `settings.*`, `devices.*`); apps por `apps.*` con portadas en base64; logs por `logs.read` (offset + `file_id` que cambia al rotar); estado por `maintenance.status`; buscar actualizaciones contra GitHub releases (solo aviso y link). `cluehostctl call <cmd> [json]` para probar el pipe a mano |
+| F0 build and install | Done | MSYS2 UCRT64 + .NET 8 SDK; `tools/clue/install.sh`, `setup-admin.ps1` (firewall + `ClueHostService`), `switch.ps1` |
+| F0 A/A baseline | Done, 1 run per host | ClueHost = Apollo within 0.1 ms. The content did not reach 165 fps (see report) |
+| F0.4 instrumentation | Partial | present→snapshot and receive→inject logs. The per-frame encode/send log is missing |
+| F1 input | Implemented | Dedicated high-priority thread. At idle, receive→inject = 0.03 ms. A/B under contention is missing |
+| F2 follow-present | Implemented, off by default | On the host, −2 ms of present→snapshot. With a synchronized clock (F3), capture→display does not change (±1 ms between rounds) |
+| F3 captureTiming | Done (instrumentation) | ClueHost sends the DWM present and Clue (`feat/capture-timing`) negotiates, syncs the clock and records capture→complete (p50 ~5 ms) and capture→display. The vsync phase report and per-frame feedback are missing |
+| Windows only | Done (whole files) | Branch `clue/windows-only` merged. `#ifdef` blocks in shared files and Linux submodules remain |
+| Native app, stage 1 | Done | `cluehost-app.exe` (Rust/GPUI) with control pipe `\\.\pipe\ClueHost.Control`, tray and the Pair section ("Momento" design). `install.sh` installs it. A/B: the host does not change (hostLatency 1.7 / 2.0 ms in both builds) |
+| Native app, stages 2–4 | Done | Apps, Video, Display, Input, Audio, Advanced, Logs and Maintenance pages, in English. Settings come from `assets/clue/settings_schema.json` (`settings.*`, `devices.*` commands); apps via `apps.*` with base64 covers; logs via `logs.read` (offset + `file_id` that changes on rotation); status via `maintenance.status`; update check against GitHub releases (notice and link only). `cluehostctl call <cmd> [json]` to test the pipe by hand |
 
-Informes: [measurements/2026-12-02-f0-f1-f2.md](measurements/2026-12-02-f0-f1-f2.md), [measurements/2026-12-02-f3-capture-timing.md](measurements/2026-12-02-f3-capture-timing.md) y [measurements/2026-12-03-native-ui-stage1.md](measurements/2026-12-03-native-ui-stage1.md).
+Reports: [measurements/2026-12-02-f0-f1-f2.md](measurements/2026-12-02-f0-f1-f2.md), [measurements/2026-12-02-f3-capture-timing.md](measurements/2026-12-02-f3-capture-timing.md) and [measurements/2026-12-03-native-ui-stage1.md](measurements/2026-12-03-native-ui-stage1.md).
 
-## Fases
+## Phases
 
-### F0 — Arranque y línea base
+### F0 — Bootstrap and baseline
 
-1. **Compilar en Windows.** MSYS2 UCRT64 con los paquetes de `ci-windows.yml` y `cmake -B build -G Ninja`. Sin WebRTC ni drivers propios: se reusan los drivers de la instalación de Apollo.
-2. **Instalar sin pisar Apollo.** Paquete portable (`package_portable`) en `C:\ClueHost`, con config propia y las credenciales copiadas, para que la tablet ya emparejada lo reconozca. Para cambiar de host: se detiene `ApolloService`, se corre ClueHost y después se restaura el servicio. `tools/clue/` trae scripts para cambiar en los dos sentidos.
-3. **Línea base.** Con `ClueClient/tools/sweep.sh 120 "forceh265 150000 165"`, dos corridas contra Vibepollo 2.24.0 de serie y dos contra ClueHost sin cambios, alternadas. El build propio tiene que dar lo mismo que el oficial (control A/A). Para la entrada, `photon.sh` con `tools/host/gamepad-photon.html`.
-4. **Instrumentación del host.** Log por frame (capture → encode → primer y último paquete enviado) y por evento de entrada (recepción → inyección), para desglosar lo que hoy `hostLatency01ms` no ve.
+1. **Build on Windows.** MSYS2 UCRT64 with the packages from `ci-windows.yml` and `cmake -B build -G Ninja`. No WebRTC or own drivers: the drivers from the Apollo install are reused.
+2. **Install without overwriting Apollo.** Portable package (`package_portable`) in `C:\ClueHost`, with its own config and the credentials copied over, so the already-paired tablet recognizes it. To switch hosts: stop `ApolloService`, run ClueHost and then restore the service. `tools/clue/` has scripts to switch both ways.
+3. **Baseline.** With `ClueClient/tools/sweep.sh 120 "forceh265 150000 165"`, two runs against stock Vibepollo 2.24.0 and two against unmodified ClueHost, alternated. Our build has to match the official one (A/A control). For input, `photon.sh` with `tools/host/gamepad-photon.html`.
+4. **Host instrumentation.** Per-frame log (capture → encode → first and last packet sent) and per input event (receive → inject), to break down what `hostLatency01ms` does not see today.
 
-**Riesgo:** bajo. El build local puede diferir del oficial (WebRTC, TrueHDR, firma), y eso lo detecta el A/A.
+**Risk:** low. The local build may differ from the official one (WebRTC, TrueHDR, signing), and the A/A detects that.
 
-### F1 — Entrada (prioridad máxima)
+### F1 — Input (top priority)
 
-- **Hilo de entrada propio** con prioridad alta (y MMCSS), en lugar del `task_pool` compartido. El procesamiento y la inyección pasan apenas llega el paquete; el coalescing de `batch()` solo actúa si el hilo se atrasa.
-- **Instrumentación:** recepción ENet → `SendInput`/ViGEm, con p50 y p99 en el log.
-- **Medición:** `photon.sh` 100 pulsaciones × 2 corridas por variante, alternadas, más el tramo recepción → inyección del log.
-- **Ganancia esperada:** bajar el p99 de entrada cuando el `task_pool` está ocupado. En reposo, el p50 puede no moverse.
-- **Riesgo:** bajo. Hay que mantener el orden de los eventos y el contrato con VHF y ViGEm.
+- **Dedicated input thread** with high priority (and MMCSS), instead of the shared `task_pool`. Processing and injection happen as soon as the packet arrives; `batch()` coalescing only kicks in if the thread falls behind.
+- **Instrumentation:** ENet receive → `SendInput`/ViGEm, with p50 and p99 in the log.
+- **Measurement:** `photon.sh` 100 presses × 2 runs per variant, alternated, plus the receive → inject segment from the log.
+- **Expected gain:** lower input p99 when the `task_pool` is busy. At idle, p50 may not move.
+- **Risk:** low. Event order and the contract with VHF and ViGEm have to be preserved.
 
-### F2 — Captura que sigue al present (fluidez y latencia de video)
+### F2 — Capture that follows the present (smoothness and video latency)
 
-- Con DDA, en vez de dormir hasta la grilla y muestrear, esperar el frame con `AcquireNextFrame(timeout)` y mandarlo apenas llega. La grilla queda solo como tope de tasa: si llega antes del próximo slot, se manda igual y el slot se corre. Va detrás de una opción de config, así se puede comparar A/B.
-- **Medición:** `hostLatency01ms` no captura esta mejora. Se mide con el desfase present → snapshot del nuevo log del host y, del lado del cliente, con completo → pantalla y cadencia de SurfaceFlinger (`sweep.sh`).
-- **Ganancia esperada:** ~media espera de período en promedio (~3 ms a 165 fps) entre el present del juego y la captura.
-- **Riesgo:** medio. Con contenido de escritorio a 660 Hz (display virtual a 4×) puede subir la tasa de frames o el jitter del timestamp. Se protege con el tope de tasa.
+- With DDA, instead of sleeping until the grid and sampling, wait for the frame with `AcquireNextFrame(timeout)` and send it as soon as it arrives. The grid stays only as a rate cap: if it arrives before the next slot, it is sent anyway and the slot shifts. It sits behind a config option, so A/B comparison is possible.
+- **Measurement:** `hostLatency01ms` does not capture this improvement. It is measured with the present → snapshot offset from the new host log and, on the client side, with complete → display and SurfaceFlinger cadence (`sweep.sh`).
+- **Expected gain:** ~half a period of waiting on average (~3 ms at 165 fps) between the game's present and the capture.
+- **Risk:** medium. With desktop content at 660 Hz (virtual display at 4×) the frame rate or the timestamp jitter may increase. The rate cap guards against it.
 
-### F3 — Extensiones host↔cliente (`x-clue-*`)
+### F3 — Host↔client extensions (`x-clue-*`)
 
-- **Reporte de fase de vsync** del cliente al host: el host alinea su grilla de captura/encode a la fase del panel y elimina el batido de relojes (ciclo de ~50 s a 120.02 fps).
-- **Feedback por frame:** completado y presentación por frame. Sirve para el control de tasa y para cerrar el lazo de latencia.
-- Se negocia en el SDP con prefijo propio, después de las líneas de serie, y con un rango de tipos de control propio (por ejemplo `0x7A00`–`0x7AFF`). Se reusa el sync de reloj de `captureTiming`.
-- **Medición:** cadencia de SurfaceFlinger (repeticiones por minuto) y completo → pantalla.
-- **Riesgo:** medio. Necesita cambios en `moonlight-common-c` del cliente.
+- **Vsync phase report** from client to host: the host aligns its capture/encode grid to the panel's phase and removes clock beating (~50 s cycle at 120.02 fps).
+- **Per-frame feedback:** completion and presentation per frame. Useful for rate control and to close the latency loop.
+- Negotiated in the SDP with our own prefix, after the stock lines, and with our own range of control types (for example `0x7A00`–`0x7AFF`). The `captureTiming` clock sync is reused.
+- **Measurement:** SurfaceFlinger cadence (repeats per minute) and complete → display.
+- **Risk:** medium. Needs changes in the client's `moonlight-common-c`.
 
-### Más adelante
+### Later
 
-- **Solo Windows.** ClueHost se desarrolla únicamente para Windows (decisión del 2026-12-02). Se puede borrar el código de Linux, macOS y FreeBSD (`src/platform/linux`, `src/platform/macos`, sus workflows y empaquetados) cuando convenga. Mientras tanto no se lo mantiene ni se lo prueba.
-- Envío pipelineado por slices (slice i → bloque FEC i), si NVENC en Blackwell entrega salida parcial.
-- Pacing según el enlace real en vez de 800 Mbps fijos (ganancia chica a 1 GbE).
-- FEC adaptativo con el reporte `0x5502` y LTR con ACK.
-- Captura IddCx frame-push (ya existe opt-in en 2.24.0): medirla contra DDA.
+- **Windows only.** ClueHost is developed for Windows only (decision of 2026-12-02). The Linux, macOS and FreeBSD code (`src/platform/linux`, `src/platform/macos`, their workflows and packaging) can be deleted whenever convenient. Meanwhile it is neither maintained nor tested.
+- Pipelined sending by slices (slice i → FEC block i), if NVENC on Blackwell delivers partial output.
+- Pacing based on the real link instead of a fixed 800 Mbps (small gain at 1 GbE).
+- Adaptive FEC with the `0x5502` report and LTR with ACK.
+- IddCx frame-push capture (already an opt-in in 2.24.0): measure it against DDA.
 
-## Cómo se mide
+## How we measure
 
-| Herramienta | Qué da |
+| Tool | What it gives |
 |---|---|
-| `ClueClient/tools/sweep.sh 120 "forceh265 150000 165"` | Cadencia de SurfaceFlinger, completo → pantalla, decode, `hostLatency01ms` y lo que logueó el host en esa corrida |
-| `ClueClient/tools/measure.sh` | Una corrida en un modo de pacing |
-| `ClueClient/tools/photon.sh 100` | Botón → frame en cola, sin cámara |
-| Log por frame de ClueHost (F0.4) | Captura, encode y envío en el reloj del host |
+| `ClueClient/tools/sweep.sh 120 "forceh265 150000 165"` | SurfaceFlinger cadence, complete → display, decode, `hostLatency01ms` and what the host logged in that run |
+| `ClueClient/tools/measure.sh` | One run in one pacing mode |
+| `ClueClient/tools/photon.sh 100` | Button → queued frame, without a camera |
+| ClueHost per-frame log (F0.4) | Capture, encode and send on the host clock |
 
-Siempre corridas alternadas (A, B, A, B) de al menos 120 s. Los resultados van a `docs/clue/measurements/`.
+Always alternated runs (A, B, A, B) of at least 120 s. Results go to `docs/clue/measurements/`.
 
-## Actualización 2026-12-02 (tarde): 165 fps y desglose
+## Update 2026-12-02 (afternoon): 165 fps and breakdown
 
-- **Contenido a 165 fps:** se logra con Chrome sin vsync y el limitador RTSS del host. Nueva línea base: captura→pantalla ~22–24 ms y captura→completo ~4.8 ms ([informe](measurements/2026-12-02-165fps-host-breakdown.md)).
-- **F2 eliminada:** con el display virtual a 4× monopolizaba el lock de D3D11 y dejaba el stream en 18 fps.
-- **Host en su piso:** present→enviado ~2.5 ms, con NVENC ~1.5 ms (el split forzado ahorra 1 ms; AV1 no es más rápido).
-- **Entrada:** con la app nativa `tools/clue/photon`, botón→frame en cola da ~17 ms. La página de Chrome agregaba ~48 ms. ViGEm y VHF dan lo mismo.
-- **Próximos tramos grandes, fuera del host:** SurfaceFlinger en la tablet (~17 ms) y Wi-Fi (~2 ms por sentido). Del lado del host solo quedan décimas.
+- **Content at 165 fps:** achieved with Chrome without vsync and the host's RTSS limiter. New baseline: capture→display ~22–24 ms and capture→complete ~4.8 ms ([report](measurements/2026-12-02-165fps-host-breakdown.md)).
+- **F2 removed:** with the virtual display at 4× it monopolized the D3D11 lock and left the stream at 18 fps.
+- **Host at its floor:** present→sent ~2.5 ms, with NVENC ~1.5 ms (forced split saves 1 ms; AV1 is not faster).
+- **Input:** with the native app `tools/clue/photon`, button→queued frame is ~17 ms. The Chrome page added ~48 ms. ViGEm and VHF give the same result.
+- **Next big segments, outside the host:** SurfaceFlinger on the tablet (~17 ms) and Wi-Fi (~2 ms each way). On the host side only tenths of a millisecond remain.
 
-## Hallazgo 2026-12-02 (noche): el display virtual renderizaba por software
+## Finding 2026-12-02 (night): the virtual display was rendering in software
 
-Con un generador de ruido nativo (`tools/clue/photon/clue_noise.cpp`, cambia todos los pixels en cada frame a 165 fps exactos), la captura no pasaba de **~50 fps** y la app misma de **~76 fps**: `Present` quedaba bloqueado. La GPU estaba ociosa y `WUDFHost.exe` (proceso del driver `sunshinevirtualdisplaydriver.dll`) estaba al **100 % de un núcleo**.
+With a native noise generator (`tools/clue/photon/clue_noise.cpp`, changes every pixel on every frame at exactly 165 fps), capture did not go above **~50 fps** and the app itself not above **~76 fps**: `Present` was blocking. The GPU was idle and `WUDFHost.exe` (the process of the `sunshinevirtualdisplaydriver.dll` driver) was at **100 % of one core**.
 
-- **Causa:** el driver tenía cargado `D3D10Warp.dll` (render por software). En ETW (proveedor `3d5d3bd9-8500-4523-9334-583f4b5e6f80`) cada asignación de swapchain mostraba esta secuencia: `RenderDeviceFallback`, con `D3D11CreateDevice` sobre la RTX (LUID correcto) fallando con `0x8007000E` (`E_OUTOFMEMORY`); después un dispositivo WARP, y `SwapChainSetDevice` fallando con `E_INVALIDARG`. Así 318 veces en 6 s.
-- El proceso del driver tenía **83 874 handles** abiertos, acumulados desde las 14:30 a lo largo de decenas de streams. Hay una fuga en el driver (o en IddCx) que termina agotando los recursos de GPU del proceso.
-- **Efecto:** cada frame pasa por la CPU. Con movimiento de pantalla completa (juegos), la captura cae a ~50 fps y aparecen tirones. Le pasa igual a Apollo, que usa el mismo driver. Probablemente explica los "49 fps" con Apollo.
-- **Arreglo inmediato:** reiniciar la PC. `pnputil /restart-device` deja el dispositivo pendiente de reinicio.
-- **Pendiente:** encontrar la fuga en `third-party/libvirtualdisplay` (`driver_main.cpp`, ciclo de asignación y retiro de swapchains) y que ClueHost detecte el fallback a WARP (handles del `WUDFHost` o `D3D10Warp.dll` cargado) y avise.
+- **Cause:** the driver had `D3D10Warp.dll` loaded (software rendering). In ETW (provider `3d5d3bd9-8500-4523-9334-583f4b5e6f80`) every swapchain assignment showed this sequence: `RenderDeviceFallback`, with `D3D11CreateDevice` on the RTX (correct LUID) failing with `0x8007000E` (`E_OUTOFMEMORY`); then a WARP device, and `SwapChainSetDevice` failing with `E_INVALIDARG`. That happened 318 times in 6 s.
+- The driver process had **83 874 handles** open, accumulated since 14:30 over dozens of streams. There is a leak in the driver (or in IddCx) that ends up exhausting the process's GPU resources.
+- **Effect:** every frame goes through the CPU. With full-screen motion (games), capture drops to ~50 fps and stutters appear. Apollo is affected the same way, since it uses the same driver. It probably explains the "49 fps" with Apollo.
+- **Immediate fix:** reboot the PC. `pnputil /restart-device` leaves the device pending a reboot.
+- **Pending:** find the leak in `third-party/libvirtualdisplay` (`driver_main.cpp`, swapchain assignment and release cycle) and have ClueHost detect the fallback to WARP (`WUDFHost` handles or `D3D10Warp.dll` loaded) and warn.
 
-## Actualización 2026-12-02 (noche): picos eliminados
+## Update 2026-12-02 (night): spikes eliminated
 
-[Informe](measurements/2026-12-02-peaks.md).
+[Report](measurements/2026-12-02-peaks.md).
 
-- Después de reiniciar, el display virtual vuelve a la GPU: ruido real a 165 fps, captura cada 6.06 ms exactos y `hostLatency` p99 de 1.6 ms. ClueHost detecta y avisa si el driver vuelve a caer a WARP.
-- **QP mínimo activado por defecto** (HEVC 23): el frame posterior a una escena quieta baja de 2.5 MB a 710 kB, y queue→present p99 de ~120 ms a ~23 ms.
-- El FEC ya no se apaga en frames grandes: baja el porcentaje para entrar en 4 bloques.
-- DSCP verificado en captura: video CS5, audio y control CS7.
+- After rebooting, the virtual display goes back to the GPU: real noise at 165 fps, capture every 6.06 ms exactly and `hostLatency` p99 of 1.6 ms. ClueHost detects and warns if the driver falls back to WARP again.
+- **Minimum QP enabled by default** (HEVC 23): the frame after a still scene drops from 2.5 MB to 710 kB, and queue→present p99 from ~120 ms to ~23 ms.
+- FEC no longer turns off on large frames: it lowers the percentage to fit in 4 blocks.
+- DSCP verified in capture: video CS5, audio and control CS7.

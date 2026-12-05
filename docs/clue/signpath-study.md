@@ -1,181 +1,181 @@
-# Firmar ClueHost con SignPath Foundation: estudio
+# Signing ClueHost with SignPath Foundation: study
 
-Estado al 4 de diciembre de 2026. Es solo estudio: no cambia código ni CI, y no se envió ninguna postulación.
+Status as of December 4, 2026. This is a study only: it changes no code or CI, and no application was sent.
 
-## La respuesta corta
+## The short answer
 
-**Todavía no podemos postularnos. Probablemente sí podamos después del primer release, con una condición abierta sobre los drivers.**
+**We cannot apply yet. We can probably apply after the first release, with one open condition about the drivers.**
 
-- **Lo que hoy nos frena:** SignPath Foundation pide que el proyecto ya esté publicado en la forma que se quiere firmar, y para programas ejecutables pide una reputación verificable. ClueHost se creó el 2 de diciembre de 2026 y no tiene ningún release. Nos postulamos después de publicar `0.1.0` (con la firma autofirmada) y de juntar algo de uso visible.
-- **La condición abierta:** los términos prohíben firmar binarios de otros proyectos con nuestra cuenta. El catálogo `.cat` del gamepad VHF y el de la pantalla virtual los produce otro proyecto (`Nonary/libvirtualgamepad` y `libvirtualdisplay`). Vibepollo los puede firmar porque Nonary mantiene los tres repos. Nosotros no. Hay dos salidas: **preguntarle a SignPath por escrito** en la postulación, o **compilar el paquete del driver desde el código fuente en nuestro CI**, para que el catálogo sea un artefacto nuestro. Mientras no esté resuelto, el instalador y nuestros binarios sí se pueden firmar con SignPath, y los drivers siguen con el certificado autofirmado de ClueHost.
-- **Si se resuelve**, la firma de SignPath Foundation alcanza para instalar el gamepad en una PC limpia sin tocar `Root`: es un driver UMDF (modo usuario), así que no necesita firma de Microsoft, y basta con agregar el certificado del publicador a `TrustedPublisher`. Eso es lo que hace Vibepollo hoy.
+- **What holds us back today:** SignPath Foundation requires the project to already be released in the form that is to be signed, and for executables it requires a verifiable reputation. ClueHost was created on December 2, 2026 and has no release. We apply after publishing `0.1.0` (with the self-signed signature) and gathering some visible usage.
+- **The open condition:** the terms forbid signing other projects' binaries with our account. The `.cat` catalog of the VHF gamepad and the one of the virtual display are produced by another project (`Nonary/libvirtualgamepad` and `libvirtualdisplay`). Vibepollo can sign them because Nonary maintains all three repos. We do not. There are two ways out: **ask SignPath in writing** in the application, or **build the driver package from source in our CI**, so that the catalog is an artifact of ours. Until that is resolved, the installer and our binaries can be signed with SignPath, and the drivers stay on ClueHost's self-signed certificate.
+- **If it is resolved**, the SignPath Foundation signature is enough to install the gamepad on a clean PC without touching `Root`: it is a UMDF (user-mode) driver, so it does not need a Microsoft signature, and adding the publisher's certificate to `TrustedPublisher` is enough. That is what Vibepollo does today.
 
-## 1. Requisitos de SignPath Foundation
+## 1. SignPath Foundation requirements
 
-Fuente principal: los términos, <https://signpath.org/terms>. El formulario está en <https://signpath.org/apply>.
+Main source: the terms, <https://signpath.org/terms>. The form is at <https://signpath.org/apply>.
 
-| Requisito | Qué dice | ClueHost hoy |
+| Requirement | What it says | ClueHost today |
 | --- | --- | --- |
-| Licencia | Licencia open source aprobada por la OSI, sin doble licencia comercial, para todos los componentes. | ✅ GPL-3.0. El driver VHF es MIT. |
-| Sin partes propietarias | El proyecto no puede tener componentes propietarios. | ⚠️ Hay que revisar qué se empaqueta. `nvngx_truehdr.dll` (runtime de NVIDIA) es propietario. El `build.ps1` de #6 no lo pide, pero tampoco lo excluye: hay que confirmarlo en un payload real antes de postular. |
-| Ya publicado | El proyecto "must already be released in the form that should be signed". | ❌ No hay ningún release. Se cumple con `0.1.0`. |
-| Reputación | Para ejecutables piden "a certain verifiable reputation". El formulario pide enlaces que muestren que el proyecto es usado o confiable (prensa, descargas, estadísticas de GitHub). No publican números. | ❌ Repo de 2 días, sin descargas. La decisión queda a criterio de la fundación. |
-| Mantenimiento | Proyecto mantenido activamente. | ✅ |
-| Quién se postula | El equipo que firma tiene que desarrollar el proyecto y ser dueño del repo. No dice que un mantenedor solo no pueda. | ✅ Daniel es el dueño de `DanielD2G/ClueHost`. No está confirmado que acepten proyectos de una sola persona, pero Vibepollo tiene a una sola persona en todos los roles. |
-| Forks | Se puede firmar una versión modificada de otro proyecto si el original publica builds firmados, si el fork es visible (por ejemplo el fork de GitHub), si las ramas que se firman salen de ramas que el original firma, y si se revisa el código que entra del original. | ✅ Es fork de GitHub de `Nonary/Vibepollo`, que firma con SignPath Foundation. ⚠️ `master` ya se separó bastante del original; conviene explicarlo en la postulación. |
-| Binarios de terceros | Solo se firma lo que se compila del código propio. Los binarios de otros proyectos no se firman con nuestra cuenta, pero sí pueden ir sin firmar dentro de un instalador firmado. | ⚠️ El `.cat` del gamepad y el de la pantalla virtual (ver la sección 2). |
-| Exclusiones | Malware o software no deseado, herramientas que explotan o evitan seguridad, cambios en el sistema sin avisar, instaladores sin desinstalador, recolección de datos sin política de privacidad. | ✅ El instalador avisa lo que instala (servicio, drivers, firewall) y tiene desinstalador. |
-| Política de firma publicada | Una sección o enlace "Code signing policy" en la página principal y en la de descargas, con la frase de crédito, los roles y la privacidad. | ❌ Falta. Hay un borrador en el anexo A. |
-| Roles | Autores, revisores (todo cambio de alguien que no es committer se revisa) y aprobadores (cada pedido de firma lo aprueba alguien de confianza). | ✅ Daniel en los tres roles, como Nonary en Vibepollo. |
-| MFA | Todo el equipo usa autenticación de dos factores en SignPath y en el repo. | ❓ Daniel lo confirma. |
-| Metadatos | El nombre de producto de los binarios firmados tiene que coincidir con el nombre del proyecto, y la versión tiene que ser la misma en todo el build. | ❌ Los binarios C++ dicen `ProductName = Vibepollo` (`project(Vibepollo ...)` en `CMakeLists.txt`, que usa `src/platform/windows/windows.rc`). Los binarios Rust no tienen recurso de versión. Hay que corregirlo antes del primer pedido de firma. |
+| License | An OSI-approved open source license, with no commercial dual licensing, for every component. | ✅ GPL-3.0. The VHF driver is MIT. |
+| No proprietary parts | The project cannot have proprietary components. | ⚠️ What gets packaged needs checking. `nvngx_truehdr.dll` (NVIDIA runtime) is proprietary. The `build.ps1` in #6 does not ask for it, but does not exclude it either: it has to be confirmed in a real payload before applying. |
+| Already released | The project "must already be released in the form that should be signed". | ❌ There is no release. Met with `0.1.0`. |
+| Reputation | For executables they ask for "a certain verifiable reputation". The form asks for links showing that the project is used or trusted (press, downloads, GitHub statistics). They publish no numbers. | ❌ 2-day-old repo, no downloads. The decision is at the foundation's discretion. |
+| Maintenance | Actively maintained project. | ✅ |
+| Who applies | The signing team has to develop the project and own the repo. It does not say a single maintainer cannot. | ✅ Daniel owns `DanielD2G/ClueHost`. It is not confirmed that they accept one-person projects, but Vibepollo has one person in every role. |
+| Forks | A modified version of another project can be signed if the original publishes signed builds, if the fork is visible (for example the GitHub fork), if the signed branches come from branches the original signs, and if code coming in from the original is reviewed. | ✅ It is a GitHub fork of `Nonary/Vibepollo`, which signs with SignPath Foundation. ⚠️ `master` has already diverged quite a bit from the original; it is worth explaining in the application. |
+| Third-party binaries | Only what is built from your own code is signed. Other projects' binaries are not signed with our account, but they can ship unsigned inside a signed installer. | ⚠️ The gamepad's `.cat` and the virtual display's (see section 2). |
+| Exclusions | Malware or unwanted software, tools that exploit or bypass security, system changes without notice, installers without an uninstaller, data collection without a privacy policy. | ✅ The installer states what it installs (service, drivers, firewall) and has an uninstaller. |
+| Published signing policy | A "Code signing policy" section or link on the home page and the downloads page, with the credit sentence, the roles and privacy. | ❌ Missing. There is a draft in appendix A. |
+| Roles | Authors, reviewers (every change from a non-committer is reviewed) and approvers (each signing request is approved by someone trusted). | ✅ Daniel in all three roles, like Nonary in Vibepollo. |
+| MFA | The whole team uses two-factor authentication in SignPath and in the repo. | ❓ Daniel to confirm. |
+| Metadata | The product name of the signed binaries has to match the project name, and the version has to be the same across the whole build. | ❌ The C++ binaries say `ProductName = Vibepollo` (`project(Vibepollo ...)` in `CMakeLists.txt`, used by `src/platform/windows/windows.rc`). The Rust binaries have no version resource. It has to be fixed before the first signing request. |
 
-La fundación revisa la reputación y el control del proyecto una sola vez, al principio. Puede suspender la cuenta sin aviso y revocar el certificado si se rompen los términos (<https://signpath.org/terms>).
+The foundation reviews the project's reputation and control only once, at the start. It can suspend the account without notice and revoke the certificate if the terms are broken (<https://signpath.org/terms>).
 
-## 2. Cómo lo hace Vibepollo, y qué cambia para un fork
+## 2. How Vibepollo does it, and what changes for a fork
 
-ClueHost heredó toda la integración de Vibepollo. Está en el repo, aunque nuestro CI no la usa:
+ClueHost inherited all of Vibepollo's integration. It is in the repo, although our CI does not use it:
 
-- [`docs/signpath/README.md`](../signpath/README.md) explica el flujo.
-- [`docs/signpath/msi-file-apollo.artifact-config.xml`](../signpath/msi-file-apollo.artifact-config.xml) y [`setup-exe.artifact-config.xml`](../signpath/setup-exe.artifact-config.xml) son copias de las configuraciones del portal.
-- [`.github/actions/signpath-submit-and-wait/action.yml`](../../.github/actions/signpath-submit-and-wait/action.yml) envía el pedido con `signpath/github-action-submit-signing-request` v2 y espera el resultado.
-- [`.github/workflows/sign-release.yml`](../../.github/workflows/sign-release.yml) y [`ci-windows.yml`](../../.github/workflows/ci-windows.yml) arman el release.
+- [`docs/signpath/README.md`](../signpath/README.md) explains the flow.
+- [`docs/signpath/msi-file-apollo.artifact-config.xml`](../signpath/msi-file-apollo.artifact-config.xml) and [`setup-exe.artifact-config.xml`](../signpath/setup-exe.artifact-config.xml) are copies of the portal configurations.
+- [`.github/actions/signpath-submit-and-wait/action.yml`](../../.github/actions/signpath-submit-and-wait/action.yml) submits the request with `signpath/github-action-submit-signing-request` v2 and waits for the result.
+- [`.github/workflows/sign-release.yml`](../../.github/workflows/sign-release.yml) and [`ci-windows.yml`](../../.github/workflows/ci-windows.yml) build the release.
 
-El README de `docs/signpath/` dice arriba "Historical… SignPath publication is disabled". Ese aviso entró el 29 de septiembre de 2026 (commit `12e939847`), pero no refleja lo que pasa en el original: `sign-release.yml` pasa `require_signpath_signing: true` con la política `release-signing`, y en `Nonary/Vibepollo` corrió con éxito el 19 de noviembre de 2026 para el release estable 2.18.9 (`gh run list --workflow sign-release.yml`). Las nightlies no usan SignPath: firman el gamepad con un certificado autofirmado (`docs/daily-prereleases.md`). El README de Vibepollo sigue teniendo su "Code signing policy" con SignPath.
+The README in `docs/signpath/` says at the top "Historical… SignPath publication is disabled". That notice went in on September 29, 2026 (commit `12e939847`), but it does not reflect what happens in the original: `sign-release.yml` passes `require_signpath_signing: true` with the `release-signing` policy, and in `Nonary/Vibepollo` it ran successfully on November 19, 2026 for stable release 2.18.9 (`gh run list --workflow sign-release.yml`). The nightlies do not use SignPath: they sign the gamepad with a self-signed certificate (`docs/daily-prereleases.md`). Vibepollo's README still has its "Code signing policy" with SignPath.
 
-**El flujo de Vibepollo:**
+**Vibepollo's flow:**
 
-1. Un job descarga una sola vez el release fijado de `libvirtualgamepad`, que viene **sin firmar a propósito**. Su release dice: "Unsigned Windows x64 producer package for downstream SignPath signing". Verifica el tag, los cuatro archivos, los hashes, el `release-lock.json` y que el `.cat`, la DLL y la herramienta de setup estén sin firmar.
-2. El build arma el MSI sin firmar y lo sube como artefacto de GitHub Actions.
-3. **Pedido 1, `msi-file-apollo`:** SignPath firma por dentro del MSI cada binario propio, el `.cat` de la pantalla virtual, el `.cat` del gamepad y `VibeshineVhfGamepadDeviceSetup.exe`, y después el MSI. **No firma** las DLL de los drivers, porque el catálogo tiene su hash y firmarlas rompería la instalación. Tampoco firma binarios de otros (`nefconc.exe`, SudoVDA, `nvngx_truehdr.dll`).
-4. Se recompila el bootstrapper con el MSI firmado adentro. **Pedido 2, `setup-exe`:** SignPath firma el `.exe` de afuera.
-5. Cada pedido espera una aprobación manual en el portal. El MSI se aprueba primero.
-6. Un paso de CI verifica las firmas, que la DLL del gamepad siga igual y que el catálogo valide.
-7. En la PC, el `install.ps1` del gamepad exige que el `.cat` y la herramienta de setup estén firmados por el mismo certificado, con sujeto `SignPath Foundation`, y recién entonces agrega ese certificado exacto a `LocalMachine\TrustedPublisher` y llama a `pnputil`. No toca `Root`.
+1. A job downloads, once, the pinned release of `libvirtualgamepad`, which comes **unsigned on purpose**. Its release says: "Unsigned Windows x64 producer package for downstream SignPath signing". It verifies the tag, the four files, the hashes, the `release-lock.json`, and that the `.cat`, the DLL and the setup tool are unsigned.
+2. The build assembles the unsigned MSI and uploads it as a GitHub Actions artifact.
+3. **Request 1, `msi-file-apollo`:** inside the MSI, SignPath signs every own binary, the virtual display's `.cat`, the gamepad's `.cat` and `VibeshineVhfGamepadDeviceSetup.exe`, and then the MSI. It **does not sign** the driver DLLs, because the catalog holds their hash and signing them would break installation. It does not sign other parties' binaries either (`nefconc.exe`, SudoVDA, `nvngx_truehdr.dll`).
+4. The bootstrapper is rebuilt with the signed MSI inside. **Request 2, `setup-exe`:** SignPath signs the outer `.exe`.
+5. Each request waits for a manual approval in the portal. The MSI is approved first.
+6. A CI step verifies the signatures, that the gamepad DLL is unchanged, and that the catalog validates.
+7. On the PC, the gamepad's `install.ps1` requires the `.cat` and the setup tool to be signed by the same certificate, with subject `SignPath Foundation`, and only then adds that exact certificate to `LocalMachine\TrustedPublisher` and calls `pnputil`. It does not touch `Root`.
 
-El manifiesto del paquete lo declara con `signing.channel = "msi-request-signing"`. Es lo que en la tarea se llamó el "release-lock del gamepad".
+The package manifest declares it with `signing.channel = "msi-request-signing"`. This is what the task called the "gamepad release-lock".
 
-**Qué cambia para ClueHost:**
+**What changes for ClueHost:**
 
-- **El proyecto propio:** sí, la regla de forks nos deja tener nuestro propio proyecto en SignPath Foundation. Sería otra organización y otro proyecto, con su postulación aparte. No se hereda nada de la cuenta de Vibepollo.
-- **El gamepad y la pantalla virtual:** el punto débil. Vibepollo firma esos catálogos porque son de su mismo dueño, así que cuentan como "su propio código". Para nosotros son de otro proyecto, y los términos dicen que los binarios de otros "must not be signed using your subscription". El productor los publica sin firmar justamente para que los firme quien empaqueta, pero eso no cambia los términos de SignPath. Las salidas, en orden de preferencia:
-  1. **Preguntar en la postulación** si podemos firmar el catálogo de un driver MIT de terceros, que el productor publica sin firmar para que lo firme quien lo empaqueta (el texto va en el anexo B). Si dicen que sí, seguimos el mismo flujo que Vibepollo.
-  2. **Compilar el driver en nuestro CI:** un fork de `libvirtualgamepad` como submódulo, compilado con el WDK en un runner de GitHub, con el catálogo generado por `Inf2Cat`. El catálogo pasa a ser un artefacto compilado de código que mantenemos. Cuesta mantener ese build. `libvirtualdisplay` ya es submódulo de este repo.
-  3. **Dejar los drivers con el certificado autofirmado** de ClueHost y firmar con SignPath solo el instalador y nuestros binarios.
-- **La pantalla virtual:** hoy viene firmada por su productor con un certificado autofirmado, "Sunshine Virtual Display Release Signing". Firmar de nuevo ese catálogo choca con la misma regla. Si se deja como está, su certificado sigue entrando en `Root`.
+- **Our own project:** yes, the forks rule lets us have our own project in SignPath Foundation. It would be a different organization and a different project, with its own application. Nothing is inherited from Vibepollo's account.
+- **The gamepad and the virtual display:** the weak point. Vibepollo signs those catalogs because they belong to the same owner, so they count as "its own code". For us they belong to another project, and the terms say other parties' binaries "must not be signed using your subscription". The producer publishes them unsigned precisely so that whoever packages them signs them, but that does not change SignPath's terms. The ways out, in order of preference:
+  1. **Ask in the application** whether we can sign the catalog of a third-party MIT driver that the producer publishes unsigned so the packager signs it (the text is in appendix B). If they say yes, we follow the same flow as Vibepollo.
+  2. **Build the driver in our CI:** a fork of `libvirtualgamepad` as a submodule, built with the WDK on a GitHub runner, with the catalog generated by `Inf2Cat`. The catalog becomes a built artifact of code we maintain. Maintaining that build has a cost. `libvirtualdisplay` is already a submodule of this repo.
+  3. **Leave the drivers on ClueHost's self-signed certificate** and sign only the installer and our binaries with SignPath.
+- **The virtual display:** today it comes signed by its producer with a self-signed certificate, "Sunshine Virtual Display Release Signing". Re-signing that catalog runs into the same rule. If it is left as is, its certificate keeps going into `Root`.
 
-## 3. Qué se puede firmar, y el driver en una PC limpia
+## 3. What can be signed, and the driver on a clean PC
 
-| Archivo | ¿Se puede firmar? | Notas |
+| File | Can it be signed? | Notes |
 | --- | --- | --- |
-| `ClueHostSetup-<ver>.exe` | ✅ | `<pe-file>`, en un pedido aparte, después de compilarlo con el payload firmado. |
-| Binarios propios (`sunshine.exe`, `cluehost-app.exe`, `cluehostctl.exe`, `sunshinesvc.exe`, `sunshine_wgc_capture.exe`, `uninstall.exe`, `zlib1.dll`) | ✅ | Dentro de `payload.zip`, con `<zip-file>` y un `<pe-file>` por binario. SignPath entra en ZIP y MSI, pero no en recursos compilados dentro de un exe (<https://docs.signpath.io/artifact-configuration/reference>). |
-| `.cat` de un driver | ✅ técnicamente, con `<catalog-file>` | ⚠️ Sujeto a la regla de terceros (sección 2). |
-| DLL de un driver que el catálogo hashea | ❌ No hay que firmarla | Cambiaría el hash y el driver no instalaría. |
-| Capa Vulkan HDR | ⚠️ Depende | La x86 se compila en nuestro build desde el submódulo `libvirtualdisplay`; la x64 viene del release del productor, así que cae en la regla de terceros. |
-| Binarios de otros proyectos | ❌ No con nuestra cuenta | Pueden ir sin firmar dentro del instalador firmado. |
+| `ClueHostSetup-<ver>.exe` | ✅ | `<pe-file>`, in a separate request, after building it with the signed payload. |
+| Own binaries (`sunshine.exe`, `cluehost-app.exe`, `cluehostctl.exe`, `sunshinesvc.exe`, `sunshine_wgc_capture.exe`, `uninstall.exe`, `zlib1.dll`) | ✅ | Inside `payload.zip`, with `<zip-file>` and one `<pe-file>` per binary. SignPath goes into ZIP and MSI, but not into resources compiled inside an exe (<https://docs.signpath.io/artifact-configuration/reference>). |
+| A driver's `.cat` | ✅ technically, with `<catalog-file>` | ⚠️ Subject to the third-party rule (section 2). |
+| A driver DLL hashed by the catalog | ❌ Must not be signed | It would change the hash and the driver would not install. |
+| Vulkan HDR layer | ⚠️ It depends | The x86 one is built in our build from the `libvirtualdisplay` submodule; the x64 one comes from the producer's release, so it falls under the third-party rule. |
+| Other projects' binaries | ❌ Not with our account | They can ship unsigned inside the signed installer. |
 
-**¿Instala en una PC limpia con solo `TrustedPublisher`?** Sí, para este driver:
+**Does it install on a clean PC with only `TrustedPublisher`?** Yes, for this driver:
 
-- **El tipo de driver:** el paquete fijado (beta.10) es **solo UMDF**, un driver de modo usuario. Está en [`packaging/windows/driver_install_safety.md`](../../packaging/windows/driver_install_safety.md) y en `docs/signpath/README.md`, sección "UMDF mouse input". Usa `vhf.sys`, que es un driver de kernel de Microsoft que ya viene con Windows y está firmado por Microsoft (<https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/virtual-hid-framework--vhf->).
-- **La firma de Microsoft:** la exigencia de firma de Microsoft (atestación o WHQL desde Windows 10 1607 con Secure Boot) es para drivers de **kernel** (<https://learn.microsoft.com/en-us/windows-hardware/drivers/install/kernel-mode-code-signing-policy--windows-vista-and-later->). Para instalar el paquete, el catálogo tiene que estar firmado por WHQL o por un certificado de una CA confiable (<https://learn.microsoft.com/en-us/windows-hardware/drivers/install/pnp-device-installation-signing-requirements--windows-vista-and-later->). El certificado de SignPath Foundation cumple eso.
-- **El aviso de instalación:** sin aviso, Windows instala si el publicador está en `TrustedPublisher` de la máquina (<https://learn.microsoft.com/en-us/windows-hardware/drivers/install/signature-categories-and-driver-installation>, <https://learn.microsoft.com/en-us/windows-hardware/drivers/install/trusted-publishers-certificate-store>). Como la cadena ya termina en una raíz que Windows conoce, no hace falta tocar `Root`.
-  - Ningún documento dice esta combinación con todas las letras. Es una inferencia de esos dos documentos, y es lo que Vibepollo hace en producción.
-  - No lo probé en una VM.
-- **Excepciones:** Windows en modo S exige catálogos WHQL, así que ahí no instala.
-- **Si cambia el paquete:** si un release futuro de `libvirtualgamepad` vuelve a traer un `.sys` propio (en el código fuente existe `driver/mouse_mapper`), ese archivo necesitaría la firma de Microsoft por Partner Center, que exige un certificado EV a nombre del publicador. SignPath Foundation no sirve para eso.
+- **The driver type:** the pinned package (beta.10) is **UMDF only**, a user-mode driver. This is in [`packaging/windows/driver_install_safety.md`](../../packaging/windows/driver_install_safety.md) and in `docs/signpath/README.md`, section "UMDF mouse input". It uses `vhf.sys`, which is a Microsoft kernel driver that already ships with Windows and is signed by Microsoft (<https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/virtual-hid-framework--vhf->).
+- **The Microsoft signature:** the Microsoft signing requirement (attestation or WHQL since Windows 10 1607 with Secure Boot) is for **kernel** drivers (<https://learn.microsoft.com/en-us/windows-hardware/drivers/install/kernel-mode-code-signing-policy--windows-vista-and-later->). To install the package, the catalog has to be signed by WHQL or by a certificate from a trusted CA (<https://learn.microsoft.com/en-us/windows-hardware/drivers/install/pnp-device-installation-signing-requirements--windows-vista-and-later->). The SignPath Foundation certificate meets that.
+- **The installation prompt:** Windows installs without a prompt if the publisher is in the machine's `TrustedPublisher` (<https://learn.microsoft.com/en-us/windows-hardware/drivers/install/signature-categories-and-driver-installation>, <https://learn.microsoft.com/en-us/windows-hardware/drivers/install/trusted-publishers-certificate-store>). Since the chain already ends at a root Windows knows, there is no need to touch `Root`.
+  - No document states this combination in so many words. It is an inference from those two documents, and it is what Vibepollo does in production.
+  - I did not test it in a VM.
+- **Exceptions:** Windows in S mode requires WHQL catalogs, so it does not install there.
+- **If the package changes:** if a future `libvirtualgamepad` release brings back its own `.sys` (`driver/mouse_mapper` exists in the source), that file would need a Microsoft signature through Partner Center, which requires an EV certificate in the publisher's name. SignPath Foundation does not work for that.
 
-**Dos advertencias de los documentos de Microsoft:**
+**Two warnings from Microsoft's documents:**
 
-- Microsoft recomienda agregar certificados a `TrustedPublisher` solo en sistemas internos, no en paquetes que se distribuyen. Vibepollo lo hace igual.
-- El certificado es de "SignPath Foundation" y lo comparten todos sus proyectos. Agregarlo a `TrustedPublisher` hace que Windows instale sin preguntar cualquier driver firmado por cualquier proyecto de la fundación. El certificado autofirmado de ClueHost en `Root` es peor: autoriza cualquier cosa firmada con esa clave.
+- Microsoft recommends adding certificates to `TrustedPublisher` only on internal systems, not in distributed packages. Vibepollo does it anyway.
+- The certificate belongs to "SignPath Foundation" and is shared by all its projects. Adding it to `TrustedPublisher` makes Windows install without asking any driver signed by any of the foundation's projects. ClueHost's self-signed certificate in `Root` is worse: it authorizes anything signed with that key.
 
-## 4. Requisitos del pipeline
+## 4. Pipeline requirements
 
-- **Build verificable (origin verification):** es obligatorio para open source. SignPath verifica que el artefacto salió de nuestro repo, de una rama permitida (por ejemplo `master`), y de qué commit y qué job (<https://docs.signpath.io/origin-verification>). Los scripts de build y el CI cuentan como código y se revisan.
-- **Runners:** todos los jobs que llevan al pedido de firma tienen que correr en runners hospedados por GitHub (<https://docs.signpath.io/trusted-build-systems/github>). Nuestro `ci-windows.yml` ya cae en `windows-2022` fuera de `Nonary/Vibepollo`. No hay que activar `use_self_hosted`.
-- **Cómo se envía:** `actions/upload-artifact` v4 o más nuevo, y después `signpath/github-action-submit-signing-request` con `github-artifact-id`, `organization-id`, `project-slug`, `signing-policy-slug` y `artifact-configuration-slug`. El token va como secreto (`SIGNPATH_API_TOKEN`). La acción heredada ya hace esto.
-- **Aprobación manual:** cada release necesita una aprobación manual por pedido. Con dos pedidos (payload y setup), son dos aprobaciones en el portal. Vibepollo espera hasta 1 hora por pedido en `sign-release.yml`, y 5 h 45 min en el flujo de `ci-windows.yml`.
-- **Límites:** no están publicados para el programa open source. Como referencia, el plan pago Starter da 20 pedidos de release y 100 de prueba por proyecto por año, con hasta 100 archivos por pedido (<https://about.signpath.io/product/editions-explained>). No pude confirmar si aplica a la fundación. No encontré límite de tamaño de archivo.
-- **Políticas:** `test-signing` usa un certificado de prueba, y sirve para armar el CI sin gastar releases; `release-signing` usa el certificado real (<https://docs.signpath.io/signing-code>).
+- **Verifiable build (origin verification):** mandatory for open source. SignPath verifies that the artifact came from our repo, from an allowed branch (for example `master`), and from which commit and which job (<https://docs.signpath.io/origin-verification>). The build scripts and the CI count as code and are reviewed.
+- **Runners:** every job leading to the signing request has to run on GitHub-hosted runners (<https://docs.signpath.io/trusted-build-systems/github>). Our `ci-windows.yml` already falls back to `windows-2022` outside `Nonary/Vibepollo`. There is no need to enable `use_self_hosted`.
+- **How it is submitted:** `actions/upload-artifact` v4 or newer, and then `signpath/github-action-submit-signing-request` with `github-artifact-id`, `organization-id`, `project-slug`, `signing-policy-slug` and `artifact-configuration-slug`. The token goes in as a secret (`SIGNPATH_API_TOKEN`). The inherited action already does this.
+- **Manual approval:** each release needs one manual approval per request. With two requests (payload and setup), that is two approvals in the portal. Vibepollo waits up to 1 hour per request in `sign-release.yml`, and 5 h 45 min in the `ci-windows.yml` flow.
+- **Limits:** not published for the open source program. For reference, the paid Starter plan gives 20 release requests and 100 test requests per project per year, with up to 100 files per request (<https://about.signpath.io/product/editions-explained>). I could not confirm whether that applies to the foundation. I found no file size limit.
+- **Policies:** `test-signing` uses a test certificate and is useful for building the CI without spending releases; `release-signing` uses the real certificate (<https://docs.signpath.io/signing-code>).
 
-## 5. El trámite
+## 5. The application process
 
-- **Formulario:** <https://signpath.org/apply>. Pide:
-  - el proyecto: nombre, URL del repo, página principal, página de descargas (tiene que mencionar SignPath Foundation), política de privacidad (si se recolectan datos) y Wikipedia (opcional);
-  - eslogan, categoría, descripción y reputación;
-  - tipo de mantenedor y sistema de build;
-  - nombre, apellido y email de quien será el usuario de SignPath, empresa (opcional) y cómo los conociste;
-  - y aceptar el código de conducta, reconocer que los certificados salen a nombre de SignPath Foundation y pueden revocarse, y el consentimiento de datos.
-- **Tiempo de respuesta:** no está publicado. No lo pude confirmar.
-- **Después de la aprobación:** crean el usuario en SignPath. Los pasos siguientes no están documentados en las páginas públicas. Por Vibepollo sabemos que hay que configurar en el portal el proyecto, el sistema de build de GitHub, las configuraciones de artefactos y las políticas.
-- **Lo que ve el usuario:** el publicador es **"SignPath Foundation"**, no "ClueHost". SignPath no es una CA y no emite certificados a nombre de los proyectos (<https://signpath.org/terms>). La clave queda en el HSM de SignPath. No pude confirmar si el certificado es OV o EV, ni qué CA lo emite.
-- **SmartScreen:** SignPath no publica nada sobre la reputación en SmartScreen. Al ser un certificado compartido, la reputación del publicador es compartida. Microsoft dice que la reputación se arma con el tiempo, por publicador y por hash, y que EV ya no la saltea (<https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation>).
+- **Form:** <https://signpath.org/apply>. It asks for:
+  - the project: name, repo URL, home page, downloads page (it has to mention SignPath Foundation), privacy policy (if data is collected) and Wikipedia (optional);
+  - tagline, category, description and reputation;
+  - maintainer type and build system;
+  - first name, last name and email of the person who will be the SignPath user, company (optional) and how you found them;
+  - and accepting the code of conduct, acknowledging that the certificates are issued in SignPath Foundation's name and can be revoked, and data consent.
+- **Response time:** not published. I could not confirm it.
+- **After approval:** they create the SignPath user. The next steps are not documented on the public pages. From Vibepollo we know that the project, the GitHub build system, the artifact configurations and the policies have to be set up in the portal.
+- **What the user sees:** the publisher is **"SignPath Foundation"**, not "ClueHost". SignPath is not a CA and does not issue certificates in the projects' names (<https://signpath.org/terms>). The key stays in SignPath's HSM. I could not confirm whether the certificate is OV or EV, or which CA issues it.
+- **SmartScreen:** SignPath publishes nothing about SmartScreen reputation. Since it is a shared certificate, the publisher's reputation is shared. Microsoft says reputation builds over time, per publisher and per hash, and that EV no longer bypasses it (<https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation>).
 
-## 6. Si todavía no somos elegibles
+## 6. If we are not eligible yet
 
-**Qué falta y cuándo:**
+**What is missing and when:**
 
-| Falta | Cuándo |
+| Missing | When |
 | --- | --- |
-| Un release público | Con `0.1.0`, firmado con el certificado autofirmado. |
-| Reputación | Unas semanas después: descargas del release, uso de Clue, alguna mención fuera de GitHub. No hay un número. |
-| Política de firma en el README | Cuando quieras. El texto está en el anexo A; conviene publicarla junto con la postulación. |
-| `ProductName = ClueHost` en todos los binarios, y versión en los binarios Rust | Antes del primer pedido de firma, en un PR de código. |
-| Respuesta sobre los catálogos de terceros | En la postulación (anexo B). |
+| A public release | With `0.1.0`, signed with the self-signed certificate. |
+| Reputation | A few weeks later: release downloads, Clue usage, some mention outside GitHub. There is no number. |
+| Signing policy in the README | Whenever you want. The text is in appendix A; best published together with the application. |
+| `ProductName = ClueHost` in every binary, and a version in the Rust binaries | Before the first signing request, in a code PR. |
+| Answer about the third-party catalogs | In the application (appendix B). |
 
-**Alternativas:**
+**Alternatives:**
 
-| | SignPath Foundation | Azure Artifact Signing (antes Trusted Signing) | Certificado comprado |
+| | SignPath Foundation | Azure Artifact Signing (formerly Trusted Signing) | Purchased certificate |
 | --- | --- | --- | --- |
-| Costo | Gratis | Basic USD 9,99 por mes, 5.000 firmas; Premium USD 99,99 por mes (<https://prices.azure.com/api/retail/prices?$filter=serviceName%20eq%20'Trusted%20Signing'>). No acepta suscripciones gratuitas ni patrocinadas. | Certum Open Source: unos EUR 69 con lector y tarjeta, solo para personas con un proyecto open source, no comercial (<https://shop.certum.eu/open-source-code-signing.html>). OV comercial: USD 129 a 220 por año (SSL.com, revendedores de Sectigo; el precio para personas no está publicado). |
-| Identidad | La revisa la fundación; el certificado es de la fundación. | Personas: **solo Estados Unidos y Canadá**. Organizaciones: Estados Unidos, Canadá, UE, Reino Unido y otros países listados. **Argentina no está** (<https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart>). | Documento, comprobante de domicilio y validación. Certum no lista restricción de país. |
-| Publicador visible | "SignPath Foundation" | El nombre validado. | El nombre de Daniel (Certum agrega "Open Source Developer"). |
-| Drivers UMDF | Técnicamente sí; la regla de terceros está abierta. | Firma todo lo que firma SignTool, `.cat` incluido. Los certificados duran unos días, así que no sirve fijar la hoja en `TrustedPublisher`. | Sí. Hay que agregar el certificado a `TrustedPublisher` en cada renovación. |
-| Clave | En el HSM de SignPath. | Gestionada por Azure. | En hardware desde junio de 2023: token o HSM en la nube (<https://cabforum.org/working-groups/code-signing/requirements/>). Los certificados duran 459 días como máximo desde 2026. |
-| CI | GitHub Actions con origin verification. | Acción de Azure en CI. | Con token físico no sirve para CI hospedado; hace falta la firma en la nube del proveedor (costo aparte). |
+| Cost | Free | Basic USD 9.99 per month, 5,000 signatures; Premium USD 99.99 per month (<https://prices.azure.com/api/retail/prices?$filter=serviceName%20eq%20'Trusted%20Signing'>). Does not accept free or sponsored subscriptions. | Certum Open Source: about EUR 69 with reader and card, only for individuals with a non-commercial open source project (<https://shop.certum.eu/open-source-code-signing.html>). Commercial OV: USD 129 to 220 per year (SSL.com, Sectigo resellers; the price for individuals is not published). |
+| Identity | Reviewed by the foundation; the certificate is the foundation's. | Individuals: **United States and Canada only**. Organizations: United States, Canada, EU, United Kingdom and other listed countries. **Argentina is not listed** (<https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart>). | ID document, proof of address and validation. Certum lists no country restriction. |
+| Visible publisher | "SignPath Foundation" | The validated name. | Daniel's name (Certum adds "Open Source Developer"). |
+| UMDF drivers | Technically yes; the third-party rule is open. | Signs everything SignTool signs, `.cat` included. Certificates last a few days, so pinning the leaf in `TrustedPublisher` does not work. | Yes. The certificate has to be added to `TrustedPublisher` on every renewal. |
+| Key | In SignPath's HSM. | Managed by Azure. | In hardware since June 2023: token or cloud HSM (<https://cabforum.org/working-groups/code-signing/requirements/>). Certificates last at most 459 days since 2026. |
+| CI | GitHub Actions with origin verification. | Azure action in CI. | A physical token does not work for hosted CI; the provider's cloud signing is needed (extra cost). |
 
-**No pude verificar:** los precios de SSL.com para personas y su firma en la nube (eSigner), el precio directo de Sectigo, ni si Certum en la nube (SimplySign) se puede usar desde GitHub Actions sin intervención manual.
+**I could not verify:** SSL.com prices for individuals and their cloud signing (eSigner), Sectigo's direct price, or whether Certum's cloud option (SimplySign) can be used from GitHub Actions without manual intervention.
 
-**Lectura:** para alguien en Argentina, Azure queda descartado. Entre SignPath Foundation (gratis, con la duda de los drivers) y Certum Open Source (barato, con el nombre de Daniel, pero difícil de automatizar en CI), SignPath es la mejor opción si resuelve la duda de los drivers.
+**Reading:** for someone in Argentina, Azure is ruled out. Between SignPath Foundation (free, with the drivers question) and Certum Open Source (cheap, with Daniel's name, but hard to automate in CI), SignPath is the best option if the drivers question is resolved.
 
-## 7. Plan de migración desde el certificado autofirmado de ClueHost
+## 7. Migration plan from ClueHost's self-signed certificate
 
-Parte de lo que entra con `DanielD2G/ClueHost#6`: CI firma el `.cat` y la herramienta de setup del gamepad con un PFX autofirmado guardado como secreto; el instalador pide consentimiento para ese thumbprint y lo agrega a `Root` y `TrustedPublisher`, anotando qué había antes.
+Starting from what comes with `DanielD2G/ClueHost#6`: CI signs the gamepad's `.cat` and setup tool with a self-signed PFX stored as a secret; the installer asks for consent for that thumbprint and adds it to `Root` and `TrustedPublisher`, recording what was there before.
 
-**En CI:**
+**In CI:**
 
-1. Agregar los secretos y variables de SignPath: `SIGNPATH_API_TOKEN`, el ID de la organización, el proyecto y las políticas.
-2. Después de armar el stage, subir `payload.zip` como artefacto. Si los drivers quedan cubiertos, firmar en el **pedido 1** (`payload-zip`) los binarios propios, más el `.cat` y la herramienta de setup del gamepad.
-3. Recompilar `cluehost-setup` con el payload firmado y firmar el `.exe` de afuera en el **pedido 2** (`setup-exe`). Las dos configuraciones van al portal, con copias en `docs/signpath/`, reemplazando las de Vibepollo.
-4. Reusar `.github/actions/signpath-submit-and-wait` y el paso de verificación de firmas, cambiando el sujeto esperado al de SignPath Foundation.
-5. Probar primero con `test-signing`.
-6. **Quitar:** el paso de `signtool` con el PFX autofirmado. Los secretos del PFX se borran recién después de un release que ya no los necesite.
+1. Add the SignPath secrets and variables: `SIGNPATH_API_TOKEN`, the organization ID, the project and the policies.
+2. After building the stage, upload `payload.zip` as an artifact. If the drivers are covered, sign in **request 1** (`payload-zip`) the own binaries, plus the gamepad's `.cat` and setup tool.
+3. Rebuild `cluehost-setup` with the signed payload and sign the outer `.exe` in **request 2** (`setup-exe`). Both configurations go to the portal, with copies in `docs/signpath/`, replacing Vibepollo's.
+4. Reuse `.github/actions/signpath-submit-and-wait` and the signature verification step, changing the expected subject to SignPath Foundation's.
+5. Test first with `test-signing`.
+6. **Remove:** the `signtool` step with the self-signed PFX. The PFX secrets are deleted only after a release that no longer needs them.
 
-**En el instalador:**
+**In the installer:**
 
-1. `drivers\signers.txt` va a mostrar `SignPath Foundation` y no autofirmado, así que el switch **Virtual gamepad** con consentimiento deja de mostrarse.
-2. Confianza: solo el certificado hoja exacto en `TrustedPublisher`, nada en `Root`. El `install.ps1` del paquete VHF ya acepta ese camino (exige el sujeto `SignPath Foundation` en los dos archivos), así que no hay que parchearlo. El certificado autofirmado sí lo exige, porque el script solo acepta consentimiento para el thumbprint de Nonary Nightly (`docs/clue/installer.md` en #6).
-3. **Limpieza:** en una actualización, sacar el certificado autofirmado de ClueHost de `Root` y `TrustedPublisher` donde lo haya agregado nuestra instalación. Ya existe el registro `HKLM\SOFTWARE\ClueHost\Certificates` para no tocar lo que había antes.
-4. El certificado de SignPath Foundation en `TrustedPublisher` puede haberlo puesto Vibepollo. Al desinstalar, se respeta la misma nota y no se saca si ya estaba.
-5. **Quitar:** `--trust-gamepad-certificate` y la pantalla de confianza. Conviene dejarlos aceptados y sin efecto por un release, para no romper scripts.
+1. `drivers\signers.txt` will show `SignPath Foundation` and not self-signed, so the **Virtual gamepad** switch with consent stops being shown.
+2. Trust: only the exact leaf certificate in `TrustedPublisher`, nothing in `Root`. The VHF package's `install.ps1` already accepts that path (it requires the `SignPath Foundation` subject on both files), so it does not need patching. The self-signed certificate does need the patch, because the script only accepts consent for the Nonary Nightly thumbprint (`docs/clue/installer.md` in #6).
+3. **Cleanup:** on an update, remove ClueHost's self-signed certificate from `Root` and `TrustedPublisher` wherever our installation added it. The `HKLM\SOFTWARE\ClueHost\Certificates` record already exists so that what was there before is not touched.
+4. The SignPath Foundation certificate in `TrustedPublisher` may have been put there by Vibepollo. On uninstall, the same record is honored and it is not removed if it was already there.
+5. **Remove:** `--trust-gamepad-certificate` and the trust screen. Best to keep them accepted with no effect for one release, so as not to break scripts.
 
-**Si SignPath no permite firmar los catálogos de terceros:** el instalador y los binarios se firman con SignPath y los drivers siguen como hoy, con el autofirmado de ClueHost y el de la pantalla virtual. SmartScreen mejora, pero el consentimiento del gamepad sigue.
+**If SignPath does not allow signing the third-party catalogs:** the installer and the binaries are signed with SignPath and the drivers stay as today, with ClueHost's self-signed certificate and the virtual display's. SmartScreen improves, but the gamepad consent stays.
 
-## 8. Riesgos
+## 8. Risks
 
-- **Rechazo por reputación:** es el riesgo más probable al principio, y la fundación no da números. Mitigación: postularse después de `0.1.0`, con datos de descargas.
-- **Los catálogos de terceros:** si se firman sin permiso, la fundación puede revocar el certificado, incluso hacia atrás, y eso afectaría a todos los usuarios. No firmar los catálogos sin una respuesta escrita.
-- **Certificado compartido:** si otro proyecto firma malware, la reputación del publicador puede caer para todos. Y `TrustedPublisher` deja instalar sin aviso los drivers de cualquier proyecto de la fundación.
-- **El publicador no dice "ClueHost":** en el aviso de UAC y en las propiedades del archivo, el usuario ve "SignPath Foundation".
-- **Aprobación manual:** cada release espera que Daniel apruebe en el portal, y si nadie aprueba, el job vence. El orden importa: primero el payload, después el setup.
-- **Metadatos:** un binario que diga `Vibepollo`, o con versiones distintas, hace fallar el pedido.
-- **Drivers de kernel futuros:** si el paquete del gamepad vuelve a traer un `.sys`, ni SignPath ni un certificado OV alcanzan; hace falta Partner Center con EV.
-- **Los términos cambian:** parte de los términos está marcada como borrador, y la fundación puede pedir prácticas nuevas, como SBOM.
+- **Rejection for reputation:** the most likely risk at the start, and the foundation gives no numbers. Mitigation: apply after `0.1.0`, with download data.
+- **The third-party catalogs:** if they are signed without permission, the foundation can revoke the certificate, even retroactively, and that would affect every user. Do not sign the catalogs without a written answer.
+- **Shared certificate:** if another project signs malware, the publisher's reputation can drop for everyone. And `TrustedPublisher` lets any of the foundation's projects' drivers install without a prompt.
+- **The publisher does not say "ClueHost":** in the UAC prompt and in the file properties, the user sees "SignPath Foundation".
+- **Manual approval:** each release waits for Daniel to approve in the portal, and if nobody approves, the job times out. The order matters: first the payload, then the setup.
+- **Metadata:** a binary that says `Vibepollo`, or with different versions, makes the request fail.
+- **Future kernel drivers:** if the gamepad package brings back a `.sys`, neither SignPath nor an OV certificate is enough; Partner Center with EV is needed.
+- **The terms change:** part of the terms is marked as a draft, and the foundation can require new practices, such as an SBOM.
 
-## Anexo A. Borrador de la política de firma para el README
+## Appendix A. Draft signing policy for the README
 
-Va en `README.md` (sección propia, enlazada desde la página de descargas o del release). La frase de crédito y los tres elementos son los que piden los términos.
+It goes in `README.md` (its own section, linked from the downloads or release page). The credit sentence and the three elements are the ones the terms require.
 
 ```markdown
 ### Code signing policy
@@ -195,40 +195,40 @@ such as streaming to a paired Clue device. It sends no telemetry.
 SignPath receives only the build artifacts and the GitHub build metadata it needs to sign a release.
 ```
 
-Antes de publicarlo, Daniel confirma la frase de privacidad: que el host no hace nada en red por su cuenta (por ejemplo, buscar actualizaciones).
+Before publishing it, Daniel confirms the privacy sentence: that the host does nothing on the network on its own (for example, checking for updates).
 
-## Anexo B. Respuestas para el formulario
+## Appendix B. Answers for the form
 
-Los datos marcados **[PENDIENTE: Daniel]** son los que solo él conoce o decide. No se envió nada.
+The fields marked **[PENDING: Daniel]** are the ones only he knows or decides. Nothing was sent.
 
-| Campo | Respuesta propuesta |
+| Field | Proposed answer |
 | --- | --- |
 | Project Name | ClueHost |
 | Repository URL | https://github.com/DanielD2G/ClueHost |
-| Homepage URL | https://github.com/DanielD2G/ClueHost **[PENDIENTE: Daniel, si hay un sitio]** |
-| Download URL | https://github.com/DanielD2G/ClueHost/releases (la página tiene que mencionar SignPath Foundation) |
-| Privacy Policy URL | El enlace a la sección "Code signing policy" del README (no recolectamos datos) |
-| Wikipedia URL | (vacío) |
+| Homepage URL | https://github.com/DanielD2G/ClueHost **[PENDING: Daniel, if there is a site]** |
+| Download URL | https://github.com/DanielD2G/ClueHost/releases (the page has to mention SignPath Foundation) |
+| Privacy Policy URL | The link to the README's "Code signing policy" section (we collect no data) |
+| Wikipedia URL | (empty) |
 | Tagline | Windows game streaming host for the Clue Android client. |
-| Category | **[PENDIENTE: Daniel]** (la opción más cercana de la lista, por ejemplo Games o Utilities) |
+| Category | **[PENDING: Daniel]** (the closest option in the list, for example Games or Utilities) |
 | Description | ClueHost is a GPL-3.0 game streaming host for Windows. It is a GitHub fork of Vibepollo (Apollo/Sunshine), which is signed through SignPath Foundation, and it pairs with the open-source Clue Android client (github.com/DanielD2G/Clue). It installs a service, a desktop app, a virtual display driver and a user-mode (UMDF) virtual gamepad driver. Releases are built on GitHub-hosted runners. |
-| Reputation | **[PENDIENTE: Daniel]** Enlaces a las descargas del release (`gh api repos/DanielD2G/ClueHost/releases`), estrellas e insights de GitHub, menciones en foros o redes, usuarios de Clue. |
-| Maintainer Type | **[PENDIENTE: Daniel]** (individual) |
+| Reputation | **[PENDING: Daniel]** Links to the release downloads (`gh api repos/DanielD2G/ClueHost/releases`), GitHub stars and insights, mentions in forums or social media, Clue users. |
+| Maintainer Type | **[PENDING: Daniel]** (individual) |
 | Build System | GitHub Actions |
-| First/Last Name, Email | **[PENDIENTE: Daniel]** |
-| Company Name | (vacío, o **[PENDIENTE: Daniel]**) |
-| Primary Discovery Channel | **[PENDIENTE: Daniel]** (por ejemplo "Vibepollo's README") |
-| Checkboxes | Los acepta Daniel después de leer el código de conducta y los términos. |
+| First/Last Name, Email | **[PENDING: Daniel]** |
+| Company Name | (empty, or **[PENDING: Daniel]**) |
+| Primary Discovery Channel | **[PENDING: Daniel]** (for example "Vibepollo's README") |
+| Checkboxes | Daniel accepts them after reading the code of conduct and the terms. |
 
-**La pregunta a SignPath** sobre los drivers. Si el formulario no tiene un campo libre, va al final de la descripción o en un email después de la aprobación:
+**The question to SignPath** about the drivers. If the form has no free-text field, it goes at the end of the description or in an email after approval:
 
 > Our installer bundles the virtual gamepad driver from Nonary/libvirtualgamepad (MIT). Its producer publishes the driver package unsigned on purpose, so that downstream packagers sign the catalog, and Vibepollo signs it through its SignPath Foundation project. May ClueHost sign that driver's catalog (.cat) and its device setup tool with its own project, or should we build the driver package from source in our CI first? The same question applies to the virtual display driver catalog from libvirtualdisplay. The driver DLLs themselves would stay unsigned and byte-for-byte unchanged.
 
-## Pasos para Daniel
+## Steps for Daniel
 
-1. Publicar `0.1.0` con el certificado autofirmado, como está decidido.
-2. Activar MFA en GitHub, si no está, y usarla también en SignPath.
-3. Decidir si se aprueba un PR de código que ponga `ProductName = ClueHost` en todos los binarios y versión en los binarios Rust.
-4. Revisar y publicar la política del anexo A en el README.
-5. Cuando haya uso visible, completar los pendientes del anexo B y enviar el formulario en <https://signpath.org/apply>, con la pregunta sobre los drivers.
-6. Con la respuesta: si aprueban, encargar el PR de CI y del instalador de la sección 7. Si los drivers no entran, decidir entre compilar el gamepad en nuestro CI o dejar los drivers con el autofirmado.
+1. Publish `0.1.0` with the self-signed certificate, as decided.
+2. Turn on MFA on GitHub, if it is not on, and use it in SignPath too.
+3. Decide whether to approve a code PR that sets `ProductName = ClueHost` in every binary and a version in the Rust binaries.
+4. Review and publish the appendix A policy in the README.
+5. Once there is visible usage, fill in the pending items in appendix B and send the form at <https://signpath.org/apply>, with the question about the drivers.
+6. With the answer: if they approve, commission the CI and installer PR from section 7. If the drivers are not covered, decide between building the gamepad in our CI or leaving the drivers on the self-signed certificate.

@@ -1,37 +1,43 @@
-# ClueHost — reglas del fork
+# ClueHost — fork rules
 
-ClueHost es el host de streaming de Clue. Es un fork de [Vibepollo](https://github.com/Nonary/Vibepollo), que a su vez viene de Sunshine y Apollo. Su único cliente es Clue, el fork de moonlight-android que vive en el repo `Clue`. Estas reglas valen para cualquier persona o agente que toque este código.
+ClueHost is Clue's streaming host. It is a fork of [Vibepollo](https://github.com/Nonary/Vibepollo), which in turn comes from Sunshine and Apollo. Its only client is Clue, the moonlight-android fork that lives in the `Clue` repo. These rules apply to any person or agent who touches this code.
 
-## Plataforma
+## Language
 
-- **ClueHost es solo para Windows.** El código, los drivers y las pruebas apuntan a Windows 11.
-- El código que solo sirve en Linux o macOS se puede quitar cuando moleste. No hace falta mantenerlo compilando.
+- **Everything written to this repository and to GitHub is in English only:** code, comments, log and UI source strings, docs, studies, commit messages, branch names, PR and issue titles and descriptions, and release notes.
+- Translations of the product UI live only in the locale files (for example `src_assets/common/assets/web/public/assets/locale/*.json`).
+- Conversation with the owner may be in Spanish, but nothing in Spanish gets committed or posted.
 
-## Compatibilidad
+## Platform
 
-- **ClueHost solo tiene que funcionar con Clue.** No hace falta compatibilidad con Moonlight, Artemis ni otros clientes.
-- Tampoco hace falta seguir el comportamiento de Sunshine, Apollo o Vibepollo. Si una pieza de serie sobra o estorba, se cambia o se quita.
-- El protocolo se puede cambiar como convenga. Un cambio que necesita al cliente se hace en los dos repos a la vez, con un PR en cada uno.
-- Al quitar código de serie, se quita solo lo que queda muerto de verdad. Si no está claro que sobra, queda para otro cambio.
+- **ClueHost is Windows-only.** The code, the drivers and the tests target Windows 11.
+- Code that only works on Linux or macOS can be removed when it gets in the way. It doesn't have to keep compiling.
 
-## Modos de inicio
+## Compatibility
 
-- El host publica cuatro modos con IDs fijos (`src/launch_modes.h`). Clue los muestra arriba de la Library, separados de la lista de apps:
-  - **Desktop**: una sola pantalla virtual que reemplaza al monitor del usuario (layout `exclusive`).
-  - **Second screen**: agrega una pantalla virtual y deja el monitor encendido (layout `extended`).
-  - **Mirror**: transmite el monitor del usuario tal cual, sin pantalla virtual.
-  - **Xbox mode**: la pantalla de Desktop, con Windows en su modo Xbox (la experiencia de pantalla completa) mientras dura la sesión. Solo se publica si Windows lo soporta en esa PC.
-- El modo Xbox lo activa y lo quita `cluehost-xbox-mode.exe` (`ui/cluehost-xbox-mode`), que el host corre como el usuario: `enter` es la última preparación de la sesión y `exit` la primera al terminar. `exit` también vuelve a poner las ventanas que Windows minimiza al salir del modo. Al arrancar, el host corre `recover`: si una sesión no llegó a terminar (el host se colgó) y Windows sigue en el modo que esa sesión puso, lo saca y repone las ventanas. Nunca toca un modo Xbox que puso el usuario.
-- Las apps de la lista siempre reemplazan al monitor (`exclusive`), elija el cliente lo que elija.
+- **ClueHost only has to work with Clue.** Compatibility with Moonlight, Artemis or other clients is not required.
+- Nor does it have to follow the behavior of Sunshine, Apollo or Vibepollo. If a stock piece is unneeded or in the way, it is changed or removed.
+- The protocol can be changed as needed. A change that needs the client is made in both repos at once, with a PR in each.
+- When removing stock code, remove only what is truly dead. If it isn't clear that it's unneeded, leave it for another change.
 
-## Build y pruebas
+## Launch modes
+
+- The host publishes four modes with fixed IDs (`src/launch_modes.h`). Clue shows them at the top of the Library, apart from the app list:
+  - **Desktop**: a single virtual screen that replaces the user's monitor (`exclusive` layout).
+  - **Second screen**: adds a virtual screen and leaves the monitor on (`extended` layout).
+  - **Mirror**: streams the user's monitor as it is, with no virtual screen.
+  - **Xbox mode**: Desktop's screen, with Windows in its Xbox mode (the full screen experience) for the length of the session. Published only if Windows supports it on that PC.
+- Xbox mode is turned on and off by `cluehost-xbox-mode.exe` (`ui/cluehost-xbox-mode`), which the host runs as the user: `enter` is the last step of preparing the session and `exit` the first step when it ends. `exit` also puts back the windows that Windows minimizes when leaving the mode. On startup, the host runs `recover`: if a session never finished (the host hung) and Windows is still in the mode that session set, it takes Windows out of it and restores the windows. It never touches an Xbox mode the user turned on.
+- Apps from the list always replace the monitor (`exclusive`), whatever the client picks.
+
+## Build and tests
 
 - Build: `export PATH=/c/msys64/ucrt64/bin:$PATH; ninja -C build sunshine`.
-- Pruebas rápidas: `ctest -L fast` desde `build`.
-- App nativa: desde `ui/`, `cargo test -p cluehost-app` y `cargo clippy -p cluehost-app`.
-- Instalación local: `tools/clue/install.sh` (instala en `C:/ClueHost`, con el servicio `ClueHostService`).
+- Fast tests: `ctest -L fast` from `build`.
+- Native app: from `ui/`, `cargo test -p cluehost-app` and `cargo clippy -p cluehost-app`.
+- Local install: `tools/clue/install.sh` (installs to `C:/ClueHost`, with the `ClueHostService` service).
 
-## Repositorio
+## Repository
 
-- Nunca se agregan al índice `third-party/build-deps`, `src_assets/common/assets/web/generated/*` ni `mockups/`. Se agregan archivos con rutas explícitas.
-- `gh` apunta por defecto al repo de upstream: siempre se pasa `-R DanielD2G/ClueHost`.
+- Never add `third-party/build-deps`, `src_assets/common/assets/web/generated/*` or `mockups/` to the index. Add files with explicit paths.
+- `gh` points to the upstream repo by default: always pass `-R DanielD2G/ClueHost`.
