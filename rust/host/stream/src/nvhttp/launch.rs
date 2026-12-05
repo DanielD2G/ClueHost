@@ -373,12 +373,12 @@ fn launch_back_half(
     // game window of its own: it neither ends the other transport's streams
     // nor takes the host's session from whoever owns it.
     let in_nucleus = coop.is_some() || launch.background == Some(true);
-    let running_app_id = h
+    let running_app = h
         .current_app
         .lock()
         .unwrap()
         .as_ref()
-        .map(|running| running.id);
+        .map(|running| (running.id, running.owner.clone()));
     launch.options.remove(crate::display_session::RESUMES_GAME);
     if should_resume_game_display(
         resume,
@@ -386,7 +386,10 @@ fn launch_back_half(
         in_nucleus,
         launch.is_guest_room(),
         app_id,
-        running_app_id,
+        &launch.client.uuid,
+        running_app
+            .as_ref()
+            .map(|(id, owner)| (*id, owner.as_str())),
     ) {
         launch
             .options
@@ -871,22 +874,25 @@ fn no_encoder(h: &Shared, uuid: &str) -> anyhow::Error {
 
 /// Whether a launch should set [`crate::display_session::RESUMES_GAME`] so
 /// `display_session_machine::joined_display` joins the running app's display
-/// instead of spawning a second empty virtual display (including when joining
-/// the same running app via `/launch` under `guest_join = "off"`).
+/// instead of spawning a second empty virtual display (including when another
+/// device joins the same running app via `/launch` under `guest_join = "off"`).
 pub(super) fn should_resume_game_display(
     resume: bool,
     role: Role,
     in_nucleus: bool,
     guest_room: bool,
     app_id: u32,
-    running_app_id: Option<u32>,
+    client_uuid: &str,
+    running_app: Option<(u32, &str)>,
 ) -> bool {
     resume
         || (role == Role::Stream
             && !in_nucleus
             && !guest_room
             && app_id != 0
-            && running_app_id == Some(app_id))
+            && running_app.is_some_and(|(id, owner)| {
+                id == app_id && !owner.is_empty() && owner != client_uuid
+            }))
 }
 
 /// A failed app lookup keeps its own status: only an unknown app is a 404.
@@ -915,7 +921,8 @@ mod tests {
             false,
             false,
             7,
-            Some(7)
+            "device-1",
+            Some((7, "device-1"))
         ));
         // Second client joining the same running app via /launch (e.g. guest_join = "off").
         assert!(should_resume_game_display(
@@ -924,7 +931,27 @@ mod tests {
             false,
             false,
             7,
-            Some(7)
+            "device-2",
+            Some((7, "device-1"))
+        ));
+        // Same owner or unowned running app on plain /launch does NOT set RESUMES_GAME.
+        assert!(!should_resume_game_display(
+            false,
+            Role::Stream,
+            false,
+            false,
+            7,
+            "device-1",
+            Some((7, "device-1"))
+        ));
+        assert!(!should_resume_game_display(
+            false,
+            Role::Stream,
+            false,
+            false,
+            7,
+            "device-1",
+            Some((7, ""))
         ));
         // Launching a different app (replacement) does NOT set RESUMES_GAME.
         assert!(!should_resume_game_display(
@@ -933,7 +960,8 @@ mod tests {
             false,
             false,
             8,
-            Some(7)
+            "device-2",
+            Some((7, "device-1"))
         ));
         // Fresh launch when nothing is running does NOT set RESUMES_GAME.
         assert!(!should_resume_game_display(
@@ -942,6 +970,7 @@ mod tests {
             false,
             false,
             7,
+            "device-2",
             None
         ));
         // Background/co-op, guest room, and non-stream roles do NOT inherit display.
@@ -951,7 +980,8 @@ mod tests {
             true,
             false,
             7,
-            Some(7)
+            "device-2",
+            Some((7, "device-1"))
         ));
         assert!(!should_resume_game_display(
             false,
@@ -959,7 +989,8 @@ mod tests {
             false,
             true,
             7,
-            Some(7)
+            "device-2",
+            Some((7, "device-1"))
         ));
         assert!(!should_resume_game_display(
             false,
@@ -967,13 +998,22 @@ mod tests {
             false,
             false,
             7,
-            Some(7)
+            "device-2",
+            Some((7, "device-1"))
         ));
     }
 
     #[test]
     fn joining_running_game_or_desktop_shares_per_client_virtual_display() {
-        let resumes = should_resume_game_display(false, Role::Stream, false, false, 7, Some(7));
+        let resumes = should_resume_game_display(
+            false,
+            Role::Stream,
+            false,
+            false,
+            7,
+            "device-2",
+            Some((7, "device-1")),
+        );
         assert!(resumes);
         let ask = JoinAsk {
             client: "device-2",
