@@ -465,7 +465,7 @@ fn pooled_gf16_blocks_reuse_dirty_buffers_and_match_fresh_encoding_byte_for_byte
         let pool = BlockPool::default();
         let envelope = if key.is_some() { 32 } else { 0 };
         let packet_len = envelope + pooled.packet_size + 16;
-        let mut dirty: PacketBlock = (0..expected.len() + 8)
+        let dirty: PacketBlock = (0..expected.len() + 8)
             .map(|_| vec![0xAAu8; packet_len])
             .collect();
         let dirty_ptrs: Vec<*const u8> = dirty.iter().map(Vec::as_ptr).collect();
@@ -490,14 +490,27 @@ fn pooled_gf16_blocks_reuse_dirty_buffers_and_match_fresh_encoding_byte_for_byte
         for item in blocks {
             let (block, filled) = item.unwrap();
             assert_eq!(block.as_ptr(), outer_ptr, "pooled outer Vec must be reused");
-            assert_eq!(block.len(), dirty_ptrs.len(), "trailing pooled shards preserved");
+            assert_eq!(
+                block.len(),
+                dirty_ptrs.len(),
+                "trailing pooled shards preserved"
+            );
             for (i, ptr) in dirty_ptrs.iter().enumerate().take(filled) {
-                assert_eq!(block[i].as_ptr(), *ptr, "shard {i} buffer must be reused in place");
+                assert_eq!(
+                    block[i].as_ptr(),
+                    *ptr,
+                    "shard {i} buffer must be reused in place"
+                );
             }
             got.extend_from_slice(&block[..filled]);
             reused_blocks.push(block);
         }
-        assert_eq!(got, expected, "key={:?}: wire packets must match byte-for-byte", key.is_some());
+        assert_eq!(
+            got,
+            expected,
+            "key={:?}: wire packets must match byte-for-byte",
+            key.is_some()
+        );
         assert_eq!(pooled.sequence, fresh.sequence);
         assert_eq!(pooled.iv_counter, fresh.iv_counter);
         assert_eq!(pooled.frame, fresh.frame);

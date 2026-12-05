@@ -254,8 +254,7 @@ impl Media {
                     .roaming
                     .retain_peers(&socket, |peer| live.contains(&peer));
             }
-            if (peers_went || sweep_due)
-                && (!m.roam_seqs.is_empty() || !m.control_seqs.is_empty())
+            if (peers_went || sweep_due) && (!m.roam_seqs.is_empty() || !m.control_seqs.is_empty())
             {
                 // An ended launch never returns; sweep both on peer exit and periodically after
                 // video teardown finishes so stopping launches do not stay pinned.
@@ -341,7 +340,11 @@ impl Media {
                 .is_err()
             {
                 // A polling error must not spin the loop.
-                let pause = if timeout < 0 { 250 } else { timeout.max(1) as u64 };
+                let pause = if timeout < 0 {
+                    250
+                } else {
+                    timeout.max(1) as u64
+                };
                 input_timer.until(now + Duration::from_millis(pause));
             }
         }

@@ -717,7 +717,11 @@ fn wait_readable_many_distinguishes_ready_sockets_and_supports_infinite_wake() -
     for sock in [&a, &b, &wake_rx] {
         sock.set_nonblocking(true)?;
     }
-    let raws = [a.as_raw_socket(), b.as_raw_socket(), wake_rx.as_raw_socket()];
+    let raws = [
+        a.as_raw_socket(),
+        b.as_raw_socket(),
+        wake_rx.as_raw_socket(),
+    ];
 
     // Zero timeout reports all sockets idle.
     assert_eq!(wait_readable_many(raws, 0)?, [false, false, false]);

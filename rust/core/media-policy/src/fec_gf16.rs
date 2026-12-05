@@ -226,8 +226,8 @@ impl VideoPacketizer {
         fec: Gf16Fec,
         options: FrameOptions,
     ) -> Result<Vec<Vec<u8>>> {
-        let (packet_count, _, mut next) = self.gf16_blocks_with_options(
-            payload,
+        let (packet_count, _, mut next) = self.gf16_blocks_inner(
+            payload.into(),
             idr,
             after_invalidation,
             timestamp,
@@ -267,7 +267,32 @@ impl VideoPacketizer {
         Vec<Gf16Block>,
         impl FnMut(&mut PacketBlock) -> Result<usize> + 'a,
     )> {
-        let payload = payload.into();
+        self.gf16_blocks_inner(
+            payload.into(),
+            idr,
+            after_invalidation,
+            timestamp,
+            latency_us,
+            fec,
+            options,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn gf16_blocks_inner<'a>(
+        &'a mut self,
+        payload: Payload<'a>,
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        fec: Gf16Fec,
+        options: FrameOptions,
+    ) -> Result<(
+        usize,
+        Vec<Gf16Block>,
+        impl FnMut(&mut PacketBlock) -> Result<usize> + 'a,
+    )> {
         if !(256..=usize::from(rubylight_protocol::video_packet::MAX_VIDEO_PACKET))
             .contains(&self.packet_size)
         {
@@ -411,8 +436,8 @@ impl VideoPacketizer {
         pool: Option<&'a BlockPool>,
         options: FrameOptions,
     ) -> Result<(usize, impl Iterator<Item = Result<PooledBlock>> + 'a)> {
-        let (packet_count, _, mut next) = self.gf16_blocks_with_options(
-            payload,
+        let (packet_count, _, mut next) = self.gf16_blocks_inner(
+            payload.into(),
             idr,
             after_invalidation,
             timestamp,

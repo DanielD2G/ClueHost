@@ -467,7 +467,10 @@ impl Converter {
     }
     /// Zero-allocation variant of [`Self::latest_hdr_stats`] for the per-frame
     /// dynamic HDR metadata hot path.
-    pub(crate) fn latest_hdr_stats_sample(&self, newer_than: u64) -> Result<Option<HdrStatsSample>> {
+    pub(crate) fn latest_hdr_stats_sample(
+        &self,
+        newer_than: u64,
+    ) -> Result<Option<HdrStatsSample>> {
         self.latest_hdr_stats_with(newer_than, HdrStatsSample::parse)
     }
     fn latest_hdr_stats_with<T>(

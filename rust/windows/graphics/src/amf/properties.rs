@@ -481,7 +481,10 @@ impl Encoder {
             ),
             &self.warnings,
         );
-        if !dynamic.as_deref().is_some_and(dynamic::Dynamic::is_measuring) {
+        if !dynamic
+            .as_deref()
+            .is_some_and(dynamic::Dynamic::is_measuring)
+        {
             self.graphics_stats = None;
         }
         dynamic
