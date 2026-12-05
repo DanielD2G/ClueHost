@@ -45,11 +45,11 @@ pub use test_support::clipboard;
 mod clipboard_route;
 pub(crate) mod launch;
 mod launch_steps;
-pub(crate) mod pake;
 #[cfg(any(test, feature = "test-support"))]
 pub mod pairing;
 #[cfg(not(any(test, feature = "test-support")))]
 mod pairing;
+pub(crate) mod pake;
 mod probe;
 mod quit;
 mod serverinfo;

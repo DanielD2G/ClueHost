@@ -375,13 +375,12 @@ impl<P, A> Session<P, A> {
             .unwrap_or_else(|| {
                 butterpollo_media_policy::rtsp::webrtc_audio_kbps(config.audio_channels)
             });
-        let audio_redundancy =
-            butterpollo_media_policy::audio_passthrough::AudioRedundancy::new(
-                butterpollo_media_policy::audio_passthrough::AudioRedundancyMode::Auto,
-                config.audio_redundancy,
-                audio_kbps,
-                bitrate,
-            );
+        let audio_redundancy = butterpollo_media_policy::audio_passthrough::AudioRedundancy::new(
+            butterpollo_media_policy::audio_passthrough::AudioRedundancyMode::Auto,
+            config.audio_redundancy,
+            audio_kbps,
+            bitrate,
+        );
         let audio_redundancy_active = audio_redundancy.active();
         Arc::new(Self {
             encoder: Default::default(),

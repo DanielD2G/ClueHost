@@ -177,7 +177,10 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
 /// the host `chacha20` toggle, default true) and authenticated AEAD audio/microphone packets.
 fn session_ciphers(config: &Config) -> u8 {
     let chacha_enabled = butterpollo_crypto::aead_media::parse_chacha20_toggle(
-        config.values.get(butterpollo_crypto::aead_media::CHACHA20_SETTING_KEY).map(String::as_str),
+        config
+            .values
+            .get(butterpollo_crypto::aead_media::CHACHA20_SETTING_KEY)
+            .map(String::as_str),
     )
     .unwrap_or(butterpollo_crypto::aead_media::CHACHA20_DEFAULT);
     butterpollo_crypto::aead_media::offered_cipher_mask(chacha_enabled, true)

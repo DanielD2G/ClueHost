@@ -129,8 +129,9 @@ impl InlineSender {
                     return Ok(());
                 }
             };
-            let slice = butterpollo_media_policy::fec_gf16::slice_bytes(self.packetizer.packet_size)
-                .unwrap_or(1);
+            let slice =
+                butterpollo_media_policy::fec_gf16::slice_bytes(self.packetizer.packet_size)
+                    .unwrap_or(1);
             let total_shards = (frame.bytes.len() + 8).div_ceil(slice);
             let gf_blocks = butterpollo_media_policy::fec_gf16::plan(total_shards, fec)?;
             let mut layout = butterpollo_media_policy::packet::InlineBlocks::new();

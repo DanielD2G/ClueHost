@@ -32,11 +32,11 @@ impl<P, A> Session<P, A> {
             if let Ok(status) = rubylight_wire::fec_status::Status::parse(payload) {
                 let received = u32::from(status.received_data) + u32::from(status.received_parity);
                 let lost = u32::from(status.missing_before_highest);
-                let active = self
-                    .audio_redundancy
-                    .lock()
-                    .unwrap()
-                    .report(Instant::now(), received, lost);
+                let active =
+                    self.audio_redundancy
+                        .lock()
+                        .unwrap()
+                        .report(Instant::now(), received, lost);
                 self.audio_redundancy_active
                     .store(active, Ordering::Relaxed);
             }

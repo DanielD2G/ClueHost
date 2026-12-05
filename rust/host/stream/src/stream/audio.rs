@@ -346,8 +346,7 @@ impl Media {
                 Some(fmt),
                 s.config.audio_channels,
             )?;
-            let interval =
-                Duration::from_secs_f64(pack.frames as f64 / f64::from(fmt.rate_hz));
+            let interval = Duration::from_secs_f64(pack.frames as f64 / f64::from(fmt.rate_hz));
             (pack.frames, pack.timestamp_step, interval)
         } else {
             (

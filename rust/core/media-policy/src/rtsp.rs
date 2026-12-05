@@ -519,7 +519,8 @@ impl Negotiated {
             }
             n.cipher_choice = choice;
         }
-        if let Some(raw) = attrs.get(rubylight_protocol::session_cipher::AUDIO_AEAD_ANNOUNCE_ATTRIBUTE)
+        if let Some(raw) =
+            attrs.get(rubylight_protocol::session_cipher::AUDIO_AEAD_ANNOUNCE_ATTRIBUTE)
         {
             match raw.trim() {
                 "0" => n.audio_aead = false,

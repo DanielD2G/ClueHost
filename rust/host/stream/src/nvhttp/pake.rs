@@ -173,7 +173,10 @@ pub(super) async fn pake_start(
     }
     let cert_pem = der_to_pem(client_der);
     if let Err(e) = crypto::verify_pairing_certificate(&cert_pem) {
-        return json_error(StatusCode::BAD_REQUEST, format!("invalid client certificate: {e}"));
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            format!("invalid client certificate: {e}"),
+        );
     }
     let client_msg = match hex::decode(&req.client_msg_hex) {
         Ok(bytes) if !bytes.is_empty() && bytes.len() <= 256 => bytes,
@@ -234,7 +237,10 @@ pub(super) async fn pake_start(
                 pins.retain(|_, p| p.created.elapsed() < SESSION_TTL);
                 pins.remove(&pid);
                 if pins.len() >= MAX_SESSIONS {
-                    return json_error(StatusCode::TOO_MANY_REQUESTS, "pairing request limit reached");
+                    return json_error(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "pairing request limit reached",
+                    );
                 }
                 pins.insert(
                     pid.clone(),
@@ -274,7 +280,10 @@ pub(super) async fn pake_start(
             let response = tokio::time::timeout(SESSION_TTL, receiver).await;
             drop(guard);
             let Ok(Ok((pin, approved_name, permission, approver))) = response else {
-                return json_error(StatusCode::REQUEST_TIMEOUT, "PIN entry timed out or cancelled");
+                return json_error(
+                    StatusCode::REQUEST_TIMEOUT,
+                    "PIN entry timed out or cancelled",
+                );
             };
             (pin, approved_name, permission, approver, None)
         };
@@ -309,7 +318,10 @@ pub(super) async fn pake_start(
         store.expire();
         store.sessions.retain(|_, s| s.pairing_id != pid);
         if store.sessions.len() >= MAX_SESSIONS {
-            return json_error(StatusCode::TOO_MANY_REQUESTS, "too many active SPAKE2 sessions");
+            return json_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many active SPAKE2 sessions",
+            );
         }
         store.sessions.insert(
             session_id.clone(),
@@ -419,14 +431,22 @@ pub(super) async fn pake_finish(
             "transport": "spake2"
         });
         if let Some(approver) = &approver {
-            crate::pairing_approvals::paired(&h, &active.pairing_id, approver, &active.pake.name, peer);
+            crate::pairing_approvals::paired(
+                &h,
+                &active.pairing_id,
+                approver,
+                &active.pake.name,
+                peer,
+            );
             paired["approved_by"] = crate::webhooks::device(&approver.uuid, &approver.name);
         } else {
             crate::pairing_approvals::paired_by_owner(&h, peer);
         }
         h.webhook("pairing.paired", paired);
         let (title, text) = match &approver {
-            Some(approver) => crate::state::pairing_approved_notice(&approver.name, &active.pake.name),
+            Some(approver) => {
+                crate::state::pairing_approved_notice(&approver.name, &active.pake.name)
+            }
             None => (
                 "Device paired".to_owned(),
                 format!("{} can now stream from this PC.", active.pake.name),

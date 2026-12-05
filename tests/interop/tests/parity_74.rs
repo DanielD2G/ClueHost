@@ -108,7 +108,10 @@ fn gf16_and_chacha20_video_with_ltr_extra_flags_round_trips_host_to_nightjar() {
     assert!(
         events.iter().any(|e| matches!(
             e,
-            VideoEvent::Signal(VideoSignal::FrameReceived { frame: 1, ltr: true })
+            VideoEvent::Signal(VideoSignal::FrameReceived {
+                frame: 1,
+                ltr: true
+            })
         )),
         "host extra_flags=0x01 must trigger Nightjar LTR FrameReceived signal"
     );

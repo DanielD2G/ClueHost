@@ -257,12 +257,9 @@ pub(super) fn warmup_budget(
         config.min_fec,
         config.fec_scheme(),
     );
-    let limit = pyrowave::max_frame_bytes_for(
-        config.packet_size,
-        critical_fec,
-        config.fec_scheme(),
-    )
-    .max(WARMUP_MIN_BUDGET);
+    let limit =
+        pyrowave::max_frame_bytes_for(config.packet_size, critical_fec, config.fec_scheme())
+            .max(WARMUP_MIN_BUDGET);
     budget.clamp(WARMUP_MIN_BUDGET, limit) & !3
 }
 
