@@ -137,15 +137,37 @@ impl VideoShared {
 
     /// Polls [`Self::reanchor`] against network `frame_drops` and the 500 ms backstop. Returns
     /// `true` when the overdue backstop requires escalating to an IDR request.
-    pub(super) fn reanchor_poll(&self, frame_drops: u64, intra_only: bool) -> bool {
-        if intra_only {
+    ///
+    /// When `same_call_recovery` is `Some((is_idr, after_invalidation))`, the very same
+    /// `VideoReceiver::receive` call that observed the drop also enqueued a recovery anchor;
+    /// folding that anchor under the gate lock prevents arming *after* the decoder already
+    /// consumed the anchor.
+    pub(super) fn reanchor_poll(
+        &self,
+        frame_drops: u64,
+        disabled: bool,
+        same_call_recovery: Option<(bool, bool)>,
+    ) -> bool {
+        if disabled {
             return false;
         }
+        let now_ms = now_us() / 1000;
         let mut gate = lock(&self.reanchor);
         let prev_arms = gate.arms();
-        let want_idr = gate.poll(frame_drops, now_us() / 1000);
+        let want_idr = gate.poll(frame_drops, now_ms);
+        if let Some((is_idr, after_invalidation)) = same_call_recovery {
+            use nightjar_policy::reanchor_gate::FrameMarks;
+            let mut marks = 0u32;
+            if is_idr {
+                marks |= FrameMarks::IDR;
+            }
+            if after_invalidation {
+                marks |= FrameMarks::RECOVERY_ANCHOR;
+            }
+            let _ = gate.on_decoded(marks, is_idr, now_ms);
+        }
         let holding = gate.is_holding();
-        let overdue_backstop = want_idr && gate.arms() == prev_arms;
+        let overdue_backstop = want_idr && gate.arms() == prev_arms && holding;
         drop(gate);
         self.reanchor_active.store(holding, Ordering::Release);
         overdue_backstop
@@ -525,6 +547,10 @@ fn receive_batch_stamped<'b>(
             if let Some(d) = direct.as_deref_mut() {
                 d.settle(&mut receiver, shared, signals);
             }
+            let reanchor_disabled = receiver.config().format
+                & crate::video::VIDEO_FORMAT_MASK_PYROWAVE
+                != 0
+                || !receiver.config().sunshine();
             let mut section_us = None;
             let mut section_ended = signals.iter().any(ends_section);
             while !section_ended && next < count {
@@ -536,13 +562,22 @@ fn receive_batch_stamped<'b>(
                     trace.push(now, datagram);
                 }
                 let before = signals.len();
+                let drops_before = receiver.stats().frame_drops;
                 let mut sink = Sink {
                     shared,
                     direct: direct.as_deref_mut(),
                     staged: Some(&mut *staged),
                     signals: &mut *signals,
+                    recovery_anchor: None,
                 };
                 receiver.receive(datagram, now, &mut sink);
+                let recovery_anchor = sink.recovery_anchor;
+                let drops_after = receiver.stats().frame_drops;
+                if drops_after != drops_before
+                    && shared.reanchor_poll(drops_after, reanchor_disabled, recovery_anchor)
+                {
+                    signals.push(VideoSignal::RequestIdr);
+                }
                 section_ended = signals[before..].iter().any(ends_section);
                 if let Some(d) = direct.as_deref_mut() {
                     if !d.decoder.recovers_with_rfi() {
@@ -554,9 +589,9 @@ fn receive_batch_stamped<'b>(
                 }
             }
             let stats = receiver.stats();
-            let intra_only =
-                receiver.config().format & crate::video::VIDEO_FORMAT_MASK_PYROWAVE != 0;
-            if shared.reanchor_poll(stats.frame_drops, intra_only) {
+            if shared.reanchor_active.load(Ordering::Acquire)
+                && shared.reanchor_poll(stats.frame_drops, reanchor_disabled, None)
+            {
                 signals.push(VideoSignal::RequestIdr);
             }
             shared
@@ -624,6 +659,7 @@ fn decode_loop(
                         direct: None,
                         staged: None,
                         signals: &mut signals,
+                        recovery_anchor: None,
                     };
                     lock(&shared.receiver).request_decoder_refresh(&mut sink);
                     route_signals(&mut signals);
@@ -682,6 +718,7 @@ fn decode_loop(
                     direct: None,
                     staged: None,
                     signals: &mut signals,
+                    recovery_anchor: None,
                 };
                 receiver.request_decoder_refresh(&mut sink);
             }

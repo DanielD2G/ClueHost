@@ -90,6 +90,7 @@ fn gf16_and_chacha20_video_with_ltr_extra_flags_round_trips_host_to_nightjar() {
         client.receive(pkt, 2_000 + i as u64 * 50, &mut events);
     }
     assert_eq!(client.stats().decrypt_failures, 1);
+    assert_eq!(client.current_frame_number(), 1);
     assert!(
         client.stats().packets_recovered >= 2,
         "expected >= 2 GF(2^16) recovered shards, got {}",
@@ -238,6 +239,73 @@ fn audio_aead_recovers_drops_via_repeats_and_fec_and_rejects_tamper() {
     }
 }
 
+#[test]
+fn audio_aead_rs_fec_recovers_dropped_shards_for_standard_and_hires_pcm() {
+    // Test both standard 5 ms Opus/PCM (timestamp_step = 5) and Hi-Res 24-bit/96 kHz stereo PCM
+    // (timestamp_step = 200 frames/packet) with repeats OFF so recovery relies solely on 4+2 RS-FEC.
+    for (suite, packet_ms, ts_step, payload_len) in [
+        (MediaSuite::Aes128Gcm, 5u32, 5u32, 64usize),
+        (MediaSuite::ChaCha20Poly1305, 2u32, 200u32, 1200usize),
+    ] {
+        let mut host = AudioPacketizer::with_aead(TEST_KEY, TEST_KEY_ID, suite, ts_step);
+        host.set_redundant(false);
+        let mut iv = [0u8; 16];
+        iv[..4].copy_from_slice(&TEST_KEY_ID.to_be_bytes());
+        let mut client = AudioReceiver::new(AudioConfig {
+            packet_duration_ms: packet_ms,
+            encryption: Some(AudioEncryption { key: TEST_KEY, iv }),
+        });
+        client.set_timestamp_step(ts_step);
+        client.enable_aead(suite, TEST_KEY, TEST_KEY_ID);
+
+        let mut received = Vec::new();
+        let mut now_us = 1_000u64;
+        let mut cleared_backlog = false;
+        for seq in 0u8..16 {
+            let payload = vec![seq.wrapping_add(0x40); payload_len];
+            let packets = host.encode(&payload).unwrap();
+            for pkt in packets {
+                // Drop 2 of the 4 data shards in block 2 (seq 8 and seq 10); 4+2 RS-FEC must
+                // reconstruct both exact RTP headers (including ROC + timestamp_step) and AEAD tags.
+                if pkt[1] == 97 {
+                    let wire_seq = u16::from_be_bytes([pkt[2], pkt[3]]);
+                    if wire_seq == 8 || wire_seq == 10 {
+                        continue;
+                    }
+                }
+                now_us += 1_000;
+                client.receive(&pkt, now_us, &mut |out| {
+                    if let AudioOutput::Packet(bytes) = out {
+                        received.push(bytes.to_vec());
+                    }
+                });
+                if !cleared_backlog {
+                    client.receive_timeout();
+                    cleared_backlog = true;
+                }
+            }
+        }
+        assert_eq!(client.stats().decrypt_failures, 0, "{suite:?} step={ts_step}");
+        assert!(
+            client.stats().packet_count_fec_recovered >= 2,
+            "expected >= 2 RS-FEC recovered shards, got {}",
+            client.stats().packet_count_fec_recovered
+        );
+        assert!(
+            received
+                .iter()
+                .any(|p| p.len() == payload_len && p[0] == 0x48),
+            "RS-FEC recovered seq 8 must pass AEAD verification (step={ts_step})"
+        );
+        assert!(
+            received
+                .iter()
+                .any(|p| p.len() == payload_len && p[0] == 0x4A),
+            "RS-FEC recovered seq 10 must pass AEAD verification (step={ts_step})"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spake2_pairing_over_real_host_https_succeeds_and_rejects_wrong_pin() -> Result<()> {
     let h = Harness::new(10_000, 1).await?;
@@ -337,6 +405,71 @@ async fn spake2_pairing_over_real_host_https_succeeds_and_rejects_wrong_pin() ->
     h.finish().await
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn spake2_rejects_bogus_otp_and_locks_out_after_five_abandoned_starts() -> Result<()> {
+    let h = Harness::new(10_000, 1).await?;
+    let identity = Arc::new(ClientIdentity::generate()?);
+    let client = HostClient::new("127.0.0.1", h.ports.http, identity.clone())?
+        .with_device_name("Nightjar-Lockout");
+    let info = client.server_info(true)?;
+
+    // 1. Bogus OTP/passphrase must be rejected immediately (never paired via dummy PIN).
+    let info_otp = info.clone();
+    let client_otp = HostClient::new("127.0.0.1", h.ports.http, identity.clone())?
+        .with_device_name("Nightjar-Lockout");
+    let otp_res = tokio::task::spawn_blocking(move || {
+        client_otp.pair_with_passphrase(&info_otp, "0000", "wrong-passphrase")
+    })
+    .await??;
+    assert!(
+        !matches!(otp_res, PairResult::Paired { .. }),
+        "bogus OTP must never pair: {otp_res:?}"
+    );
+    assert!(
+        h.h.paired.read().unwrap().clients.is_empty(),
+        "bogus OTP must not add any paired client"
+    );
+
+    // 2. Four more failed plain-PIN starts (where Nightjar rejects host_confirm locally and
+    //    never calls /finish) reach PAKE_MAX_ATTEMPTS (5 total), locking out the 6th attempt
+    //    with 429 before any PIN prompt is even created!
+    for _ in 0..4 {
+        let host_for_pin = h.h.clone();
+        let pin_task = tokio::spawn(async move {
+            for _ in 0..200 {
+                let pending = {
+                    let mut pins = host_for_pin.pins.lock().unwrap();
+                    pins.pop_first().map(|(_, p)| p)
+                };
+                if let Some(p) = pending {
+                    let _ = p.sender.send(("4321".into(), p.name, None, None));
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let info_i = info.clone();
+        let c_i = HostClient::new("127.0.0.1", h.ports.http, identity.clone())?
+            .with_device_name("Nightjar-Lockout");
+        let res = tokio::task::spawn_blocking(move || c_i.pair(&info_i, "9999")).await??;
+        pin_task.await?;
+        assert_eq!(res, PairResult::PinWrong);
+    }
+
+    // 6th attempt with plain PIN (no PIN approver task spawned!): must immediately return
+    // PinWrong (HTTP 429 lockout) without creating a pending PIN entry or blocking!
+    let info_locked = info.clone();
+    let locked_res =
+        tokio::task::spawn_blocking(move || client.pair(&info_locked, "1234")).await??;
+    assert_eq!(locked_res, PairResult::PinWrong);
+    assert!(
+        h.h.pins.lock().unwrap().is_empty(),
+        "locked-out peer must be rejected before creating a pending PIN"
+    );
+
+    h.finish().await
+}
+
 #[test]
 fn gf16_pyrowave_records_envelope_round_trips_host_to_nightjar() {
     use butterpollo_media_policy::fec_gf16::Gf16Fec;
@@ -415,4 +548,19 @@ fn gf16_pyrowave_records_envelope_round_trips_host_to_nightjar() {
         "PyroWave Records parser must accept GF(2^16) reassembled records envelope"
     );
     assert_eq!(pushed.len(), 2, "sequence header + 1 block");
+
+    // Malformed GF(2^16) packet with a bogus future frame_index must not poison receiver state.
+    let mut bogus = vec![0u8; 44];
+    bogus[0] = 0x90;
+    bogus[20..24].copy_from_slice(&999_999u32.to_le_bytes());
+    bogus[rubylight_protocol::fec_gf16::MULTI_FEC_FLAGS_OFFSET] =
+        0x10 | rubylight_protocol::fec_gf16::MULTI_FEC_FLAG_GF16;
+    let mut bogus_events = Vec::new();
+    receiver.receive(&bogus, 20_000, &mut bogus_events);
+    assert_eq!(
+        receiver.current_frame_number(),
+        1,
+        "malformed GF(2^16) packet must not poison current_frame_number"
+    );
+    assert!(bogus_events.is_empty());
 }

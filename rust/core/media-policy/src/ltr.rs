@@ -32,9 +32,8 @@ const CONFIRMED_CAP: usize = 16;
 /// Wiring: the control thread calls [`Self::on_ack`] for each 0x0350 and [`Self::on_loss`]
 /// for each reference invalidation; the encode thread takes [`Self::for_repair`] when it
 /// plans a repair and hands it to [`References::acknowledge_all`]. The packetizer sets
-/// [`Self::extra_flags`] on a frame the encoder marked as a long-term reference, so the
-/// client acknowledges it (`packet.rs` is not wired yet: until it is, no client sends 0x0350
-/// to this host and the tracker stays empty).
+/// [`Self::extra_flags`] on a frame the encoder marked as a long-term reference, so a client
+/// that opted into `rlLtrAck=1` acknowledges it with `0x0350`.
 #[derive(Clone, Debug, Default)]
 pub struct AckedRefs {
     loss_at: Option<Instant>,

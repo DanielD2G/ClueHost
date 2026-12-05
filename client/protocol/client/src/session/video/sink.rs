@@ -71,6 +71,7 @@ impl Direct {
             direct: None,
             staged: None,
             signals,
+            recovery_anchor: None,
         };
         lock(&shared.receiver).request_decoder_refresh(&mut sink);
         true
@@ -98,6 +99,7 @@ impl Direct {
                 direct: None,
                 staged: None,
                 signals,
+                recovery_anchor: None,
             };
             receiver.request_decoder_refresh(&mut sink);
         }
@@ -114,13 +116,20 @@ pub(super) struct Sink<'a> {
     /// call ([`super::receive_batch`]). Without, each chunk is queued at once.
     pub(super) staged: Option<&'a mut StagedChunks>,
     pub(super) signals: &'a mut Vec<VideoSignal>,
+    /// Set to `Some((is_idr, after_invalidation))` if this `receive` call already delivered a
+    /// recovery anchor to the decoder queue.
+    pub(super) recovery_anchor: Option<(bool, bool)>,
 }
 
 impl VideoSink for Sink<'_> {
     fn frame(&mut self, frame: Frame) -> Result<(), Frame> {
         let key_frame = frame.frame_type == FrameType::Idr;
+        let after_invalidation = frame.after_invalidation;
         if key_frame {
             self.shared.key_frame.store(true, Ordering::Relaxed);
+        }
+        if key_frame || after_invalidation {
+            self.recovery_anchor = Some((key_frame, after_invalidation));
         }
         if let Some(direct) = self.direct.as_deref_mut() {
             direct.ready.push(frame);

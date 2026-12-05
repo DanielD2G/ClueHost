@@ -573,6 +573,12 @@ impl Negotiated {
         {
             bail!("invalid packet size or FEC count");
         }
+        if self.fec_gf16
+            && !crate::fec_gf16::slice_bytes(self.packet_size)
+                .is_some_and(rubylight_protocol::fec_gf16::shard_bytes_ok)
+        {
+            bail!("GF(2^16) FEC requires an even shard payload size");
+        }
         // 12 is 7.1.4, which `extensions::Offered::check_announce` refuses unless offered.
         if !matches!(self.audio_channels, 2 | 6 | 8 | 12)
             || !matches!(self.audio_packet_ms, 5 | 10 | 20)

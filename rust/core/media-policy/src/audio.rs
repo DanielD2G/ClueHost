@@ -87,10 +87,13 @@ const POLYPHASE_HALF: usize = 4;
 const POLYPHASE_TAPS: usize = POLYPHASE_HALF * 2;
 const POLYPHASE_CENTER_TAP: usize = POLYPHASE_HALF - 1;
 
-fn build_polyphase_table(rate: u32) -> Box<[[f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1]> {
-    // Attenuate above 24 kHz when downsampling (cutoff scales with 48 kHz / input rate)
+fn build_polyphase_table(
+    rate: u32,
+    output_rate: u32,
+) -> Box<[[f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1]> {
+    // Attenuate above Nyquist when downsampling (cutoff scales with output_rate / input rate)
     // using an 8-tap Blackman-windowed sinc so 96 kHz / 192 kHz endpoints do not alias.
-    let cutoff = (48_000.0 / f64::from(rate)).min(1.0) * 0.85;
+    let cutoff = (f64::from(output_rate) / f64::from(rate)).min(1.0) * 0.85;
     let mut table = vec![[0f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1];
     for (phase, row) in table.iter_mut().enumerate() {
         let frac = phase as f64 / POLYPHASE_PHASES as f64;
@@ -128,15 +131,25 @@ pub struct Resampler {
     tail: Vec<f32>,
     channels: usize,
     rate: u32,
+    output_rate: u32,
     phase: f64,
     polyphase: Option<Box<[[f32; POLYPHASE_TAPS]; POLYPHASE_PHASES + 1]>>,
 }
 impl Resampler {
     pub fn new(rate: u32, channels: usize) -> Result<Self> {
-        if !(8000..=384000).contains(&rate) || !matches!(channels, 2 | 6 | 8 | 12) {
+        Self::with_output_rate(rate, 48_000, channels)
+    }
+
+    /// Resampler targeting `output_rate` Hz (48 kHz for Opus/standard PCM, or 96/176.4 kHz for
+    /// negotiated Hi-Res PCM passthrough).
+    pub fn with_output_rate(rate: u32, output_rate: u32, channels: usize) -> Result<Self> {
+        if !(8000..=384000).contains(&rate)
+            || !(8000..=384000).contains(&output_rate)
+            || !matches!(channels, 2 | 6 | 8 | 12)
+        {
             bail!("unsupported audio rate or layout");
         }
-        let polyphase = (rate != 48_000).then(|| build_polyphase_table(rate));
+        let polyphase = (rate != output_rate).then(|| build_polyphase_table(rate, output_rate));
         let tail_capacity = if polyphase.is_some() {
             POLYPHASE_CENTER_TAP * channels
         } else {
@@ -147,6 +160,7 @@ impl Resampler {
             tail: Vec::with_capacity(tail_capacity),
             channels,
             rate,
+            output_rate,
             phase: 0.,
             polyphase,
         })
@@ -239,9 +253,9 @@ impl Resampler {
         if frames == 0 {
             return true;
         }
-        // 48 kHz with no fractional phase needs no interpolation: bulk-copy
-        // the ring's contiguous slices instead of draining element by element.
-        if self.rate == 48_000 && self.phase == 0.0 {
+        // Matching input/output rate with no fractional phase needs no interpolation:
+        // bulk-copy the ring's contiguous slices instead of draining element by element.
+        if self.rate == self.output_rate && self.phase == 0.0 {
             let needed = frames * self.channels;
             if self.queue.len() < needed {
                 return false;
@@ -256,7 +270,7 @@ impl Resampler {
             self.queue.drain(..needed);
             return true;
         }
-        let ratio = f64::from(self.rate) / 48000.;
+        let ratio = f64::from(self.rate) / f64::from(self.output_rate);
         let last = self.phase + (frames - 1) as f64 * ratio;
         let consumed = self.phase + frames as f64 * ratio;
         let max_index = last.floor() as usize + POLYPHASE_HALF;

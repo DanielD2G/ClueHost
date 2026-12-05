@@ -138,6 +138,11 @@ pub(super) struct AudioQueue {
     incompatible_server: bool,
     incompatible_streak: u32,
     packet_duration: u32,
+    /// RTP timestamp increment per audio packet (`packet_duration_ms` for Opus/PCM16/Dolby,
+    /// or `frames_per_packet` for Hi-Res PCM). Separated from `packet_duration` so RS-FEC
+    /// recovery reconstructs the exact wire RTP timestamp needed for AEAD AAD verification
+    /// while wall-clock jitter timeouts keep using milliseconds.
+    timestamp_step: u32,
     /// AC3 and E-AC3 streams: a frame's chunks go out together, not one per packet duration.
     chunked: bool,
     pub(super) stats: AudioStats,
@@ -158,9 +163,16 @@ impl AudioQueue {
             incompatible_server: false,
             incompatible_streak: 0,
             packet_duration: packet_duration_ms,
+            timestamp_step: packet_duration_ms,
             chunked: false,
             stats: AudioStats::default(),
         }
+    }
+
+    /// Sets the RTP timestamp step per packet when it differs from `packet_duration_ms`
+    /// (e.g. Hi-Res PCM stepping by `frames_per_packet`).
+    pub(super) fn set_timestamp_step(&mut self, step: u32) {
+        self.timestamp_step = step.max(1);
     }
 
     /// The stream sends each 32 ms frame as a burst of chunks, so a block's packets arrive over
@@ -236,7 +248,7 @@ impl AudioQueue {
             base_seq = (header.seq / DATA_SHARDS as u16) * DATA_SHARDS as u16;
             base_timestamp = header
                 .timestamp
-                .wrapping_sub(u32::from(header.seq - base_seq).wrapping_mul(self.packet_duration));
+                .wrapping_sub(u32::from(header.seq - base_seq).wrapping_mul(self.timestamp_step));
             ssrc = header.ssrc;
             block_size = (length - RTP_HEADER) as u16;
         } else if header.packet_type == RTP_PAYLOAD_TYPE_FEC {
@@ -348,7 +360,7 @@ impl AudioQueue {
                 return false;
             }
         }
-        let duration = self.packet_duration;
+        let step = self.timestamp_step;
         for i in 0..DATA_SHARDS {
             if block.marks[i] {
                 let (payload_type, seq, ts, ssrc) = (
@@ -356,7 +368,7 @@ impl AudioQueue {
                     block.base_seq.wrapping_add(i as u16),
                     block
                         .base_timestamp
-                        .wrapping_add((i as u32).wrapping_mul(duration)),
+                        .wrapping_add((i as u32).wrapping_mul(step)),
                     block.ssrc,
                 );
                 let packet = block.data_packet_mut(i);

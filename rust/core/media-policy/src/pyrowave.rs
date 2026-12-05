@@ -203,18 +203,29 @@ pub fn budget_with_minimum_for(
     let minimum = minimum.clamp(MIN_PARITY_SHARDS, 255);
     let limit = max_frame_bytes_for(packet_size, records && critical_fec_percentage > 0, scheme);
     let allowance = (f64::from(kbps) * 125. * interval.as_secs_f64()) as usize;
-    if records {
+    if scheme == FecScheme::Gf16 {
+        let pct = (critical_fec_percentage as usize).min(100);
+        let raw = if records {
+            let slice = crate::fec_gf16::slice_bytes(packet_size).unwrap_or(1);
+            let wire_per_pkt = packet_size + WIRE_OVERHEAD;
+            let max_packets = allowance / wire_per_pkt.max(1);
+            let data_packets = (max_packets * 100 / (100 + pct))
+                .saturating_sub(minimum)
+                .min(rubylight_protocol::fec_gf16::MAX_DATA_SHARDS);
+            (data_packets * slice).saturating_sub(8).min(limit * 95 / 100) & !3
+        } else {
+            let base = allowance.min(limit.saturating_sub(4) / 12 * 8) & !3;
+            if pct == 0 {
+                base
+            } else {
+                (base * 100 / (100 + pct)) & !3
+            }
+        };
+        raw
+    } else if records {
         image_bytes_with_minimum(allowance, packet_size, critical_fec_percentage, minimum)
             .min(limit * 95 / 100)
             & !3
-    } else if scheme == FecScheme::Gf16 {
-        let raw = allowance.min(limit.saturating_sub(4) / 12 * 8) & !3;
-        let pct = (critical_fec_percentage as usize).min(100);
-        if pct == 0 {
-            raw
-        } else {
-            (raw * 100 / (100 + pct)) & !3
-        }
     } else {
         legacy_budget(
             kbps,

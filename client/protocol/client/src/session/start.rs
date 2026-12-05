@@ -540,7 +540,14 @@ pub(super) fn start(
                 iv: stream.remote_input_aes_iv,
             }),
         });
-        if outcome.audio_aead && outcome.audio_encryption_enabled {
+        if pcm_format.is_some() {
+            receiver.set_timestamp_step(samples_per_frame);
+        }
+        let chunked_dolby = matches!(
+            codec,
+            rubylight_protocol::audio_ext::CODEC_AC3 | rubylight_protocol::audio_ext::CODEC_EAC3
+        ) && !outcome.audio_unchunked;
+        if outcome.audio_aead && !chunked_dolby && outcome.audio_encryption_enabled {
             receiver.enable_aead(media_suite, stream.remote_input_aes_key, key_id);
             parts
                 .shared

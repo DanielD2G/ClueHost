@@ -523,3 +523,50 @@ fn resampler_inplace_tail_matches_reference_and_never_reallocates() {
         }
     }
 }
+
+#[test]
+fn resampler_supports_hires_96_and_176_4_khz_output_rates() {
+    // 96 -> 96 kHz native passthrough takes the exact bulk-copy fast path.
+    let mut passthrough = Resampler::with_output_rate(96_000, 96_000, 2).unwrap();
+    for i in 0..200 {
+        let v = (i as f32) / 200.0;
+        passthrough.push(&[v, -v]);
+    }
+    let out = passthrough.read(200).unwrap();
+    assert_eq!(out.len(), 400);
+    assert_eq!(out[20], 10.0 / 200.0);
+    assert_eq!(out[21], -10.0 / 200.0);
+
+    // 48 -> 96 kHz and 48 -> 176.4 kHz upsampling preserve a 1 kHz passband tone.
+    for target in [96_000u32, 176_400u32] {
+        let mut r = Resampler::with_output_rate(48_000, target, 2).unwrap();
+        for i in 0..2400 {
+            let v = (2.0 * std::f64::consts::PI * 1_000.0 * i as f64 / 48_000.0).sin() as f32;
+            r.push(&[v, v]);
+        }
+        let out_frames = (target as usize / 25).min(4000);
+        let out = r.read(out_frames).unwrap();
+        let peak = out
+            .chunks(2)
+            .skip(100)
+            .map(|f| f[0].abs())
+            .fold(0.0f32, f32::max);
+        assert!(peak > 0.9, "48 -> {target} Hz 1 kHz peak too low: {peak}");
+    }
+
+    // 192 -> 96 kHz downsampling preserves 1 kHz and attenuates 80 kHz above Nyquist.
+    let measure = |freq_hz: f64| -> f32 {
+        let mut r = Resampler::with_output_rate(192_000, 96_000, 2).unwrap();
+        for i in 0..9600 {
+            let v = (2.0 * std::f64::consts::PI * freq_hz * i as f64 / 192_000.0).sin() as f32;
+            r.push(&[v, v]);
+        }
+        let out = r.read(4000).unwrap();
+        out.chunks(2)
+            .skip(200)
+            .map(|f| f[0].abs())
+            .fold(0.0f32, f32::max)
+    };
+    assert!(measure(1_000.0) > 0.9);
+    assert!(measure(80_000.0) < 0.05);
+}

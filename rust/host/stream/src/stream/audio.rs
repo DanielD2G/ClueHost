@@ -340,6 +340,7 @@ impl Media {
         let pcm_format = (codec == Codec::Pcm)
             .then(|| s.config.audio_pcm_format())
             .flatten();
+        let target_rate = pcm_format.map_or(48_000, |fmt| fmt.rate_hz);
         let packet_ms = codec.packet_ms(s.config.audio_channels, s.config.audio_packet_ms)?;
         let (frames, timestamp_step, interval) = if let Some(fmt) = pcm_format {
             let pack = butterpollo_media_policy::audio_passthrough::pcm_packeting(
@@ -380,7 +381,9 @@ impl Media {
         let mut output: Box<dyn AudioSink + '_> = match webrtc {
             Some(sender) => Box::new(WebRtcAudio(sender)),
             None => {
-                let mut packetizer = if s.config.audio_aead && s.config.encryption & 4 != 0 {
+                let chunked_dolby = matches!(codec, Codec::Ac3 | Codec::Eac3);
+                let mut packetizer =
+                    if s.config.audio_aead && !chunked_dolby && s.config.encryption & 4 != 0 {
                     let suite = if s.config.uses_chacha20() {
                         butterpollo_crypto::aead_media::MediaSuite::ChaCha20Poly1305
                     } else {
@@ -553,7 +556,12 @@ impl Media {
                     // driver reset, format change or temporary disconnect.
                     if capture.is_none() {
                         let formatted = route.set_channels(capture_channels);
-                        let opened = Loopback::new_sink_traced(capture_channels, &sink, trace);
+                        let opened = Loopback::new_sink_rate_traced(
+                            capture_channels,
+                            target_rate,
+                            &sink,
+                            trace,
+                        );
                         match formatted {
                             Ok(applied) => {
                                 // A sink the host does not format reports the request;

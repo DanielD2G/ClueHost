@@ -139,19 +139,25 @@ fn cushion(
 impl Playout {
     /// `device_frames` is how much the device takes at once (0 when unknown), at 48 kHz.
     pub fn new(decoder: AudioDecoder, packet_ms: u32, device_frames: usize) -> Self {
-        Self::with_sample_rate(decoder, 48_000, packet_ms, device_frames)
+        Self::with_sample_rate(
+            decoder,
+            48_000,
+            48 * packet_ms.max(1) as usize,
+            device_frames,
+        )
     }
 
-    /// Like [`Self::new`], parameterized by `sample_rate` in Hz (e.g. 96000 for Hi-Res PCM).
+    /// Like [`Self::new`], parameterized by `sample_rate` in Hz and exact `frame_samples` per
+    /// wire packet (e.g. `setup.samples_per_frame` for Hi-Res PCM).
     pub fn with_sample_rate(
         decoder: AudioDecoder,
         sample_rate: u32,
-        packet_ms: u32,
+        frame_samples: usize,
         device_frames: usize,
     ) -> Self {
         let sample_rate = (sample_rate as usize).max(1000);
         let buf_frames = ms_to_frames(sample_rate, 120);
-        let frame = ms_to_frames(sample_rate, packet_ms.max(1) as usize);
+        let frame = frame_samples.clamp(1, buf_frames.saturating_sub(1).max(1));
         let (base_lead, min_lead, max_lead, max_queued) =
             cushion(sample_rate, buf_frames, frame, device_frames);
         Self {

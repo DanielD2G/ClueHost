@@ -633,10 +633,8 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
     // 7.4 parity extensions: strictly capability-gated on DESCRIBE offers so stock/older hosts
     // never see them.
     let wants_gf16 = c.fec_gf16
-        || (format & VIDEO_FORMAT_MASK_PYROWAVE != 0
-            && !p.pyrowave_records_enabled
-            && c.bitrate_kbps > 2_000_000);
-    let fec_gf16 = p.fec_gf16_offered && wants_gf16 && !p.pyrowave_records_enabled;
+        || (format & VIDEO_FORMAT_MASK_PYROWAVE != 0 && c.bitrate_kbps > 2_000_000);
+    let fec_gf16 = p.fec_gf16_offered && wants_gf16;
     if fec_gf16 {
         a.add(rubylight_protocol::fec_gf16::ANNOUNCE_ATTRIBUTE, 1);
     }
@@ -672,7 +670,15 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
     } else {
         0
     };
+    // Chunked AC3/E-AC3 shares one RTP timestamp across a frame's chunks, which disagrees with
+    // Moonlight's 4+2 RS-FEC constant-step header reconstruction; keep it on legacy CBC so
+    // FEC-recovered chunks stay valid.
+    let chunked_dolby = matches!(
+        p.audio_codec,
+        rubylight_protocol::audio_ext::CODEC_AC3 | rubylight_protocol::audio_ext::CODEC_EAC3
+    ) && p.audio_codec_accept.is_none();
     let audio_aead = c.audio_aead
+        && !chunked_dolby
         && p.cipher_mask_offered & rubylight_protocol::session_cipher::MASK_AEAD_AUDIO_MIC != 0
         && (audio_encryption || (p.mic_port != 0 && enabled & SS_ENC_MICROPHONE != 0));
     if audio_aead {

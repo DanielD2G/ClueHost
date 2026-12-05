@@ -516,7 +516,7 @@ impl AudioRenderer for Audio {
                 self.playout = Some(Arc::new(Mutex::new(Playout::with_sample_rate(
                     decoder,
                     sample_rate,
-                    setup.packet_duration_ms,
+                    setup.samples_per_frame as usize,
                     0,
                 ))));
                 return Ok(());
@@ -526,7 +526,7 @@ impl AudioRenderer for Audio {
             let playout = Arc::new(Mutex::new(Playout::with_sample_rate(
                 decoder,
                 sample_rate,
-                setup.packet_duration_ms,
+                setup.samples_per_frame as usize,
                 sdl_device_frames(self.stream, sample_rate),
             )));
             self.playout = Some(playout.clone());
@@ -675,12 +675,12 @@ mod drop_tests {
         assert!((out[0] - 0.5).abs() < 1e-6, "got {}", out[0]);
         assert!((out[1] - (-1.0)).abs() < 1e-6, "got {}", out[1]);
 
-        let mut playout = Playout::with_sample_rate(AudioDecoder::Pcm24 { channels: 2 }, 96_000, 5, 0);
-        // 5 ms at 96 kHz = 480 frames * 2 channels * 3 bytes = 2880 bytes.
-        let five_ms_96k = vec![0u8; 480 * 2 * 3];
-        let fed = playout.packet(Some(&five_ms_96k), 0);
-        // 10 ms lead at 96 kHz = 960 frames, plus 480 decoded frames = 1440 frames (2880 samples).
+        // Stereo 24-bit Hi-Res PCM carries 200 frames/packet (1200 bytes) on the wire.
+        let mut playout = Playout::with_sample_rate(AudioDecoder::Pcm24 { channels: 2 }, 96_000, 200, 0);
+        let wire_pkt = vec![0u8; 200 * 2 * 3];
+        let fed = playout.packet(Some(&wire_pkt), 0);
+        // 10 ms lead at 96 kHz = 960 frames, plus 200 decoded frames = 1160 frames (2320 samples).
         assert_eq!(fed, Fed::Play { lead: 960, underrun: false });
-        assert_eq!(playout.pcm().len(), (960 + 480) * 2);
+        assert_eq!(playout.pcm().len(), (960 + 200) * 2);
     }
 }

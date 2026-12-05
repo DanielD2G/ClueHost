@@ -122,7 +122,14 @@ impl GameAudio {
             }
         }
         if let Some(pending) = &self.pending {
-            match pending.poll(s.config.audio_channels as usize) {
+            let output_rate = if s.config.audio_codec == rubylight_protocol::audio_ext::CODEC_PCM {
+                s.config
+                    .audio_pcm_format()
+                    .map_or(48_000, |fmt| fmt.rate_hz)
+            } else {
+                48_000
+            };
+            match pending.poll_rate(s.config.audio_channels as usize, output_rate) {
                 Ok(Some(value)) => {
                     *capture = Some(value);
                     self.pending = None;

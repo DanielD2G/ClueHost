@@ -643,19 +643,10 @@ impl VideoReceiver {
                 != 0
         {
             let pkt = &buf[..len];
-            let frame_index = le32(pkt, 20);
             let prev_frame = gf16.current_frame;
             let prev_dropped = gf16.assembler.frames_dropped;
-            if prev_frame.is_none_or(|cur| is_before32(cur, frame_index)) {
-                gf16.current_frame = Some(frame_index);
-                gf16.first_receive_us = now_us;
-                gf16.rtp_timestamp = u32::from_be_bytes([pkt[4], pkt[5], pkt[6], pkt[7]]);
-                gf16.extra_flags = 0;
-                sink.signal(VideoSignal::FrameSeen { frame: frame_index });
-            }
-            if gf16.current_frame == Some(frame_index) {
-                gf16.extra_flags |= pkt[25];
-            }
+            // Validate and ingest the shard BEFORE mutating `Gf16Receive` metadata so a malformed
+            // or bogus-frame packet cannot poison `current_frame`, timestamps, or `extra_flags`.
             let pushed = gf16.assembler.push(pkt);
             let mut io = Io {
                 sink,
@@ -663,21 +654,34 @@ impl VideoReceiver {
                 stats: &mut self.stats,
                 now_us,
             };
-            if gf16.assembler.frames_dropped > prev_dropped
-                && let Some(dropped_frame) = prev_frame
-            {
-                self.depacketizer
-                    .notify_frame_lost(dropped_frame, false, &mut io);
-            }
-            if let Ok(Some(gf_frame)) = pushed {
-                io.stats.packets_recovered += gf_frame.recovered as u64;
-                self.depacketizer.process_gf16_frame(
-                    gf_frame,
-                    gf16.extra_flags,
-                    gf16.first_receive_us,
-                    gf16.rtp_timestamp,
-                    &mut io,
-                );
+            if let Ok(completed) = pushed {
+                let frame_index = le32(pkt, 20);
+                if prev_frame.is_none_or(|cur| is_before32(cur, frame_index)) {
+                    gf16.current_frame = Some(frame_index);
+                    gf16.first_receive_us = now_us;
+                    gf16.rtp_timestamp = u32::from_be_bytes([pkt[4], pkt[5], pkt[6], pkt[7]]);
+                    gf16.extra_flags = 0;
+                    io.sink.signal(VideoSignal::FrameSeen { frame: frame_index });
+                }
+                if gf16.current_frame == Some(frame_index) {
+                    gf16.extra_flags |= pkt[25];
+                }
+                if gf16.assembler.frames_dropped > prev_dropped
+                    && let Some(dropped_frame) = prev_frame
+                {
+                    self.depacketizer
+                        .notify_frame_lost(dropped_frame, false, &mut io);
+                }
+                if let Some(gf_frame) = completed {
+                    io.stats.packets_recovered += gf_frame.recovered as u64;
+                    self.depacketizer.process_gf16_frame(
+                        gf_frame,
+                        gf16.extra_flags,
+                        gf16.first_receive_us,
+                        gf16.rtp_timestamp,
+                        &mut io,
+                    );
+                }
             }
             io.pools.recycle_packet(buf);
             return;

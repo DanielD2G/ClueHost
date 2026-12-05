@@ -52,7 +52,7 @@ impl PakeStore {
             .is_some_and(|&(count, _)| u32::from(count) >= PAKE_MAX_ATTEMPTS)
     }
 
-    fn record_failure(&mut self, peer: IpAddr) -> u8 {
+    fn record_attempt(&mut self, peer: IpAddr) -> u8 {
         self.expire();
         let group = crate::network::peer_group(peer.to_canonical());
         let entry = self.attempts.entry(group).or_insert((0, Instant::now()));
@@ -206,12 +206,9 @@ pub(super) async fn pake_start(
                     };
                     (otp.pin, chosen, otp.permission, None, None)
                 } else {
-                    tracing::warn!(client = %name, "SPAKE2 one-time PIN mismatch");
-                    let dummy = format!(
-                        "{:04}",
-                        rand::Rng::gen_range(&mut rand::thread_rng(), 0..10_000u16)
-                    );
-                    (dummy, name, None, None, None)
+                    let count = h.pake_sessions.lock().unwrap().record_attempt(peer);
+                    tracing::warn!(client = %name, attempts = count, "SPAKE2 one-time PIN mismatch");
+                    return json_error(StatusCode::FORBIDDEN, "invalid one-time PIN");
                 }
             }
         } else {
@@ -304,7 +301,7 @@ pub(super) async fn pake_start(
     let (host_msg, host_confirm) = match pake.start_challenge(&client_msg) {
         Ok(res) => res,
         Err(e) => {
-            h.pake_sessions.lock().unwrap().record_failure(peer);
+            h.pake_sessions.lock().unwrap().record_attempt(peer);
             return json_error(StatusCode::BAD_REQUEST, e.to_string());
         }
     };
@@ -316,6 +313,16 @@ pub(super) async fn pake_start(
     {
         let mut store = h.pake_sessions.lock().unwrap();
         store.expire();
+        if store.locked_out(peer) {
+            return json_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many failed pairing attempts; try again later",
+            );
+        }
+        // Count every issued SPAKE2 challenge against the peer's attempt budget immediately so
+        // abandoned /start attempts (e.g. client detects wrong PIN locally and skips /finish)
+        // still trigger the 5-attempt lockout. Cleared on successful /finish.
+        store.record_attempt(peer);
         store.sessions.retain(|_, s| s.pairing_id != pid);
         if store.sessions.len() >= MAX_SESSIONS {
             return json_error(
@@ -381,13 +388,13 @@ pub(super) async fn pake_finish(
         return json_error(StatusCode::NOT_FOUND, "unknown or expired SPAKE2 session");
     };
     if active.client_fp != client_fp || !pairing::is_same_peer(active.peer, peer) {
-        h.pake_sessions.lock().unwrap().record_failure(peer);
+        h.pake_sessions.lock().unwrap().record_attempt(peer);
         return json_error(StatusCode::FORBIDDEN, "SPAKE2 session identity mismatch");
     }
     if let Err(e) = active.pake.finish(&confirm_bytes) {
-        let count = h.pake_sessions.lock().unwrap().record_failure(peer);
+        // Attempt was already counted at /start; do not double-count here.
         crate::pairing_approvals::failed(&h, &active.pairing_id);
-        tracing::warn!(client = %active.pake.name, attempts = count, "SPAKE2 confirmation failed");
+        tracing::warn!(client = %active.pake.name, "SPAKE2 confirmation failed");
         return json_error(StatusCode::FORBIDDEN, e.to_string());
     }
     h.pake_sessions.lock().unwrap().clear_failures(peer);

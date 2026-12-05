@@ -123,6 +123,13 @@ impl AudioReceiver {
         )));
     }
 
+    /// Sets the RTP timestamp step per audio packet when it differs from `packet_duration_ms`
+    /// (e.g. Hi-Res PCM stepping by `samples_per_frame`) so RS-FEC recovery reconstructs exact
+    /// RTP headers for AEAD AAD authentication.
+    pub fn set_timestamp_step(&mut self, step: u32) {
+        self.queue.set_timestamp_step(step);
+    }
+
     /// An AC3 or E-AC3 stream: `receive` hands on whole frames, put together from their
     /// chunks, and [`AudioOutput::Lost`] once per frame lost.
     pub fn assemble_frames(&mut self) {
