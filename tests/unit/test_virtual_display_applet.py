@@ -47,6 +47,7 @@ struct Session {
  std::optional<std::string> output_name_override;
  std::optional<config::video_t::virtual_display_mode_e> virtual_display_mode_override;
  std::optional<config::video_t::dd_t::config_option_e> dd_config_option_override;
+ std::optional<config::video_t::virtual_display_layout_e> virtual_display_layout_override;
 };
 int main() {
  using namespace remote_session;
@@ -88,6 +89,27 @@ int main() {
     Session ordinary; ordinary.output_name_override="physical";
     proc::display_policy::apply_builtin_virtual_display(ordinary,"game",config::video);
     assert(!ordinary.virtual_display && ordinary.output_name_override=="physical" && !ordinary.virtual_display_mode_override);
+    // Desktop replaces the monitor and Second screen keeps it, whatever the client asked for.
+    using Layout=config::video_t::virtual_display_layout_e;
+    assert(inherited.virtual_display_layout_override==Layout::exclusive);
+    Session second; second.virtual_display_layout_override=Layout::exclusive;
+    proc::display_policy::apply_builtin_virtual_display(second,SECOND_SCREEN_MODE_UUID,config::video);
+    assert(second.virtual_display && second.virtual_display_layout_override==Layout::extended);
+    // Any other app always replaces the monitor; the default layout stays inherited.
+    Session extended_app; extended_app.virtual_display_layout_override=Layout::extended;
+    proc::display_policy::apply_builtin_virtual_display(extended_app,"game",config::video);
+    assert(extended_app.virtual_display_layout_override==Layout::exclusive && !extended_app.virtual_display);
+    assert(!ordinary.virtual_display_layout_override);
+    // Mirror streams the monitor as it is, even when the client asks for a virtual screen.
+    Session mirror; mirror.virtual_display=true; mirror.output_name_override="sunshine:virtual_display"; mirror.virtual_display_layout_override=Layout::extended;
+    proc::display_policy::apply_builtin_virtual_display(mirror,MIRROR_MODE_UUID,config::video);
+    assert(!mirror.virtual_display && !mirror.output_name_override && !mirror.virtual_display_layout_override && mirror.virtual_display_mode_override==Mode::disabled);
+    assert(proc::display_policy::builtin_virtual_display_fallback(MIRROR_MODE_UUID,false,config::video).empty());
+    // Xbox mode gets Desktop's screen: virtual, and replacing the monitor.
+    Session xbox; xbox.virtual_display_layout_override=Layout::extended;
+    proc::display_policy::apply_builtin_virtual_display(xbox,XBOX_MODE_UUID,config::video);
+    assert(xbox.virtual_display && xbox.output_name_override=="sunshine:virtual_display" && xbox.virtual_display_layout_override==Layout::exclusive);
+    assert(proc::display_policy::builtin_virtual_display_fallback(XBOX_MODE_UUID,false,config::video).starts_with("Xbox mode could not create"));
    }
   }
   // A missing screen never blocks the stream: it falls back and only warns.

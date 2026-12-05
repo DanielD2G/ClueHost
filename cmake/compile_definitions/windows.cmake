@@ -233,6 +233,8 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/hotkey_manager.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/hotkey_manager.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/end_stream_hotkey.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/xbox_mode.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/xbox_mode.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/playnite_ipc.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/playnite_ipc.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/playnite_protocol.h"

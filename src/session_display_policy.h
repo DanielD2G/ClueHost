@@ -5,18 +5,49 @@
 #pragma once
 
 #include "config.h"
-#include "legacy_generated_app_identities.h"
+#include "launch_modes.h"
 #include "platform/windows/virtual_display_policy.h"
 
 namespace proc::display_policy {
   using preparation_e = config::video_t::dd_t::config_option_e;
 
-  // Selecting the desktop applet is an explicit virtual target selection,
-  // including when the client's usual game preference is a physical display.
-  // The neutral token leaves provider selection to the configured driver.
+  /**
+   * @brief Apply the screen layout of the launched entry.
+   *
+   * The launch modes are an explicit virtual target selection, including when the client's usual
+   * game preference is a physical display: Desktop and Xbox mode replace the user's monitor and
+   * Second screen keeps it on beside the new screen. Mirror is the opposite choice: the user's
+   * monitor itself. Every other app replaces the monitor, whatever layout the
+   * client or the global configuration asks for. The neutral token leaves provider selection to
+   * the configured driver.
+   */
   template <class Session>
   void apply_builtin_virtual_display(Session &session, const std::string_view app_uuid, const config::video_t &video) {
-    if (app_uuid != VIRTUAL_DISPLAY_UUID) return;
+    using layout_e = config::video_t::virtual_display_layout_e;
+    const auto mode = launch_modes::from_uuid(app_uuid);
+    if (mode == launch_modes::mode_e::none) {
+      // Only written when it differs, so an app with the default layout keeps inheriting it.
+      if (session.virtual_display_layout_override.value_or(video.virtual_display_layout) != layout_e::exclusive) {
+        session.virtual_display_layout_override = layout_e::exclusive;
+      }
+      return;
+    }
+    if (mode == launch_modes::mode_e::mirror) {
+      // The user's monitor as it is: no virtual screen, whatever the client or its settings ask.
+      session.virtual_display = false;
+      session.output_name_override.reset();
+      session.virtual_display_layout_override.reset();
+      session.virtual_display_mode_override = config::video_t::virtual_display_mode_e::disabled;
+      if constexpr (requires { session.client_virtual_display_override; session.client_requests_virtual_display; }) {
+        session.client_virtual_display_override = false;
+        session.client_requests_virtual_display = false;
+      }
+      if constexpr (requires { session.display_preparation_client_virtual_override; }) {
+        session.display_preparation_client_virtual_override = false;
+      }
+      return;
+    }
+    session.virtual_display_layout_override = mode == launch_modes::mode_e::second_screen ? layout_e::extended : layout_e::exclusive;
     session.virtual_display = true;
     session.output_name_override = "sunshine:virtual_display";
     if (session.virtual_display_mode_override.value_or(video.virtual_display_mode) == config::video_t::virtual_display_mode_e::disabled) {
@@ -34,17 +65,19 @@ namespace proc::display_policy {
   inline constexpr std::string_view virtual_display_unavailable_warning = "virtual_display_unavailable";
 
   /**
-   * @brief Describe a built-in Virtual Display stream that starts without its own screen.
-   * @return Text for the host log and the client warning, or empty when the app is not the
-   *         built-in desktop or its screen exists.
+   * @brief Describe a launch mode stream that starts without its own screen.
+   * @return Text for the host log and the client warning, or empty when the app is not a
+   *         launch mode or its screen exists.
    */
   inline std::string builtin_virtual_display_fallback(const std::string_view app_uuid, const bool created, const config::video_t &video) {
-    if (app_uuid != VIRTUAL_DISPLAY_UUID || created) return {};
+    const auto mode = launch_modes::from_uuid(app_uuid);
+    if (!launch_modes::uses_virtual_screen(mode) || created) return {};
+    const std::string name {launch_modes::name(mode)};
     // Creation also fails while another stream is ending or a display restore
     // is running, so do not present a driver repair as the only cause.
-    return video.dd.use_sunshine_virtual_display_driver ?
-      "Virtual Display could not create a virtual screen with the Vibepollo display driver; streaming the existing display instead. Wait for any other stream or display restore to finish, then launch it again. If it keeps happening, repair the driver." :
-      "Virtual Display could not create a virtual screen with the SudoVDA driver; streaming the existing display instead. Wait for any other stream or display restore to finish, then launch it again. If it keeps happening, check that SudoVDA is installed or select the Vibepollo display driver.";
+    return name + (video.dd.use_sunshine_virtual_display_driver ?
+      " could not create a virtual screen with the Vibepollo display driver; streaming the existing display instead. Wait for any other stream or display restore to finish, then launch it again. If it keeps happening, repair the driver." :
+      " could not create a virtual screen with the SudoVDA driver; streaming the existing display instead. Wait for any other stream or display restore to finish, then launch it again. If it keeps happening, check that SudoVDA is installed or select the Vibepollo display driver.");
   }
 
   /**

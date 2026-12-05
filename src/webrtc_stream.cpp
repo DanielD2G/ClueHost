@@ -3130,7 +3130,7 @@ namespace webrtc_stream {
                 !launch_session->display_preparation_client_virtual_override.value_or(false) && app_ctx->output_name_override) {
               launch_session->output_name_override = *app_ctx->output_name_override;
             }
-            if (app_ctx->uuid == VIRTUAL_DISPLAY_UUID) {
+            if (proc::launch_modes::uses_virtual_screen(proc::launch_modes::from_uuid(app_ctx->uuid))) {
               launch_session->display_preparation_client_virtual_override = true;
             }
             launch_session->app_metadata = std::move(metadata);

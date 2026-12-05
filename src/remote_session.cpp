@@ -1,5 +1,5 @@
 #include "remote_session.h"
-#include "legacy_generated_app_identities.h"
+#include "launch_modes.h"
 #include "utility.h"
 #include "uuid.h"
 
@@ -296,7 +296,7 @@ namespace remote_session {
       }
       const auto control = identify(0, app.uuid);
       return app.catalogue_visible && control != control_e::input && control != control_e::monitor &&
-             (app.uuid == VIRTUAL_DISPLAY_UUID || app.monitor_profile || !reserved_name(app.title));
+             (proc::launch_modes::is_mode_uuid(app.uuid) || app.monitor_profile || !reserved_name(app.title));
     });
     if (owner.role == role_e::monitor) {
       // Moonlight caches the list it fetches as the Monitor stream ends and

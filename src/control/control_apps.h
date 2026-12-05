@@ -62,6 +62,16 @@ namespace control {
   apps_backend_t
   make_real_apps_backend();
 
+  /**
+   * @brief Start `cluehost-optimize.exe revert-pending --all-users` from the host's directory,
+   *        detached, if it is installed there (Windows, app only).
+   * @details A game the library optimized for a stream gets its own settings back on the next
+   *          host start even when the PC lost power mid-session. The helper only restores
+   *          backups recorded in each user's journal, so running it on every start is safe.
+   */
+  void
+  start_library_revert();
+
   /// Strict standard base64 (padding optional). nullopt on any other character.
   std::optional<std::string> base64_decode(std::string_view text);
   std::string base64_encode(std::string_view bytes);

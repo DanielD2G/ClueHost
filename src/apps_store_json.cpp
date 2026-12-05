@@ -3,6 +3,8 @@
  * @brief Pure apps.json transforms for the control channel (no host dependencies).
  */
 // standard includes
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -38,9 +40,6 @@ namespace apps_store {
     }
     if (uuid == REMOTE_MONITOR_UUID) {
       return "monitor";
-    }
-    if (string_field(app, "name") == "Desktop") {
-      return "desktop";
     }
     return std::nullopt;
   }
@@ -97,6 +96,7 @@ namespace apps_store {
           {"working_dir", string_field(app, "working-dir")},
           {"has_cover", !string_field(app, "image-path").empty()},
           {"system", system_key(app).has_value()},
+          {"library_key", string_field(app, LIBRARY_KEY_FIELD)},
         });
       }
     }
@@ -130,6 +130,71 @@ namespace apps_store {
       (*app)["working-dir"] = edit["working_dir"];
     }
     return file_tree;
+  }
+
+  library_sync_t sync_library(nlohmann::json file_tree, const nlohmann::json &entries, const std::function<std::string()> &new_uuid) {
+    library_sync_t out;
+    auto &apps = apps_array(file_tree);
+
+    std::map<std::string, const nlohmann::json *> wanted;
+    for (const auto &entry : entries) {
+      wanted.emplace(string_field(entry, "key"), &entry);
+    }
+
+    const auto apply = [](nlohmann::json &app, const nlohmann::json &entry) {
+      app[LIBRARY_KEY_FIELD] = string_field(entry, "key");
+      app["name"] = string_field(entry, "name");
+      app["cmd"] = string_field(entry, "cmd");
+      app["working-dir"] = string_field(entry, "working_dir");
+      app["auto-detach"] = false;
+      app["wait-all"] = false;
+      app["exit-timeout"] = LIBRARY_EXIT_TIMEOUT_SECS;
+      const auto undo = string_field(entry, "undo");
+      if (undo.empty()) {
+        app.erase("prep-cmd");
+      } else {
+        app["prep-cmd"] = nlohmann::json::array({{{"do", ""}, {"undo", undo}, {"elevated", false}}});
+      }
+    };
+
+    // Update or drop the managed apps already in the file, keeping their position.
+    nlohmann::json kept = nlohmann::json::array();
+    std::set<std::string> seen;
+    for (auto &app : apps) {
+      const auto key = app.is_object() ? string_field(app, LIBRARY_KEY_FIELD) : std::string {};
+      if (key.empty()) {
+        kept.push_back(std::move(app));
+        continue;
+      }
+      const auto it = wanted.find(key);
+      if (it == wanted.end() || seen.contains(key)) {
+        ++out.removed;
+        continue;
+      }
+      seen.insert(key);
+      apply(app, *it->second);
+      out.uuids[key] = string_field(app, "uuid");
+      ++out.updated;
+      kept.push_back(std::move(app));
+    }
+
+    // Append the new ones in the order they were given.
+    for (const auto &entry : entries) {
+      const auto key = string_field(entry, "key");
+      if (seen.contains(key)) {
+        continue;
+      }
+      seen.insert(key);
+      nlohmann::json app {{"uuid", new_uuid()}};
+      apply(app, entry);
+      out.uuids[key] = string_field(app, "uuid");
+      ++out.added;
+      kept.push_back(std::move(app));
+    }
+
+    apps = std::move(kept);
+    out.file_tree = std::move(file_tree);
+    return out;
   }
 
   nlohmann::json remove(nlohmann::json file_tree, const std::string &uuid) {

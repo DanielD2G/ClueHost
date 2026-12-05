@@ -13,9 +13,9 @@ apollo_cfg="/c/Program Files/Apollo/config"
 CMAKE="${CMAKE:-/c/msys64/ucrt64/bin/cmake.exe}"
 CARGO="${CARGO:-$HOME/.cargo/bin/cargo.exe}"
 
-# The native app and its CLI (ui/, Rust). Built before anything is stopped, so a failed build
-# leaves the running host alone.
-"$CARGO" build --release --manifest-path "$here/ui/Cargo.toml" -p cluehost-app -p cluehost-client
+# The native app, its CLI and the Xbox mode helper (ui/, Rust). Built before anything is stopped,
+# so a failed build leaves the running host alone.
+"$CARGO" build --release --manifest-path "$here/ui/Cargo.toml" -p cluehost-app -p cluehost-client -p cluehost-xbox-mode
 
 # A running ClueHost (or a helper it left behind) locks its executables.
 powershell -NoProfile -Command "if ((Get-Service ClueHostService -ErrorAction SilentlyContinue).Status -eq 'Running') { Stop-Service ClueHostService -Force }; Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -like '$(cygpath -w "$prefix")\\*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }" || true
@@ -29,7 +29,8 @@ done
 mkdir -p "$prefix/tools"
 cp "$build/tools/sunshinesvc.exe" "$prefix/tools/sunshinesvc.exe"
 # The app lives in the prefix too, so the stop above (any process under it) also frees it.
-for exe in cluehost-app cluehostctl; do
+# cluehost-xbox-mode sits next to sunshine.exe, where the host looks for it to offer Xbox mode.
+for exe in cluehost-app cluehostctl cluehost-xbox-mode; do
   cp "$here/ui/target/release/$exe.exe" "$prefix/$exe.exe"
 done
 cfg="$prefix/config"

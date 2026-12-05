@@ -17,7 +17,7 @@ source = (root / 'src/process.cpp').read_text()
 migrate_start = source.index('  void migrate_apps(')
 migrate_end = source.index('  std::optional<proc::proc_t> parse(', migrate_start)
 load_start = source.index('    bool apps_parsed_ok = false;', migrate_end)
-load_end = source.index('    // Virtual Display entry', load_start)
+load_end = source.index('    // Launch modes: Mirror; Desktop and Second screen', load_start)
 persist_start = source.index('    // Persist only the fully parsed staged migration.', load_end)
 builtins = source[load_end:persist_start]
 # Exercise the unmodified Windows-only production block on non-Windows hosts.

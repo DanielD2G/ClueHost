@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -103,6 +104,68 @@ namespace control {
       return edit;
     }
 
+    bool is_reserved_name(std::string_view name);
+
+    constexpr std::size_t MAX_LIBRARY_KEY_BYTES = 200;
+    constexpr std::size_t MAX_LIBRARY_ENTRIES = 5000;
+
+    /// A library key: "source:id", printable, at most MAX_LIBRARY_KEY_BYTES.
+    bool valid_library_key(std::string_view key) {
+      const auto colon = key.find(':');
+      return !key.empty() && key.size() <= MAX_LIBRARY_KEY_BYTES && colon != std::string_view::npos && colon > 0 &&
+             colon + 1 < key.size() && !has_control_chars(key, false);
+    }
+
+    /// The validated entries of apps.sync: [{key, name, cmd, working_dir, undo}].
+    nlohmann::json parse_sync_entries(const nlohmann::json &args) {
+      const auto list = args.find("entries");
+      if (list == args.end() || !list->is_array()) {
+        throw command_error("invalid_args", "'entries' must be an array");
+      }
+      if (list->size() > MAX_LIBRARY_ENTRIES) {
+        throw command_error("invalid_args", "too many entries");
+      }
+      nlohmann::json out = nlohmann::json::array();
+      std::set<std::string> keys;
+      for (const auto &item : *list) {
+        if (!item.is_object()) {
+          throw command_error("invalid_args", "each entry must be an object");
+        }
+        const auto key = required_string(item, "key");
+        if (!valid_library_key(key)) {
+          throw command_error("invalid_args", "an entry has an invalid key");
+        }
+        if (!keys.insert(key).second) {
+          throw command_error("invalid_args", "duplicate key " + key);
+        }
+        const auto name = trim(required_string(item, "name"));
+        if (name.empty() || name.size() > MAX_NAME_BYTES || has_control_chars(name, false)) {
+          throw command_error("invalid_args", "the name must be 1 to 100 bytes");
+        }
+        if (is_reserved_name(name)) {
+          throw command_error("invalid_args", "That name is reserved.");
+        }
+        nlohmann::json entry {{"key", key}, {"name", name}};
+        for (const char *wire : {"cmd", "working_dir", "undo"}) {
+          const auto it = item.find(wire);
+          if (it == item.end() || it->is_null()) {
+            entry[wire] = "";
+            continue;
+          }
+          if (!it->is_string() || it->get_ref<const std::string &>().size() > MAX_COMMAND_BYTES ||
+              has_control_chars(it->get_ref<const std::string &>(), true)) {
+            throw command_error("invalid_args", std::string("'") + wire + "' must be one line of at most 32767 bytes");
+          }
+          entry[wire] = *it;
+        }
+        if (entry["cmd"].get_ref<const std::string &>().empty()) {
+          throw command_error("invalid_args", "an entry has no command");
+        }
+        out.push_back(std::move(entry));
+      }
+      return out;
+    }
+
     /// Truthy the way the launcher reads "elevated" (util::get_non_string_json_value<bool>),
     /// plus "enabled" and non-zero numbers, to err on the safe side.
     bool truthy_flag(const nlohmann::json &node, const char *key) {
@@ -172,8 +235,8 @@ namespace control {
     /**
      * @brief Reject edits the pipe must not make. A local unprivileged process can reach the
      *        pipe, so it may not change what an elevated app runs (that would run its command
-     *        elevated on the next launch), and may not create a second "Desktop" (that name
-     *        makes an app a system app).
+     *        elevated on the next launch), and may not name an app "Desktop" (that is the
+     *        built-in Desktop launch mode).
      */
     void check_edit_allowed(const nlohmann::json &tree, const nlohmann::json &edit) {
       const auto uuid = string_or_empty(edit, "uuid");
@@ -350,6 +413,34 @@ namespace control {
       }
       publish_event("apps.changed");
       return nlohmann::json {{"uuid", uuid}};
+    });
+
+    d.add("apps.sync", [c](const nlohmann::json &args) {
+      const auto entries = parse_sync_entries(args);
+      apps_store::library_sync_t result;
+      {
+        auto lock = c->lock();
+        auto tree = c->load();
+        // Re-pointing an elevated app would run the new command elevated on the next launch.
+        if (const auto apps = tree.find("apps"); apps != tree.end() && apps->is_array()) {
+          for (const auto &app : *apps) {
+            if (app.is_object() && !string_or_empty(app, apps_store::LIBRARY_KEY_FIELD).empty() && runs_elevated(app)) {
+              throw command_error("invalid_args", "Edit elevated apps in the web UI.");
+            }
+          }
+        }
+        result = apps_store::sync_library(std::move(tree), entries, [&c] {
+          return c->b_.new_uuid();
+        });
+        c->store(std::move(result.file_tree));
+      }
+      publish_event("apps.changed");
+      return nlohmann::json {
+        {"uuids", result.uuids},
+        {"added", result.added},
+        {"updated", result.updated},
+        {"removed", result.removed},
+      };
     });
 
     d.add("apps.delete", [c](const nlohmann::json &args) {
