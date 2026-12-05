@@ -181,6 +181,7 @@ public final class UsbWaveformCompanion {
         for (CompanionBinding binding : new ArrayList<>(activeCompanions.values())) {
             binding.sink.setOnFailure(null);
             binding.sink.setOnTestStateChanged(null);
+            binding.sink.setOnPlaybackChanged(null);
             controllerHandler.unregisterCompanionWaveformSink(binding.playerSlot, binding.sink);
             binding.sink.stop();
         }
@@ -267,6 +268,7 @@ public final class UsbWaveformCompanion {
         boolean canTest = false;
         boolean canRequestPermission = false;
 
+        String key = candidate.device.deviceKey;
         if (forwarded) {
             availability = WaveformBackendRegistry.Availability.BUSY;
         } else if (controller != null && controller.isWaveformReady()) {
@@ -274,14 +276,6 @@ public final class UsbWaveformCompanion {
             playbackActive = controller.isWaveformActive();
             testing = controller.isWaveformTesting();
             canTest = true;
-            String key = candidate.device.deviceKey;
-            controller.setWaveformUiListener(() -> {
-                Long tok = routeTokens.get(key);
-                if (tok != null && !stopped) {
-                    catalog.updateActivity(key, tok, controller.isWaveformActive(), controller.isWaveformTesting());
-                    notifyChanged();
-                }
-            });
         } else if (!usbManager.hasPermission(dev)) {
             availability = WaveformBackendRegistry.Availability.NEEDS_PERMISSION;
             canRequestPermission = true;
@@ -291,11 +285,12 @@ public final class UsbWaveformCompanion {
             availability = WaveformBackendRegistry.Availability.INITIALIZING;
         }
 
-        Long existingToken = routeTokens.get(candidate.device.deviceKey);
+        final long token;
+        Long existingToken = routeTokens.get(key);
         if (existingToken == null) {
-            long token = catalog.register(new WaveformBackendRegistry.RouteSnapshot(
+            token = catalog.register(new WaveformBackendRegistry.RouteSnapshot(
                     0L,
-                    candidate.device.deviceKey,
+                    key,
                     candidate.capability.profileId,
                     candidate.capability.displayName,
                     candidate.capability.transportDetail,
@@ -306,16 +301,31 @@ public final class UsbWaveformCompanion {
                     testing,
                     canRequestPermission,
                     canTest));
-            routeTokens.put(candidate.device.deviceKey, token);
+            routeTokens.put(key, token);
         } else {
+            token = existingToken;
             catalog.updateAvailability(
-                    candidate.device.deviceKey,
-                    existingToken,
+                    key,
+                    token,
                     availability,
                     playerSlot,
                     canRequestPermission,
                     canTest);
-            catalog.updateActivity(candidate.device.deviceKey, existingToken, playbackActive, testing);
+            catalog.updateActivity(key, token, playbackActive, testing);
+        }
+
+        if (controller != null) {
+            if (availability == WaveformBackendRegistry.Availability.READY) {
+                controller.setWaveformUiListener(() -> {
+                    if (!stopped) {
+                        catalog.updateActivity(
+                                key, token, controller.isWaveformActive(), controller.isWaveformTesting());
+                        notifyChanged();
+                    }
+                });
+            } else {
+                controller.setWaveformUiListener(null);
+            }
         }
     }
 
@@ -381,7 +391,7 @@ public final class UsbWaveformCompanion {
             catalog.updateActivity(key, token, sink.isPlaybackActive(), isTesting);
             notifyChanged();
         });
-        sink.setOnFailure(() -> handleCompanionFailure(key, token, slot, sink));
+        sink.setOnFailure(() -> mainHandler.post(() -> handleCompanionFailure(key, token, slot, sink)));
         activeCompanions.put(key, new CompanionBinding(token, slot, sink));
         controllerHandler.registerCompanionWaveformSink(slot, sink);
         catalog.updateAvailability(
