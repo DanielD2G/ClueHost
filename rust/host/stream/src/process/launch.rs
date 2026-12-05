@@ -376,11 +376,7 @@ pub(super) fn launch_with_environment(
         return Err(error);
     }
     let exit_grace = std::time::Duration::from_secs(config.game_exit_grace_secs());
-    let steam_big_picture = !background
-        && args.get(STEAM_BIG_PICTURE_ARG).map_or_else(
-            || app_bool(&app, "steam-big-picture", config.steam_big_picture()),
-            |v| v == "1",
-        );
+    let steam_big_picture = resolve_steam_big_picture(background, args, &app, &config);
     let cancellation = h.launch_cancellation();
     let mut running = match RunningApp::with_environment_cancellable_options(
         &app,
@@ -454,9 +450,65 @@ pub(super) fn launch_with_environment(
     }
     Ok(running)
 }
+fn resolve_steam_big_picture(
+    background: bool,
+    args: &HashMap<String, String>,
+    app: &App,
+    config: &butterpollo_config::config::Config,
+) -> bool {
+    !background
+        && args.get(STEAM_BIG_PICTURE_ARG).map_or_else(
+            || app_bool(app, "steam-big-picture", config.steam_big_picture()),
+            |v| v == "1",
+        )
+}
+
 fn playnite_fullscreen(app: &App) -> bool {
     match app.extra.get("playnite-fullscreen") {
         Some(serde_json::Value::Number(n)) => n.as_i64() == Some(1),
         _ => app_bool(app, "playnite-fullscreen", false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_zero_arg_overrides_global_steam_big_picture_true() {
+        let global_on =
+            butterpollo_config::config::Config::parse("steam_big_picture = true\n").unwrap();
+        let app: App = serde_json::from_value(serde_json::json!({
+            "name": "Hades",
+            "cmd": "cmd /c start \"\" steam://rungameid/1145360"
+        }))
+        .unwrap();
+
+        // Explicit "0" from launch_steps (per-device/per-app false override or Nucleus Co-op) wins.
+        let mut args = HashMap::new();
+        args.insert(STEAM_BIG_PICTURE_ARG.into(), "0".into());
+        assert!(!resolve_steam_big_picture(false, &args, &app, &global_on));
+
+        // Explicit "1" wins even when global config is false.
+        let global_off = butterpollo_config::config::Config::default();
+        args.insert(STEAM_BIG_PICTURE_ARG.into(), "1".into());
+        assert!(resolve_steam_big_picture(false, &args, &app, &global_off));
+
+        // Background streams never enter Big Picture even with explicit "1".
+        assert!(!resolve_steam_big_picture(true, &args, &app, &global_on));
+
+        // Console launch (no arg) respects app/global fallback.
+        assert!(resolve_steam_big_picture(
+            false,
+            &HashMap::new(),
+            &app,
+            &global_on
+        ));
+        assert!(!resolve_steam_big_picture(
+            false,
+            &HashMap::new(),
+            &app,
+            &global_off
+        ));
     }
 }

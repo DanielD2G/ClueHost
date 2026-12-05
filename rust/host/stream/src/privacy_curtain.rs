@@ -208,11 +208,12 @@ impl PrivacyCurtain {
     pub fn snapshot(&self, can_toggle: bool) -> CurtainSnapshot {
         let inner = self.lock();
         let desired = inner.state.desired();
-        let monitors_covered = inner
+        let raw_covered = inner
             .handle
             .as_ref()
             .map_or(0, ActiveCurtain::monitors_covered);
-        let active = desired.active && monitors_covered > 0;
+        let active = desired.active && raw_covered > 0;
+        let monitors_covered = if active { raw_covered } else { 0 };
         CurtainSnapshot {
             mode: if desired.active {
                 desired.mode
@@ -347,15 +348,17 @@ mod tests {
     struct FakeBackend {
         raises: AtomicUsize,
         monitors: u32,
+        last_emergency: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     }
 
     impl Backend for FakeBackend {
         fn raise(
             &self,
             _desired: &DesiredCurtain,
-            _on_emergency: Arc<dyn Fn() + Send + Sync>,
+            on_emergency: Arc<dyn Fn() + Send + Sync>,
         ) -> anyhow::Result<ActiveCurtain> {
             self.raises.fetch_add(1, Ordering::SeqCst);
+            *self.last_emergency.lock().unwrap() = Some(on_emergency);
             Ok(ActiveCurtain::Fake(self.monitors))
         }
     }
@@ -387,6 +390,7 @@ mod tests {
         let backend = Arc::new(FakeBackend {
             raises: AtomicUsize::new(0),
             monitors: 2,
+            last_emergency: Mutex::new(None),
         });
         let curtain = PrivacyCurtain::with_backend(backend.clone());
         let config = Config::parse("privacy_curtain_mode = blank\n").unwrap();
@@ -415,21 +419,33 @@ mod tests {
         let backend = Arc::new(FakeBackend {
             raises: AtomicUsize::new(0),
             monitors: 1,
+            last_emergency: Mutex::new(None),
         });
-        let curtain = PrivacyCurtain::with_backend(backend);
+        let curtain = PrivacyCurtain::with_backend(backend.clone());
         let config = Config::parse("privacy_curtain_mode = blank\n").unwrap();
         let _guard = curtain.begin_stream("s1".into(), &config, None, dir.path());
 
-        curtain.emergency_dismiss(dir.path());
+        // Simulate local emergency callback firing from the curtain thread (handle still in slot).
+        let cb = backend.last_emergency.lock().unwrap().clone().unwrap();
+        cb();
         let snap = curtain.snapshot(true);
         assert!(!snap.active);
         assert!(snap.emergency_dismissed);
+        assert_eq!(snap.monitors_covered, 0);
         assert!(Journal::read(dir.path()).is_none());
 
         let snap = curtain.set_mode(PrivacyCurtainMode::Poster, dir.path());
         assert!(snap.active);
         assert_eq!(snap.mode, PrivacyCurtainMode::Poster);
+        assert_eq!(snap.monitors_covered, 1);
         assert!(!snap.emergency_dismissed);
         assert!(Journal::read(dir.path()).is_some());
+
+        curtain.emergency_dismiss(dir.path());
+        let snap = curtain.snapshot(true);
+        assert!(!snap.active);
+        assert!(snap.emergency_dismissed);
+        assert_eq!(snap.monitors_covered, 0);
+        assert!(Journal::read(dir.path()).is_none());
     }
 }

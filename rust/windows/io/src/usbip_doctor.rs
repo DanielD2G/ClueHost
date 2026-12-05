@@ -18,9 +18,10 @@ use butterpollo_win_pnp::{
 };
 use std::{
     ffi::OsStr,
+    io::Read,
     mem::size_of,
     os::windows::{fs::MetadataExt, process::CommandExt},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -503,6 +504,21 @@ fn enable_and_start_service(name: &str) -> Result<()> {
     }
 }
 
+fn windows_powershell_exe() -> Result<PathBuf> {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let exe = root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    check_no_reparse(&exe)?;
+    anyhow::ensure!(
+        exe.is_file(),
+        "Windows PowerShell was not found at {}",
+        exe.display()
+    );
+    Ok(exe)
+}
+
 fn run_bundled_installer(install_dir: &Path) -> Result<bool> {
     let drivers = install_dir.join("drivers");
     let usbip_dir = drivers.join("usbip");
@@ -517,8 +533,9 @@ fn run_bundled_installer(install_dir: &Path) -> Result<bool> {
     check_no_reparse(&drivers)?;
     check_no_reparse(&usbip_dir)?;
     check_no_reparse(&script)?;
+    let powershell = windows_powershell_exe()?;
 
-    let mut child = Command::new("powershell.exe")
+    let mut child = Command::new(&powershell)
         .args([
             OsStr::new("-NoProfile"),
             OsStr::new("-NonInteractive"),
@@ -532,7 +549,23 @@ fn run_bundled_installer(install_dir: &Path) -> Result<bool> {
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .context("starting bundled USB/IP installer script")?;
+        .with_context(|| format!("starting {}", powershell.display()))?;
+
+    // Drain stdout and stderr concurrently so the child can never deadlock on a full pipe buffer.
+    let stdout_reader = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_reader = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
 
     let deadline = Instant::now() + INSTALLER_TIMEOUT;
     let status = loop {
@@ -542,13 +575,24 @@ fn run_bundled_installer(install_dir: &Path) -> Result<bool> {
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
+            if let Some(h) = stdout_reader {
+                let _ = h.join();
+            }
+            if let Some(h) = stderr_reader {
+                let _ = h.join();
+            }
             bail!("Bundled USB/IP installer timed out after 180 seconds.");
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    let output = child.wait_with_output()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout_bytes = stdout_reader
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr_bytes = stderr_reader
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
+    let stderr = String::from_utf8_lossy(&stderr_bytes);
     let code = status.code().unwrap_or(-1);
     if code == 0 || code == 3010 {
         let restart = code == 3010 || stdout.contains("RESTART_REQUIRED");

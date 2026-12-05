@@ -28,7 +28,9 @@ pub const ALLOWED_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp"];
 pub enum ImagePathError {
     InvalidCharacters,
     NetworkPathRejected,
+    RelativePathRejected,
     TraversalRejected,
+    SymlinkRejected,
     UnsupportedExtension,
     NotFoundOrUnreadable(String),
     TooLarge { size: u64, max: u64 },
@@ -44,8 +46,14 @@ impl std::fmt::Display for ImagePathError {
                     "privacy poster must be a local file, not a network share"
                 )
             }
+            Self::RelativePathRejected => {
+                write!(f, "privacy poster path must be an absolute local drive path")
+            }
             Self::TraversalRejected => {
                 write!(f, "privacy poster path must not contain '..' segments")
+            }
+            Self::SymlinkRejected => {
+                write!(f, "privacy poster path must not traverse symbolic links or junctions")
             }
             Self::UnsupportedExtension => {
                 write!(f, "privacy poster must be a PNG, JPEG, or BMP image")
@@ -63,6 +71,27 @@ impl std::fmt::Display for ImagePathError {
 
 impl std::error::Error for ImagePathError {}
 
+/// Returns true iff `text` is an absolute local Windows drive path (`C:\...`, `C:/...`, or
+/// `\\?\C:\...`) and not a UNC/device/relative path.
+pub fn is_absolute_local_drive_path(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with(r"\\?\unc\") || lower.starts_with(r"\\.\") || text.starts_with("//") {
+        return false;
+    }
+    let rest = if let Some(stripped) = text.strip_prefix(r"\\?\") {
+        stripped
+    } else if text.starts_with(r"\\") {
+        return false;
+    } else {
+        text
+    };
+    let bytes = rest.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
 /// Validate the syntax and security constraints of a configured poster image path without
 /// touching the filesystem. Empty strings return `Ok(None)` (use built-in dark poster).
 pub fn validate_image_path(raw: &str) -> Result<Option<PathBuf>, ImagePathError> {
@@ -75,12 +104,15 @@ pub fn validate_image_path(raw: &str) -> Result<Option<PathBuf>, ImagePathError>
     }
     // Reject UNC, device, and extended UNC network paths so a SYSTEM service never opens SMB.
     let lower = trimmed.to_ascii_lowercase();
-    if trimmed.starts_with(r"\\")
-        || trimmed.starts_with("//")
-        || lower.starts_with(r"\\?\unc\")
+    if lower.starts_with(r"\\?\unc\")
         || lower.starts_with(r"\\.\")
+        || trimmed.starts_with("//")
+        || (trimmed.starts_with(r"\\") && !trimmed.starts_with(r"\\?\"))
     {
         return Err(ImagePathError::NetworkPathRejected);
+    }
+    if !is_absolute_local_drive_path(trimmed) {
+        return Err(ImagePathError::RelativePathRejected);
     }
     let path = PathBuf::from(trimmed);
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
@@ -99,13 +131,51 @@ pub fn validate_image_path(raw: &str) -> Result<Option<PathBuf>, ImagePathError>
     Ok(Some(path))
 }
 
-/// Validate a configured poster image path and verify the file exists on disk within size bounds.
+fn is_reparse_or_symlink(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validate a configured poster image path and verify the file and its ancestor directories
+/// contain no symlinks/reparse points, do not canonicalize to a UNC share, and fit within
+/// [`MAX_IMAGE_BYTES`].
 pub fn validate_image_file(raw: &str) -> Result<Option<PathBuf>, ImagePathError> {
     let Some(path) = validate_image_path(raw)? else {
         return Ok(None);
     };
-    let meta = std::fs::metadata(&path)
+    // Check each ancestor prefix (from drive root down to the file) with `symlink_metadata`
+    // before canonicalizing so a SYSTEM service never traverses a symlink/junction to SMB.
+    let mut prefix = PathBuf::new();
+    for component in path.components() {
+        prefix.push(component);
+        if matches!(component, Component::Prefix(_) | Component::RootDir) {
+            continue;
+        }
+        let meta = std::fs::symlink_metadata(&prefix)
+            .map_err(|error| ImagePathError::NotFoundOrUnreadable(error.to_string()))?;
+        if is_reparse_or_symlink(&meta) {
+            return Err(ImagePathError::SymlinkRejected);
+        }
+    }
+    let canonical = std::fs::canonicalize(&path)
         .map_err(|error| ImagePathError::NotFoundOrUnreadable(error.to_string()))?;
+    if !is_absolute_local_drive_path(&canonical.to_string_lossy()) {
+        return Err(ImagePathError::NetworkPathRejected);
+    }
+    let meta = std::fs::symlink_metadata(&canonical)
+        .map_err(|error| ImagePathError::NotFoundOrUnreadable(error.to_string()))?;
+    if is_reparse_or_symlink(&meta) {
+        return Err(ImagePathError::SymlinkRejected);
+    }
     if !meta.is_file() {
         return Err(ImagePathError::NotFoundOrUnreadable(
             "path is not a regular file".into(),
@@ -117,7 +187,7 @@ pub fn validate_image_file(raw: &str) -> Result<Option<PathBuf>, ImagePathError>
             max: MAX_IMAGE_BYTES,
         });
     }
-    Ok(Some(path))
+    Ok(Some(canonical))
 }
 
 /// Geometry and identity of an active Windows display used to place privacy curtain windows.
@@ -148,8 +218,9 @@ impl MonitorRect {
 /// - When `exclude_from_capture_supported` is true (Windows 10 2004+, build >= 19041),
 ///   all physical monitors are covered using `WDA_EXCLUDEFROMCAPTURE` so WGC still captures
 ///   the real desktop/game underneath.
-/// - When `exclude_from_capture_supported` is false, the captured monitor is skipped so the
-///   stream is never blacked out, and only uncaptured physical monitors are covered.
+/// - When `exclude_from_capture_supported` is false, only monitors positively known NOT to
+///   be the captured output are covered; if `captured_output` is unknown (`None` or empty),
+///   no monitor is covered so the stream is never blacked out.
 pub fn select_target_monitors(
     monitors: &[MonitorRect],
     captured_output: Option<&str>,
@@ -160,7 +231,8 @@ pub fn select_target_monitors(
         .filter(|m| !m.is_virtual && m.width > 0 && m.height > 0)
         .filter(|m| {
             exclude_from_capture_supported
-                || captured_output.is_none_or(|out| !m.matches_output(out))
+                || captured_output
+                    .is_some_and(|out| !out.trim().is_empty() && !m.matches_output(out))
         })
         .cloned()
         .collect()
@@ -379,6 +451,22 @@ mod tests {
             Err(ImagePathError::NetworkPathRejected)
         );
         assert_eq!(
+            validate_image_path("poster.png"),
+            Err(ImagePathError::RelativePathRejected)
+        );
+        assert_eq!(
+            validate_image_path(r"sub\poster.png"),
+            Err(ImagePathError::RelativePathRejected)
+        );
+        assert_eq!(
+            validate_image_path(r"C:poster.png"),
+            Err(ImagePathError::RelativePathRejected)
+        );
+        assert_eq!(
+            validate_image_path(r"\poster.png"),
+            Err(ImagePathError::RelativePathRejected)
+        );
+        assert_eq!(
             validate_image_path(r"C:\Users\me\..\secret.png"),
             Err(ImagePathError::TraversalRejected)
         );
@@ -397,15 +485,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let valid = dir.path().join("poster.png");
         std::fs::write(&valid, b"\x89PNG\r\n\x1a\n").unwrap();
+        let expected = std::fs::canonicalize(&valid).unwrap();
         assert_eq!(
             validate_image_file(&valid.to_string_lossy()),
-            Ok(Some(valid))
+            Ok(Some(expected))
         );
         let missing = dir.path().join("missing.png");
         assert!(matches!(
             validate_image_file(&missing.to_string_lossy()),
             Err(ImagePathError::NotFoundOrUnreadable(_))
         ));
+        // Canonical local drive check rejects UNC targets.
+        assert!(is_absolute_local_drive_path(r"\\?\C:\Users\me\poster.png"));
+        assert!(!is_absolute_local_drive_path(r"\\?\UNC\nas\share\poster.png"));
     }
 
     #[test]
@@ -450,6 +542,10 @@ mod tests {
         let fallback = select_target_monitors(&monitors, Some(r"\\.\DISPLAY1"), false);
         assert_eq!(fallback.len(), 1);
         assert_eq!(fallback[0].display_name, r"\\.\DISPLAY2");
+
+        // Without WDA_EXCLUDEFROMCAPTURE AND unknown captured_output, cover NOTHING (fail-safe).
+        assert!(select_target_monitors(&monitors, None, false).is_empty());
+        assert!(select_target_monitors(&monitors, Some("  "), false).is_empty());
     }
 
     #[test]
