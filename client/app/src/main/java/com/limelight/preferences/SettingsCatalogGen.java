@@ -30,6 +30,14 @@ public class SettingsCatalogGen {
     static final String MIC_AUTO_GAIN_PREF_STRING = "checkbox_mic_auto_gain";
     static final String MIC_GAIN_PREF_STRING = "seekbar_mic_gain";
     public static final String MIC_BUTTON_PREF_STRING = "checkbox_mic_button";
+    public static final String MIC_INPUT_DEVICE_PREF_STRING = "list_mic_input_device";
+    public static final String MIC_ALLOW_BLUETOOTH_PREF_STRING = "checkbox_mic_allow_bluetooth";
+    public static final String AUDIO_HAPTICS_PREF_STRING = "checkbox_audio_haptics";
+    public static final String AUDIO_HAPTICS_SCENE_PREF_STRING = "list_audio_haptics_scene";
+    public static final String AUDIO_HAPTICS_TARGET_PREF_STRING = "list_audio_haptics_target";
+    public static final String AUDIO_HAPTICS_INTENSITY_PREF_STRING = "seekbar_audio_haptics_intensity";
+    public static final String AUDIO_HAPTICS_NOISE_GATE_PREF_STRING = "seekbar_audio_haptics_noise_gate";
+    public static final String WAVEFORM_RUMBLE_FALLBACK_PREF_STRING = "checkbox_waveform_rumble_fallback";
     public static final String FLOATING_MENU_BUTTON_PREF_STRING = "checkbox_floating_menu_button";
     static final String RETIRED_OSC_STYLE_PREF_STRING = "list_osc_style";
     public static final String OSC_STICK_MODE_PREF_STRING = "list_osc_stick_mode";

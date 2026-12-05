@@ -210,7 +210,7 @@ final class GameHostActions {
     /** Opens the Couch Party Audio sheet over the stream with zero backdrop blur. */
     void showPartyAudio() {
         if (!game.connected || game.isFinishing() || game.conn == null) return;
-        com.limelight.binding.audio.MicRoute micRoute = new com.limelight.binding.audio.MicRoute(game);
+        com.limelight.binding.audio.MicRoute micRoute = game.conn.createMicrophoneRouteSnapshot();
         boolean btA2dpGuard = micRoute.isClassicA2dpVoiceGuardActive();
         com.limelight.ui.PartyAudioSheet sheet = new com.limelight.ui.PartyAudioSheet(game,
                 new com.limelight.ui.PartyAudioSheet.Callbacks() {
@@ -796,5 +796,121 @@ final class GameHostActions {
                 game.useArr ? R.string.stream_android_arr : R.string.stream_android_max_refresh));
         menu.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.stream_host_status)
                 .setMessage(status).setPositiveButton(android.R.string.ok, null).create());
+    }
+
+    /** Opens the live Client-Side Audio-to-Haptics sheet from the Control Center Audio drawer. */
+    void showAudioHaptics() {
+        if (!game.connected || game.isFinishing() || game.audioHapticsEngine == null) return;
+        com.limelight.binding.audio.AudioHapticsEngine engine = game.audioHapticsEngine;
+        boolean hasPad = game.controllerHandler != null && game.controllerHandler.hasRumbleCapableController();
+        com.limelight.ui.AudioHapticsSheet sheet = new com.limelight.ui.AudioHapticsSheet(
+                game,
+                engine.getConfig(),
+                engine.getDetectedScene(),
+                hasPad,
+                new com.limelight.ui.AudioHapticsSheet.Callbacks() {
+                    @Override
+                    public void onConfigChanged(com.limelight.binding.audio.AudioHapticsEngine.Config next) {
+                        game.prefConfig.audioHaptics = next.enabled;
+                        game.prefConfig.audioHapticsScene = next.scene;
+                        game.prefConfig.audioHapticsTarget = next.target;
+                        game.prefConfig.audioHapticsIntensity = next.intensityPct;
+                        game.prefConfig.audioHapticsNoiseGate = next.noiseGatePct;
+                        android.preference.PreferenceManager.getDefaultSharedPreferences(game).edit()
+                                .putBoolean(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_PREF_STRING, next.enabled)
+                                .putString(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_SCENE_PREF_STRING, next.scene)
+                                .putString(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_TARGET_PREF_STRING, next.target)
+                                .putInt(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_INTENSITY_PREF_STRING, next.intensityPct)
+                                .putInt(com.limelight.preferences.PreferenceConfiguration.AUDIO_HAPTICS_NOISE_GATE_PREF_STRING, next.noiseGatePct)
+                                .apply();
+                        engine.updateConfig(next);
+                    }
+
+                    @Override
+                    public void onClosed() {
+                    }
+                });
+        menu.showStreamDialog(sheet.dialog());
+    }
+
+    /** Opens the in-stream Android microphone input switcher sheet with opt-in Bluetooth capture. */
+    void showMicInput() {
+        if (!game.connected || game.isFinishing() || game.conn == null) return;
+        com.limelight.binding.audio.MicRoute snapshot = game.conn.createMicrophoneRouteSnapshot();
+        com.limelight.ui.MicInputSheet sheet = new com.limelight.ui.MicInputSheet(
+                game,
+                snapshot,
+                new com.limelight.ui.MicInputSheet.Callbacks() {
+                    @Override
+                    public void onSelectionChanged(com.limelight.binding.audio.MicRoute.InputMode mode, boolean allowBluetoothMic) {
+                        game.prefConfig.micInputDevice = mode.key;
+                        game.prefConfig.micAllowBluetooth = allowBluetoothMic;
+                        android.preference.PreferenceManager.getDefaultSharedPreferences(game).edit()
+                                .putString(com.limelight.preferences.PreferenceConfiguration.MIC_INPUT_DEVICE_PREF_STRING, mode.key)
+                                .putBoolean(com.limelight.preferences.PreferenceConfiguration.MIC_ALLOW_BLUETOOTH_PREF_STRING, allowBluetoothMic)
+                                .apply();
+                        if (game.conn != null) {
+                            game.conn.setMicrophoneInputSelection(mode.key, allowBluetoothMic);
+                        }
+                    }
+
+                    @Override
+                    public void onClosed() {
+                    }
+                });
+        menu.showStreamDialog(sheet.dialog());
+    }
+
+    /** Opens the USB Waveform Haptics (DualSense & Razer Kishi Sensa HD) and rumble fallback sheet. */
+    void showWaveformHaptics() {
+        if (!game.connected || game.isFinishing() || game.usbWaveformCompanion == null) return;
+        com.limelight.binding.input.haptics.UsbWaveformCompanion companion = game.usbWaveformCompanion;
+        companion.refresh();
+        final com.limelight.ui.WaveformHapticsSheet[] holder = new com.limelight.ui.WaveformHapticsSheet[1];
+        com.limelight.ui.WaveformHapticsSheet sheet = new com.limelight.ui.WaveformHapticsSheet(
+                game,
+                companion.getRoutes(),
+                game.prefConfig.waveformRumbleFallback,
+                new com.limelight.ui.WaveformHapticsSheet.Callbacks() {
+                    @Override
+                    public void onRequestPermission(String deviceKey) {
+                        companion.requestPermission(deviceKey);
+                    }
+
+                    @Override
+                    public void onToggleTestPulse(String deviceKey) {
+                        companion.toggleTestPulse(deviceKey);
+                    }
+
+                    @Override
+                    public void onFallbackToggled(boolean enabled) {
+                        game.prefConfig.waveformRumbleFallback = enabled;
+                        android.preference.PreferenceManager.getDefaultSharedPreferences(game).edit()
+                                .putBoolean(com.limelight.preferences.PreferenceConfiguration.WAVEFORM_RUMBLE_FALLBACK_PREF_STRING, enabled)
+                                .apply();
+                        if (game.controllerHandler != null) {
+                            if (!enabled) {
+                                game.controllerHandler.resetWaveformFallback();
+                            }
+                            game.controllerHandler.resendControllerArrivals();
+                        }
+                    }
+
+                    @Override
+                    public void onClosed() {
+                        companion.setOnRoutesChanged(null);
+                        companion.cancelAllTests();
+                    }
+                });
+        holder[0] = sheet;
+        companion.setOnRoutesChanged(() -> {
+            if (!game.isFinishing() && holder[0] != null) {
+                holder[0].update(companion.getRoutes(), game.prefConfig.waveformRumbleFallback);
+            }
+        });
+        menu.showStreamDialog(sheet.dialog(), () -> {
+            companion.setOnRoutesChanged(null);
+            companion.cancelAllTests();
+        });
     }
 }

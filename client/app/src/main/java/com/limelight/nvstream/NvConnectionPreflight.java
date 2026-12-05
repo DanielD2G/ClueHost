@@ -608,7 +608,11 @@ final class NvConnectionPreflight {
                             context.streamConfig.getApp().getRole() == NvApp.Role.INPUT_ONLY
                                     && !context.streamConfig.getApp().isSmallStreamInputOnly(),
                             context.streamConfig.getApp().getRole() == NvApp.Role.REMOTE_MONITOR,
-                            conn.micPermitted, hintPrefs.usbDualSenseHaptics, sentLinkMbps, pyroWavePaceMbps, clientWireless);
+                            conn.micPermitted,
+                            hintPrefs.usbDualSenseHaptics
+                                    || hintPrefs.waveformRumbleFallback
+                                    || com.limelight.binding.input.haptics.UsbWaveformCompanion.hasEligibleKishiAttached(appContext),
+                            sentLinkMbps, pyroWavePaceMbps, clientWireless);
                     if (context.streamConfig.isPacked444()) {
                         NvConnection.rememberPackedModes(appContext, conn.hostDetails.uuid, ret,
                                 ret == 0 ? MoonBridge.getHostPacked444Modes() : 0);

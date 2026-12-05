@@ -312,6 +312,8 @@ final class GameConnection {
         game.menuActions.resetQuickSuspend();
         if (game.clipboardSync != null) { game.clipboardSync.stop(); game.clipboardSync = null; }
         if (game.streamGuests != null) { game.streamGuests.stop(); game.streamGuests = null; }
+        if (game.audioHapticsEngine != null) { game.audioHapticsEngine.stop(); game.audioHapticsEngine = null; }
+        if (game.usbWaveformCompanion != null) { game.usbWaveformCompanion.stop(); game.usbWaveformCompanion = null; }
         com.limelight.binding.usb.UsbForwarding detaching = game.usbForwarding;
         if (detaching != null) { detaching.stop(); game.usbForwarding = null; }
         com.limelight.binding.input.driver.SteamControllerBleManager stoppingBle = releaseUsbDriverBinder(true);

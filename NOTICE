@@ -618,3 +618,22 @@ and rust/drivers/rubylight-vgamepad/LICENSE-MIT:
   (from driver/src/driver.cpp and driver/VibeshineVhfGamepad.inf.in):
   rust/drivers/rubylight-vgamepad/driver/src/{lib,wdf,vhf,keepalive,device,entry}.rs and
   rust/drivers/rubylight-vgamepad/rubylight_vgamepad.inx.
+
+Android Audio-to-Haptics, Razer Kishi Sensa HD Waveform Haptics, and In-Stream Microphone Switcher
+
+Nightjar Android's client-side audio-to-haptics engine (client/protocol/policy/src/audio_haptics.rs,
+client/protocol/android/src/audio_haptics.rs, AudioHapticsEngine.java, AudioHapticsSheet.java) is an
+independent Rust/Java DSP and lock-free SPSC PCM tap implementation whose scene-mode UX (Game /
+Music / Auto-detect) and output-target routing (Device / Controller / Both) draw architectural
+inspiration from AlkaidLab/moonlight-audio-haptics (Apache-2.0) and qiin2333/moonlight-vplus
+(AudioVibrationService.kt, GPL-3.0).
+
+Nightjar Android's passive USB waveform haptics descriptor registry, output-only Razer Kishi V2 /
+Ultra Sensa HD HID-PCM sink, 4 kHz anti-aliased packet encoder, and opt-in waveform-to-rumble
+fallback (client/app/src/main/java/com/limelight/binding/input/haptics/) follow the architecture of
+qiin2333/moonlight-vplus (docs/controller-waveform-haptics.md, HapticBackendRegistry.kt,
+KishiPcmEncoder.kt, KishiUsbHapticsSink.kt, AuthoredPcmFallback.kt, GPL-3.0), using Razer Kishi
+HID-PCM wire-format facts originally documented by Geocld/PeaSyo (AGPL-3.0; wire-format facts only,
+no code copied). Nightjar Android's in-stream microphone input switcher and opt-in classic
+Bluetooth headset capture UX (MicRoute.java, MicrophoneCapture.java, MicInputSheet.java) draw
+inspiration from qiin2333/moonlight-vplus (#727, GPL-3.0).

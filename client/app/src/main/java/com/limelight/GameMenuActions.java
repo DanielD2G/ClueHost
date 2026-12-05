@@ -230,6 +230,10 @@ final class GameMenuActions {
         options.sessionGuests = game.streamGuests != null && game.streamGuests.manages();
         options.microphoneOffered = game.conn.getMicrophoneStatus().canMute();
         options.microphoneMuted = game.conn.isMicrophoneMuted();
+        options.audioHapticsAvailable = game.audioHapticsEngine != null;
+        options.audioHapticsEnabled = game.audioHapticsEngine != null && game.audioHapticsEngine.getConfig().enabled;
+        options.micInputSwitcherAvailable = options.microphoneOffered && game.conn != null;
+        options.waveformHapticsAvailable = game.usbWaveformCompanion != null && game.controllerHandler != null;
         options.nightModeOffered = game.conn.offersHostAudio(com.limelight.nativeapi.NativeCapabilities.NIGHT_MODE);
         options.headphoneSurroundOffered = game.conn.offersHostAudio(com.limelight.nativeapi.NativeCapabilities.HEADPHONE_SURROUND);
         options.partyAudioOffered = com.limelight.ui.PartyAudioSheet.hostOffers(game.conn.getHostDetails());
@@ -363,6 +367,9 @@ final class GameMenuActions {
             case SAVE_CLIP:
             case RECORD: action = () -> { if (game.streamDvr != null) game.streamDvr.choose(item); }; break;
             case PARTY_MIX: action = hostActions::showPartyAudio; break;
+            case AUDIO_HAPTICS: action = hostActions::showAudioHaptics; break;
+            case MIC_INPUT_DEVICE: action = hostActions::showMicInput; break;
+            case WAVEFORM_HAPTICS: action = hostActions::showWaveformHaptics; break;
             case RECONNECT: action = game.streamRecovery::reconnectStream; break;
             case DISCONNECT: action = this::leaveStream; break;
             case CONFIRM_DISCONNECT: action = this::confirmDisconnect; break;

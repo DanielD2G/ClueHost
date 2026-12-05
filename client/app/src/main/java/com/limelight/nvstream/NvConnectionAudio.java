@@ -218,7 +218,7 @@ final class NvConnectionAudio {
                 MoonBridge::sendMicrophonePcm,
                 muted,
                 conn.micProcessing,
-                new MicRoute(conn.appContext),
+                new MicRoute(conn.appContext, conn.micInputMode, conn.micAllowBluetooth),
                 conn::noteMissingMicrophoneEffects,
                 failed);
     }

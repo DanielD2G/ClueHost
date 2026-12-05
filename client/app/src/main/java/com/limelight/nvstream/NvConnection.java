@@ -11,6 +11,7 @@ import android.content.Context;
 import com.limelight.LimeLog;
 import com.limelight.R;
 import com.limelight.binding.audio.MicProcessing;
+import com.limelight.binding.audio.MicRoute;
 import com.limelight.binding.audio.MicrophoneCapture;
 import com.limelight.binding.audio.MicrophoneStatus;
 import com.limelight.binding.input.InputBatcher;
@@ -105,6 +106,8 @@ public class NvConnection {
 
     volatile boolean micEnabled, micPermitted, micMuted;
     MicrophoneCapture microphone;
+    volatile MicRoute.InputMode micInputMode = MicRoute.InputMode.AUTO;
+    volatile boolean micAllowBluetooth;
     volatile MicProcessing micProcessing = MicProcessing.DEFAULT;
     final AtomicReference<List<MicProcessing.Effect>> micNotice = new AtomicReference<>();
     final AtomicBoolean micFailed = new AtomicBoolean();
@@ -504,6 +507,35 @@ public class NvConnection {
         micPermitted = micEnabled && NvConnectionAudio.hasMicrophonePermission(appContext);
         micProcessing = NvConnectionAudio.microphoneProcessing(
                 prefs.micProcessing(), context.streamConfig.getApp());
+        micInputMode = MicRoute.InputMode.fromKey(prefs.micInputDevice);
+        micAllowBluetooth = prefs.micAllowBluetooth;
+    }
+
+    /** Switches the active Android microphone input mode and classic BT SCO opt-in live mid-stream. */
+    public void setMicrophoneInputSelection(String modeKey, boolean allowBluetooth) {
+        MicRoute.InputMode mode = MicRoute.InputMode.fromKey(modeKey);
+        MicrophoneCapture active;
+        synchronized (this) {
+            micInputMode = mode;
+            micAllowBluetooth = allowBluetooth;
+            active = microphone;
+        }
+        if (active != null) {
+            active.setInputSelection(mode, allowBluetooth);
+        }
+    }
+
+    public MicRoute.InputMode getMicrophoneInputMode() {
+        return micInputMode;
+    }
+
+    public boolean isMicrophoneBluetoothAllowed() {
+        return micAllowBluetooth;
+    }
+
+    /** Returns a snapshot MicRoute configured with this stream's current selection. */
+    public MicRoute createMicrophoneRouteSnapshot() {
+        return new MicRoute(appContext, micInputMode, micAllowBluetooth);
     }
 
     static MicProcessing microphoneProcessing(MicProcessing chosen, NvApp app) {

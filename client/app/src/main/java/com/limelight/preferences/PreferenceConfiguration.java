@@ -74,7 +74,19 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     /** Physical controllers reach the PC: Controllers is not Off. */
     public boolean sendControllers = true;
     public boolean smallIconMode, multiController, usbDriver, usbDualSense, usbDualSenseHaptics, usbSwitchPro, flipFaceButtons;
+    /** Opt-in: convert authored DualSense waveform PCM into standard gamepad rumble on non-waveform pads. */
+    public volatile boolean waveformRumbleFallback;
     public boolean usbForwarding;
+    /** Preferred Android microphone input mode ("auto", "builtin", "wired", "usb", "bluetooth"). */
+    public String micInputDevice = "auto";
+    /** Explicit opt-in for classic Bluetooth SCO/HFP microphone capture (drops A2DP stereo to mono while active). */
+    public boolean micAllowBluetooth;
+    /** Client-side real-time audio-to-haptics toggle and DSP parameters. */
+    public boolean audioHaptics;
+    public String audioHapticsScene = com.limelight.binding.audio.AudioHapticsEngine.SCENE_AUTO;
+    public String audioHapticsTarget = com.limelight.binding.audio.AudioHapticsEngine.TARGET_DEVICE;
+    public int audioHapticsIntensity = com.limelight.binding.audio.AudioHapticsEngine.DEFAULT_INTENSITY_PCT;
+    public int audioHapticsNoiseGate = com.limelight.binding.audio.AudioHapticsEngine.DEFAULT_NOISE_GATE_PCT;
     public boolean onscreenController;
     /** Hide the on-screen controls while an external gamepad is connected, and bring them back when it leaves. */
     public boolean oscAutoHideOnController = true;

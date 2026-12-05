@@ -426,4 +426,25 @@ public final class NightjarInputJni {
     public static native boolean cursorModeConfinement(long handle, long nowMs, int[] out);
 
     public static native long cursorModeEchoTolerance(int width, int height, float streamPixelsPerViewPixel);
+
+    // --- 8. Client-side audio-to-haptics DSP & lock-free PCM tap (audio_haptics.rs) ---
+
+    public static native void audioHapticsConfigure(
+            boolean enabled, int sceneOrdinal, int targetOrdinal,
+            int intensityPct, int noiseGatePct);
+
+    public static native void audioHapticsReset();
+
+    public static native int audioHapticsPushPcm(short[] pcm, int length, int channels, int sampleRate);
+
+    /**
+     * Drains queued tapped PCM frames through the DSP analyzer.
+     *
+     * @param outInts 6-int output filled with
+     *                {@code [deviceAmplitude, gamepadLow, gamepadHigh, hasTransient, transientDurationMs, detectedSceneOrdinal]}.
+     * @return mono sample frames processed (0 when idle or buffer empty).
+     */
+    public static native int audioHapticsStep(int[] outInts);
+
+    public static native long audioHapticsDroppedFrames();
 }

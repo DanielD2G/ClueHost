@@ -527,6 +527,7 @@ pub struct Audio {
     passthrough: u8,
     pcm: Vec<i16>,
     channels: usize,
+    sample_rate: u32,
     samples_per_frame: usize,
     array: Option<GlobalRef>,
     /// Stereo PCM tries the direct AAudio pointer path until Java reports a non-AAudio output.
@@ -543,6 +544,7 @@ impl Audio {
             passthrough,
             pcm: Vec::new(),
             channels: 0,
+            sample_rate: 48_000,
             samples_per_frame: 0,
             array: None,
             try_direct_audio: false,
@@ -646,6 +648,10 @@ impl AudioRenderer for Audio {
             return Err(result);
         }
         self.channels = usize::from(setup.configuration.channel_count);
+        self.sample_rate = setup
+            .pcm_format
+            .map_or(opus_config.sample_rate, |f| f.rate_hz)
+            .max(8_000);
         if self.mode == AudioMode::Opus {
             let decoder = match opus::Decoder::new(
                 opus_config.sample_rate,
@@ -727,6 +733,7 @@ impl AudioRenderer for Audio {
             }
         };
         let pcm = &self.pcm[..samples];
+        crate::audio_haptics::tap_pcm(pcm, self.channels, self.sample_rate);
         let pending_ms = crate::engine::pending_audio_ms() as i32;
         let try_direct = &mut self.try_direct_audio;
         b.with_env(|env| {
@@ -768,6 +775,7 @@ impl AudioRenderer for Audio {
 
     fn cleanup(&mut self) {
         reset_audio_stream_stats();
+        crate::audio_haptics::on_audio_cleanup();
         *shared_decoder() = None;
         self.array = None;
         self.try_direct_audio = false;

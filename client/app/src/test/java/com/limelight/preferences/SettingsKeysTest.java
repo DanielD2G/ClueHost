@@ -327,6 +327,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_usb_bind_all", new Read(false, true, c -> c.bindAllUsb));
         reads.put("checkbox_usb_dualsense", new Read(false, true, c -> c.usbDualSense));
         reads.put("checkbox_usb_dualsense_haptics", new Read(false, true, c -> c.usbDualSenseHaptics));
+        reads.put("checkbox_waveform_rumble_fallback", new Read(false, true, c -> c.waveformRumbleFallback));
         reads.put("checkbox_usb_switch_pro", new Read(false, true, c -> c.usbSwitchPro));
         reads.put("checkbox_usb_forwarding", new Read(false, true, c -> c.usbForwarding));
         reads.put("checkbox_touchscreen_trackpad", new Read(true, false, c -> c.touchscreenTrackpad));
@@ -374,6 +375,8 @@ public class SettingsKeysTest {
         reads.put("checkbox_mic_noise_suppression", new Read(true, false, c -> c.micNoiseSuppression));
         reads.put("checkbox_mic_auto_gain", new Read(false, true, c -> c.micAutoGain));
         reads.put("seekbar_mic_gain", new Read(100, 150, c -> c.micGainPercent));
+        reads.put("list_mic_input_device", new Read("auto", "usb", c -> c.micInputDevice));
+        reads.put("checkbox_mic_allow_bluetooth", new Read(false, true, c -> c.micAllowBluetooth));
         reads.put("checkbox_mic_button", new Read(true, false, c -> c.micButton));
         reads.put("list_rtx_hdr", new Read("host", "on", c -> c.rtxHdr));
         reads.put("list_rtx_video", new Read("host", "on", c -> c.rtxVideo));
@@ -382,6 +385,11 @@ public class SettingsKeysTest {
         reads.put("seekbar_osc_stick_deadzone", new Read(8, 15, c -> c.oscStickDeadzone));
         reads.put("checkbox_enable_audiofx", new Read(false, true, c -> c.enableAudioFx));
         reads.put("checkbox_audio_passthrough", new Read(false, true, c -> c.audioPassthrough));
+        reads.put("checkbox_audio_haptics", new Read(false, true, c -> c.audioHaptics));
+        reads.put("list_audio_haptics_scene", new Read("auto", "music", c -> c.audioHapticsScene));
+        reads.put("list_audio_haptics_target", new Read("device", "both", c -> c.audioHapticsTarget));
+        reads.put("seekbar_audio_haptics_intensity", new Read(100, 150, c -> c.audioHapticsIntensity));
+        reads.put("seekbar_audio_haptics_noise_gate", new Read(15, 40, c -> c.audioHapticsNoiseGate));
         reads.put("audio_output_device", new Read("auto", "hdmi", c -> c.audioOutputDevice));
         reads.put("checkbox_mute_audio", new Read(false, true, c -> c.muteAudio));
         reads.put("checkbox_dual_screen", new Read(false, true, c -> c.dualScreen));

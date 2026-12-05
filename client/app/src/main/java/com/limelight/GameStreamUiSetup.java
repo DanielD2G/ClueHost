@@ -540,6 +540,21 @@ final class GameStreamUiSetup {
             game.usbDriverReleased = false;
             game.usbDriverServiceBound = game.bindService(
                     new Intent(game, UsbDriverService.class), game.usbDriverServiceConnection, Service.BIND_AUTO_CREATE);
+            game.usbWaveformCompanion = new com.limelight.binding.input.haptics.UsbWaveformCompanion(
+                    game,
+                    game.controllerHandler,
+                    dev -> game.usbForwarding != null && game.usbForwarding.isForwarded(dev));
+            game.usbWaveformCompanion.start();
+            if (mediaStream && !game.prefConfig.muteAudio) {
+                game.audioHapticsEngine = new com.limelight.binding.audio.AudioHapticsEngine(
+                        game, game.controllerHandler);
+                game.audioHapticsEngine.updateConfig(new com.limelight.binding.audio.AudioHapticsEngine.Config(
+                        game.prefConfig.audioHaptics,
+                        game.prefConfig.audioHapticsScene,
+                        game.prefConfig.audioHapticsTarget,
+                        game.prefConfig.audioHapticsIntensity,
+                        game.prefConfig.audioHapticsNoiseGate));
+            }
             if (game.prefConfig.sendControllers) {
                 game.steamControllerBleManager = new SteamControllerBleManager(
                         game, game.controllerHandler, game.prefConfig.gamepadMotionSensors);
