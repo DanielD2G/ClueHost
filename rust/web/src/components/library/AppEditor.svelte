@@ -31,7 +31,7 @@
   import { session } from '../../lib/session.svelte';
   import { guardNavigation, link } from '../../lib/router.svelte';
   import { commandFor, coverKey } from '../../lib/paths';
-  import { closeApp, confirmClose, coverPath, isRunningApp, launchApp, runningName } from './app';
+  import { closeApp, confirmClose, coverPath, coverStyle, isRunningApp, launchApp, runningName } from './app';
   import { AppDraft, CONFIG_KEY, FLAGS, type FlagKey } from './draft.svelte';
   import { LAUNCHER_NAMES, deleteMessage, launcherOf } from './selection.svelte';
 
@@ -275,6 +275,7 @@
       name={savedName || 'Unnamed app'}
       uuid={draft.saved.uuid}
       cover={coverPath(draft.saved)}
+      coverStyle={coverStyle(draft.saved)}
       launcher={launcherName}
       status={isRunning ? (status?.paused ? 'paused' : 'running') : null}
       facts={studioFacts(draft.saved)}

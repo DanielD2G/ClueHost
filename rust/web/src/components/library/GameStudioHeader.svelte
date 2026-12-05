@@ -9,12 +9,14 @@
   import type { Snippet } from 'svelte';
   import AppCover from './AppCover.svelte';
   import Badge from '../Badge.svelte';
+  import type { CoverStyle } from './cover-generator';
   import type { StudioFact } from './game-studio';
 
   let {
     name,
     uuid,
     cover = '',
+    coverStyle = '',
     launcher = '',
     status = null,
     facts = [],
@@ -25,6 +27,8 @@
     uuid?: string;
     /** The saved app's 'image-path'. */
     cover?: string;
+    /** Optional auto-generated cover template override. */
+    coverStyle?: CoverStyle | '';
     /** The launcher that starts it, by name; empty for the user's own programs. */
     launcher?: string;
     status?: 'running' | 'paused' | null;
@@ -37,7 +41,7 @@
 </script>
 
 <header class="studio">
-  <div class="art"><AppCover {name} {uuid} path={cover} /></div>
+  <div class="art"><AppCover {name} {uuid} path={cover} style={coverStyle} /></div>
   <div class="what">
     <p class="eyebrow">
       <span>{launcher || 'Your own app'}</span>
@@ -55,7 +59,7 @@
   </div>
   {#if aside}<div class="aside">{@render aside()}</div>{/if}
   <!-- After the cover in the document: the router morphs the first cover of a game it finds. -->
-  <div class="wash" aria-hidden="true"><AppCover {name} path={cover} {uuid} /></div>
+  <div class="wash" aria-hidden="true"><AppCover {name} path={cover} style={coverStyle} {uuid} /></div>
 </header>
 
 <style>

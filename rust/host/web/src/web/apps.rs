@@ -49,6 +49,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             butterpollo_stream::game_files::check(&app)?;
             butterpollo_session::game_settings::paths(&app.extra)?;
             butterpollo_session::game_settings::registry_keys(&app.extra)?;
+            validate_cover_style(&mut app.extra)?;
             if !app.extra.contains_key("uuid") {
                 app.extra
                     .insert("uuid".into(), json!(uuid::Uuid::new_v4().to_string()));
@@ -786,6 +787,33 @@ fn apps_with_install_state(h: &Shared) -> anyhow::Result<Value> {
         values.push(value);
     }
     Ok(Value::Array(values))
+}
+
+const COVER_STYLES: &[&str] = &[
+    "gradient",
+    "monogram",
+    "emblem",
+    "editorial",
+    "glass",
+    "geometric",
+];
+
+fn validate_cover_style(extra: &mut std::collections::BTreeMap<String, Value>) -> anyhow::Result<()> {
+    let Some(value) = extra.get("cover-style") else {
+        return Ok(());
+    };
+    let style = value
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("cover-style must be a string"))?
+        .trim();
+    if style.is_empty() || style == "auto" {
+        extra.remove("cover-style");
+        return Ok(());
+    }
+    if !COVER_STYLES.contains(&style) {
+        anyhow::bail!("unknown cover-style: {style}");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

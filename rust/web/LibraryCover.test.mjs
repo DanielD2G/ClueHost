@@ -1,14 +1,26 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
-const server = await createTestServer();
-const { placeholder } = await server.ssrLoadModule('/src/components/library/app.ts');
+globalThis.location = new URL('http://localhost/');
+globalThis.window = new EventTarget();
+let server, render, appMod, gen, AppCover;
+before(async () => {
+  server = await createTestServer();
+  ({ render } = await server.ssrLoadModule('svelte/server'));
+  appMod = await server.ssrLoadModule('/src/components/library/app.ts');
+  gen = await server.ssrLoadModule('/src/components/library/cover-generator.ts');
+  ({ default: AppCover } = await server.ssrLoadModule('/src/components/library/AppCover.svelte'));
+});
+after(() => server?.close());
+
 const grid = readFileSync(new URL('./src/components/library/LibraryGrid.svelte', import.meta.url), 'utf8');
 const sources = readFileSync(new URL('./src/components/library/LauncherSources.svelte', import.meta.url), 'utf8');
+const picker = readFileSync(new URL('./src/components/library/CoverPicker.svelte', import.meta.url), 'utf8');
 
 test('a cover without art keeps its tint per game and draws the Desktop and Big Picture as pictures', () => {
+  const { placeholder } = appMod;
   const portal = placeholder('Portal 2');
   assert.deepEqual(placeholder(' portal 2 '), portal, 'the same game always gets the same tint');
   assert.equal(portal.letters, 'P2');
@@ -25,6 +37,72 @@ test('a cover without art keeps its tint per game and draws the Desktop and Big 
   const hues = new Set(['Portal 2', 'Fortnite', 'Diablo IV', 'Hades II', 'Forza Horizon 5', 'Alan Wake 2'].map((name) => placeholder(name).hue));
   assert.ok(hues.size > 2, 'different games get different tints');
   for (const hue of hues) assert.ok(hue >= 0 && hue < 360);
+});
+
+test('cover generator deterministically chooses among all 6 styles and supports portrait, landscape, light, and dark', () => {
+  assert.deepEqual([...gen.COVER_STYLES], ['gradient', 'monogram', 'emblem', 'editorial', 'glass', 'geometric']);
+
+  // Deterministic across repeated calls and whitespace/case variations.
+  assert.equal(gen.resolveCoverStyle('Portal 2'), gen.resolveCoverStyle('  portal 2 '));
+  assert.equal(
+    gen.generateCoverSvg({ name: 'Hades II', orientation: 'portrait', theme: 'dark' }),
+    gen.generateCoverSvg({ name: 'Hades II', orientation: 'portrait', theme: 'dark' }),
+  );
+
+  // Across a sample of game titles, multiple styles are selected automatically.
+  const titles = [
+    'Portal 2', 'Hades II', 'Diablo IV', 'Cyberpunk 2077', 'Forza Horizon 5',
+    'Alan Wake 2', 'Elden Ring', 'Desktop', 'Steam Big Picture', 'Balatro',
+    'Hollow Knight', 'Factorio', 'Control', 'Celeste', 'Returnal',
+  ];
+  const autoStyles = new Set(titles.map((t) => gen.resolveCoverStyle(t)));
+  assert.ok(autoStyles.size >= 4, `expected diverse automatic styles, got ${[...autoStyles].join(', ')}`);
+
+  // Explicit override wins over hash selection; invalid override falls back to hash.
+  for (const style of gen.COVER_STYLES) {
+    assert.equal(gen.resolveCoverStyle('Portal 2', style), style);
+    for (const orientation of ['portrait', 'landscape']) {
+      for (const theme of ['dark', 'light']) {
+        const svg = gen.generateCoverSvg({ name: 'Portal 2', style, orientation, theme });
+        assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+        assert.match(svg, orientation === 'landscape' ? /viewBox="0 0 640 360"/ : /viewBox="0 0 400 600"/);
+        const url = gen.generateCoverDataUrl({ name: 'Portal 2', style, orientation, theme });
+        assert.ok(url.startsWith('data:image/svg+xml;charset=utf-8,'));
+      }
+    }
+  }
+  assert.equal(gen.resolveCoverStyle('Portal 2', 'not-a-style'), gen.resolveCoverStyle('Portal 2'));
+
+  // Distinct palettes between light and dark themes.
+  const darkPalette = gen.coverPalette('Portal 2', 'dark');
+  const lightPalette = gen.coverPalette('Portal 2', 'light');
+  assert.notEqual(darkPalette.bgStart, lightPalette.bgStart);
+  assert.notEqual(darkPalette.ink, lightPalette.ink);
+
+  // XML special characters in titles are safely escaped.
+  const escaped = gen.generateCoverSvg({ name: '<Script & "Quotes">', style: 'editorial' });
+  assert.doesNotMatch(escaped, /<Script/);
+  assert.match(escaped, /&lt;Script &amp; &quot;Quotes&quot;&gt;/);
+});
+
+test('AppCover renders deterministic generated SVG covers and supports style override & landscape orientation', () => {
+  const autoHtml = render(AppCover, { props: { name: 'Portal 2', uuid: 'u1' } }).body;
+  assert.match(autoHtml, /data-cover="u1"/);
+  assert.match(autoHtml, /data-cover-style="(gradient|monogram|emblem|editorial|glass|geometric)"/);
+  assert.match(autoHtml, /data-orientation="portrait"/);
+  assert.match(autoHtml, /src="data:image\/svg\+xml;charset=utf-8,/);
+
+  const customHtml = render(AppCover, {
+    props: { name: 'Hades II', uuid: 'u2', style: 'glass', orientation: 'landscape', theme: 'light' },
+  }).body;
+  assert.match(customHtml, /data-cover="u2"/);
+  assert.match(customHtml, /data-cover-style="glass"/);
+  assert.match(customHtml, /data-orientation="landscape"/);
+  assert.match(customHtml, /class="cover blank landscape/);
+
+  // CoverPicker exposes the optional style selector wired to draft's cover-style.
+  assert.match(picker, /Auto-generated cover style/);
+  assert.match(picker, /draft\.setText\('cover-style'/);
 });
 
 test('each card names its one action for screen readers and keeps it reachable on touch', () => {

@@ -118,7 +118,8 @@ export type TextKey =
   | 'capture-window-exe'
   | 'capture-window-title'
   | 'capture-window-closed'
-  | 'capture-window-frame';
+  | 'capture-window-frame'
+  | 'cover-style';
 export function blankApp(): App {
   return { name: '', cmd: '', 'working-dir': '', 'prep-cmd': [] };
 }
