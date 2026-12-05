@@ -214,7 +214,7 @@ public class StickCalibrationActivity extends NightjarActivity
         device = null;
         usbController = controller;
         savedCalibration = GamepadStickCalibration.load(this, controller.getVendorId(),
-                controller.getProductId(), controller.getDeviceName(), null);
+                controller.getProductId(), null, null);
         restartWizard();
     }
 
@@ -264,7 +264,7 @@ public class StickCalibrationActivity extends NightjarActivity
     private void saveForActiveController(GamepadStickCalibration calibration) {
         if (usbController != null) {
             calibration.save(this, usbController.getVendorId(), usbController.getProductId(),
-                    usbController.getDeviceName(), null);
+                    null, null);
         } else if (device != null) {
             calibration.save(this, device.getVendorId(), device.getProductId(),
                     device.getName(), device.getDescriptor());
@@ -274,7 +274,7 @@ public class StickCalibrationActivity extends NightjarActivity
     private void clearForActiveController() {
         if (usbController != null) {
             GamepadStickCalibration.clear(this, usbController.getVendorId(), usbController.getProductId(),
-                    usbController.getDeviceName(), null);
+                    null, null);
         } else if (device != null) {
             GamepadStickCalibration.clear(this, device.getVendorId(), device.getProductId(),
                     device.getName(), device.getDescriptor());
@@ -297,7 +297,8 @@ public class StickCalibrationActivity extends NightjarActivity
 
     private void render() {
         if (usbController != null) {
-            deviceView.setText(usbController.getDeviceName());
+            deviceView.setText(String.format(Locale.US, "USB %04X:%04X",
+                    usbController.getVendorId(), usbController.getProductId()));
         } else if (device != null) {
             deviceView.setText(device.getName());
         } else {
@@ -367,12 +368,25 @@ public class StickCalibrationActivity extends NightjarActivity
             return super.dispatchGenericMotionEvent(event);
         }
         selectInputDevice(dev);
-        float lx = layout.leftX != -1 ? event.getAxisValue(layout.leftX) : 0f;
-        float ly = layout.leftY != -1 ? event.getAxisValue(layout.leftY) : 0f;
-        float rx = layout.rightX != -1 ? event.getAxisValue(layout.rightX) : 0f;
-        float ry = layout.rightY != -1 ? event.getAxisValue(layout.rightY) : 0f;
+        float lx = event.getAxisValue(MotionEvent.AXIS_X);
+        float ly = event.getAxisValue(MotionEvent.AXIS_Y);
+        float rx = layout.rightStickX != -1 ? event.getAxisValue(layout.rightStickX) : 0f;
+        float ry = layout.rightStickY != -1 ? event.getAxisValue(layout.rightStickY) : 0f;
         recordSample(lx, ly, rx, ry);
         return true;
+    }
+
+    @Override
+    public void reportControllerTouch(int controllerId, byte eventType, int pointerId,
+                                      float x, float y, float pressure) {
+    }
+
+    @Override
+    public void reportControllerMotion(int controllerId, byte motionType, float x, float y, float z) {
+    }
+
+    @Override
+    public void reportControllerBattery(int controllerId, byte state, byte percentage) {
     }
 
     @Override

@@ -466,7 +466,7 @@ final class ControllerDeviceClassifier {
         context.axisMap = ControllerAxisMap.load(handler.activityContext,
                 ControllerButtonMap.deviceKey(context.vendorId, context.productId, null));
         context.stickCalibration = GamepadStickCalibration.load(handler.activityContext,
-                context.vendorId, context.productId, device.getDeviceName(), null);
+                context.vendorId, context.productId, null, null);
         context.gyroMapping = GyroMappingPreferences.transformerForModel(handler.activityContext,
                 ControllerButtonMap.deviceKey(context.vendorId, context.productId, null));
 
