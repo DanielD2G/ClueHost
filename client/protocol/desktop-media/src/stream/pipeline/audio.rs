@@ -14,15 +14,17 @@ use super::{lock, Notice, Shared};
 /// What the stream's packets are.
 pub(in crate::stream) enum AudioDecoder {
     Opus(media::OpusDecoder),
-    /// Signed little-endian PCM samples (16-bit or 24-bit), `channels` interleaved.
-    Pcm { channels: usize, bits: u8 },
+    /// s16le samples, `channels` interleaved.
+    Pcm { channels: usize },
+    /// s24le samples (packed 3 bytes/sample), `channels` interleaved.
+    Pcm24 { channels: usize },
 }
 
 impl AudioDecoder {
     pub(in crate::stream) fn channels(&self) -> usize {
         match self {
             Self::Opus(decoder) => decoder.channels,
-            Self::Pcm { channels, .. } => *channels,
+            Self::Pcm { channels } | Self::Pcm24 { channels } => *channels,
         }
     }
 
@@ -31,7 +33,7 @@ impl AudioDecoder {
     pub(in crate::stream) fn decode(&mut self, packet: Option<&[u8]>, pcm: &mut [f32]) -> i32 {
         match self {
             Self::Opus(decoder) => decoder.decode(packet, pcm),
-            Self::Pcm { channels, bits: 24 } => {
+            Self::Pcm24 { channels } => {
                 let ch = (*channels).max(1);
                 let max_frames = pcm.len() / ch;
                 let Some(bytes) = packet else {
@@ -50,7 +52,7 @@ impl AudioDecoder {
                 }
                 frames as i32
             }
-            Self::Pcm { channels, .. } => {
+            Self::Pcm { channels } => {
                 media::pcm_s16le(packet, *channels, pcm.len() / (*channels).max(1), pcm) as i32
             }
         }
@@ -437,9 +439,11 @@ impl AudioRenderer for Audio {
         let name = nightjar_core::audio::passthrough::codec_name(setup.codec);
         let pcm_bits = setup.pcm_format.map_or(16, |fmt| fmt.bits);
         let decoder = match setup.codec {
+            CODEC_PCM if pcm_bits == 24 => AudioDecoder::Pcm24 {
+                channels: usize::from(channels),
+            },
             CODEC_PCM => AudioDecoder::Pcm {
                 channels: usize::from(channels),
-                bits: pcm_bits,
             },
             CODEC_OPUS => AudioDecoder::Opus(media::OpusDecoder::new(
                 opus.channel_count,
@@ -470,7 +474,7 @@ impl AudioRenderer for Audio {
             48_000
         };
         let bit_depth = if setup.codec == CODEC_PCM {
-            u32::from(pcm_bits)
+            pcm_bits
         } else {
             32
         };
@@ -659,5 +663,24 @@ mod drop_tests {
         audio.cleanup();
         drop(audio);
         assert_eq!(weak.strong_count(), 0);
+    }
+
+    #[test]
+    fn hires_pcm24_decodes_signed_samples_and_scales_96khz_playout() {
+        let mut decoder = AudioDecoder::Pcm24 { channels: 2 };
+        // +0.5 (+4194304 = 0x400000 -> [0x00, 0x00, 0x40]) and -1.0 (-8388608 = 0x800000 -> [0x00, 0x00, 0x80])
+        let packet = [0x00, 0x00, 0x40, 0x00, 0x00, 0x80];
+        let mut out = [0.0f32; 4];
+        assert_eq!(decoder.decode(Some(&packet), &mut out), 1);
+        assert!((out[0] - 0.5).abs() < 1e-6, "got {}", out[0]);
+        assert!((out[1] - (-1.0)).abs() < 1e-6, "got {}", out[1]);
+
+        let mut playout = Playout::with_sample_rate(AudioDecoder::Pcm24 { channels: 2 }, 96_000, 5, 0);
+        // 5 ms at 96 kHz = 480 frames * 2 channels * 3 bytes = 2880 bytes.
+        let five_ms_96k = vec![0u8; 480 * 2 * 3];
+        let fed = playout.packet(Some(&five_ms_96k), 0);
+        // 10 ms lead at 96 kHz = 960 frames, plus 480 decoded frames = 1440 frames (2880 samples).
+        assert_eq!(fed, Fed::Play { lead: 960, underrun: false });
+        assert_eq!(playout.pcm().len(), (960 + 480) * 2);
     }
 }
