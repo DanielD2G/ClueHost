@@ -395,6 +395,7 @@ final class GameOverlays {
         }
         float density = game.performanceOverlayScroll.getResources().getDisplayMetrics().density;
         boolean compactPadding = micro || hudStyle == PerformanceHudConfig.Style.MINI;
+        boolean backgroundReplaced = false;
         if (!Boolean.valueOf(micro).equals(styledMicro) || hudStyle != styledHudStyle) {
             int horizontal = Math.round((compactPadding ? 5 : 8) * density);
             int vertical = Math.round((compactPadding ? 2 : 4) * density);
@@ -404,17 +405,21 @@ final class GameOverlays {
             }
             View scroll = game.performanceOverlayScroll;
             scroll.setPadding(scroll.getPaddingLeft(), vertical, scroll.getPaddingRight(), vertical);
-            if (hudStyle == PerformanceHudConfig.Style.CLASSIC) {
-                android.graphics.drawable.GradientDrawable flat = new android.graphics.drawable.GradientDrawable();
-                flat.setColor(0xD9000000);
-                flat.setCornerRadius(2f * density);
-                flat.setStroke(Math.max(1, Math.round(density)), 0x6640C463);
-                scroll.setBackground(flat);
-            } else {
-                com.limelight.ui.StreamGlass.dressHud(scroll);
+            if (hudStyle != styledHudStyle) {
+                if (hudStyle == PerformanceHudConfig.Style.CLASSIC) {
+                    android.graphics.drawable.GradientDrawable flat = new android.graphics.drawable.GradientDrawable();
+                    flat.setColor(0xD9000000);
+                    flat.setCornerRadius(2f * density);
+                    flat.setStroke(Math.max(1, Math.round(density)), 0x6640C463);
+                    scroll.setBackground(flat);
+                    backgroundReplaced = true;
+                } else if (!(scroll.getBackground() instanceof com.limelight.ui.GlassPanelDrawable)) {
+                    com.limelight.ui.StreamGlass.dressHud(scroll);
+                    backgroundReplaced = true;
+                }
             }
         }
-        if (opacity != styledOpacity || hdrContrast != Boolean.TRUE.equals(styledHdrContrast) || hudStyle != styledHudStyle) {
+        if (backgroundReplaced || opacity != styledOpacity || hdrContrast != Boolean.TRUE.equals(styledHdrContrast) || hudStyle != styledHudStyle) {
             boolean highContrast = com.limelight.ui.AppTheme.isHighContrast(game);
             float panelScale = hudConfig != null
                     ? hudConfig.panelOpacityScale(opacity, highContrast)
