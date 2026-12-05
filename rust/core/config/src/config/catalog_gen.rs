@@ -3,9 +3,8 @@
 
 use super::{
     BitrateAdaptation, Config, DisplayAdjust, MAX_STREAM_RESOLUTION, PrivacyCurtainMode,
-    QuickSuspendMode,
-    RemoveRemoteMonitor, TouchMode, UpdatesMode, invalid, parse_boolean, parse_integer,
-    parse_max_stream_resolution, unquote,
+    QuickSuspendMode, RemoveRemoteMonitor, TouchMode, UpdatesMode, invalid, parse_boolean,
+    parse_integer, parse_max_stream_resolution, unquote,
 };
 use anyhow::{Result, bail};
 use std::path::PathBuf;

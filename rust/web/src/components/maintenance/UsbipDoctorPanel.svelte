@@ -11,7 +11,8 @@
 
   let { initial = null }: { initial?: UsbipDiagnosis | null } = $props();
 
-  let diagnosis = $state<UsbipDiagnosis | null>(initial);
+  let loaded = $state<UsbipDiagnosis | null>(null);
+  const diagnosis = $derived(loaded ?? initial);
   let lastOutcome = $state<UsbipRepairOutcome | null>(null);
   let loadError = $state('');
   let checking = $state(false);
@@ -40,7 +41,7 @@
     checking = true;
     try {
       const response = await api.usb.doctor();
-      diagnosis = response.diagnosis;
+      loaded = response.diagnosis;
       loadError = '';
     } catch (error) {
       loadError = reason(error);
@@ -63,7 +64,7 @@
     try {
       const response = await api.usb.repairDoctor();
       lastOutcome = response.outcome;
-      diagnosis = response.diagnosis;
+      loaded = response.diagnosis;
       loadError = '';
       if (response.outcome.restart_required) {
         notify('USB/IP repair completed. Restart Windows to finish.', 'warn');

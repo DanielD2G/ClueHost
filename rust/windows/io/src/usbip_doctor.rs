@@ -258,7 +258,7 @@ fn inspect_vhci_devnodes() -> Vec<DevnodeProbe> {
         };
         for dev in candidates {
             let (started, problem_code) = match devnode_status(dev.DevInst) {
-                Ok((status, prob)) => ((status.0 & DN_STARTED) != 0, prob.0),
+                Ok((status, prob)) => ((status.0 & DN_STARTED.0) != 0, prob.0),
                 Err(_) => (false, 0),
             };
             found.push(DevnodeProbe {
@@ -409,7 +409,7 @@ pub fn repair(install_dir: &Path, diagnosis: &Diagnosis) -> Result<RepairOutcome
                     &dev,
                     |_set, d: &SP_DEVINFO_DATA| {
                         Ok(devnode_status(d.DevInst)
-                            .map(|(st, prob)| prob.0 != 0 || (st.0 & DN_STARTED) == 0)
+                            .map(|(st, prob)| prob.0 != 0 || (st.0 & DN_STARTED.0) == 0)
                             .unwrap_or(false))
                     },
                     &mut attempted,
