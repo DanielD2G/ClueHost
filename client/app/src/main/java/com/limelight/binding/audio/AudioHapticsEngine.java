@@ -553,6 +553,7 @@ public final class AudioHapticsEngine {
             vibrator.vibrate(durationMs, attrs);
         }
 
+        @android.annotation.TargetApi(Build.VERSION_CODES.O)
         @SuppressWarnings("deprecation")
         private void vibrateEffect(VibrationEffect effect) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

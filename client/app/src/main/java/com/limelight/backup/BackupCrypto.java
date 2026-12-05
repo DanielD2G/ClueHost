@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Arrays;
-import java.util.Base64;
+import android.util.Base64;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
@@ -89,8 +89,8 @@ public final class BackupCrypto {
         SECURE_RANDOM.nextBytes(salt);
         SECURE_RANDOM.nextBytes(iv);
 
-        String saltB64 = Base64.getEncoder().encodeToString(salt);
-        String ivB64 = Base64.getEncoder().encodeToString(iv);
+        String saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP);
+        String ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP);
         byte[] aad = buildAad(ENVELOPE_VERSION, iterations, saltB64, ivB64);
 
         byte[] keyBytes = deriveKey(password, salt, iterations, KEY_BYTES);
@@ -109,7 +109,7 @@ public final class BackupCrypto {
             envelope.put("cipher", CIPHER_ALGORITHM);
             envelope.put("salt", saltB64);
             envelope.put("iv", ivB64);
-            envelope.put("ciphertext", Base64.getEncoder().encodeToString(ciphertext));
+            envelope.put("ciphertext", Base64.encodeToString(ciphertext, Base64.NO_WRAP));
             return envelope.toString();
         } catch (JSONException e) {
             throw new IllegalStateException("Failed to serialize backup envelope", e);
@@ -185,9 +185,9 @@ public final class BackupCrypto {
         final byte[] iv;
         final byte[] ciphertext;
         try {
-            salt = Base64.getDecoder().decode(saltB64);
-            iv = Base64.getDecoder().decode(ivB64);
-            ciphertext = Base64.getDecoder().decode(ciphertextB64);
+            salt = Base64.decode(saltB64, Base64.DEFAULT);
+            iv = Base64.decode(ivB64, Base64.DEFAULT);
+            ciphertext = Base64.decode(ciphertextB64, Base64.DEFAULT);
         } catch (IllegalArgumentException e) {
             throw new InvalidBackupFormatException("Invalid Base64 field in backup envelope", e);
         }

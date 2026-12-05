@@ -30,8 +30,8 @@ import java.util.List;
  * (#727, GPL-3.0).
  */
 public class MicRoute {
-    // AudioDeviceInfo.TYPE_BLE_HEADSET (API 31) and TYPE_HEARING_AID (API 28), by value for older SDKs.
-    static final int TYPE_BLE_HEADSET = 26, TYPE_HEARING_AID = 23;
+    // AudioDeviceInfo.TYPE_USB_HEADSET (API 26), TYPE_HEARING_AID (API 28), TYPE_BLE_HEADSET (API 31), by value for older SDKs.
+    static final int TYPE_USB_HEADSET = 22, TYPE_BLE_HEADSET = 26, TYPE_HEARING_AID = 23;
     // TYPE_BLE_SPEAKER (API 31) and TYPE_BLE_BROADCAST (API 33): the other LE Audio device types.
     static final int TYPE_BLE_SPEAKER = 27, TYPE_BLE_BROADCAST = 30;
     // AudioDeviceInfo.TYPE_ECHO_REFERENCE (28), by value for older SDKs: Qualcomm/AOSP permanent internal echo-reference port.
@@ -311,7 +311,7 @@ public class MicRoute {
     }
 
     public static boolean isUsbInput(int type) {
-        return type == AudioDeviceInfo.TYPE_USB_HEADSET
+        return type == TYPE_USB_HEADSET
                 || type == AudioDeviceInfo.TYPE_USB_DEVICE
                 || type == AudioDeviceInfo.TYPE_USB_ACCESSORY;
     }

@@ -40,7 +40,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
+import android.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -618,7 +618,7 @@ public final class ClientBackupManager {
         if (includePairingIdentity) {
             byte[] identityBytes = readFileBytes(new File(context.getFilesDir(), IDENTITY_FILE_NAME));
             if (identityBytes != null && identityBytes.length > 0) {
-                sections.put("pairingIdentityB64", Base64.getEncoder().encodeToString(identityBytes));
+                sections.put("pairingIdentityB64", Base64.encodeToString(identityBytes, Base64.NO_WRAP));
             }
         }
         root.put("sections", sections);
@@ -670,7 +670,7 @@ public final class ClientBackupManager {
         boolean identityChanges = false;
         if (hasIdentity) {
             byte[] localIdentity = readFileBytes(new File(context.getFilesDir(), IDENTITY_FILE_NAME));
-            String localB64 = localIdentity == null ? "" : Base64.getEncoder().encodeToString(localIdentity);
+            String localB64 = localIdentity == null ? "" : Base64.encodeToString(localIdentity, Base64.NO_WRAP);
             identityChanges = !identityB64.equals(localB64);
         }
 
@@ -692,7 +692,7 @@ public final class ClientBackupManager {
             String identityB64 = sections.optString("pairingIdentityB64", "");
             if (!identityB64.isEmpty()) {
                 try {
-                    decodedIdentity = Base64.getDecoder().decode(identityB64);
+                    decodedIdentity = Base64.decode(identityB64, Base64.DEFAULT);
                 } catch (IllegalArgumentException e) {
                     throw new BackupCrypto.InvalidBackupFormatException("Malformed pairing identity encoding", e);
                 }

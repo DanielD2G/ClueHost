@@ -16,7 +16,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.Arrays;
-import java.util.Base64;
+import android.util.Base64;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -66,8 +66,8 @@ final class BackupPasswordVault {
                 return false;
             }
             vaultPrefs(context).edit()
-                    .putString(KEY_SEALED_IV, Base64.getEncoder().encodeToString(iv))
-                    .putString(KEY_SEALED_CT, Base64.getEncoder().encodeToString(ct))
+                    .putString(KEY_SEALED_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
+                    .putString(KEY_SEALED_CT, Base64.encodeToString(ct, Base64.NO_WRAP))
                     .apply();
             return true;
         } catch (Exception e) {
@@ -100,8 +100,8 @@ final class BackupPasswordVault {
                 clearSealedPrefs(context);
                 return null;
             }
-            byte[] iv = Base64.getDecoder().decode(ivB64);
-            byte[] ct = Base64.getDecoder().decode(ctB64);
+            byte[] iv = Base64.decode(ivB64, Base64.DEFAULT);
+            byte[] ct = Base64.decode(ctB64, Base64.DEFAULT);
             Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
             plain = cipher.doFinal(ct);
