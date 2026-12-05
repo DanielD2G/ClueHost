@@ -583,7 +583,10 @@ impl Streaming {
             self.texture.warp = warp.draw();
         }
         if self.kms_engaged() != kms_was_engaged {
-            self.sync_cursor_mode(window);
+            // Re-apply full capture state (not just `sync_cursor_mode`) so ending or re-entering
+            // automatic mouse mode updates relative mouse mode, hides/shows SDL's cursor, and
+            // re-syncs direct motion and pointer confinement (nightjar#293).
+            self.set_capture(window, self.captured);
         }
         let had_redraw = std::mem::replace(&mut self.needs_redraw, false);
         let (flipped, by_kms) = match self.kms_flip(window, &mut draw_overlay, has_picture) {
@@ -770,7 +773,7 @@ impl Streaming {
         if lends { self.direct_motion.presenting(None); }
         if committed.is_err() {
             self.add_toast(tr("Video planes are unavailable; the stream is drawn by the renderer. The log says why."));
-            self.sync_cursor_mode(window);
+            self.set_capture(window, self.captured);
             self.needs_redraw = true;
             return None;
         }

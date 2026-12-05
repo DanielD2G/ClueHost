@@ -495,7 +495,14 @@ impl Streaming {
                 }
             } else {
                 SDL_SetWindowRelativeMouseMode(window, on);
-                if !on {
+                if on {
+                    // `sync_cursor_mode` -> `cursor.clear()` resets to SDL's default arrow and
+                    // calls `SDL_ShowCursor()`; when relative mouse mode was already active,
+                    // `SDL_SetWindowRelativeMouseMode` is a no-op and would otherwise leave
+                    // SDL's arrow visible (for example on Linux KMS OpenGL once video planes
+                    // end automatic mouse mode).
+                    SDL_HideCursor();
+                } else {
                     SDL_ShowCursor();
                 }
             }
