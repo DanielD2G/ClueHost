@@ -9,7 +9,7 @@
 //!   gamepad-friendly numeric keypad popover with digits `0–9`, optional `.`, backspace, LT/RT
 //!   coarse stepping, Clear, Cancel (`B`/`Esc`), and Confirm (`Apply`).
 
-use egui::{Align, Context, Id, Key, Layout, RichText, Ui, vec2};
+use egui::{Align, Context, Id, Key, Layout, RichText, vec2};
 
 use crate::strings::{tr, trf};
 use crate::theme::{ON_SURFACE, ON_SURFACE_VARIANT, regular, semibold, text};
@@ -323,8 +323,8 @@ pub fn show(ctx: &Context) {
                         });
                     }
                     ui.horizontal(|ui| {
-                        let pad = ((ui.available_width() - key_size.x * 3.0 - gap * 2.0) / 2.0)
-                            .max(0.0);
+                        let pad =
+                            ((ui.available_width() - key_size.x * 3.0 - gap * 2.0) / 2.0).max(0.0);
                         ui.add_space(pad);
                         if state.allow_decimal {
                             if pin_key(ui, None, ".", ".", Tone::Quiet, key_size).clicked() {
@@ -358,25 +358,13 @@ pub fn show(ctx: &Context) {
                 let rt_label = format!("RT +{coarse_label}");
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if crate::ui::button(
-                        ui,
-                        None,
-                        &lt_label,
-                        Tone::Chip,
-                        crate::ui::Size::CHIP,
-                    )
-                    .clicked()
+                    if crate::ui::button(ui, None, &lt_label, Tone::Chip, crate::ui::Size::CHIP)
+                        .clicked()
                     {
                         state.apply_coarse_step(-1);
                     }
-                    if crate::ui::button(
-                        ui,
-                        None,
-                        &rt_label,
-                        Tone::Chip,
-                        crate::ui::Size::CHIP,
-                    )
-                    .clicked()
+                    if crate::ui::button(ui, None, &rt_label, Tone::Chip, crate::ui::Size::CHIP)
+                        .clicked()
                     {
                         state.apply_coarse_step(1);
                     }
@@ -500,7 +488,10 @@ mod tests {
 
         // Frame 1: RT (F14) coarse steps +10 -> 20.
         let mut input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(800.0, 600.0),
+            )),
             events: vec![egui::Event::Key {
                 key: KEY_TRIGGER_RIGHT,
                 physical_key: None,

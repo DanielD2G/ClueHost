@@ -593,7 +593,9 @@ mod platform {
                     tx: tx.clone(),
                     waker: waker.clone(),
                 }));
-                unsafe { SDL_SetTrayEntryCallback(show_entry, Some(on_entry), ptr.cast::<c_void>()) };
+                unsafe {
+                    SDL_SetTrayEntryCallback(show_entry, Some(on_entry), ptr.cast::<c_void>())
+                };
                 callbacks.push(ptr);
             }
             let wake_entry = if let Some(wake) = &copy.wake_relay {
@@ -621,7 +623,9 @@ mod platform {
                     tx,
                     waker,
                 }));
-                unsafe { SDL_SetTrayEntryCallback(quit_entry, Some(on_entry), ptr.cast::<c_void>()) };
+                unsafe {
+                    SDL_SetTrayEntryCallback(quit_entry, Some(on_entry), ptr.cast::<c_void>())
+                };
                 callbacks.push(ptr);
             }
             Ok(Self {
@@ -709,9 +713,13 @@ mod tests {
         // Enabled + active tray on normal desktop -> hides to tray.
         assert!(should_hide_on_close(true, true, false, false, false, false));
         // Setting disabled -> quits.
-        assert!(!should_hide_on_close(false, true, false, false, false, false));
+        assert!(!should_hide_on_close(
+            false, true, false, false, false, false
+        ));
         // Tray inactive/failed -> NEVER hide (would trap the user!).
-        assert!(!should_hide_on_close(true, false, false, false, false, false));
+        assert!(!should_hide_on_close(
+            true, false, false, false, false, false
+        ));
         // Explicit OS quit / tray Quit -> exits cleanly.
         assert!(!should_hide_on_close(true, true, true, false, false, false));
         // Gamescope / KMS -> never hides.

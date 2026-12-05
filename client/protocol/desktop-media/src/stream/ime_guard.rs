@@ -45,6 +45,7 @@ impl<B: ImeBackend> ImeGuard<B> {
         }
     }
 
+    #[cfg(test)]
     pub fn is_suspended(&self) -> bool {
         self.suspended
     }
