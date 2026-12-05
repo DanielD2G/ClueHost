@@ -127,7 +127,7 @@ mod tests {
         let sdr_10_444 = Negotiated {
             yuv444: true,
             sdr_10bit: true,
-            ..sdr
+            ..sdr.clone()
         };
         assert_eq!(
             direct_rgb_buffer_format(&sdr_10_444),

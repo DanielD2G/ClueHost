@@ -153,13 +153,11 @@ fn unshareable_frame_falls_back_without_waiting_for_another_desktop_update() -> 
         .copy(&gpu, &uploaded.texture, None)?
         .unwrap();
     assert!(!crate::compute::shareable(&source.texture));
-    let mut pool = GpuPool {
-        compute: Some(crate::compute::Handoff::new(
-            crate::compute::Compute::for_device(&gpu.device)?,
-            &gpu,
-        )?),
-        ..Default::default()
-    };
+    let mut pool = GpuPool::default();
+    pool.compute = Some(crate::compute::Handoff::new(
+        crate::compute::Compute::for_device(&gpu.device)?,
+        &gpu,
+    )?);
     let frame = pool
         .copy(&gpu, &source.texture, None)?
         .context("fallback must return this frame, even if the desktop never updates again")?;

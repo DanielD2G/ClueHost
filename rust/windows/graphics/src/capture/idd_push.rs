@@ -144,10 +144,7 @@ impl Session {
             tracing::debug!(%error, "GPU priority remains at the process default");
         }
         let remote = Arc::new(Remote::open(monitor.wudf_pid)?);
-        let pool = GpuPool {
-            warnings: warnings.clone(),
-            ..Default::default()
-        };
+        let pool = GpuPool::with_warnings(warnings.clone());
         // Defer `Handoff` (its command queue and shared fences) until a copy path
         // actually runs: default zero-copy rings never copy through `pool`.
         if control.caps() & CAP_FENCE_RING == 0 {

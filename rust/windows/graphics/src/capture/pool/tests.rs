@@ -63,11 +63,8 @@ fn shared_d3d11_downgrade_sets_capture_compute_warning() {
         fn clear(&self, _key: &str) {}
     }
     let sink = Arc::new(Sink::default());
-    let mut pool = GpuPool {
-        warnings: sink.clone(),
-        shared: true,
-        ..Default::default()
-    };
+    let mut pool = GpuPool::with_warnings(sink.clone());
+    pool.shared = true;
     pool.downgrade_shared_d3d11();
     assert!(!pool.shared);
     assert!(pool.d3d11_signal.is_none());

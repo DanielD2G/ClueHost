@@ -171,10 +171,7 @@ impl Session {
             "WGC helper ready"
         );
         let device: ID3D11Device1 = gpu.device.cast()?;
-        let mut owned = GpuPool {
-            warnings: warnings.clone(),
-            ..Default::default()
-        };
+        let mut owned = GpuPool::with_warnings(warnings.clone());
         let mut opened = Vec::with_capacity(SLOTS);
         for handle in handles {
             let handle = process

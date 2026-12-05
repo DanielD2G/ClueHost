@@ -355,22 +355,26 @@ pub(super) fn snapshot_publication_deadline(
 }
 
 impl GpuPool {
+    /// A pool that forwards downgrade warnings to `warnings`.
+    pub(crate) fn with_warnings(warnings: Arc<dyn WarningSink>) -> Self {
+        let mut pool = Self::default();
+        pool.warnings = warnings;
+        pool
+    }
     /// A pool whose textures carry `SHARED_NTHANDLE | SHARED` even without a
     /// D3D12 copy handoff, so downstream encoders keep D3D12 compute conversion.
     pub(crate) fn shared() -> Self {
-        Self {
-            shared: true,
-            ..Self::default()
-        }
+        let mut pool = Self::default();
+        pool.shared = true;
+        pool
     }
     /// [`Self::shared`] with `D3D11_BIND_RENDER_TARGET` so a GPU pass can
     /// render directly into a pooled texture without an extra copy.
     pub(crate) fn shared_rtv() -> Self {
-        Self {
-            shared: true,
-            render_target: true,
-            ..Self::default()
-        }
+        let mut pool = Self::default();
+        pool.shared = true;
+        pool.render_target = true;
+        pool
     }
     /// Obtain a free pooled texture of `width` x `height` in `format`, or
     /// `None` when the bounded pool is full. Replaces the pool on shape change.

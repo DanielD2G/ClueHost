@@ -460,6 +460,7 @@ fn static_hdr_frame_fallback_splices_missing_sei_and_obu_on_first_pq_idr_unit_on
         unit,
         idr,
         after_invalidation: false,
+        ltr_marked: false,
         frame_cap_bytes: Some(200_000),
         reencoded: false,
         frame_cap_target: None,
