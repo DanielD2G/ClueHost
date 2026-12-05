@@ -252,7 +252,7 @@ impl VideoPacketizer {
     /// returning `(total_packets, block_plan, next_block)`. Returning `0` means the frame
     /// is finished. Existing shard buffers in `shards` are overwritten in place without
     /// per-frame allocation, matching [`Self::conventional_blocks_planned_with_options`].
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     pub fn gf16_blocks_with_options<'a>(
         &'a mut self,
         payload: impl Into<Payload<'a>>,
@@ -278,7 +278,7 @@ impl VideoPacketizer {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn gf16_blocks_inner<'a>(
         &'a mut self,
         payload: Payload<'a>,

@@ -259,9 +259,7 @@ impl VideoPacketizer {
         self.key.as_ref().map(cached_sealer)
     }
     pub(crate) fn video_sealer(&self, chacha_key: Option<&[u8; 32]>) -> Option<VideoSealer> {
-        if self.key.is_none() {
-            return None;
-        }
+        self.key.as_ref()?;
         if let Some(chacha) = chacha_key {
             Some(VideoSealer::ChaCha(cached_chacha_sealer(chacha)))
         } else {
@@ -449,6 +447,7 @@ impl VideoPacketizer {
         ))
     }
     /// One frame framed with the stream's negotiated [`FecScheme`] and [`FrameOptions`].
+    #[allow(clippy::too_many_arguments)]
     pub fn encode_scheme_with_options(
         &mut self,
         scheme: FecScheme,
