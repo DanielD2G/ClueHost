@@ -152,8 +152,8 @@ jobs:
       WEBRTC_ROOT: ${{ github.workspace }}\.vibepollo-deps\libwebrtc\out
       # The installer ClueHost ships (docs/clue/installer.md).
       CLUE_SETUP_SCRIPT: packaging/windows/clue-setup/build.ps1
-      # ccache for the host build. Same path on every runner, so cached entries match.
-      CCACHE_DIR: ${{ runner.temp }}\ccache
+      # ccache for the host build. CCACHE_DIR is set in "Resolve tool paths": the runner context
+      # is not available here.
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 2G
@@ -292,6 +292,8 @@ jobs:
           "WEBRTC_VS_PATH=$vsPath" >> $env:GITHUB_ENV
           "WEBRTC_WINSDK_DIR=$kitsRoot" >> $env:GITHUB_ENV
           "WEBRTC_MSYS2_BIN=$(Join-Path $env:MSYS2_LOCATION 'ucrt64\bin')" >> $env:GITHUB_ENV
+          # The folder the cache steps restore and save (runner.temp).
+          "CCACHE_DIR=$(Join-Path $env:RUNNER_TEMP 'ccache')" >> $env:GITHUB_ENV
 
       - name: Download virtual display driver package
         shell: pwsh
