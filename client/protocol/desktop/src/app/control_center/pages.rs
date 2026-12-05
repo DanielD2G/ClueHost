@@ -612,6 +612,7 @@ fn doctor(ui: &mut egui::Ui, s: &mut Streaming, window: *mut SDL_Window) {
         undo_resolution: look.undo_resolution,
         replaced: look.replaced,
         technical: &look.technical,
+        extra_advice: &look.extra_advice,
     };
     match doctor_card::show(ui, &view) {
         Some(Asked::Apply(remedy)) => s.doctor_pick(Pick::Apply(remedy)),

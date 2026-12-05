@@ -142,6 +142,8 @@ mv "$stage/share" "$share"
 usb=$work/usb
 [[ -x $stage/usb/nightjar-usb-helper ]] || { echo "error: $archive has no usb/nightjar-usb-helper; build it with this checkout's package-linux.sh" >&2; exit 1; }
 mv "$stage/usb" "$usb"
+# Flatpak-only Gamescope WSI launcher/probe helpers are consumed by the Flatpak manifest, not .deb/.rpm/AppImage.
+rm -rf "$stage/flatpak"
 printf '#!/bin/sh
 # Loads the USB forwarding rule; a system without udev running has nothing to load.
 udevadm control --reload 2>/dev/null || true

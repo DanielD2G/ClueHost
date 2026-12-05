@@ -387,6 +387,8 @@ pub struct ConnectingView {
     pub stage: String,
     pub host_id: u64,
     pub app_id: i32,
+    /// Optional non-blocking pre-launch warning (such as Steam Performance Overlay off with VRR).
+    pub notice: Option<String>,
 }
 
 /// What the waking dialog shows while a PC is woken on the LAN or from away through a relay.

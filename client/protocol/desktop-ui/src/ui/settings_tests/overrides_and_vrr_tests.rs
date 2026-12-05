@@ -46,7 +46,7 @@ fn the_section_key_table_is_what_the_page_draws() {
         "vsync" => true,
         // Everywhere, saying why where it holds nothing (VRR, macOS, X11).
         "fractional_vsync" => true,
-        "renderer" | "display_output" => cfg!(target_os = "linux"),
+        "renderer" | "display_output" | "steamos_dock_vrr_recovery" => cfg!(target_os = "linux"),
         "graphics_card" => graphics_card_here(),
         _ => true,
     };
@@ -91,9 +91,10 @@ fn the_developer_rows_and_diagnostics_are_in_debug() {
             // Full color range is a display-matching choice: Display & image, not Debug.
             assert_eq!(drawn.contains(&"full_range"), section == "Display & image", "{screen:?} {section}: {drawn:?}");
             if section == "Advanced" {
-                // The renderer and display output are Linux's choices for the whole app.
+                // The renderer, display output and SteamOS dock recovery are Linux's choices for the whole app.
                 assert_eq!(drawn.contains(&"renderer"), cfg!(target_os = "linux"), "{drawn:?}");
                 assert_eq!(drawn.contains(&"display_output"), cfg!(target_os = "linux"), "{drawn:?}");
+                assert_eq!(drawn.contains(&"steamos_dock_vrr_recovery"), cfg!(target_os = "linux"), "{drawn:?}");
                 assert!(!drawn.contains(&"cursor_shapes"), "{screen:?}: {drawn:?}");
             }
         }

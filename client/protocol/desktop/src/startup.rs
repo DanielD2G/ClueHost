@@ -346,11 +346,48 @@ pub(crate) fn register_hooks() {
     });
 }
 
+/// Decodes raw bytes of `NIGHTJAR_FLATPAK_SAVED_PRELOAD` set by `nightjar-gamescope-launcher.sh`:
+/// empty means `LD_PRELOAD` was originally unset (`Some(None)`); `b"x<val>"` means `LD_PRELOAD`
+/// held `<val>` (`Some(Some("<val>"))`). Anything else leaves `LD_PRELOAD` untouched.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn decode_saved_flatpak_preload_bytes(saved: &[u8]) -> Option<Option<&[u8]>> {
+    if saved.is_empty() {
+        Some(None)
+    } else {
+        saved.strip_prefix(b"x").map(Some)
+    }
+}
+
+/// UTF-8 helper around [`decode_saved_flatpak_preload_bytes`] for unit tests.
+#[cfg(test)]
+pub(crate) fn decode_saved_flatpak_preload(saved: Option<&str>) -> Option<Option<&str>> {
+    match decode_saved_flatpak_preload_bytes(saved?.as_bytes())? {
+        None => Some(None),
+        Some(bytes) => std::str::from_utf8(bytes).ok().map(Some),
+    }
+}
+
 /// Sets process environment variables inspected by gamescope's WSI layer and Mesa before
 /// `logpipe::start` spawns threads (`std::env::set_var` is only sound while single-threaded on
 /// POSIX). Returns diagnostic lines to print once the log pipe is open.
 pub(crate) fn prepare_process_env() -> Vec<String> {
     let mut notes = Vec::new();
+    // Restore the original LD_PRELOAD if the Flatpak SteamOS Gamescope launcher preloaded the
+    // host C++ runtime solely for this process, so child processes never inherit it.
+    #[cfg(target_os = "linux")]
+    if let Some(saved) = std::env::var_os("NIGHTJAR_FLATPAK_SAVED_PRELOAD") {
+        use std::os::unix::ffi::OsStrExt as _;
+        // SAFETY: called in `main` before `logpipe::start` or any other thread spawns.
+        unsafe {
+            match decode_saved_flatpak_preload_bytes(saved.as_bytes()) {
+                Some(Some(prev)) => std::env::set_var("LD_PRELOAD", std::ffi::OsStr::from_bytes(prev)),
+                Some(None) => std::env::remove_var("LD_PRELOAD"),
+                None => {}
+            }
+            std::env::remove_var("NIGHTJAR_FLATPAK_SAVED_PRELOAD");
+        }
+        notes.push("nightjar: flatpak: restored LD_PRELOAD after host Gamescope WSI C++ preload".to_owned());
+    }
     // Before Vulkan loads: gamescope's layer without its socket would block the swapchain.
     if handheld::gamescope() {
         let socket = handheld::gamescope_socket(

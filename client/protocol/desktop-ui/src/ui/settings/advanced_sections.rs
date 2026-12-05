@@ -62,6 +62,10 @@ pub(super) fn draw_advanced_sections(
                 })
                 .response
         });
+        rows.unused(s.vrr, || trf("Not used without {}", &[&tr("Variable refresh rate")]));
+        setting_row(ui, s, rows, &["steamos_dock_vrr_recovery"], "BenQ GR10 dock VRR recovery", "On Steam Deck with a BenQ GR10 dock, resets the dock before streaming if a VRR display reports VRR unavailable. Briefly disconnects dock USB and Ethernet; enable only for VRR-capable displays.", |ui, s| {
+            toggle(ui, &mut s.steamos_dock_vrr_recovery)
+        });
     }
     // The player's own keys for SteamGridDB and IGDB, for the whole app: kept apart from the
     // settings (`crate::game_info`), taken in when a field is left.

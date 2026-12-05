@@ -1634,6 +1634,7 @@ impl<'a> App<'a> {
                 stage: "Connecting".to_owned(),
                 host_id: host,
                 app_id,
+                notice: None,
             },
             interrupt: interrupt.clone(),
             launch: LaunchSpec {
@@ -3124,6 +3125,7 @@ impl<'a> App<'a> {
                                     undo_resolution: false,
                                     replaced: false,
                                     technical: &technical,
+                                    extra_advice: &[],
                                 },
                             );
                         }

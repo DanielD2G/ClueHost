@@ -549,6 +549,20 @@ d3d11va.cpp, pacer/vrr/vrrtimingcontroller.cpp), with its test cases
 (tests/vrr/tst_dxgipresent.cpp); and on macOS what is read from NSScreen and the tests for a
 variable refresh range (client/protocol/desktop-media/src/mac_display.rs) are ported from
 app/streaming/macdisplaytiming.{h,mm}.
+Also from Nonary's moonlight-qt fork (https://github.com/Nonary/moonlight-qt, GPL-3.0, commits
+0523e8a37fe5, 505f4a75450c, 409a0d7bfdbc, aba1c92c66fe, 3f1bd7e5eb86, 58a4dd309f2f, and
+6a6a3c630f35), on Linux / SteamOS: Flatpak Steam Input virtual gamepad identity exposure
+(`xdg-data/Steam/config/virtualgamepadinfo.txt:ro`), the host Gamescope WSI Vulkan layer probe,
+implicit layer manifest, and launcher wrapper with SteamOS 3.10+ libstdc++ compatibility and
+LD_PRELOAD restoration (client/protocol/desktop/packaging/linux/flatpak/ and
+client/protocol/desktop/src/startup.rs), Steam Performance Overlay (MangoApp) VRR advisory
+detection (client/protocol/desktop-media/src/stream/steamos_vrr/overlay_warning.rs), and the
+opt-in BenQ GR10 dock HDMI VRR recovery state machine
+(client/protocol/desktop-media/src/stream/steamos_vrr/gr10_recovery.rs).
+Nightjar's SteamOS Decky Loader companion plugin (client/decky/) uses Punktfunk
+(https://git.unom.io/unom/punktfunk, clients/decky, Copyright (c) 2026 unom - Enrico Bühler,
+MIT OR Apache-2.0) as an architectural reference for Decky v1 packaging and Quick Access Panel
+structure.
 The FFmpeg that Nightjar desktop ships on Windows carries Moonlight's FFmpeg patch for
 D3D11VA, D3D12VA and DXVA2 decoding of HEVC Range Extension profiles (HEVC 4:4:4), by
 Cameron Gutman, from https://github.com/moonlight-stream/moonlight-qt-deps

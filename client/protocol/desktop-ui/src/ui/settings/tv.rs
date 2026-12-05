@@ -87,6 +87,7 @@ const HIDDEN: &[&str] = &[
     "graphics_card",
     "renderer",
     "display_output",
+    "steamos_dock_vrr_recovery",
     "steamgriddb_key",
     "igdb_client_id",
     "igdb_client_secret",

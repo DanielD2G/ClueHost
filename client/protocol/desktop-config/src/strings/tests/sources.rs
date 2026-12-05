@@ -106,7 +106,10 @@ pub(super) const SOURCES: [(&str, &str); 101] = [
 ];
 
 /// Read for its marked texts and its toasts only: the stream code keeps its own overlay lines.
-pub(super) const MARKED_ONLY: [(&str, &str); 35] = [
+pub(super) const MARKED_ONLY: [(&str, &str); 38] = [
+    ("app/launch_probe.rs", include_str!("../../../../desktop/src/app/launch_probe.rs")),
+    ("stream/steamos_vrr/overlay_warning.rs", include_str!("../../../../desktop-media/src/stream/steamos_vrr/overlay_warning.rs")),
+    ("stream/steamos_vrr/gr10_recovery.rs", include_str!("../../../../desktop-media/src/stream/steamos_vrr/gr10_recovery.rs")),
     ("glyphs.rs", include_str!("../../../../desktop-ui/src/glyphs.rs")),
     ("host_error.rs", include_str!("../../host_error.rs")),
     ("stream_types.rs", include_str!("../../stream_types.rs")),

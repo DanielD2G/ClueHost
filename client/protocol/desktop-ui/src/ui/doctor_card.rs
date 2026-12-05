@@ -38,6 +38,8 @@ pub struct View<'a> {
     pub replaced: bool,
     /// This device's own report (`stream::doctor::report_text`), for the drawer.
     pub technical: &'a str,
+    /// Platform-specific non-blocking advice bullets (e.g. SteamOS Gamescope VRR overlay hint).
+    pub extra_advice: &'a [String],
 }
 
 /// What the player asked for.
@@ -85,10 +87,11 @@ fn notes(view: &View<'_>) -> Vec<&'static str> {
     notes
 }
 
-/// The advice and, last, the upscaler guidance.
+/// The advice, platform hints and, last, the upscaler guidance.
 fn advice_lines(view: &View<'_>) -> Vec<String> {
     let d = view.diagnosis;
     let mut lines: Vec<String> = d.advice.iter().map(copy::advice).collect();
+    lines.extend(view.extra_advice.iter().cloned());
     lines.extend(copy::upscaler(&d.upscaler, view.upscaler));
     lines
 }

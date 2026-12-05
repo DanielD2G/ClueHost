@@ -277,8 +277,14 @@ impl Launcher {
         let title = lay(launch.title(), semibold(text::LARGE_TITLE), *ON_SURFACE, 2);
         let pc = (!launch.app.is_empty() && !launch.host.is_empty()).then(|| lay(&launch.host, regular(text::SECTION), *ON_SURFACE_VARIANT, 1));
         let stage = lay(tr(&launch.stage), regular(text::BODY), *ON_SURFACE, 2);
-        let (pc_h, stage_gap, button_gap) = (pc.as_ref().map_or(0.0, |g| space::S + g.size().y), space::XL, space::XL);
-        let height = title.size().y + pc_h + stage_gap + stage.size().y + button_gap + Size::CONTROL.height;
+        let notice = launch.notice.as_deref().filter(|s| !s.is_empty()).map(|text| lay(text, regular(text::LABEL), *WARN, 4));
+        let (pc_h, stage_gap, notice_h, button_gap) = (
+            pc.as_ref().map_or(0.0, |g| space::S + g.size().y),
+            space::XL,
+            notice.as_ref().map_or(0.0, |g| space::M + g.size().y),
+            space::XL,
+        );
+        let height = title.size().y + pc_h + stage_gap + stage.size().y + notice_h + button_gap + Size::CONTROL.height;
         let mut y = cover.center().y - height / 2.0;
         let words_top = y;
         let painter = ui.painter();
@@ -295,9 +301,20 @@ impl Launcher {
         let stage_h = stage.size().y;
         painter.galley(pos2(middle, y), stage, *ON_SURFACE);
         y += stage_h;
+        if let Some(notice) = notice {
+            y += space::M;
+            let h = notice.size().y;
+            painter.galley(pos2(middle, y), notice, *WARN);
+            y += h;
+        }
         // A screen reader hears the words as one line.
         let words = Rect::from_x_y_ranges(middle - width / 2.0..=middle + width / 2.0, words_top..=y);
-        let said = [launch.title(), if launch.app.is_empty() { "" } else { &launch.host }, tr(&launch.stage)]
+        let said = [
+            launch.title(),
+            if launch.app.is_empty() { "" } else { &launch.host },
+            tr(&launch.stage),
+            launch.notice.as_deref().unwrap_or(""),
+        ]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()

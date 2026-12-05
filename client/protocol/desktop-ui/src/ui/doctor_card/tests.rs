@@ -382,6 +382,7 @@ fn view<'a>(diagnosis: &'a Diagnosis, host: Option<&'a DoctorSnapshot>) -> View<
         undo_resolution: false,
         replaced: false,
         technical: "Active samples: 30.",
+        extra_advice: &[],
     }
 }
 
@@ -500,6 +501,26 @@ fn the_report_holds_the_card_and_the_measurements() {
         report.contains("Active samples: 30.") && report.contains("PC encoder: AMF HEVC, 45 Mbps"),
         "{report}"
     );
+}
+
+#[test]
+fn platform_extra_advice_appears_in_card_and_report() {
+    let d = diagnosis(RootCause::DisplayPacing, Stage::Present, KeyNumber::None);
+    let hints = vec![
+        "Steam Performance Overlay is off. Gamescope VRR can stall at level 0 — set Steam’s Performance Overlay to level 1 or higher.".to_owned(),
+    ];
+    let card = View {
+        extra_advice: &hints,
+        ..view(&d, None)
+    };
+    let ctx = context();
+    let (_, texts) = with_lang(Lang::En, || frame(&ctx, &card, Vec::new()));
+    assert!(
+        texts.iter().any(|(t, _)| t.contains("Steam Performance Overlay is off")),
+        "extra advice bullet drawn: {texts:?}"
+    );
+    let rep = with_lang(Lang::En, || report(&card));
+    assert!(rep.contains("Steam Performance Overlay is off"), "{rep}");
 }
 
 /// Formats the expanded technical drawer measurements in the active language.

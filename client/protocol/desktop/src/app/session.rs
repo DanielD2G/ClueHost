@@ -202,12 +202,16 @@ impl App {
         let decoder_notes: Vec<String> = Vec::new();
         let packed_note = self.packed_note.take();
         let pyrowave_note = self.pyrowave_note.take();
+        let steamos_vrr_overlay_note = self.steamos_vrr_overlay_note.take();
+        let dock_vrr_note = self.dock_vrr_note.take();
         let kms_notes = std::mem::take(&mut self.kms_notes);
         let notices: Vec<&str> = hdr_note
             .into_iter()
             .chain(kms_notes.iter().map(String::as_str))
             .chain(packed_note.as_deref())
             .chain(pyrowave_note.as_deref())
+            .chain(steamos_vrr_overlay_note.as_deref())
+            .chain(dock_vrr_note.as_deref())
             .chain(decoder_notes.iter().map(String::as_str))
             .chain(pyrowave.as_deref())
             .chain(streaming.facts.pyrowave_link.as_deref())

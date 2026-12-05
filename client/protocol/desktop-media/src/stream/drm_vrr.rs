@@ -253,6 +253,14 @@ pub(crate) fn open_card_non_master(card: &str) -> std::io::Result<std::fs::File>
     sys::open_card_non_master(card)
 }
 
+/// Reads the `vrr_capable` DRM connector property on `card_path` (e.g. `/dev/dri/card0`) for
+/// `connector_id`, dropping DRM master immediately if acquired. Returns `None` if the card or
+/// property cannot be read.
+#[cfg(target_os = "linux")]
+pub fn connector_vrr_capable(card_path: &std::path::Path, connector_id: u32) -> Option<u64> {
+    sys::connector_vrr_capable(card_path, connector_id)
+}
+
 /// A display's name and current mode in pixels, for finding its output in DRM.
 #[cfg(target_os = "linux")]
 pub(crate) fn describe_display(id: u32) -> Display {
@@ -483,16 +491,15 @@ mod sys {
         Ok(found)
     }
 
-    pub(super) fn open_card_non_master(card: &str) -> std::io::Result<std::fs::File> {
-        let path = format!("/dev/dri/{card}");
+    pub(super) fn open_card_non_master_path(path: &std::path::Path) -> std::io::Result<std::fs::File> {
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .custom_flags(libc::O_CLOEXEC)
-            .open(&path)
+            .open(path)
             .or_else(|error| {
                 if error.kind() == std::io::ErrorKind::PermissionDenied {
-                    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_CLOEXEC).open(&path)
+                    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_CLOEXEC).open(path)
                 } else {
                     Err(error)
                 }
@@ -502,6 +509,17 @@ mod sys {
         // SAFETY: DROP_MASTER takes no argument; refused when not master, which is fine.
         unsafe { libc::ioctl(file.as_raw_fd(), DROP_MASTER as _, 0) };
         Ok(file)
+    }
+
+    pub(super) fn open_card_non_master(card: &str) -> std::io::Result<std::fs::File> {
+        open_card_non_master_path(std::path::Path::new(&format!("/dev/dri/{card}")))
+    }
+
+    pub(super) fn connector_vrr_capable(card_path: &std::path::Path, connector_id: u32) -> Option<u64> {
+        let file = open_card_non_master_path(card_path).ok()?;
+        let mut names = HashMap::new();
+        let props = properties(file.as_raw_fd(), connector_id, OBJECT_CONNECTOR, &mut names).ok()?;
+        props.get("vrr_capable").copied()
     }
 
     pub(super) fn read_card(card: &str) -> std::io::Result<Vec<Output>> {
