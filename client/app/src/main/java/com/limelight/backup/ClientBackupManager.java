@@ -7,6 +7,7 @@
  */
 package com.limelight.backup;
 
+import android.annotation.TargetApi;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -14,6 +15,7 @@ import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.preference.PreferenceManager;
 import android.provider.DocumentsContract;
 
@@ -35,9 +37,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1012,17 +1011,32 @@ public final class ClientBackupManager {
                 out.flush();
                 out.getFD().sync();
             }
-            try {
-                Files.move(temp.toPath(), target.toPath(),
-                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException ignored) {
-                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                moveReplacing(temp, target);
+            } else if (!temp.renameTo(target)) {
+                if (target.exists() && !target.delete()) {
+                    throw new IOException("Failed to replace " + target);
+                }
+                if (!temp.renameTo(target)) {
+                    throw new IOException("Failed to rename " + temp + " to " + target);
+                }
             }
         } finally {
-            if (temp.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                temp.delete();
+            if (temp.exists() && !temp.delete()) {
+                temp.deleteOnExit();
             }
+        }
+    }
+
+    @TargetApi(Build.VERSION_CODES.O)
+    private static void moveReplacing(File source, File target) throws IOException {
+        try {
+            java.nio.file.Files.move(source.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException atomicUnsupported) {
+            java.nio.file.Files.move(source.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
     }
 }
