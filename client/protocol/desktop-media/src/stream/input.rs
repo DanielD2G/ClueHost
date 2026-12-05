@@ -194,9 +194,12 @@ impl Streaming {
                     eprintln!("nightjar: {reason}");
                     self.note_render_device_lost(reason.into());
                 }
-                #[cfg(windows)]
                 SDL_EVENT_WINDOW_RESIZED | SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED => {
-                    self.last_output_size = (0, 0);
+                    #[cfg(windows)]
+                    {
+                        self.last_output_size = (0, 0);
+                    }
+                    self.sync_confinement(window);
                 }
                 SDL_EVENT_KEY_DOWN | SDL_EVENT_KEY_UP => self.key(&event.key, direct_motion::sent(event), window, pads),
                 SDL_EVENT_TEXT_INPUT if !event.text.text.is_null() => {

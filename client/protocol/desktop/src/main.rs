@@ -37,6 +37,7 @@ mod pin_clock;
 mod power;
 mod self_update;
 mod startup;
+mod tray;
 mod update_check;
 mod update_net;
 mod window_place;
@@ -148,7 +149,14 @@ struct App {
     screenshot_dir: PathBuf,
     screenshot_requested: bool,
     stick_nav: app::StickNav,
+    trigger_nav: app::TriggerNav,
     nav_repeat: nav_repeat::NavRepeat,
+    /// CLI `--disable-ui-gamepad` override for this run (never mutates saved settings).
+    cli_disable_ui_gamepad: bool,
+    /// Optional OS system tray icon when Minimize to system tray is enabled.
+    tray: tray::SystemTray,
+    /// True once an explicit quit (`SDL_EVENT_QUIT` or tray Quit) was requested, bypassing hide-to-tray.
+    quit_requested: bool,
     /// Under gamescope, hidden while a controller is in use outside streams.
     pointer: handheld::Pointer,
     /// The stream being started plays in SDR although HDR was asked for (gamescope without HDR): its start says so.
@@ -261,6 +269,7 @@ fn main() {
     let (args, second_screen) = second_screen::split_flag(args);
     let (args, kms_flag) = kms::split_flag(args);
     kms::set_flag(kms_flag);
+    let (args, disable_ui_gamepad) = cli::split_disable_ui_gamepad(args);
     let (args, second_screen_join) = second_screen::split_join(args);
     let usage_box = cli::shows_usage_box(cli::HAS_CONSOLE, &args);
     let (mut launch, link) = match cli::parse(args) {
@@ -357,7 +366,7 @@ fn main() {
         Err(e) => eprintln!("nightjar: crash dumps off: no logs folder: {e}"),
     }
     let error_box = cli::shows_error_box(launch.as_ref());
-    if let Err(e) = run(launch, open_play::Started { at_sign_in, after_setup }, link) {
+    if let Err(e) = run(launch, open_play::Started { at_sign_in, after_setup }, link, disable_ui_gamepad) {
         eprintln!("nightjar: {e}");
         if error_box {
             message_box(SDL_MESSAGEBOX_ERROR, &e);
@@ -375,7 +384,7 @@ fn main() {
     }
 }
 
-fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<String>) -> Result<(), String> {
+fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<String>, cli_disable_ui_gamepad: bool) -> Result<(), String> {
     startup::register_hooks();
     startup::init_sdl()?;
     #[cfg(feature = "demo-library")]
@@ -650,7 +659,11 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         screenshot_dir,
         screenshot_requested: false,
         stick_nav: app::StickNav::default(),
+        trigger_nav: app::TriggerNav::default(),
         nav_repeat: nav_repeat::NavRepeat::default(),
+        cli_disable_ui_gamepad,
+        tray: tray::SystemTray::new(waker.clone()),
+        quit_requested: false,
         pointer: handheld::Pointer::new(handheld::gamescope()),
         hdr_note: false,
         screen_awake: sdl::LauncherAwake::default(),
@@ -716,6 +729,11 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
 
     while app.running {
         app.sync_wake_relay();
+        app.sync_tray();
+        app.handle_tray_events();
+        if !app.running {
+            break;
+        }
         app.updates.hold(app.streaming.is_some() || app.attempts.is_connecting() || app.network_launch.is_some() || app.probe.is_some());
         if app.streaming.is_some() {
             // The stream watches the network itself (`RoamWatch`), and the launcher's pages are

@@ -380,11 +380,13 @@ impl Streaming {
             host_id: connecting.host_id,
             absolute,
             mouse_auto,
+            confined_rect: None,
             settings,
             microphone,
             cursor: cursor::Cursor::default(),
             cursor_warning: false,
             text_field: text_field::TextField::default(),
+            ime_guard: ime_guard::StreamImeGuard::default(),
             keyboard_layout: None,
             clipboard_busy: false,
             clipboard_sync: None,
@@ -520,6 +522,7 @@ impl Streaming {
         self.session.input(|q| pads.release(q));
         self.text_field.stop(window);
         self.set_capture(window, false);
+        self.ime_guard.restore();
         let (direct, queued) = self.direct_motion.counts();
         if direct + queued > 0 {
             eprintln!(

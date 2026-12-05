@@ -415,6 +415,7 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
             // Android's UpdateFlow.checkNow: a toast says it asks; the answer is a toast or the notice.
             Command::CheckUpdatesNow => {
                 if self.updates.check_now() {
+                    self.launcher.update_status = self.updates.ui_status();
                     self.launcher.toast(tr("Checking for updates…"));
                 }
             }
@@ -545,6 +546,7 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
                     self.apply_launcher_window_mode();
                 }
                 self.sync_wake_relay();
+                self.sync_tray();
             }
             Command::WakeRelayReenroll => self.wake_relay_worker.reenroll(),
             Command::WakeRelayLeave => {

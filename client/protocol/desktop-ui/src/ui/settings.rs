@@ -68,11 +68,11 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     // Controller, the controller editor: its main rows, then Controllers, Stream menu and USB.
     &[&["controllers", "multi_controller"], &["deadzone"], &["trigger_deadzone"], &["disable_rumble", "rumble_feel"],
         &["stick_outer_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
-        &["controller_mouse"], &["analog_scrolling"], &["mouse_fixed_step"], &["mouse_emulation_sensitivity"], &["gamepad_touchpad_as_mouse"], &["background_controllers"],
+        &["controller_mouse"], &["analog_scrolling"], &["mouse_fixed_step"], &["mouse_emulation_sensitivity"], &["gamepad_touchpad_as_mouse"], &["background_controllers"], &["disable_ui_gamepad"],
         &["gamepad_menu_combo"], &["control_center_scale"], &["guide_hold_ms"], &["back_opens_menu", "back_as_guide"], &["stream_menu_buttons"],
         &["controller_audio"], &["usb_forwarding"]],
     // Mouse & keyboard: pointer, touchpad and keyboard rows.
-    &[&["mouse_mode"],
+    &[&["mouse_mode"], &["pointer_region_lock"],
         &["mouse_speed"], &["mouse_nav_buttons"], &["native_touchpad"],
         &["keyboard_follows_text_fields"], &["clipboard_sync"],
         &["capture_system_keys", "system_keys_fullscreen_only"], &["right_alt_as_meta"]],
@@ -80,8 +80,8 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["audio_output_device"], &["mute_audio"], &["audio_passthrough"]],
     &[&["overlay", "overlay_mode"], &["overlay_position"], &["overlay_opacity"], &["auto_reconnect"],
         &["client_roaming", "roaming_metered"], &["network_grace_ms"], &["jumbo_frames"], &["internet_play"], &["hide_connection_warnings"],
-        &["compact_overlay_device_info"], &["dual_screen"], &["second_screen_width", "second_screen_height"], &["input_only_any_host"], &["wake_relay"]],
-    &[&["theme"], &["language"], &["open_on_start", "console_home"], &["quick_resume"], &["check_updates"], &["windowed_launcher"], &["home_card_size"],
+        &["compact_overlay_device_info"], &["floating_stream_button"], &["dual_screen"], &["second_screen_width", "second_screen_height"], &["input_only_any_host"], &["wake_relay"]],
+    &[&["theme"], &["language"], &["open_on_start", "console_home"], &["quick_resume"], &["check_updates"], &["windowed_launcher"], &["minimize_to_tray"], &["home_card_size"],
         &["show_debug_settings"], &["ui_zoom"], &["high_contrast"], &["reduce_motion"]],
     &[&["graphics_card"], &["renderer"], &["display_output"]],
     &[&["error_correction"],
@@ -230,6 +230,7 @@ pub(super) struct SectionsCtx<'a, 'h> {
     pub(super) pin: &'a mut Option<crate::pin_ui::PinLock>,
     pub(super) sign_in: Option<bool>,
     pub(super) wake_relay: &'a WakeRelayView,
+    pub(super) update_status: &'a UpdateCheckStatus,
     pub(super) screen: Screen,
     pub(super) style: crate::glyphs::Style,
 }
@@ -754,6 +755,7 @@ impl Launcher {
                 pin: &mut self.pin,
                 sign_in: self.sign_in,
                 wake_relay: &self.wake_relay,
+                update_status: &self.update_status,
                 screen,
                 style,
             };

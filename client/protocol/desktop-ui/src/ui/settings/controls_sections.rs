@@ -58,6 +58,9 @@ pub(super) fn draw_controls_sections(
         response
     });
     rows.group(en("Touch & mouse"));
+    setting_row(ui, s, rows, &["pointer_region_lock"], "Lock pointer to stream window", "Confines the mouse cursor inside the stream video area in windowed or multi-monitor play. Releases automatically on Alt+Tab, Control Center, or input release.", |ui, s| {
+        toggle(ui, &mut s.pointer_region_lock)
+    });
     // Automatic moves the PC's pointer as Captured does while a game holds it.
     if s.mouse_mode == MouseMode::Absolute {
         unused_with(rows, mouse_name(s.mouse_mode));
@@ -298,6 +301,9 @@ pub(super) fn draw_controls_sections(
         toggle(ui, &mut s.compact_overlay_device_info)
     });
     rows.always();
+    setting_row(ui, s, rows, &["floating_stream_button"], "Floating Control Center button", "Shows a draggable translucent ruby button inside the stream window to open the Control Center on click. Auto-hides in Captured mouse mode or when unfocused.", |ui, s| {
+        toggle(ui, &mut s.floating_stream_button)
+    });
     setting_row(ui, s, rows, &["dual_screen"], "Dual screen mode", "Mirror the stream onto a connected second screen (audio and controllers stay on the main screen). Requires PC support.", |ui, s| {
         toggle(ui, &mut s.dual_screen)
     });
@@ -372,9 +378,14 @@ pub(super) fn draw_controls_sections(
         });
         let self_updates = (crate::platform_hooks::hooks().self_update_checks)();
         if self_updates {
+            if let Some((status_text, warn)) = super::super::about::update_status_line(ctx.update_status) {
+                rows.note(status_text, if warn { *WARN } else { *ON_SURFACE_VARIANT });
+            }
             rows.action("check_updates_now");
             setting_row(ui, s, rows, &[], "Check for updates now", "Check immediately for a newer Nightjar release.", |ui, _| {
-                let button = quiet_button(ui, "Check now");
+                let checking = matches!(ctx.update_status, UpdateCheckStatus::Checking);
+                let label = if checking { "Checking…" } else { "Check now" };
+                let button = ui.add_enabled_ui(!checking, |ui| quiet_button(ui, label)).inner;
                 if button.clicked() { commands.push(Command::CheckUpdatesNow); }
                 button
             });
@@ -408,6 +419,9 @@ pub(super) fn draw_controls_sections(
         }
         setting_row(ui, s, rows, &["windowed_launcher"], "Windowed launcher", "Keep Nightjar menus in a regular window even when streams use Fullscreen or Borderless. Handy for moving Nightjar between monitors.", |ui, s| {
             toggle(ui, &mut s.windowed_launcher)
+        });
+        setting_row(ui, s, rows, &["minimize_to_tray"], "Minimize to system tray", "Hides Nightjar to the system tray when closing the window instead of quitting, keeping the LAN wake relay running in the background. Use Quit in the tray menu to exit.", |ui, s| {
+            toggle(ui, &mut s.minimize_to_tray)
         });
         // Home's card size, which a PC's library and All games follow too: Small or Medium.
         setting_row(ui, s, rows, &["home_card_size"], "Compact game grid", "Show smaller cover art to fit more games on screen.", |ui, s| {

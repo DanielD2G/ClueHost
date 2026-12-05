@@ -57,6 +57,56 @@ impl StickNav {
     pub(crate) fn any_held(&self) -> bool {
         self.held.values().any(|&[x, y]| x != 0 || y != 0)
     }
+
+    pub(crate) fn clear(&mut self) {
+        self.held.clear();
+    }
+}
+
+/// Per-gamepad LT/RT trigger press state (`[LT, RT]`) with hysteresis for launcher coarse-step
+/// shortcuts in Settings (`numpad::KEY_TRIGGER_LEFT` / `KEY_TRIGGER_RIGHT`).
+#[derive(Default)]
+pub(crate) struct TriggerNav {
+    held: std::collections::HashMap<u32, [bool; 2]>,
+}
+
+impl TriggerNav {
+    const ENGAGE: i32 = 16_000;
+    const RELEASE: i32 = 8_000;
+
+    /// Updates trigger `slot` (`0` = LT, `1` = RT) for `pad`; returns `true` on a rising edge.
+    pub(crate) fn update(&mut self, pad: u32, slot: usize, value: i16) -> bool {
+        let prev = self.held.get(&pad).is_some_and(|t| t[slot]);
+        let v = i32::from(value);
+        let next = if prev { v > Self::RELEASE } else { v > Self::ENGAGE };
+        if next != prev {
+            let entry = self.held.entry(pad).or_insert([false, false]);
+            entry[slot] = next;
+            if *entry == [false, false] {
+                self.held.remove(&pad);
+            }
+        }
+        !prev && next
+    }
+
+    pub(crate) fn remove_pad(&mut self, pad: u32) {
+        self.held.remove(&pad);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.held.clear();
+    }
+}
+
+/// Whether controller navigation of the desktop launcher UI is permitted.
+///
+/// In-stream controller passthrough is never affected by either `--disable-ui-gamepad` or the
+/// `disable_ui_gamepad` setting.
+pub(crate) const fn ui_gamepad_navigation_allowed(
+    cli_disabled: bool,
+    setting_disabled: bool,
+) -> bool {
+    !cli_disabled && !setting_disabled
 }
 
 /// The launcher's target window mode from the Window and Windowed launcher settings.
@@ -69,6 +119,10 @@ impl App {
     /// the stream, or whose controller left, is checked against the controller and dropped.
     /// True when it stepped.
     pub(crate) fn repeat_navigation(&mut self) -> bool {
+        if self.streaming.is_none() && !self.ui_gamepad_enabled() {
+            self.nav_repeat.clear();
+            return false;
+        }
         if self.launcher.screen == Screen::Controllers && self.launcher.controller_test {
             self.nav_repeat.clear();
             return false;

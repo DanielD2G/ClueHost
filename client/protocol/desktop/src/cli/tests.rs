@@ -733,3 +733,30 @@ fn list_falls_back_through_candidate_host_addresses() {
     assert_eq!(tried, candidates);
     assert_eq!(app_names(&apps), "Desktop\n");
 }
+
+#[test]
+fn disable_ui_gamepad_flag_splits_cleanly_for_gui_and_stream_launches() {
+    let os = |slice: &[&str]| slice.iter().map(OsString::from).collect::<Vec<_>>();
+    let (rest, disabled) = split_disable_ui_gamepad(os(&["--disable-ui-gamepad"]));
+    assert!(disabled);
+    assert_eq!(parse(rest), Ok(Parsed::Gui));
+
+    let (rest, disabled) = split_disable_ui_gamepad(os(&[
+        "--disable-ui-gamepad",
+        "--host",
+        "Office",
+        "--app",
+        "Desktop",
+    ]));
+    assert!(disabled);
+    assert!(matches!(parse(rest), Ok(Parsed::Launch(l)) if l.host == "Office" && l.app.as_deref() == Some("Desktop")));
+
+    let (rest, disabled) = split_disable_ui_gamepad(os(&["--host", "Office"]));
+    assert!(!disabled);
+    assert!(matches!(parse(rest), Ok(Parsed::Launch(l)) if l.host == "Office"));
+
+    // Pairing link stays standalone and untouched.
+    let (rest, disabled) = split_disable_ui_gamepad(os(&["rubylight://pair?otp=1234", "--disable-ui-gamepad"]));
+    assert!(!disabled);
+    assert_eq!(rest.len(), 2);
+}

@@ -37,6 +37,7 @@ const HIDDEN: &[&str] = &[
     "virtual_display_scale",
     "virtual_display_dpi",
     // Mouse & keyboard (Mouse mode and Send system keys apply on webOS TVs too)
+    "pointer_region_lock",
     "keyboard_follows_text_fields",
     "clipboard_sync",
     "mouse_speed",
@@ -48,6 +49,7 @@ const HIDDEN: &[&str] = &[
     // Controller: the TV's app is always in front, its USB devices stay its own, and the Control
     // Center is driven with the D-pad.
     "background_controllers",
+    "disable_ui_gamepad",
     "stream_menu_buttons",
     "controller_audio",
     "usb_forwarding",
@@ -70,6 +72,7 @@ const HIDDEN: &[&str] = &[
     "internet_play",
     "hide_connection_warnings",
     "compact_overlay_device_info",
+    "floating_stream_button",
     "dual_screen",
     "second_screen_width",
     "input_only_any_host",
@@ -81,6 +84,7 @@ const HIDDEN: &[&str] = &[
     "check_updates",
     "sign_in",
     "windowed_launcher",
+    "minimize_to_tray",
     "show_debug_settings",
     "logs",
     // Advanced

@@ -8,8 +8,8 @@ use nightjar_desktop_media::shortcuts_runtime::ButtonSdlExt;
 
 mod helpers;
 pub(crate) use helpers::{
-    animations_seen, effective_launcher_window_mode, pointer_input, window_shown, FolderPick,
-    StickNav,
+    animations_seen, effective_launcher_window_mode, pointer_input, ui_gamepad_navigation_allowed,
+    window_shown, FolderPick, StickNav, TriggerNav,
 };
 use helpers::decodes_on_device;
 
@@ -93,9 +93,23 @@ impl App {
             self.window_changed = true;
         }
     }
+    /// Whether controller navigation of launcher menus is currently enabled.
+    pub(crate) fn ui_gamepad_enabled(&self) -> bool {
+        ui_gamepad_navigation_allowed(
+            self.cli_disable_ui_gamepad,
+            self.launcher.settings.disable_ui_gamepad,
+        )
+    }
+
     /// Gamepad buttons and the left stick become arrow keys, Enter and Escape for egui.
     /// Returns `true` when navigation emitted a key or updated held stick state.
     pub(crate) fn navigate(&mut self, event: &SDL_Event) -> bool {
+        if self.streaming.is_none() && !self.ui_gamepad_enabled() {
+            self.stick_nav.clear();
+            self.trigger_nav.clear();
+            self.nav_repeat.clear();
+            return false;
+        }
         // SAFETY: union members read by event type.
         unsafe {
             match SDL_EventType(event.r#type) {
@@ -154,6 +168,23 @@ impl App {
                 }
                 SDL_EVENT_GAMEPAD_AXIS_MOTION => {
                     let a = event.gaxis;
+                    match SDL_GamepadAxis(i32::from(a.axis)) {
+                        SDL_GAMEPAD_AXIS_LEFT_TRIGGER if self.streaming.is_none() => {
+                            if self.trigger_nav.update(a.which.0, 0, a.value) {
+                                self.push_nav(ui::numpad::KEY_TRIGGER_LEFT);
+                                return true;
+                            }
+                            return false;
+                        }
+                        SDL_GAMEPAD_AXIS_RIGHT_TRIGGER if self.streaming.is_none() => {
+                            if self.trigger_nav.update(a.which.0, 1, a.value) {
+                                self.push_nav(ui::numpad::KEY_TRIGGER_RIGHT);
+                                return true;
+                            }
+                            return false;
+                        }
+                        _ => {}
+                    }
                     let (slot, key_neg, key_pos) = match SDL_GamepadAxis(i32::from(a.axis)) {
                         SDL_GAMEPAD_AXIS_LEFTX => (0, egui::Key::ArrowLeft, egui::Key::ArrowRight),
                         SDL_GAMEPAD_AXIS_LEFTY => (1, egui::Key::ArrowUp, egui::Key::ArrowDown),
@@ -184,7 +215,11 @@ impl App {
             if kind == SDL_EVENT_GAMEPAD_REMOVED {
                 let pad_id = unsafe { event.gdevice.which.0 };
                 self.stick_nav.remove_pad(pad_id);
+                self.trigger_nav.remove_pad(pad_id);
                 self.nav_repeat.remove_pad(pad_id);
+                continue;
+            }
+            if !self.ui_gamepad_enabled() {
                 continue;
             }
             if let Some(source) = input_source::of(event, |id| self.pads.real_pad_type(id)) {
@@ -220,9 +255,13 @@ impl App {
         self.window_changed |= window_needs_a_frame(SDL_EventType(unsafe { event.r#type }));
         if let Some(source) = input_source::of(event, |id| self.pads.real_pad_type(id)) {
             if matches!(source, input_source::InputSource::Pad(_)) {
-                self.screen_awake.active(Instant::now());
+                if self.ui_gamepad_enabled() {
+                    self.screen_awake.active(Instant::now());
+                    self.launcher.input_source = source;
+                }
+            } else {
+                self.launcher.input_source = source;
             }
-            self.launcher.input_source = source;
         }
         // SAFETY: reading the event type.
         let kind = SDL_EventType(unsafe { event.r#type });
@@ -256,7 +295,17 @@ impl App {
         // SAFETY: union members read by event type.
         unsafe {
             match SDL_EventType(event.r#type) {
-                SDL_EVENT_QUIT | SDL_EVENT_WINDOW_CLOSE_REQUESTED => self.running = false,
+                SDL_EVENT_QUIT => {
+                    self.quit_requested = true;
+                    self.running = false;
+                }
+                SDL_EVENT_WINDOW_CLOSE_REQUESTED => {
+                    if self.can_hide_to_tray() {
+                        self.hide_to_tray();
+                    } else {
+                        self.running = false;
+                    }
+                }
                 SDL_EVENT_GAMEPAD_ADDED => {
                     if let Err(why) = self.pads.added(event.gdevice.which) {
                         self.launcher.notify(tr("Controller not connected"), why.message());
@@ -264,11 +313,16 @@ impl App {
                 }
                 SDL_EVENT_GAMEPAD_REMOVED => {
                     self.stick_nav.remove_pad(event.gdevice.which.0);
+                    self.trigger_nav.remove_pad(event.gdevice.which.0);
                     self.nav_repeat.remove_pad(event.gdevice.which.0);
                     self.pads.removed(event.gdevice.which);
                 }
                 SDL_EVENT_GAMEPAD_BUTTON_DOWN | SDL_EVENT_GAMEPAD_BUTTON_UP | SDL_EVENT_GAMEPAD_AXIS_MOTION => {
-                    if self.launcher.screen != Screen::Controllers || !self.launcher.controller_test { self.navigate(event); }
+                    if self.ui_gamepad_enabled()
+                        && (self.launcher.screen != Screen::Controllers || !self.launcher.controller_test)
+                    {
+                        self.navigate(event);
+                    }
                 }
                 // A stream hotkey being recorded takes every key, F11 and F12 too; an arrow or Enter
                 // alone goes on to egui and moves in the dialog.
@@ -778,6 +832,11 @@ impl App {
         if let Some(toast) = self.updates.answer().and_then(update_check::Answer::toast) {
             state_changed = true;
             self.launcher.toast(toast);
+        }
+        let update_status = self.updates.ui_status();
+        if self.launcher.update_status != update_status {
+            self.launcher.update_status = update_status;
+            state_changed = true;
         }
         self.latency_bench_frame();
 

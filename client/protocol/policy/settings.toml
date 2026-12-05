@@ -4679,3 +4679,31 @@ rust_type = "bool"
 default_expr = "false"
 scope = "global"
 override_allowed = false
+
+[[desktop_setting]]
+key = "minimize_to_tray"
+rust_type = "bool"
+default_expr = "false"
+scope = "global"
+override_allowed = false
+
+[[desktop_setting]]
+key = "pointer_region_lock"
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "disable_ui_gamepad"
+rust_type = "bool"
+default_expr = "false"
+scope = "global"
+override_allowed = false
+
+[[desktop_setting]]
+key = "floating_stream_button"
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true

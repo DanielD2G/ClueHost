@@ -570,7 +570,11 @@ impl App {
             };
             let ended = match exit {
                 Exit::CloseWindow => {
-                    self.running = false;
+                    if !self.quit_requested && self.can_hide_to_tray() {
+                        self.hide_to_tray();
+                    } else {
+                        self.running = false;
+                    }
                     None
                 }
                 Exit::User | Exit::Reconnect | Exit::Ended(None) => None,
@@ -877,10 +881,14 @@ impl App {
         self.track_visibility(event);
         // SAFETY: reading the event type.
         let kind = SDL_EventType(unsafe { event.r#type });
+        if kind == SDL_EVENT_QUIT {
+            self.quit_requested = true;
+        }
         if kind == SDL_EVENT_GAMEPAD_REMOVED {
             // SAFETY: union member matches `SDL_EVENT_GAMEPAD_REMOVED`.
             let pad_id = unsafe { event.gdevice.which.0 };
             self.stick_nav.remove_pad(pad_id);
+            self.trigger_nav.remove_pad(pad_id);
             self.nav_repeat.remove_pad(pad_id);
         }
         if matches!(
@@ -964,6 +972,40 @@ impl App {
         let Some((streaming, _)) = self.streaming.as_mut() else {
             return;
         };
+        // Optional draggable floating ruby Control Center orb: when visible and targeted by the
+        // mouse (or mid-drag), route mouse events to egui without leaking stray clicks to the PC.
+        let orb_visible = ui::stream_hud::floating_button_visible(
+            streaming.floating_button_enabled(),
+            streaming.is_captured_relative(),
+            streaming.is_focused(),
+            streaming.menu_visible,
+            streaming.curtain_down(),
+            streaming.mic_only(),
+        );
+        if orb_visible
+            && matches!(
+                kind,
+                SDL_EVENT_MOUSE_MOTION | SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP
+            )
+        {
+            let scale = Scale::of(self.window);
+            let zoom = self.gui.ctx.zoom_factor().max(0.01);
+            // SAFETY: union member matches the mouse event variant checked above.
+            let (mx, my) = unsafe {
+                if kind == SDL_EVENT_MOUSE_MOTION {
+                    (event.motion.x, event.motion.y)
+                } else {
+                    (event.button.x, event.button.y)
+                }
+            };
+            let p = scale.point(mx, my);
+            let pt = egui::Pos2::new(p.x / zoom, p.y / zoom);
+            if self.overlay.floating_orb.captures_pointer(pt) {
+                self.gui.handle(event, scale);
+                streaming.needs_redraw = true;
+                return;
+            }
+        }
         // Microphone only's window has its own buttons; its chords still reach the stream. The
         // launch curtain's buttons take the pointer while it is down.
         let curtain = streaming.curtain_takes_pointer()

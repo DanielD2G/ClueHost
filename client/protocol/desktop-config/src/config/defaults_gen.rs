@@ -141,6 +141,10 @@ pub const DESKTOP_SETTING_KEYS: &[&str] = &[
     "language",
     "check_updates",
     "wake_relay",
+    "minimize_to_tray",
+    "pointer_region_lock",
+    "disable_ui_gamepad",
+    "floating_stream_button",
 ];
 
 /// Desktop `Settings` keys permitted in per-PC, per-game, or named profile overrides.
@@ -238,6 +242,8 @@ pub const DESKTOP_OVERRIDE_KEYS: &[&str] = &[
     "upscaling",
     "upscale_sharpness",
     "frame_warp",
+    "pointer_region_lock",
+    "floating_stream_button",
 ];
 
 /// Generated default values for [`Settings`].
@@ -368,5 +374,9 @@ pub(super) fn default_settings() -> Settings {
         language: Language::System,
         check_updates: true,
         wake_relay: false,
+        minimize_to_tray: false,
+        pointer_region_lock: false,
+        disable_ui_gamepad: false,
+        floating_stream_button: false,
     }
 }

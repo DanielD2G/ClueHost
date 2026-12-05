@@ -156,6 +156,7 @@ pub use negotiate::hlg_requested;
 pub(crate) mod connect;
 pub mod decoder_cache;
 mod stats;
+mod ime_guard;
 mod input;
 mod render;
 mod notices;
@@ -439,6 +440,8 @@ pub struct Streaming {
     cursor: cursor::Cursor,
     cursor_warning: bool,
     text_field: text_field::TextField,
+    /// RAII guard suspending Windows IME while keyboard input is captured into the stream.
+    ime_guard: ime_guard::StreamImeGuard,
     /// The keyboard layout last reported to the host.
     keyboard_layout: Option<rubylight_protocol::keyboard_layout::KeyboardLayout>,
     clipboard_busy: bool,
@@ -541,6 +544,9 @@ pub struct Streaming {
     /// Automatic mouse mode, with its setting on and a PC that reports its cursor's state
     /// (`automatic_mouse.rs`); None keeps Captured, or Desktop pointer, as before.
     mouse_auto: Option<mouse_mode::AutoMouse>,
+    /// The active window mouse confinement rectangle `(x, y, w, h)` in window units, shared by
+    /// automatic mouse mode host clips and explicit pointer region lock (`pointer_region_lock`).
+    confined_rect: Option<(i32, i32, i32, i32)>,
     /// Captured motion sent from the thread that reads the mouse.
     pub direct_motion: direct_motion::DirectMotion,
     /// Wi-Fi in media streaming mode for the stream.
@@ -778,6 +784,35 @@ impl Streaming {
     /// Follows the host's focused text field with SDL text input, once per frame.
     pub fn follow_text_field(&mut self, window: *mut SDL_Window) {
         self.text_field.apply(window, self.menu_visible);
+        self.sync_ime(window);
+    }
+
+    /// Synchronizes local Windows IME suspension with current capture/focus/menu/OSK state.
+    pub(super) fn sync_ime(&mut self, window: *mut SDL_Window) {
+        self.ime_guard.backend_mut().bind_window(window);
+        let want_suspended = ime_guard::should_suspend_ime(
+            self.captured,
+            self.focused,
+            self.menu_visible,
+            self.text_field.active(),
+            self.plan.mic_only,
+        );
+        self.ime_guard.sync(want_suspended);
+    }
+
+    /// Whether the optional floating Control Center button is enabled for this stream.
+    pub fn floating_button_enabled(&self) -> bool {
+        self.settings.floating_stream_button
+    }
+
+    /// Whether the stream is actively in Captured (relative) mouse mode.
+    pub fn is_captured_relative(&self) -> bool {
+        self.captured && !self.absolute
+    }
+
+    /// Whether the stream window currently holds input focus.
+    pub fn is_focused(&self) -> bool {
+        self.focused
     }
 
     pub fn show_toast(&mut self, text: impl Into<String>) {

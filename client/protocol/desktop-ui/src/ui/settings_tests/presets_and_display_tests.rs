@@ -437,3 +437,83 @@ fn display_arrangement_shows_every_saved_pair_as_the_choice_that_streams_the_sam
     assert_eq!(display_choice_name((HostDisplay::HostDefault, true)), "Virtual display");
     assert_eq!(display_choice_name((HostDisplay::HostDefault, false)), "Use PC setting");
 }
+
+#[test]
+fn desktop_ux_controls_settings_rows_and_tv_hiding() {
+    let mut f = settings_with(Settings::default());
+    open_folds(&mut f);
+
+    f.l.settings_view.section = "App";
+    f.settle();
+    assert!(shows(&f, "Minimize to system tray"));
+    assert!(setting_keys(&f).contains(&"minimize_to_tray"));
+
+    f.l.settings_view.section = "Mouse & keyboard";
+    f.settle();
+    assert!(shows(&f, "Lock pointer to stream window"));
+    assert!(setting_keys(&f).contains(&"pointer_region_lock"));
+
+    f.l.settings_view.section = "Controller";
+    f.settle();
+    assert!(shows(&f, "Disable controller UI navigation"));
+    assert!(setting_keys(&f).contains(&"disable_ui_gamepad"));
+
+    f.l.settings_view.section = "Streaming";
+    f.settle();
+    assert!(shows(&f, "Floating Control Center button"));
+    assert!(setting_keys(&f).contains(&"floating_stream_button"));
+
+    // All four desktop-only controls stay hidden on webOS TV.
+    f.l.tv = true;
+    for (section, key) in [
+        ("App", "minimize_to_tray"),
+        ("Mouse & keyboard", "pointer_region_lock"),
+        ("Controller", "disable_ui_gamepad"),
+        ("Streaming", "floating_stream_button"),
+    ] {
+        f.l.settings_view.section = section;
+        f.settle();
+        assert!(!setting_keys(&f).contains(&key), "TV hides {key} in {section}");
+    }
+}
+
+#[test]
+fn update_check_status_shows_live_feedback_in_settings_and_about() {
+    use crate::ui::UpdateCheckStatus;
+    if !(crate::platform_hooks::hooks().self_update_checks)() {
+        return;
+    }
+    let mut f = settings_with(Settings::default());
+    open_folds(&mut f);
+    f.l.settings_view.section = "App";
+
+    f.l.update_status = UpdateCheckStatus::Checking;
+    f.settle();
+    assert!(shows(&f, "Checking for updates…"));
+    assert!(shows(&f, "Checking…"));
+
+    f.l.update_status = UpdateCheckStatus::UpToDate;
+    f.settle();
+    assert!(shows(&f, "You have the latest version"));
+    assert!(shows(&f, "Check now"));
+
+    f.l.update_status = UpdateCheckStatus::Available("7.5.0".into());
+    f.settle();
+    assert!(shows(&f, "Nightjar 7.5.0 is available."));
+
+    f.l.update_status = UpdateCheckStatus::Failed("rate limit".into());
+    f.settle();
+    assert!(f.drawn.iter().any(|t| t.contains("Couldn’t check for updates") && t.contains("rate limit")));
+
+    // About page also surfaces manual update check button + live status feedback.
+    f.l.go(Screen::About);
+    f.l.update_status = UpdateCheckStatus::Idle;
+    f.settle();
+    assert!(shows(&f, "Check for updates now"));
+    let commands = click_text(&mut f, "Check for updates now");
+    assert!(matches!(commands[..], [Command::CheckUpdatesNow]));
+
+    f.l.update_status = UpdateCheckStatus::UpToDate;
+    f.settle();
+    assert!(shows(&f, "You have the latest version"));
+}
