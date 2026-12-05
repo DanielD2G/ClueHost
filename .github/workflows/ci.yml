@@ -46,7 +46,8 @@ jobs:
           # docs the host tests read. Anything else, an unknown base or a diff GitHub truncates
           # (300 files) builds everything.
           code=true
-          if [[ "${GITHUB_EVENT_NAME}" =~ ^(pull_request|push)$ && -n "${BASE}" && ! "${BASE}" =~ ^0+$ ]]              && json="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE}...${HEAD}")"; then
+          if [[ "${GITHUB_EVENT_NAME}" =~ ^(pull_request|push)$ && -n "${BASE}" && ! "${BASE}" =~ ^0+$ ]] \
+             && json="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE}...${HEAD}")"; then
             files="$(jq -r '.files[].filename' <<<"${json}")"
             count="$(jq '.files | length' <<<"${json}")"
             if (( count > 0 && count < 300 )); then
@@ -210,7 +211,8 @@ jobs:
         run: |
           set -euo pipefail
           for prefix in ccache-Windows- rust-Windows-; do
-            gh cache list --repo "${GITHUB_REPOSITORY}" --ref refs/heads/master --key "${prefix}"               --sort created_at --order desc --limit 100 --json id --jq '.[1:][].id' |
+            gh cache list --repo "${GITHUB_REPOSITORY}" --ref refs/heads/master --key "${prefix}" \
+              --sort created_at --order desc --limit 100 --json id --jq '.[1:][].id' |
               while read -r id; do
                 gh cache delete "${id}" --repo "${GITHUB_REPOSITORY}"
               done
