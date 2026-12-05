@@ -138,6 +138,11 @@ pub(super) fn draw_controller_section(
         toggle(ui, &mut s.background_controllers)
     });
     rows.always();
+    if !layered {
+        setting_row(ui, s, rows, &["disable_ui_gamepad"], "Disable controller UI navigation", "Stops controllers from navigating Nightjar's launcher menus while preserving full in-stream controller input. Useful on desktops where controllers wake menus unintentionally.", |ui, s| {
+            toggle(ui, &mut s.disable_ui_gamepad)
+        });
+    }
     // How the stream menu opens and what it holds, as Android's Stream menu group. Android's
     // floating menu button has no desktop row: a window has a pointer and keys to open the menu.
     rows.group(en("Control Center"));

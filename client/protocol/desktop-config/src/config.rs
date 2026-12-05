@@ -328,6 +328,18 @@ pub struct Settings {
     /// Desktop-only: act as a wake relay on this local network so paired devices away from home
     /// can wake PCs on this LAN. Off by default; paused while streaming.
     pub wake_relay: bool,
+    /// Desktop-only: hide Nightjar to the system tray when closing the window instead of quitting,
+    /// keeping background features like the LAN wake relay running. Off by default.
+    pub minimize_to_tray: bool,
+    /// Desktop-only: confine the mouse cursor to the stream video rectangle while focused in
+    /// windowed or multi-monitor play. Releases on Alt+Tab, Control Center, or input release.
+    pub pointer_region_lock: bool,
+    /// Desktop-only: disable controller navigation of the launcher UI while preserving full
+    /// in-stream gamepad passthrough. Off by default.
+    pub disable_ui_gamepad: bool,
+    /// Desktop-only: show a draggable translucent ruby button inside the stream window to open
+    /// the Control Center on click. Auto-hides in Captured mouse mode or when unfocused.
+    pub floating_stream_button: bool,
 }
 
 impl Default for Settings {

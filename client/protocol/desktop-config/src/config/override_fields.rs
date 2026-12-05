@@ -211,6 +211,10 @@ settings_fields!(
     bool check_updates,
     bool wake_relay,
     bool steamos_dock_vrr_recovery,
+    bool minimize_to_tray,
+    bool pointer_region_lock,
+    bool disable_ui_gamepad,
+    bool floating_stream_button,
     ;
 );
 

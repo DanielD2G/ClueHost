@@ -514,9 +514,10 @@ impl Streaming {
             on && !self.absolute && self.focused,
             self.settings.mouse_speed,
         );
-        // Automatic mouse mode: its confinement goes with the capture, and its cursors follow.
+        // Automatic mouse mode & pointer region lock: confinement and Windows IME follow capture.
         self.sync_confinement(window);
         self.sync_automatic_cursor();
+        self.sync_ime(window);
         if on {
             // Taken back in desktop pointer: the PC's cursor comes to the pointer.
             self.pointer_to_pc(window);

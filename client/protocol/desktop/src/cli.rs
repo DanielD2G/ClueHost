@@ -40,12 +40,13 @@ use nightjar_core::http::AppControl;
 #[cfg(test)]
 use std::time::{Duration, Instant};
 
-pub const USAGE: &str = "usage: nightjar [--kms | --no-kms] [--version | --host <name|uuid> [--app <name|uuid>] [--quit-on-exit] [stream options] | [stream options] stream <host> <app> | list <host> [--verbose] | wake-relay [--name <name>] [--enroll] | wake-relay --leave | <pairing link>]
+pub const USAGE: &str = "usage: nightjar [--kms | --no-kms] [--disable-ui-gamepad] [--version | --host <name|uuid> [--app <name|uuid>] [--quit-on-exit] [stream options] | [stream options] stream <host> <app> | list <host> [--verbose] | wake-relay [--name <name>] [--enroll] | wake-relay --leave | <pairing link>]
 stream options, as moonlight-qt's: --resolution <W>x<H>, --720, --1080, --1440, --4K, --fps <n>, --bitrate <Kbps>,
   --packet-size <bytes>, --video-codec auto|H.264|HEVC|AV1, --video-decoder auto|software|hardware, --audio-config stereo|5.1-surround|7.1-surround,
   --display-mode fullscreen|windowed|borderless, --capture-system-keys never|fullscreen|always, and these with their --no- forms:
   --hdr, --vsync, --frame-pacing, --performance-overlay, --quit-after, --yuv444, --audio-on-host, --absolute-mouse,
   --game-optimization, --multi-controller, --swap-gamepad-buttons, --background-gamepad
+  --disable-ui-gamepad: disable controller navigation of launcher menus while keeping full in-stream controller input
   --kms, --no-kms: on Linux, draw straight to the display (DRM/KMS) or through the desktop, whatever Display output says
 wake-relay: wake the paired PCs that offer Away wake relay for their devices that are away, until stopped (Ctrl-C); --name names
   this relay on the PCs, --enroll enrolls again with PCs that refused it, --leave leaves every PC and deletes the saved keys";
@@ -324,6 +325,28 @@ pub enum Parsed {
 /// case, and any part after it may be wrong: that is for the window to refuse, with its own words.
 pub(crate) fn is_link(arg: &str) -> bool {
     arg.get(.."rubylight:".len()).is_some_and(|scheme| scheme.eq_ignore_ascii_case("rubylight:"))
+}
+
+/// Strips `--disable-ui-gamepad` from the command line (when not a standalone pairing link)
+/// and returns `(remaining_args, disable_ui_gamepad)` so it can be combined with plain GUI launch
+/// as well as `--host` or `stream` launches without mutating saved settings.
+pub fn split_disable_ui_gamepad(args: Vec<OsString>) -> (Vec<OsString>, bool) {
+    if args
+        .first()
+        .is_some_and(|a| is_link(&a.to_string_lossy()))
+    {
+        return (args, false);
+    }
+    let mut disabled = false;
+    let mut rest = Vec::with_capacity(args.len());
+    for arg in args {
+        if arg == "--disable-ui-gamepad" {
+            disabled = true;
+        } else {
+            rest.push(arg);
+        }
+    }
+    (rest, disabled)
 }
 
 /// Reads the arguments after the program name. `--name value` and `--name=value` both work.

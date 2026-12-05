@@ -421,6 +421,17 @@ pub struct WakeRelayView {
     pub busy: bool,
 }
 
+/// Live state of manual update checking surfaced in Settings -> App and About.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub enum UpdateCheckStatus {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(String),
+    Failed(String),
+}
+
 /// What the launcher shows, borrowed from the app each frame.
 pub struct View<'a> {
     pub hosts: &'a Hosts,

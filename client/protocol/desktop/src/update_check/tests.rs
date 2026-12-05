@@ -119,6 +119,45 @@ fn check_now_asks_once_when_chosen_with_the_setting_off() {
     assert_eq!(updates.answer(), Some(Answer::Failed));
     assert_eq!(Answer::Failed.toast(), Some("Couldn’t check for updates"));
     assert_eq!(Answer::Found.toast(), None, "the notice says it");
+    assert!(matches!(updates.ui_status(), crate::ui::UpdateCheckStatus::Failed(_)));
+}
+
+#[test]
+fn ui_status_tracks_checking_available_up_to_date_and_failure() {
+    let installer = Installer::new("ui-status");
+    let count = Arc::new(Counting::default());
+    let digest = format!(r#","digest":"{DIGEST}""#);
+    *count.answer.lock().unwrap() = answer("v5.2.0", false, false, &setup_asset(&github_url(), &digest));
+    let net: Arc<dyn Transport> = count.clone();
+    let mut updates = Updates::begin(
+        false,
+        CopyKind::Installed,
+        net.clone(),
+        Some(installer.steps(net, local)),
+        "5.0.0",
+        || true,
+        Arc::new(|| {}),
+    );
+    assert_eq!(updates.ui_status(), crate::ui::UpdateCheckStatus::Idle);
+    assert!(updates.check_now());
+    assert_eq!(updates.ui_status(), crate::ui::UpdateCheckStatus::Checking);
+    wait_until("available", || {
+        updates.step();
+        !updates.checking()
+    });
+    assert_eq!(
+        updates.ui_status(),
+        crate::ui::UpdateCheckStatus::Available("5.2.0".into())
+    );
+    // Dismissing banner and re-checking when up to date switches to UpToDate.
+    updates.found = None;
+    *count.answer.lock().unwrap() = answer("v5.0.0", false, false, "");
+    assert!(updates.check_now());
+    wait_until("up to date", || {
+        updates.step();
+        !updates.checking()
+    });
+    assert_eq!(updates.ui_status(), crate::ui::UpdateCheckStatus::UpToDate);
 }
 
 #[test]

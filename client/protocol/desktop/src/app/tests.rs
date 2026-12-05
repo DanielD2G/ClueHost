@@ -572,3 +572,29 @@ fn away_wake_outcome_awake_waits_for_online_reach_without_disarming_open_play() 
     assert!(matches!(launcher.dialog, ui::Dialog::WakeFailed { host, .. } if host == id));
     let _ = Host::ui_view;
 }
+
+#[test]
+fn ui_gamepad_navigation_gate_and_trigger_nav_hysteresis() {
+    assert!(ui_gamepad_navigation_allowed(false, false));
+    assert!(!ui_gamepad_navigation_allowed(true, false), "CLI --disable-ui-gamepad disables UI nav");
+    assert!(!ui_gamepad_navigation_allowed(false, true), "setting disables UI nav");
+    assert!(!ui_gamepad_navigation_allowed(true, true));
+
+    let mut triggers = TriggerNav::default();
+    // Below engage threshold does not fire.
+    assert!(!triggers.update(1, 0, 15_000));
+    // Crossing engage threshold fires exactly once on the rising edge.
+    assert!(triggers.update(1, 0, 20_000));
+    assert!(!triggers.update(1, 0, 28_000));
+    // Staying above release threshold stays held (hysteresis).
+    assert!(!triggers.update(1, 0, 10_000));
+    assert!(!triggers.update(1, 0, 20_000));
+    // Dropping below release threshold resets; next pull fires again.
+    assert!(!triggers.update(1, 0, 5_000));
+    assert!(triggers.update(1, 0, 18_000));
+    // RT (slot 1) on same pad and LT on pad 2 are independent.
+    assert!(triggers.update(1, 1, 20_000));
+    assert!(triggers.update(2, 0, 20_000));
+    triggers.remove_pad(1);
+    assert!(triggers.update(1, 0, 20_000));
+}

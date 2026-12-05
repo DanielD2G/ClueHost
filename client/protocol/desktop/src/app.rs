@@ -83,7 +83,74 @@ impl App {
         self.launcher.wake_relay = self.wake_relay_worker.status();
     }
 
+    /// Synchronizes the optional system tray icon with `minimize_to_tray` and live wake relay state.
+    pub(crate) fn sync_tray(&mut self) {
+        let want_active = self.launcher.settings.minimize_to_tray
+            && !handheld::fills_screen()
+            && !second_screen::this_process()
+            && !cfg!(feature = "demo-library")
+            && self.cli.is_none()
+            && self.autostream.is_none();
+        self.tray.sync(
+            want_active,
+            self.launcher.settings.wake_relay,
+            &self.launcher.wake_relay,
+        );
+    }
+
+    /// Handles pending system tray clicks (`Show Nightjar` / `Quit`).
+    pub(crate) fn handle_tray_events(&mut self) {
+        for event in self.tray.poll() {
+            match event {
+                tray::TrayEvent::Show => self.show_from_tray(),
+                tray::TrayEvent::Quit => {
+                    self.quit_requested = true;
+                    if let Some((streaming, _)) = self.streaming.as_mut() {
+                        streaming.exit = Some(Exit::CloseWindow);
+                    }
+                    self.running = false;
+                }
+            }
+        }
+    }
+
+    /// Whether closing the window (`SDL_EVENT_WINDOW_CLOSE_REQUESTED`) should hide to system tray.
+    pub(crate) fn can_hide_to_tray(&self) -> bool {
+        let closes_app = self.cli.as_ref().is_some_and(|c| c.launch.quit_on_exit)
+            || self.autostream.is_some();
+        tray::should_hide_on_close(
+            self.launcher.settings.minimize_to_tray,
+            self.tray.is_active(),
+            self.quit_requested,
+            handheld::fills_screen(),
+            second_screen::this_process(),
+            closes_app,
+        )
+    }
+
+    /// Hides the window cleanly into the system tray without ending Nightjar.
+    pub(crate) fn hide_to_tray(&mut self) {
+        self.save_edits();
+        // SAFETY: live main-thread SDL_Window.
+        unsafe { SDL_HideWindow(self.window) };
+    }
+
+    /// Restores and focuses the window from the system tray.
+    pub(crate) fn show_from_tray(&mut self) {
+        // SAFETY: live main-thread SDL_Window.
+        unsafe {
+            SDL_ShowWindow(self.window);
+            if SDL_GetWindowFlags(self.window) & SDL_WINDOW_MINIMIZED != 0 {
+                SDL_RestoreWindow(self.window);
+            }
+            SDL_RaiseWindow(self.window);
+        }
+        self.window_changed = true;
+    }
+
     pub(crate) fn shutdown(&mut self) {
+        // Remove the tray icon immediately before shutdown/SDL_Quit so no orphan icon stays behind.
+        self.tray.destroy();
         self.hosts.cancel_wake();
         self.wake_relay_worker.stop_and_join();
         self.save_edits();
@@ -259,6 +326,7 @@ impl App {
         let Some(link) = self.links.take() else { return };
         // SAFETY: window calls on the main thread with a live window.
         unsafe {
+            SDL_ShowWindow(self.window);
             if SDL_GetWindowFlags(self.window) & SDL_WINDOW_MINIMIZED != 0 {
                 SDL_RestoreWindow(self.window);
             }

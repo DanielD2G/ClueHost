@@ -31,6 +31,7 @@ mod launch_scene;
 mod latency_bench;
 mod library;
 mod navigation;
+pub mod numpad;
 mod pages;
 pub mod party_audio;
 pub(crate) mod pcs;
@@ -74,8 +75,8 @@ pub mod tv_stream {
 pub(crate) use icons::Icon;
 use navigation::{destination_icon, page_area};
 pub use types::{
-    Command, ConnectingView, Dialog, HubConflictChoice, Screen, View, WakeRelayView, WakingView,
-    DESTINATIONS, GUIDES,
+    Command, ConnectingView, Dialog, HubConflictChoice, Screen, UpdateCheckStatus, View,
+    WakeRelayView, WakingView, DESTINATIONS, GUIDES,
 };
 
 pub struct Launcher {
@@ -259,6 +260,8 @@ pub struct Launcher {
     pub pin: Option<crate::pin_ui::PinLock>,
     /// Live status of the desktop LAN wake relay, fed by `App`.
     pub wake_relay: WakeRelayView,
+    /// Live status of manual/automatic update checks, fed by `App`.
+    pub update_status: UpdateCheckStatus,
 }
 
 const CONTENT_MAX: f32 = 1760.0;
@@ -383,12 +386,17 @@ impl Launcher {
             toast: None,
             pin: None,
             wake_relay: WakeRelayView::default(),
+            update_status: UpdateCheckStatus::Idle,
         }
     }
 
     pub fn ui(&mut self, ui: &mut Ui, view: View<'_>) -> Vec<Command> {
         let mut commands = Vec::new();
         let ctx = ui.ctx().clone();
+        numpad::set_pad_active(
+            &ctx,
+            matches!(self.input_source, crate::input_source::InputSource::Pad(_)),
+        );
         if self.zoom_keys(&ctx) {
             commands.push(Command::SaveSettings);
         }
@@ -453,9 +461,10 @@ impl Launcher {
         self.home_ready = console::has_library(&sources);
         self.no_pcs = view.hosts.list.is_empty();
         self.home_root = console::has_native_library(&sources);
-        // With a menu open, Escape (B) only closes it: the menu closes itself as it is drawn.
+        // With a menu or controller numpad open, Escape (B) only closes it.
         let menu_open = egui::Popup::is_any_open(&ctx);
-        let escape = ctx.input(|i| i.key_pressed(Key::Escape)) && !menu_open;
+        let numpad_open = numpad::is_open(&ctx);
+        let escape = ctx.input(|i| i.key_pressed(Key::Escape)) && !menu_open && !numpad_open;
         let pad = std::mem::take(&mut self.pad_back);
         // From Play until the stream takes the window, or a failed start's card: the launch scene
         // covers the launcher whole.
@@ -506,7 +515,10 @@ impl Launcher {
         self.cards.clear();
         // A menu by its card leaves the page as it is (it holds the input itself); a dialog dims it.
         let menu = matches!(self.dialog, Dialog::HostOptions { .. } | Dialog::PcSheet { .. } | Dialog::GameMenu { .. } | Dialog::HomeView | Dialog::ListView { .. }) && self.menu_anchor != Anchor::Center;
-        let blocked = (!matches!(self.dialog, Dialog::None) && !menu) || view.connecting.is_some() || view.waking.is_some();
+        let blocked = (!matches!(self.dialog, Dialog::None) && !menu)
+            || numpad_open
+            || view.connecting.is_some()
+            || view.waking.is_some();
         // Screens take focus only when nothing covers them.
         let held_focus = self.focus_screen;
         if blocked {
@@ -572,6 +584,7 @@ impl Launcher {
             egui::Popup::close_all(&ctx);
         }
         self.dialogs(&ctx, &view, &mut commands);
+        numpad::show(&ctx);
         if let Some(waking_view) = &view.waking {
             waking(&ctx, waking_view, &mut commands);
         }

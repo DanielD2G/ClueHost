@@ -417,6 +417,12 @@ impl Gui {
         self.events.push(touch(egui::TouchPhase::End));
     }
 
+    /// Clears egui pointer hover/tooltip state (for example when pointer routing leaves the
+    /// floating Control Center orb during an active stream).
+    pub fn pointer_gone(&mut self) {
+        self.events.push(Event::PointerGone);
+    }
+
     /// Takes an SDL event. Returns whether egui used it.
     pub fn handle(&mut self, event: &SDL_Event, scale: Scale) -> bool {
         // Points are the zoomed ones: egui's pixels per point is the display's times the zoom.

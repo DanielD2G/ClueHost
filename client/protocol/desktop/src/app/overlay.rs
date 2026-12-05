@@ -142,6 +142,8 @@ pub(crate) struct StreamOverlay {
     /// Launcher UI zoom and Control Center scale in percent (0 = Auto), synced from launcher settings.
     pub(crate) ui_zoom: u32,
     pub(crate) control_center_scale: u32,
+    /// Optional draggable translucent ruby orb that opens the Control Center on click.
+    pub(crate) floating_orb: ui::stream_hud::FloatingOrbState,
 }
 
 impl StreamOverlay {
@@ -228,7 +230,19 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
         s.settle_bitrate_slider(nightjar_desktop_ui::stream_overlay_widgets::take_pending_bitrate_slider(&gui.ctx));
     }
     let curtain = s.curtain_view();
-    if !s.overlay_visible && toast.is_none() && !input_only && !s.menu_visible && curtain.is_none() && !mic_only {
+    let floating_orb_shown = ui::stream_hud::floating_button_visible(
+        s.floating_button_enabled(),
+        s.is_captured_relative(),
+        s.is_focused(),
+        s.menu_visible,
+        curtain.is_some(),
+        mic_only,
+    );
+    if !floating_orb_shown {
+        overlay.floating_orb.dragging = false;
+        overlay.floating_orb.last_rect = None;
+    }
+    if !s.overlay_visible && toast.is_none() && !input_only && !s.menu_visible && curtain.is_none() && !mic_only && !floating_orb_shown {
         if std::mem::take(&mut overlay.menu_was_visible) {
             gui.platform(window, &egui::PlatformOutput::default());
         }
@@ -243,13 +257,23 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
     gui.set_readable(s.menu_visible || input_only);
     // The menu and the screens that take input always run egui. The overlay repaints the shapes it
     // drew while what it shows is unchanged: its lines change once a second, not every present.
-    let live = s.menu_visible || mic_only || input_only || curtain.is_some();
+    let live = s.menu_visible || mic_only || input_only || curtain.is_some() || overlay.floating_orb.dragging;
     let compact_device_line = (s.overlay_visible
         && mode == config::OverlayMode::Compact
         && s.compact_overlay_device_info()
         && !s.overlay.compact.text.is_empty())
     .then(|| compact_with_device_info(s));
-    let digest = overlay_digest(s, mode, live, &title, toast.as_deref(), gui.surface(window, renderer), compact_device_line.as_ref());
+    let digest = overlay_digest(
+        s,
+        mode,
+        live,
+        &title,
+        toast.as_deref(),
+        gui.surface(window, renderer),
+        compact_device_line.as_ref(),
+        floating_orb_shown,
+        (overlay.floating_orb.norm_x, overlay.floating_orb.norm_y),
+    );
     if !gui::overlay_must_run(gui.overlay_shown(), digest, live, gui.input_pending(), gui.animating()) {
         if std::mem::take(&mut overlay.menu_was_visible) {
             gui.platform(window, &egui::PlatformOutput::default());
@@ -376,7 +400,20 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
         if let Some(text) = &toast {
             ui::stream_hud::toast(&ctx, text);
         }
+        if floating_orb_shown
+            && ui::stream_hud::floating_orb(&ctx, &mut overlay.floating_orb)
+                == ui::stream_hud::FloatingButtonAction::OpenControlCenter
+        {
+            overlay.floating_orb.reset_interaction();
+            s.toggle_menu(window, pads);
+        }
     });
+    if (!floating_orb_shown && overlay.floating_orb.reset_interaction())
+        || std::mem::take(&mut overlay.floating_orb.clear_hover_after_snap)
+    {
+        gui.pointer_gone();
+        s.needs_redraw = true;
+    }
     if s.menu_visible || overlay.menu_was_visible {
         gui.platform(window, &output.platform_output);
     }
@@ -398,10 +435,26 @@ fn compact_with_device_info(s: &Streaming) -> stream::overlay::Compact {
 /// Digests what the overlay pass draws: the stream's overlay state, the title and toast, the
 /// language, the size and scale it draws at (`surface`) and whether a live screen is up. Equal
 /// digests draw the same shapes, so `gui::overlay_must_run` can repaint them.
-fn overlay_digest(s: &Streaming, mode: config::OverlayMode, live: bool, title: &str, toast: Option<&str>, surface: ((i32, i32), f32), compact_line: Option<&stream::overlay::Compact>) -> u64 {
+#[allow(clippy::too_many_arguments)]
+fn overlay_digest(
+    s: &Streaming,
+    mode: config::OverlayMode,
+    live: bool,
+    title: &str,
+    toast: Option<&str>,
+    surface: ((i32, i32), f32),
+    compact_line: Option<&stream::overlay::Compact>,
+    floating_orb_shown: bool,
+    floating_orb_pos: (f32, f32),
+) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     live.hash(&mut hasher);
+    floating_orb_shown.hash(&mut hasher);
+    if floating_orb_shown {
+        floating_orb_pos.0.to_bits().hash(&mut hasher);
+        floating_orb_pos.1.to_bits().hash(&mut hasher);
+    }
     std::mem::discriminant(&mode).hash(&mut hasher);
     std::mem::discriminant(&s.overlay_corner).hash(&mut hasher);
     s.overlay_visible.hash(&mut hasher);

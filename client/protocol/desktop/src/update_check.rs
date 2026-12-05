@@ -109,6 +109,8 @@ pub struct Updates {
     /// Check for updates now, waiting for GitHub.
     asked: Option<Receiver<Result<Option<Release>, String>>>,
     answer: Option<Answer>,
+    /// Last manual-check status shown live in Settings -> App and About.
+    last_check_status: crate::ui::UpdateCheckStatus,
     found: Option<Release>,
     /// None for a copy that keeps the link.
     steps: Option<Steps>,
@@ -151,6 +153,9 @@ impl Updates {
     fn skip(&mut self) {
         let Some(release) = self.found.take() else { return };
         self.failure = None;
+        if matches!(self.last_check_status, crate::ui::UpdateCheckStatus::Available(_)) {
+            self.last_check_status = crate::ui::UpdateCheckStatus::Idle;
+        }
         if let Some(file) = &self.skip_file
             && let Err(e) = std::fs::write(file, &release.version) { eprintln!("nightjar: update: {}: {e}", file.display()); }
         eprintln!("nightjar: update: Nightjar {} skipped", release.version);
@@ -204,10 +209,14 @@ impl Updates {
             if let Some(wake) = wake { wake(); }
         });
         match spawned {
-            Ok(_) => self.asked = Some(receive),
+            Ok(_) => {
+                self.asked = Some(receive);
+                self.last_check_status = crate::ui::UpdateCheckStatus::Checking;
+            }
             Err(e) => {
                 eprintln!("nightjar: update check: no thread: {e}");
                 self.answer = Some(Answer::Failed);
+                self.last_check_status = crate::ui::UpdateCheckStatus::Failed(e.to_string());
             }
         }
         true
@@ -217,6 +226,20 @@ impl Updates {
     #[cfg(test)]
     pub fn checking(&self) -> bool {
         self.asked.is_some()
+    }
+
+    /// Live status for the Settings -> App and About "Check for updates now" controls.
+    pub fn ui_status(&self) -> crate::ui::UpdateCheckStatus {
+        if self.asked.is_some() {
+            return crate::ui::UpdateCheckStatus::Checking;
+        }
+        if !matches!(self.last_check_status, crate::ui::UpdateCheckStatus::Idle) {
+            return self.last_check_status.clone();
+        }
+        if let Some(release) = &self.found {
+            return crate::ui::UpdateCheckStatus::Available(release.version.clone());
+        }
+        crate::ui::UpdateCheckStatus::Idle
     }
 
     /// Check for updates now's answer, once.
@@ -306,6 +329,8 @@ impl Updates {
             self.answer = Some(match answer {
                 Ok(Some(release)) => {
                     eprintln!("nightjar: update check now: Nightjar {} is available", release.version);
+                    self.last_check_status =
+                        crate::ui::UpdateCheckStatus::Available(release.version.clone());
                     // A notice dismissed earlier shows again; a download in progress keeps its own.
                     if self.job.is_none() {
                         self.failure = None;
@@ -315,10 +340,12 @@ impl Updates {
                 }
                 Ok(None) => {
                     eprintln!("nightjar: update check now: up to date");
+                    self.last_check_status = crate::ui::UpdateCheckStatus::UpToDate;
                     Answer::UpToDate
                 }
                 Err(e) => {
                     eprintln!("nightjar: update check now: {e}");
+                    self.last_check_status = crate::ui::UpdateCheckStatus::Failed(e);
                     Answer::Failed
                 }
             });

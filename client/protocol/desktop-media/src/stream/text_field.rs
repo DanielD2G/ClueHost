@@ -132,6 +132,11 @@ impl TextField {
         }
     }
 
+    /// Whether SDL text input is actively running for a host text field (OSK).
+    pub fn active(&self) -> bool {
+        self.started.is_some()
+    }
+
     /// Stops the text input this started, at the end of the stream.
     pub fn stop(&mut self, window: *mut SDL_Window) {
         self.focused = None;
