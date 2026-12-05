@@ -231,10 +231,20 @@ public class ClientBackupTest {
         Uri treeUri = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ABackups");
         manager.saveBackupFolder(treeUri);
 
-        // Without an active persisted grant in ContentResolver, state reports revoked cleanly.
-        ClientBackupManager.FolderSyncState state = manager.getFolderSyncState();
-        assertTrue(state.isConfigured());
-        assertTrue(state.isPermissionRevoked());
+        // Immediately after saving, the persisted grant is active.
+        ClientBackupManager.FolderSyncState active = manager.getFolderSyncState();
+        assertTrue(active.isConfigured());
+        assertFalse(active.isPermissionRevoked());
+
+        // Simulate the user or OS revoking the SAF folder permission.
+        context.getContentResolver().releasePersistableUriPermission(
+                treeUri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+
+        ClientBackupManager.FolderSyncState revoked = manager.getFolderSyncState();
+        assertTrue(revoked.isConfigured());
+        assertTrue(revoked.isPermissionRevoked());
 
         try {
             manager.syncBackupToConfiguredFolder("pass".toCharArray(), false);
