@@ -172,15 +172,14 @@ impl InlineSender {
                 fec,
                 options,
             );
-            let (total_packets, gf_blocks, next) = match built {
-                Ok(built) => built,
-                Err(error) => {
-                    ctx.s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit."), butterpollo_session::session::EVENT_PERIOD);
-                    ctx.s.request_host_keyframe();
-                    self.next_wire_frame.set(u64::from(self.packetizer.frame));
-                    return Ok(());
-                }
-            };
+            if let Err(error) = &built {
+                ctx.s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit."), butterpollo_session::session::EVENT_PERIOD);
+                ctx.s.request_host_keyframe();
+                drop(built);
+                self.next_wire_frame.set(u64::from(self.packetizer.frame));
+                return Ok(());
+            }
+            let (total_packets, gf_blocks, next) = built?;
             let mut layout = butterpollo_media_policy::packet::InlineBlocks::new();
             let combine_all = gf_blocks.len() > 4;
             if !combine_all {
