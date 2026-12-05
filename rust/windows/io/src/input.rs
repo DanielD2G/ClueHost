@@ -193,6 +193,8 @@ pub struct Injector {
     touchpad_reported: bool,
     /// The code of the warning last set for the touchpad, so each packet need not look it up.
     touchpad_warned: Option<&'static str>,
+    /// Keyboard-to-Guide-button hotkey state (`guide_button_hotkey`).
+    guide_hotkey: butterpollo_input_policy::guide_hotkey::GuideHotkeyState,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -322,6 +324,7 @@ impl Injector {
             touchpad: false,
             touchpad_reported: false,
             touchpad_warned: None,
+            guide_hotkey: Default::default(),
         };
         injector.look_up(output);
         injector.start_virtual_devices();
@@ -575,6 +578,11 @@ impl Injector {
         };
         self.repeat = None;
         self.scroll = [0; 2];
+        if self.guide_hotkey.release()
+            && let Some(gamepads) = &self.gamepads
+        {
+            gamepads.set_guide_override(false);
+        }
         // The buttons a touch held are released below with the rest.
         self.touch_profile = Default::default();
         if self.left_release.is_some() {

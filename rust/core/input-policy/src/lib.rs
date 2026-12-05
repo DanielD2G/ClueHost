@@ -11,6 +11,7 @@ pub mod controller_audio;
 pub mod couch_menu;
 pub mod dsu;
 pub mod dualsense;
+pub mod guide_hotkey;
 pub mod haptics;
 pub mod hid_keymap;
 pub mod hotkey;

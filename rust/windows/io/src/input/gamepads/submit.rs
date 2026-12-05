@@ -23,6 +23,11 @@ impl Gamepads {
             });
             return Ok(());
         }
+        let buttons = if self.guide_override == Some(id) {
+            buttons | butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT
+        } else {
+            buttons
+        };
         let buttons = profile_button_word(self.profiles.get(&id).copied(), buttons);
         let buttons = self.profile_buttons(id, buttons);
         self.backend
@@ -81,6 +86,9 @@ impl Gamepads {
         self.feedback_failures.remove(&id);
         self.recreated_at.remove(&id);
         self.dropped.remove(&id);
+        if self.guide_override == Some(id) {
+            self.guide_override = None;
+        }
         self.pointers.retain(|(pad, _), _| u16::from(*pad) != id);
         self.unsupported_touchpads.remove(&(id as u8));
         SLOTS.lock().unwrap()[global as usize] = false;

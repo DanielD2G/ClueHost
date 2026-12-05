@@ -279,6 +279,37 @@ impl Injector {
                 flags,
                 modifiers,
             } => {
+                if self.policy.controller
+                    && (self.policy.guide_button_hotkey.is_some() || self.guide_hotkey.is_pressed())
+                {
+                    use butterpollo_input_policy::guide_hotkey::GuideAction;
+                    match self.guide_hotkey.on_key(
+                        self.policy.guide_button_hotkey,
+                        *key,
+                        *modifiers,
+                        *down,
+                    ) {
+                        GuideAction::PressGuide => {
+                            if let Ok(pads) = self.gamepads() {
+                                pads.set_guide_override(true);
+                            }
+                            return Ok(None);
+                        }
+                        GuideAction::ReleaseGuideSwallow => {
+                            if let Some(pads) = &self.gamepads {
+                                pads.set_guide_override(false);
+                            }
+                            return Ok(None);
+                        }
+                        GuideAction::ReleaseGuideAndPass => {
+                            if let Some(pads) = &self.gamepads {
+                                pads.set_guide_override(false);
+                            }
+                        }
+                        GuideAction::Swallow => return Ok(None),
+                        GuideAction::Pass => {}
+                    }
+                }
                 let mut source = keyboard_identity(*key, *modifiers);
                 // A client can set the extended-key bit on the press but not
                 // on the release: release the key that is held, or it stays

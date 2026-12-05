@@ -139,7 +139,7 @@ pub(super) fn run<P: Pads>(
         false
     };
     loop {
-        let (release, pending_policy) = {
+        let (release, pending_policy, pending_guide) = {
             let mut queue = shared.queue.lock().unwrap();
             loop {
                 if stopping() {
@@ -148,6 +148,7 @@ pub(super) fn run<P: Pads>(
                 }
                 if queue.release
                     || queue.policy.is_some()
+                    || queue.guide_override.is_some()
                     || !queue.events.is_empty()
                     || (pads.is_some() && shared.audio_input_pending.load(Ordering::Acquire))
                 {
@@ -159,7 +160,7 @@ pub(super) fn run<P: Pads>(
                 if pads.as_ref().is_some_and(|pads| {
                     pads.attach_ready() || ((polling || pads.plugged()) && pads.feedback_ready())
                 }) {
-                    break (false, None);
+                    break (false, None, None);
                 }
                 handles.clear();
                 handles.push(HANDLE(shared.wake_event.as_raw_handle()));
@@ -171,7 +172,7 @@ pub(super) fn run<P: Pads>(
                         Some(at) => {
                             let now = Instant::now();
                             if now >= at {
-                                break (false, None);
+                                break (false, None, None);
                             }
                             queue = wait(shared, queue, &handles, Some(at - now));
                         }
@@ -181,7 +182,7 @@ pub(super) fn run<P: Pads>(
                 }
                 let now = Instant::now();
                 if now >= poll_at {
-                    break (false, None);
+                    break (false, None, None);
                 }
                 queue = wait(shared, queue, &handles, Some(poll_at - now));
             }
@@ -267,6 +268,27 @@ pub(super) fn run<P: Pads>(
             last_audio_retained = u16::MAX;
             for kept in std::mem::take(&mut setup).into_iter().rev() {
                 events.push_front(kept);
+            }
+        }
+        if let Some(pressed) = pending_guide {
+            if pressed && pads.is_none() && retry.is_none_or(|at| Instant::now() >= at) {
+                if let Some(mut opened) =
+                    open_driver(shared, &mut open, &mut losses, &mut retry, &poll)
+                {
+                    opened.set_wake(Arc::clone(&attach_wake));
+                    pads = Some(opened);
+                    synced_warnings_version = 0;
+                    last_haptics_retained = u16::MAX;
+                    last_audio_retained = u16::MAX;
+                }
+            }
+            if let Some(pads_now) = &mut pads {
+                sync_warnings(pads_now, &mut synced_warnings_version);
+                if let Err(error) = pads_now.set_guide_override(pressed)
+                    && !pads_now.lost()
+                {
+                    tracing::debug!(%error, pressed, "guide button hotkey injection failed");
+                }
             }
         }
         let depth = events.len();

@@ -109,6 +109,7 @@ pub(super) struct Queue {
     pub(super) events: VecDeque<Event>,
     pub(super) policy: Option<butterpollo_input_policy::input_policy::Policy>,
     pub(super) release: bool,
+    pub(super) guide_override: Option<bool>,
     /// Whether events were dropped since the thread last took the queue.
     pub(super) full: bool,
     /// When the oldest event waiting was queued, for `gamepad timings`.
@@ -120,11 +121,19 @@ impl Queue {
     pub(super) fn take_into(
         &mut self,
         batch: &mut VecDeque<Event>,
-    ) -> (bool, Option<butterpollo_input_policy::input_policy::Policy>) {
+    ) -> (
+        bool,
+        Option<butterpollo_input_policy::input_policy::Policy>,
+        Option<bool>,
+    ) {
         debug_assert!(batch.is_empty());
         std::mem::swap(&mut self.events, batch);
         self.full = false;
-        (std::mem::take(&mut self.release), self.policy.take())
+        (
+            std::mem::take(&mut self.release),
+            self.policy.take(),
+            self.guide_override.take(),
+        )
     }
 }
 

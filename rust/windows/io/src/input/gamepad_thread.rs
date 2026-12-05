@@ -156,6 +156,11 @@ pub(super) trait Pads {
         false
     }
     fn release_all(&mut self) -> Result<()>;
+    /// Presses or releases the virtual controller Guide button (`0x0400`) on behalf of
+    /// `guide_button_hotkey`, plugging slot 0 on demand if no controller is active yet.
+    fn set_guide_override(&mut self, _pressed: bool) -> Result<()> {
+        Ok(())
+    }
     /// Whether the driver refused these pads' handle: the thread closes them
     /// and opens the driver again (#138).
     fn lost(&self) -> bool {
@@ -253,6 +258,10 @@ impl Pads for Gamepads {
     fn release_all(&mut self) -> Result<()> {
         let released = Gamepads::release_all(self);
         self.note(released)
+    }
+    fn set_guide_override(&mut self, pressed: bool) -> Result<()> {
+        let res = Gamepads::set_guide_override(self, pressed);
+        self.note(res)
     }
     fn lost(&self) -> bool {
         Gamepads::lost(self)
@@ -550,11 +559,18 @@ impl GamepadThread {
     pub(super) fn set_feedback_waker(&self, waker: Arc<std::net::UdpSocket>) {
         *self.shared.feedback_waker.lock().unwrap() = Some(waker);
     }
+    pub(super) fn set_guide_override(&self, pressed: bool) {
+        let mut queue = self.shared.queue.lock().unwrap();
+        queue.guide_override = Some(pressed);
+        drop(queue);
+        self.shared.wake();
+    }
     pub(super) fn release_all(&self) {
         let mut queue = self.shared.queue.lock().unwrap();
         queue.events.clear();
         queue.oldest = None;
         queue.release = true;
+        queue.guide_override = None;
         self.shared.release_pending.store(true, Ordering::Release);
         self.shared.haptics.lock().unwrap().retain_controllers(0);
         self.shared.speaker.lock().unwrap().retain_controllers(0);

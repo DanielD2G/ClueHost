@@ -19,9 +19,10 @@ fn drained_batches_reuse_both_buffers_and_discard_interrupted_input() {
         queue.events.extend(expected.clone());
         queue.release = round == 3;
         queue.full = true;
-        let (release, policy) = queue.take_into(&mut batch);
+        let (release, policy, guide) = queue.take_into(&mut batch);
         assert_eq!(release, round == 3);
         assert!(policy.is_none());
+        assert!(guide.is_none());
         assert!(!queue.full);
         assert!(!queue.release);
         assert_eq!(batch.iter().cloned().collect::<Vec<_>>(), expected);
@@ -555,6 +556,63 @@ fn set_policy_does_not_block_while_driver_open_stalls() {
     );
     join.join().unwrap();
     gate.open();
+    pads.stop_within(Duration::from_secs(5)).unwrap();
+}
+
+#[test]
+fn guide_override_opens_driver_on_demand_and_releases_cleanly() {
+    struct GuideFake {
+        calls: Arc<Mutex<Vec<bool>>>,
+    }
+    impl Pads for GuideFake {
+        fn apply(&mut self, _: &Event) -> Result<()> {
+            Ok(())
+        }
+        fn refresh(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
+            Vec::new()
+        }
+        fn motion_supported(&self, _: u16) -> bool {
+            false
+        }
+        fn plugged(&self) -> bool {
+            false
+        }
+        fn release_all(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn set_guide_override(&mut self, pressed: bool) -> Result<()> {
+            self.calls.lock().unwrap().push(pressed);
+            Ok(())
+        }
+    }
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let pads = GamepadThread::spawn_reported(
+        {
+            let calls = Arc::clone(&calls);
+            move || {
+                Ok(GuideFake {
+                    calls: calls.clone(),
+                })
+            }
+        },
+        Default::default(),
+    )
+    .unwrap();
+    pads.set_guide_override(true);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while calls.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(*calls.lock().unwrap(), vec![true]);
+    pads.set_guide_override(false);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while calls.lock().unwrap().len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(*calls.lock().unwrap(), vec![true, false]);
     pads.stop_within(Duration::from_secs(5)).unwrap();
 }
 

@@ -115,6 +115,8 @@ pub struct Gamepads {
     next_attach_gen: u64,
     /// Wakes the owning gamepad thread when a background attach finishes.
     wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    /// Controller slot currently holding Guide/Home (`0x0400`) via `guide_button_hotkey`.
+    guide_override: Option<u16>,
     /// Controllers whose async USB/IP attach completed with motion sensors and need a motion request.
     pending_motion_requests: Vec<(u8, u16)>,
     /// Test hook overriding USB/IP background plug without calling `usbip.exe`.
@@ -288,6 +290,7 @@ impl Gamepads {
             detaching: Vec::new(),
             next_attach_gen: 0,
             wake: None,
+            guide_override: None,
             pending_motion_requests: Vec::new(),
             #[cfg(test)]
             test_attach_hook: None,
@@ -628,7 +631,55 @@ impl Gamepads {
         }
         Ok(())
     }
+    /// Presses or releases the virtual controller Guide/Home button (`0x0400`) on behalf of
+    /// `guide_button_hotkey`. If no controller is plugged in yet when `pressed` is true, plugs
+    /// virtual controller slot 0 on demand so keyboard/HTPC users can open Steam Overlay.
+    pub(super) fn set_guide_override(&mut self, pressed: bool) -> Result<()> {
+        if pressed {
+            let id = self
+                .guide_override
+                .or_else(|| self.active.keys().next().copied())
+                .unwrap_or(0);
+            if !self.active.contains_key(&id) {
+                self.ensure(id)?;
+            }
+            self.guide_override = Some(id);
+            let (buttons, lt, rt, sticks) =
+                self.states
+                    .get(&id)
+                    .map_or((0, 0, 0, [0; 4]), |(e, _)| match *e {
+                        Event::Controller {
+                            buttons,
+                            left_trigger,
+                            right_trigger,
+                            sticks,
+                            ..
+                        } => (buttons, left_trigger, right_trigger, sticks),
+                        _ => (0, 0, 0, [0; 4]),
+                    });
+            self.submit_state(id, buttons, lt, rt, &sticks)?;
+        } else if let Some(id) = self.guide_override.take()
+            && self.active.contains_key(&id)
+        {
+            let (buttons, lt, rt, sticks) =
+                self.states
+                    .get(&id)
+                    .map_or((0, 0, 0, [0; 4]), |(e, _)| match *e {
+                        Event::Controller {
+                            buttons,
+                            left_trigger,
+                            right_trigger,
+                            sticks,
+                            ..
+                        } => (buttons, left_trigger, right_trigger, sticks),
+                        _ => (0, 0, 0, [0; 4]),
+                    });
+            self.submit_state(id, buttons, lt, rt, &sticks)?;
+        }
+        Ok(())
+    }
     pub(super) fn release_all(&mut self) -> Result<()> {
+        self.guide_override = None;
         let ids: BTreeSet<_> = self
             .active
             .keys()

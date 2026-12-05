@@ -5,6 +5,7 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'controller',
   'gamepad',
   'ds4_back_as_touchpad_click',
+  'guide_button_hotkey',
   'motion_as_ds4',
   'touchpad_as_ds4',
   'back_grip_r4',

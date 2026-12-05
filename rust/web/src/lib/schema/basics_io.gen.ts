@@ -377,6 +377,18 @@ export const settings: Setting[] = [
     visibleWhen: (values) => controllerOn(values) && values.gamepad === 'vigem_ds4',
   },
   {
+    key: 'guide_button_hotkey',
+    label: 'Keyboard shortcut for Guide button',
+    description: "Optional keyboard key or shortcut (for example, F13, ScrollLock, or Ctrl+Alt+G) that presses the virtual controller's Guide/Home button. Leave blank to disable.",
+    details: 'Lets keyboard and HTPC users open Steam Overlay or Big Picture without a physical controller. If no virtual controller is active yet, pressing this shortcut connects one automatically.',
+    category: 'input',
+    group: 'Controllers',
+    control: { kind: 'text', placeholder: 'Off (e.g. F13, ScrollLock, Ctrl+Alt+G)' },
+    default: '',
+    inactiveHint: 'Enable Controller input to use this setting. Paired devices also need Controllers permission.',
+    visibleWhen: controllerOn,
+  },
+  {
     key: 'enable_dsu_server',
     label: 'Emulator motion server (DSU)',
     description: 'Expose controller gyro, buttons, and touch to emulators via DSU/Cemuhook on this PC only. Turn off unless you use emulators.',
