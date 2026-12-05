@@ -151,6 +151,14 @@ class PluginAsyncTests(unittest.TestCase):
             self.assertFalse(res["ok"])
             self.assertIn("not found", res["error"])
 
+    def test_effective_env_overrides_root_home_from_service_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            plugin = decky_main.Plugin(home=home)
+            with mock.patch.dict(decky_main.os.environ, {"HOME": "/root"}, clear=False):
+                env = plugin._effective_env()
+            self.assertEqual(env["HOME"], str(home))
+
 
 if __name__ == "__main__":
     unittest.main()

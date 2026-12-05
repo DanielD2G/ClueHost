@@ -15,6 +15,7 @@ from nightjar_decky.flatpak import (
     FlatpakInstall,
     apply_update,
     build_launch_argv,
+    build_session_env,
     check_update,
     clean_subprocess_env,
     detect_installation,
@@ -54,6 +55,47 @@ class FlatpakTests(unittest.TestCase):
         self.assertNotIn("LD_PRELOAD", cleaned)
         self.assertNotIn("PYTHONHOME", cleaned)
         self.assertNotIn("PYTHONPATH", cleaned)
+
+    def test_build_session_env_overrides_root_home_and_fills_session_sockets(self) -> None:
+        existing_dirs = {"/run/user/1000"}
+        existing_paths = {
+            "/run/user/1000/bus",
+            "/run/user/1000/gamescope-0",
+            "/run/user/1000/wayland-0",
+            "/tmp/.X11-unix/X0",
+        }
+        session = build_session_env(
+            Path("/home/deck"),
+            user_name="deck",
+            base_env={"HOME": "/root", "PATH": "/usr/bin"},
+            uid=1000,
+            is_posix=True,
+            path_exists=lambda p: p in existing_paths,
+            path_is_dir=lambda p: p in existing_dirs,
+        )
+        self.assertEqual(session["HOME"], str(Path("/home/deck")))
+        self.assertEqual(session["XDG_RUNTIME_DIR"], "/run/user/1000")
+        self.assertEqual(session["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/run/user/1000/bus")
+        self.assertEqual(session["WAYLAND_DISPLAY"], "gamescope-0")
+        self.assertEqual(session["DISPLAY"], ":0")
+
+        # Falls back to wayland-0 when gamescope-0 is absent and preserves explicit values.
+        preserved = build_session_env(
+            Path("/home/deck"),
+            base_env={
+                "HOME": "/root",
+                "XDG_RUNTIME_DIR": "/run/user/1000",
+                "DISPLAY": ":1",
+            },
+            uid=1000,
+            is_posix=True,
+            path_exists=lambda p: p in {"/run/user/1000/wayland-0", "/tmp/.X11-unix/X0"},
+            path_is_dir=lambda p: p in existing_dirs,
+        )
+        self.assertEqual(preserved["HOME"], str(Path("/home/deck")))
+        self.assertEqual(preserved["WAYLAND_DISPLAY"], "wayland-0")
+        self.assertEqual(preserved["DISPLAY"], ":1")
+        self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", preserved)
 
     def test_parse_flatpak_info_and_updates(self) -> None:
         info = parse_flatpak_info(SAMPLE_FLATPAK_INFO)
@@ -144,6 +186,34 @@ class FlatpakTests(unittest.TestCase):
                 "stream",
                 "host-uuid-1",
                 "Hollow Knight",
+            ],
+        )
+        # Leading '-' host/app names use inline --host=/--app= so Nightjar's CLI accepts them.
+        self.assertEqual(
+            build_launch_argv("--my-pc"),
+            ["flatpak", "run", FLATPAK_APP_ID, "--host=--my-pc"],
+        )
+        self.assertEqual(
+            build_launch_argv("-pc", "-game", branch="stable"),
+            [
+                "flatpak",
+                "run",
+                "--branch=stable",
+                FLATPAK_APP_ID,
+                "--host=-pc",
+                "--app=-game",
+                "--quit-on-exit",
+            ],
+        )
+        self.assertEqual(
+            build_launch_argv("my-pc", "--dash-game"),
+            [
+                "flatpak",
+                "run",
+                FLATPAK_APP_ID,
+                "--host=my-pc",
+                "--app=--dash-game",
+                "--quit-on-exit",
             ],
         )
         # NUL bytes are dropped safely.

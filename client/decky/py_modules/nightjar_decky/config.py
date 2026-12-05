@@ -176,6 +176,8 @@ def load_cached_apps(config_dir: Path, host_unique_id: str) -> tuple[CachedApp, 
         for entry in native_data["games"]:
             if not isinstance(entry, dict):
                 continue
+            if entry.get("added") is False or entry.get("launchable") is False:
+                continue
             app_id = _safe_int(entry.get("app_id"))
             title = _non_empty_str(entry.get("title"))
             if app_id <= 0 or not title or app_id in seen_ids:

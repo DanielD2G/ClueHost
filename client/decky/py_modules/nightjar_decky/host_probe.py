@@ -176,8 +176,10 @@ def parse_serverinfo_xml(body: bytes) -> dict[str, Any] | None:
         current_game = int(text("currentgame") or "0")
     except ValueError:
         current_game = 0
-    if not state.endswith("_BUSY") and current_game < 0:
+    if not state.endswith("_BUSY"):
         current_game = 0
+
+    current_game_uuid = (text("currentgameuuid") or None) if current_game > 0 else None
 
     pair_raw = text("PairStatus")
     paired_live = pair_raw == "1" if pair_raw in ("0", "1") else None
@@ -191,6 +193,7 @@ def parse_serverinfo_xml(body: bytes) -> dict[str, Any] | None:
         "hostname": text("hostname") or None,
         "state": state,
         "current_game": max(0, current_game),
+        "current_game_uuid": current_game_uuid,
         "paired_live": paired_live,
         "app_version": text("appversion") or None,
         "https_port": https_port if 1 <= https_port <= 65535 else 0,
@@ -368,6 +371,8 @@ def probe_host(
                 running_name, running_uuid = _resolve_running_app(
                     running_id, live_apps, host.cached_apps
                 )
+                if not running_uuid and info["current_game_uuid"]:
+                    running_uuid = info["current_game_uuid"]
                 return HostProbeResult(
                     host=host,
                     online=True,
@@ -425,6 +430,8 @@ def probe_host(
                 for app in host.cached_apps
             )
             running_name, running_uuid = _resolve_running_app(running_id, (), host.cached_apps)
+            if not running_uuid and info["current_game_uuid"]:
+                running_uuid = info["current_game_uuid"]
             return HostProbeResult(
                 host=host,
                 online=True,

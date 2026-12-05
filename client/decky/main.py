@@ -29,6 +29,7 @@ from nightjar_decky.config import ConfigSnapshot, PairedHost, load_snapshot  # n
 from nightjar_decky.flatpak import (  # noqa: E402
     FlatpakInstall,
     apply_update,
+    build_session_env,
     check_update,
     detect_installation,
 )
@@ -62,10 +63,12 @@ class Plugin:
     def _effective_env(self) -> dict[str, str]:
         if self._env is not None:
             return dict(self._env)
-        env = dict(os.environ)
-        user_home = str(self._effective_home())
-        env.setdefault("HOME", user_home)
-        return env
+        user_name = getattr(decky, "DECKY_USER", None) or getattr(decky, "USER", None)
+        return build_session_env(
+            user_home=self._effective_home(),
+            user_name=user_name,
+            base_env=os.environ,
+        )
 
     def _load_config(self) -> ConfigSnapshot:
         return load_snapshot(home=self._effective_home(), env=self._effective_env())

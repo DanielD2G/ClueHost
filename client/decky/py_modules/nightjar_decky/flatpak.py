@@ -5,7 +5,13 @@ from __future__ import annotations
 import os
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
+
+try:
+    import pwd
+except ImportError:
+    pwd = None  # type: ignore[assignment]
 
 from .config import FLATPAK_APP_ID
 
@@ -54,6 +60,74 @@ def clean_subprocess_env(env: Mapping[str, str] | None = None) -> dict[str, str]
     for key in STRIPPED_ENV_KEYS:
         base.pop(key, None)
     return base
+
+
+def build_session_env(
+    user_home: Path,
+    *,
+    user_name: str | None = None,
+    base_env: Mapping[str, str] | None = None,
+    uid: int | None = None,
+    is_posix: bool | None = None,
+    path_exists: Callable[[str], bool] | None = None,
+    path_is_dir: Callable[[str], bool] | None = None,
+) -> dict[str, str]:
+    """Build a Flatpak-ready user session environment from Decky's service env.
+
+    Decky's `plugin_loader.service` commonly runs as root (`HOME=/root`) and omits
+    per-user session variables (`XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
+    `WAYLAND_DISPLAY`, `DISPLAY`). Always override `HOME` with the real Deck user's
+    home directory and fill missing session socket variables when present on POSIX.
+    """
+    env = dict(os.environ if base_env is None else base_env)
+    env["HOME"] = str(user_home)
+
+    posix = (os.name == "posix") if is_posix is None else is_posix
+    if not posix:
+        return env
+
+    exists = os.path.exists if path_exists is None else path_exists
+    is_dir = os.path.isdir if path_is_dir is None else path_is_dir
+
+    target_uid = uid
+    if target_uid is None and user_name and user_name != "root" and pwd is not None:
+        try:
+            target_uid = pwd.getpwnam(user_name).pw_uid
+        except KeyError:
+            target_uid = None
+    if target_uid is None:
+        try:
+            st_uid = user_home.stat().st_uid
+            if st_uid > 0:
+                target_uid = st_uid
+        except OSError:
+            target_uid = None
+    if target_uid is None and hasattr(os, "getuid"):
+        cur_uid = os.getuid()
+        if cur_uid > 0:
+            target_uid = cur_uid
+
+    if not env.get("XDG_RUNTIME_DIR") and target_uid is not None and target_uid > 0:
+        candidate_runtime = f"/run/user/{target_uid}"
+        if is_dir(candidate_runtime):
+            env["XDG_RUNTIME_DIR"] = candidate_runtime
+
+    runtime_dir = (env.get("XDG_RUNTIME_DIR") or "").strip()
+    if runtime_dir:
+        if not env.get("DBUS_SESSION_BUS_ADDRESS"):
+            bus_path = f"{runtime_dir}/bus"
+            if exists(bus_path):
+                env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus_path}"
+        if not env.get("WAYLAND_DISPLAY"):
+            for sock_name in ("gamescope-0", "wayland-0"):
+                if exists(f"{runtime_dir}/{sock_name}"):
+                    env["WAYLAND_DISPLAY"] = sock_name
+                    break
+
+    if not env.get("DISPLAY") and exists("/tmp/.X11-unix/X0"):
+        env["DISPLAY"] = ":0"
+
+    return env
 
 
 def _default_runner(
@@ -343,10 +417,18 @@ def build_launch_argv(
     clean_app = _clean_cli_arg(app_ref)
 
     if clean_host and clean_app:
-        # Nightjar's `stream <host> <app>` resumes if already running and closes on stream end.
-        argv.extend(["stream", clean_host, clean_app])
+        # Nightjar's CLI rejects positional args starting with '-' in `stream <host> <app>`
+        # and `--host --foo` unless passed inline (`--host=<val>` / `--app=<val>`).
+        if clean_host.startswith("-") or clean_app.startswith("-"):
+            argv.extend([f"--host={clean_host}", f"--app={clean_app}", "--quit-on-exit"])
+        else:
+            # Nightjar's `stream <host> <app>` resumes if already running and closes on stream end.
+            argv.extend(["stream", clean_host, clean_app])
     elif clean_host:
-        argv.extend(["--host", clean_host])
+        if clean_host.startswith("-"):
+            argv.append(f"--host={clean_host}")
+        else:
+            argv.extend(["--host", clean_host])
     return argv
 
 

@@ -150,7 +150,10 @@ impl Streaming {
         let diagnosis = policy::diagnose(&report, host, &stream, &device, &can);
         let mut technical = doctor::report_text(&report);
         let steamos_vrr_hint = steamos_vrr::overlay_warning::live_vrr_overlay_warning(
-            self.settings.vrr && self.settings.window_mode != config::WindowMode::Windowed,
+            self.settings.vrr
+                && (self.settings.window_mode != config::WindowMode::Windowed
+                    || crate::handheld::gamescope()
+                    || crate::kms::active()),
         );
         let hints = [
             doctor::packed_hint(&report, packed),

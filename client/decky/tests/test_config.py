@@ -124,7 +124,19 @@ class ConfigTests(unittest.TestCase):
                                 "app_id": 1001,
                                 "title": "Hollow Knight",
                                 "running": True,
-                            }
+                            },
+                            {
+                                "install_id": "steam:unadded",
+                                "app_id": 1099,
+                                "title": "Unadded Game",
+                                "added": False,
+                            },
+                            {
+                                "install_id": "steam:unlaunchable",
+                                "app_id": 1098,
+                                "title": "Unlaunchable Game",
+                                "launchable": False,
+                            },
                         ],
                     }
                 ),

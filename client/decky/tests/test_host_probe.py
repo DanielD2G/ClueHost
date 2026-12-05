@@ -110,6 +110,56 @@ class HostProbeTests(unittest.TestCase):
         self.assertIsNone(parse_serverinfo_xml(b"<broken"))
         self.assertEqual(parse_applist_xml(b"<broken"), ())
 
+    def test_free_host_clears_stale_currentgame_and_busy_parses_currentgameuuid(self) -> None:
+        stale_free_xml = b"""<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+  <hostname>IDLE-PC</hostname>
+  <state>SUNSHINE_SERVER_FREE</state>
+  <currentgame>42</currentgame>
+  <currentgameuuid>stale-uuid-42</currentgameuuid>
+  <PairStatus>1</PairStatus>
+</root>
+"""
+        free_info = parse_serverinfo_xml(stale_free_xml)
+        self.assertIsNotNone(free_info)
+        assert free_info is not None
+        self.assertEqual(free_info["current_game"], 0)
+        self.assertIsNone(free_info["current_game_uuid"])
+
+        busy_uuid_xml = b"""<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+  <hostname>BUSY-PC</hostname>
+  <state>SUNSHINE_SERVER_BUSY</state>
+  <currentgame>99</currentgame>
+  <currentgameuuid>live-uuid-99</currentgameuuid>
+  <PairStatus>1</PairStatus>
+</root>
+"""
+        busy_info = parse_serverinfo_xml(busy_uuid_xml)
+        self.assertIsNotNone(busy_info)
+        assert busy_info is not None
+        self.assertEqual(busy_info["current_game"], 99)
+        self.assertEqual(busy_info["current_game_uuid"], "live-uuid-99")
+
+        # When /applist is unavailable and cache is empty, HTTP fallback still resolves
+        # running_app_ref from <currentgameuuid> so Resume works.
+        host = PairedHost(
+            unique_id="host-uuid-fallback",
+            name="Busy PC",
+            alias=None,
+            address="127.0.0.1",
+            http_port=47989,
+            https_port=47984,
+            candidate_addresses=("127.0.0.1",),
+            paired=True,
+        )
+        with mock.patch("nightjar_decky.host_probe._fetch_http", return_value=busy_uuid_xml):
+            res = probe_host(host, identity=None)
+        self.assertTrue(res.online)
+        self.assertEqual(res.running_app_id, 99)
+        self.assertEqual(res.running_app_uuid, "live-uuid-99")
+        self.assertEqual(res.running_app_ref, "live-uuid-99")
+
     def test_loopback_http_probe_and_offline_host(self) -> None:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockHostHandler)
         port = int(server.server_address[1])
