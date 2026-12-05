@@ -415,6 +415,7 @@ async fn spake2_rejects_bogus_otp_and_locks_out_after_five_abandoned_starts() ->
     let identity = Arc::new(ClientIdentity::generate()?);
     let client = HostClient::new("127.0.0.1", h.ports.http, identity.clone())?
         .with_device_name("Nightjar-Lockout");
+    let initial_clients = h.h.paired.read().unwrap().clients.len();
     let info = client.server_info(true)?;
 
     // 1. Bogus OTP/passphrase (both with no active OTP and against a live OTP) must be
@@ -449,8 +450,9 @@ async fn spake2_rejects_bogus_otp_and_locks_out_after_five_abandoned_starts() ->
         !matches!(otp_res2, PairResult::Paired { .. }),
         "bogus OTP (live OTP mismatch) must never pair: {otp_res2:?}"
     );
-    assert!(
-        h.h.paired.read().unwrap().clients.is_empty(),
+    assert_eq!(
+        h.h.paired.read().unwrap().clients.len(),
+        initial_clients,
         "bogus OTP must not add any paired client"
     );
 
