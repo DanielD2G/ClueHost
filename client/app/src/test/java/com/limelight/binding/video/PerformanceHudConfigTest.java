@@ -306,7 +306,9 @@ public class PerformanceHudConfigTest {
         FrameLayout rtlParent = new FrameLayout(context()) {
             @Override public int getLayoutDirection() { return View.LAYOUT_DIRECTION_RTL; }
         };
-        View rtlOverlay = new View(context());
+        View rtlOverlay = new View(context()) {
+            @Override public int getLayoutDirection() { return View.LAYOUT_DIRECTION_RTL; }
+        };
         rtlParent.addView(rtlOverlay, new FrameLayout.LayoutParams(200, 60));
         rtlParent.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY));
