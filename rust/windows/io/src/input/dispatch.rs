@@ -83,7 +83,20 @@ impl Injector {
         match e {
             // How a key or button is sent depends on the keys or buttons held,
             // including those pressed earlier in the pass.
-            Keyboard { .. } if self.press_pending(true) => self.flush_and_sync_locked(order),
+            Keyboard {
+                key,
+                down,
+                modifiers,
+                ..
+            } => {
+                if self.press_pending(true) {
+                    self.flush_and_sync_locked(order);
+                }
+                if *down && !self.deferred_key_releases.is_empty() {
+                    let target = mapped_keyboard_identity(&self.policy, *key, *modifiers);
+                    self.flush_deferred_keys_through_locked(order, target);
+                }
+            }
             MouseButton { .. } if self.press_pending(false) => self.flush_and_sync_locked(order),
             // Finish the absolute-mode click before relative input can press again.
             Relative { .. } if self.left_release.is_some() => {
@@ -348,6 +361,18 @@ impl Injector {
                 } else {
                     self.key_flags.get(&key).copied().unwrap_or(*flags)
                 };
+                if !*down
+                    && owned
+                    && !self.synthetic_tap_hold.is_zero()
+                    && let Some(due) = self.deferred_key_release_due(key, Instant::now())
+                {
+                    if self.repeat.is_some_and(|(repeating, ..)| repeating == key) {
+                        self.repeat = None;
+                    }
+                    self.deferred_key_releases
+                        .push_back(DeferredKeyRelease { key, flags, due });
+                    return Ok(None);
+                }
                 let input = self.key_scan(key, *down, flags);
                 let always_send_scancodes = self.policy.always_send_scancodes;
                 // HELD is taken once for the whole event: the modifiers to press
@@ -397,6 +422,7 @@ impl Injector {
                 }
                 self.keys.remove(&key);
                 self.key_flags.remove(&key);
+                self.key_pressed_at.remove(&key);
                 if self.repeat.is_some_and(|(repeating, ..)| repeating == key) {
                     self.repeat = None;
                 }

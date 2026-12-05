@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use butterpollo_input_policy::input::Input as Event;
 use butterpollo_input_policy::input_policy::{VHF_AUTO, gamepad_profile};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     mem::size_of,
     time::{Duration, Instant},
 };
@@ -110,9 +110,29 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
     flags
 }
 
+/// Minimum hold duration for zero-gap synthetic key taps (e.g. Xbox Moonlight's on-screen
+/// keyboard sending `KeyDown` + `KeyUp` back-to-back with 0 ms delay), ensuring frame-polled
+/// games and overlays (`GetAsyncKeyState`, DirectInput, VHF HID) observe the press.
+const DEFAULT_SYNTHETIC_TAP_HOLD: Duration = Duration::from_millis(25);
+/// Releases arriving faster than this after key-down cannot come from a physical switch
+/// and are treated as programmatic zero-gap taps.
+const SYNTHETIC_TAP_THRESHOLD: Duration = Duration::from_millis(5);
+
+struct DeferredKeyRelease {
+    key: u32,
+    flags: u8,
+    due: Instant,
+}
+
 pub struct Injector {
     keys: BTreeSet<u32>,
     key_sources: BTreeMap<u32, u32>,
+    /// When each held host key actually went down, to detect zero-gap synthetic taps.
+    key_pressed_at: BTreeMap<u32, Instant>,
+    /// Key releases deferred to maintain [`Self::synthetic_tap_hold`] in FIFO order.
+    deferred_key_releases: VecDeque<DeferredKeyRelease>,
+    /// Hold window applied to zero-gap synthetic taps (`0` in tests unless opted in).
+    synthetic_tap_hold: Duration,
     buttons: BTreeSet<u8>,
     /// Subset of `buttons` pressed via the virtual mouse, so releases always return
     /// to the exact route that pressed them even if readiness changes or another client
@@ -282,6 +302,13 @@ impl Injector {
         let mut injector = Self {
             keys: BTreeSet::new(),
             key_sources: BTreeMap::new(),
+            key_pressed_at: BTreeMap::new(),
+            deferred_key_releases: VecDeque::new(),
+            synthetic_tap_hold: if cfg!(test) {
+                Duration::ZERO
+            } else {
+                DEFAULT_SYNTHETIC_TAP_HOLD
+            },
             buttons: BTreeSet::new(),
             virtual_buttons: BTreeSet::new(),
             touches: BTreeMap::new(),
@@ -377,13 +404,18 @@ impl Injector {
     /// virtual and `SendInput` routes.
     pub fn flush_suspended(&mut self) -> Result<()> {
         self.repeat = None;
+        let mut first = None;
         if self
             .left_release
             .is_some_and(|due| std::time::Instant::now() >= due)
+            && let Err(error) = self.release_deferred_left(false)
         {
-            return self.release_deferred_left(false);
+            first.get_or_insert(error);
         }
-        Ok(())
+        if let Err(error) = self.release_due_deferred_keys() {
+            first.get_or_insert(error);
+        }
+        first.map_or(Ok(()), Err)
     }
     pub fn refresh(&mut self) -> Result<()> {
         // Every step runs even when an earlier one fails; the first error is
@@ -592,6 +624,10 @@ impl Injector {
         };
         self.repeat = None;
         self.scroll = [0; 2];
+        // Every deferred key is still present in `self.keys` and `HELD` and will be
+        // released in the loop below.
+        self.deferred_key_releases.clear();
+        self.key_pressed_at.clear();
         if self.guide_hotkey.release()
             && let Some(gamepads) = &self.gamepads
         {

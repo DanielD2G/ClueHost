@@ -731,4 +731,72 @@ mod tests {
         assert_eq!(sent, 1);
         assert_eq!(injected, 1);
     }
+
+    #[test]
+    fn vhf_keyboard_routes_all_f1_to_f24_normalized_and_vk_only() {
+        use butterpollo_input_policy::hid_keymap::HidKey;
+        let scans: [(u16, u16, u8); 24] = [
+            (0x70, 0x3B, 0x3A),
+            (0x71, 0x3C, 0x3B),
+            (0x72, 0x3D, 0x3C),
+            (0x73, 0x3E, 0x3D),
+            (0x74, 0x3F, 0x3E),
+            (0x75, 0x40, 0x3F),
+            (0x76, 0x41, 0x40),
+            (0x77, 0x42, 0x41),
+            (0x78, 0x43, 0x42),
+            (0x79, 0x44, 0x43),
+            (0x7A, 0x57, 0x44),
+            (0x7B, 0x58, 0x45),
+            (0x7C, 0x64, 0x68),
+            (0x7D, 0x65, 0x69),
+            (0x7E, 0x66, 0x6A),
+            (0x7F, 0x67, 0x6B),
+            (0x80, 0x68, 0x6C),
+            (0x81, 0x69, 0x6D),
+            (0x82, 0x6A, 0x6E),
+            (0x83, 0x6B, 0x6F),
+            (0x84, 0x6C, 0x70),
+            (0x85, 0x6D, 0x71),
+            (0x86, 0x6E, 0x72),
+            (0x87, 0x76, 0x73),
+        ];
+        for (vk, scan, expected_hid) in scans {
+            let norm = INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0),
+                        wScan: scan,
+                        dwFlags: KEYEVENTF_SCANCODE,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
+            let vk_only = key_input(vk);
+            let mut got = Vec::new();
+            let sent = deliver_virtual(
+                &[norm, vk_only],
+                false,
+                true,
+                |_| MouseRoute::Auto,
+                |_| panic!("F-keys must not fall back to SendInput when VHF keyboard is ready"),
+                || true,
+                |_| false,
+                |key, down| {
+                    got.push((key, down));
+                    true
+                },
+            );
+            assert_eq!(sent, 2);
+            assert_eq!(
+                got,
+                vec![
+                    (HidKey::Keyboard(expected_hid), true),
+                    (HidKey::Keyboard(expected_hid), true),
+                ]
+            );
+        }
+    }
 }

@@ -533,3 +533,106 @@ fn failed_virtual_mouse_press_stops_batch_without_sticking_trailing_keys() {
     assert_eq!(calls(), [described(&[injector.key_scan(0x5b, false, 0)])]);
     assert_eq!(held_key(0x5b), None);
 }
+
+#[test]
+fn xbox_moonlight_zero_gap_fkey_tap_holds_for_minimum_pulse_and_preserves_chords() {
+    let mut injector = recording();
+    injector.synthetic_tap_hold = DEFAULT_SYNTHETIC_TAP_HOLD;
+
+    // 1. Xbox Moonlight KeyboardControl::Click sends KeyDown(F1) + KeyUp(F1) back-to-back
+    // with 0 ms delay in the same ENet pass. KeyDown goes out immediately; KeyUp is deferred
+    // so frame-polled games/overlays see the press, then released by due().
+    assert!(
+        injector
+            .apply_all(&[key(0x70, true), key(0x70, false)])
+            .is_empty()
+    );
+    assert_eq!(calls(), [described(&[injector.key_scan(0x70, true, 0)])]);
+    assert!(injector.keys.contains(&0x70));
+    assert!(injector.next_due().is_some());
+    assert!(injector.repeat.is_none());
+
+    // Advance deadline and verify due() releases F1 cleanly.
+    injector.deferred_key_releases[0].due = Instant::now() - Duration::from_millis(1);
+    injector.due().unwrap();
+    assert_eq!(calls(), [described(&[injector.key_scan(0x70, false, 0)])]);
+    assert!(injector.keys.is_empty());
+    assert!(injector.deferred_key_releases.is_empty());
+    assert!(!HELD.lock().unwrap().contains_key(&(true, 0x70)));
+
+    // 2. Xbox Moonlight toggled Alt + F4: Alt down, then [F4 down, F4 up, Alt up] in 0 ms.
+    // Both F4 up and Alt up wait together and fire in FIFO order (F4 up first, Alt up second).
+    injector.apply(&key(0x12, true)).unwrap();
+    let _ = calls(); // consume LAlt down
+    assert!(
+        injector
+            .apply_all(&[
+                Event::Keyboard {
+                    key: 0x73,
+                    modifiers: 4,
+                    flags: 0,
+                    down: true,
+                },
+                Event::Keyboard {
+                    key: 0x73,
+                    modifiers: 4,
+                    flags: 0,
+                    down: false,
+                },
+                key(0x12, false),
+            ])
+            .is_empty()
+    );
+    assert_eq!(calls(), [described(&[injector.key_scan(0x73, true, 0)])]);
+    assert_eq!(injector.deferred_key_releases.len(), 2);
+    for entry in &mut injector.deferred_key_releases {
+        entry.due = Instant::now() - Duration::from_millis(1);
+    }
+    injector.due().unwrap();
+    assert_eq!(
+        calls(),
+        [
+            described(&[injector.key_scan(0x73, false, 0)]),
+            described(&[injector.key_scan(0xa4, false, 0)]),
+        ]
+    );
+    assert!(injector.keys.is_empty());
+
+    // 3. Rapid double-tap of F5 before 25 ms flushes the first release before re-pressing.
+    assert!(
+        injector
+            .apply_all(&[
+                key(0x74, true),
+                key(0x74, false),
+                key(0x74, true),
+                key(0x74, false),
+            ])
+            .is_empty()
+    );
+    assert_eq!(
+        calls(),
+        [
+            described(&[injector.key_scan(0x74, true, 0)]),
+            described(&[injector.key_scan(0x74, false, 0)]),
+            described(&[injector.key_scan(0x74, true, 0)]),
+        ]
+    );
+    assert_eq!(injector.deferred_key_releases.len(), 1);
+    // Disconnect/release_all immediately releases deferred keys so nothing sticks.
+    injector.release_all();
+    assert_eq!(calls(), [described(&[injector.key_scan(0x74, false, 0)])]);
+    assert!(injector.keys.is_empty());
+    assert!(injector.deferred_key_releases.is_empty());
+    assert!(!HELD.lock().unwrap().contains_key(&(true, 0x74)));
+
+    // 4. Normal physical key held >= 5 ms releases immediately with zero added latency.
+    injector.apply(&key(0x75, true)).unwrap();
+    let _ = calls();
+    injector
+        .key_pressed_at
+        .insert(0x75, Instant::now() - Duration::from_millis(20));
+    injector.apply(&key(0x75, false)).unwrap();
+    assert_eq!(calls(), [described(&[injector.key_scan(0x75, false, 0)])]);
+    assert!(injector.deferred_key_releases.is_empty());
+    assert!(injector.keys.is_empty());
+}

@@ -273,6 +273,35 @@ fn keyboard_codes_drop_moonlights_high_byte() {
         }
     );
 }
+#[test]
+fn xbox_moonlight_fkeys_decode_with_or_without_high_prefix() {
+    // Stock Xbox Moonlight sends raw Windows VirtualKey values (0x0070..=0x007B, without
+    // Moonlight-qt's 0x8000 high bit, flags=0), and ReactOS KBDTABLES entries with KBDEXT/KNUMS
+    // bits in the high byte.
+    for (idx, vk) in (0x70u16..=0x7B).enumerate() {
+        for high in [0x0000u16, 0x8000u16] {
+            for (magic, down) in [(3u32, true), (4u32, false)] {
+                let mut pkt = [0u8; 14];
+                pkt[..4].copy_from_slice(&10u32.to_be_bytes());
+                pkt[4..8].copy_from_slice(&magic.to_le_bytes());
+                pkt[8] = 0; // flags
+                pkt[9..11].copy_from_slice(&(vk | high).to_le_bytes());
+                pkt[11] = 0; // modifiers
+                assert_eq!(
+                    decode(&pkt).unwrap(),
+                    Input::Keyboard {
+                        key: vk,
+                        modifiers: 0,
+                        flags: 0,
+                        down,
+                    },
+                    "F{} with high={high:#06x} down={down}",
+                    idx + 1
+                );
+            }
+        }
+    }
+}
 fn controller_touch(touchpad: u8, event: u8, pointer: u32, x: f32) -> Input {
     Input::ControllerTouch {
         id: 2,

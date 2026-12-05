@@ -443,3 +443,59 @@ fn due_repeat_acquires_send_order_and_drops_held_before_send() {
         "Injector::due() must drop HELD before SendInput"
     );
 }
+#[test]
+fn function_keys_f1_through_f24_map_to_expected_scancodes_and_vks() {
+    let expected_scans: [(u16, u16); 24] = [
+        (0x70, 0x3B),
+        (0x71, 0x3C),
+        (0x72, 0x3D),
+        (0x73, 0x3E),
+        (0x74, 0x3F),
+        (0x75, 0x40),
+        (0x76, 0x41),
+        (0x77, 0x42),
+        (0x78, 0x43),
+        (0x79, 0x44),
+        (0x7A, 0x57),
+        (0x7B, 0x58),
+        (0x7C, 0x64),
+        (0x7D, 0x65),
+        (0x7E, 0x66),
+        (0x7F, 0x67),
+        (0x80, 0x68),
+        (0x81, 0x69),
+        (0x82, 0x6A),
+        (0x83, 0x6B),
+        (0x84, 0x6C),
+        (0x85, 0x6D),
+        (0x86, 0x6E),
+        (0x87, 0x76),
+    ];
+    for (vk, scan) in expected_scans {
+        for down in [true, false] {
+            let norm = keyboard(keyboard_identity(vk, 0), down, 0);
+            assert_eq!(norm.wVk, VIRTUAL_KEY(0));
+            assert_eq!(norm.wScan, scan);
+            assert_eq!(
+                norm.dwFlags,
+                KEYEVENTF_SCANCODE
+                    | if down {
+                        KEYBD_EVENT_FLAGS(0)
+                    } else {
+                        KEYEVENTF_KEYUP
+                    }
+            );
+            let non_norm = keyboard(keyboard_identity(vk, 0), down, 1);
+            assert_eq!(non_norm.wVk, VIRTUAL_KEY(vk));
+            assert_eq!(non_norm.wScan, 0);
+            assert_eq!(
+                non_norm.dwFlags,
+                if down {
+                    KEYBD_EVENT_FLAGS(0)
+                } else {
+                    KEYEVENTF_KEYUP
+                }
+            );
+        }
+    }
+}
