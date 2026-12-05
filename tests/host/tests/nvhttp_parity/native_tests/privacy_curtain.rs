@@ -2,86 +2,61 @@
 use super::*;
 use rubylight_native_api::privacy_curtain::{PrivacyCurtainMode, PrivacyCurtainStatus};
 
+async fn toggle(s: &Setup, body: &str) -> Reply {
+    send(
+        &s.f,
+        true,
+        &s.connection,
+        "POST",
+        &format!("{PREFIX}/session/privacy-curtain"),
+        Some("application/json"),
+        body.as_bytes().to_vec(),
+    )
+    .await
+}
+
 #[tokio::test]
 async fn privacy_curtain_status_matches_fixture_and_enforces_permissions() {
-    let f = Fixture::new();
-    let viewer = device(&f, "viewer", LIST | VIEW_BIT, false);
-    let list_only = device(&f, "list-only", LIST, false);
-    let launcher = device(&f, "launcher", ALL, false);
+    // List-only device is not advertised the capability and gets 403 on GET.
+    let list_only = Setup::with(LIST);
+    let caps: Capabilities =
+        serde_json::from_slice(&list_only.get("/capabilities").await.body).unwrap();
+    assert!(!caps.features.iter().any(|f| f == "session.privacy_curtain"));
+    list_only
+        .get("/session/privacy-curtain")
+        .await
+        .assert_error(403, "permission_required");
 
-    // List-only device gets 403 permission_required on GET.
-    let denied = send(
-        &f,
-        true,
-        &list_only,
-        "GET",
-        &format!("{PREFIX}/session/privacy-curtain"),
-        None,
-        vec![],
-    )
-    .await;
-    assert_eq!(denied.status, StatusCode::FORBIDDEN);
-    assert_eq!(denied.json()["error"]["code"], "permission_required");
+    // Viewer is advertised the capability, reads exact fixture shape with Cache-Control: no-store,
+    // and gets 403 when attempting to POST toggle without LAUNCH permission.
+    let viewer = Setup::with(LIST | VIEW_BIT);
+    let caps: Capabilities =
+        serde_json::from_slice(&viewer.get("/capabilities").await.body).unwrap();
+    assert!(caps.features.iter().any(|f| f == "session.privacy_curtain"));
 
-    // Viewer can read GET and gets Cache-Control: no-store and exact fixture shape.
-    let reply = send(
-        &f,
-        true,
-        &viewer,
-        "GET",
-        &format!("{PREFIX}/session/privacy-curtain"),
-        None,
-        vec![],
-    )
-    .await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.cache_control.as_deref(), Some("no-store"));
+    let reply = viewer.get("/session/privacy-curtain").await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
     let expected: PrivacyCurtainStatus = serde_json::from_str(include_str!(
-        "../../../../client/protocol/native-api/tests/fixtures/privacy_curtain.json"
+        "../../../../../client/protocol/native-api/tests/fixtures/privacy_curtain.json"
     ))
     .unwrap();
     let actual: PrivacyCurtainStatus = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(actual, expected);
 
-    // Viewer without LAUNCH cannot POST toggle.
-    let post_denied = send(
-        &f,
-        true,
-        &viewer,
-        "POST",
-        &format!("{PREFIX}/session/privacy-curtain"),
-        Some("application/json"),
-        br#"{"mode":"blank"}"#.to_vec(),
-    )
-    .await;
-    assert_eq!(post_denied.status, StatusCode::FORBIDDEN);
+    toggle(&viewer, r#"{"mode":"blank"}"#)
+        .await
+        .assert_error(403, "permission_required");
 
-    // Launcher with unknown field gets 400 invalid_request.
-    let bad = send(
-        &f,
-        true,
-        &launcher,
-        "POST",
-        &format!("{PREFIX}/session/privacy-curtain"),
-        Some("application/json"),
-        br#"{"mode":"blank","extra":1}"#.to_vec(),
-    )
-    .await;
-    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
-    assert_eq!(bad.json()["error"]["code"], "invalid_request");
+    // Launcher gets 400 invalid_request on unknown fields, and 200 on valid mode.
+    let launcher = Setup::new();
+    toggle(&launcher, r#"{"mode":"blank","extra":1}"#)
+        .await
+        .assert_error(400, "invalid_request");
 
-    // Launcher posting valid mode succeeds (idle host stays off).
-    let ok = send(
-        &f,
-        true,
-        &launcher,
-        "POST",
-        &format!("{PREFIX}/session/privacy-curtain"),
-        Some("application/json"),
-        br#"{"mode":"off"}"#.to_vec(),
-    )
-    .await;
-    assert_eq!(ok.status, StatusCode::OK);
+    let ok = toggle(&launcher, r#"{"mode":"off"}"#).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.text());
+    assert_eq!(ok.headers[header::CACHE_CONTROL], "no-store");
     let status: PrivacyCurtainStatus = serde_json::from_slice(&ok.body).unwrap();
     assert_eq!(status.mode, PrivacyCurtainMode::Off);
     assert!(!status.active);

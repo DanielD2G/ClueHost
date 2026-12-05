@@ -360,9 +360,30 @@ mod tests {
         }
     }
 
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "rubylight-privacy-curtain-{tag}-{}-{}",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn guard_raises_curtain_writes_journal_and_tears_down_on_drop() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = TempDir::new("guard");
         let backend = Arc::new(FakeBackend {
             raises: AtomicUsize::new(0),
             monitors: 2,
@@ -390,7 +411,7 @@ mod tests {
 
     #[test]
     fn emergency_dismiss_and_live_toggle_work_safely() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = TempDir::new("dismiss");
         let backend = Arc::new(FakeBackend {
             raises: AtomicUsize::new(0),
             monitors: 1,
