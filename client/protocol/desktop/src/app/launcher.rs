@@ -863,6 +863,9 @@ impl App {
         } else {
             self.hdr_probed_for_settings = false;
         }
+        if self.launcher.screen == Screen::HdrCalibration {
+            self.launcher.hdr_calibration_output_hdr = sdl::hdr_available(self.renderer);
+        }
         let mut commands = Vec::new();
         let launcher = &mut self.launcher;
         let hosts_view = self.hosts.ui_view();
@@ -907,6 +910,8 @@ impl App {
         let calibrating = self.launcher.screen == Screen::HdrCalibration;
         if calibrating {
             self.launcher.hdr_calibration_output_hdr = sdl::hdr_available(self.renderer);
+        } else {
+            self.hdr_cal_painter.release();
         }
         // Before the frame's commands, so a cover it asks for is sized for this window.
         self.hosts.covers_shown(&self.gui.ctx, &self.store);

@@ -555,10 +555,14 @@ fn hdr_calibrations_store_round_trips_per_display() {
     let dir = std::env::temp_dir().join(format!("nightjar-hdr-cal-store-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::at(dir.clone()).unwrap();
-    assert!(store.hdr_calibrations().is_empty());
+    assert!(store.hdr_calibrations().displays.is_empty());
 
     let mut cal = nightjar_policy::hdr_calibration::CalibrationStore::default();
-    let vol = rubylight_protocol::hdr_calibration::HdrCalibrationVolume::new(0, 1600, 450);
+    let vol = rubylight_protocol::hdr_calibration::HdrCalibrationVolume {
+        min_millinits: 0,
+        peak_nits: 1600,
+        max_fall_nits: 450,
+    };
     cal.set("external:LG C4", "LG C4", vol);
     store.save_hdr_calibrations(&cal).unwrap();
 

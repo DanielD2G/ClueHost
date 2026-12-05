@@ -209,6 +209,12 @@ public class HdrCalibrationPatternView extends View {
     }
 
     @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        refreshSwatches();
+    }
+
+    @Override
     protected void onDetachedFromWindow() {
         releaseSwatches();
         super.onDetachedFromWindow();

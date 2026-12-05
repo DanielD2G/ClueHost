@@ -825,11 +825,15 @@ impl Streaming {
         (self.held_anchor, self.held_clock, self.held_stats) = Default::default();
         self.display_change = Some(Instant::now());
         if self.facts.display_caps && self.facts.role != AppRole::InputOnly {
-            let caps = self
-                .plan
-                .hdr_calibration
-                .map(rubylight_protocol::hdr_calibration::HdrCalibrationVolume::to_display_caps)
-                .unwrap_or_else(|| crate::sdl::display_caps(renderer));
+            let os_caps = crate::sdl::display_caps(renderer);
+            let caps = if self.facts.hdr && os_caps.hdr {
+                self.plan
+                    .hdr_calibration
+                    .map(rubylight_protocol::hdr_calibration::HdrCalibrationVolume::to_display_caps)
+                    .unwrap_or(os_caps)
+            } else {
+                os_caps
+            };
             let _ = self.session.send(ClientMessage::DisplayCaps(caps));
         }
     }
