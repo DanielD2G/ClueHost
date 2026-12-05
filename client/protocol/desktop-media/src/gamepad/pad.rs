@@ -144,7 +144,8 @@ impl Pad {
         crate::dualsense_bt_audio::supports_bt_audio_os(std::env::consts::OS)
             && unsafe {
                 SDL_GetGamepadType(self.handle) == SDL_GAMEPAD_TYPE_PS5
-                    && SDL_GetGamepadConnectionState(self.handle) == SDL_JOYSTICK_CONNECTION_WIRELESS
+                    && SDL_GetGamepadConnectionState(self.handle)
+                        == SDL_JOYSTICK_CONNECTION_WIRELESS
             }
     }
 
