@@ -146,6 +146,76 @@ pub fn header(status: Status, app: Option<&str>) -> String {
     }
 }
 
+/// Minimum bitrate offered by the tray quick-control menu (2 Mbps).
+pub const MIN_BITRATE_KBPS: u32 = 2_000;
+
+/// Preset steps (in kbps) offered in the tray's live bitrate submenu, filtered by the stream's cap.
+pub const BITRATE_PRESETS_KBPS: &[u32] = &[
+    5_000, 10_000, 20_000, 35_000, 50_000, 75_000, 100_000, 150_000, 200_000, 300_000, 500_000,
+];
+
+/// Tolerance (in kbps) when matching the live stream bitrate to a preset checkmark.
+const ACTIVE_PRESET_TOLERANCE_KBPS: u32 = 250;
+
+/// Live stream bitrate snapshot shown in the tray menu while a stream is active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveBitrate {
+    pub current_kbps: u32,
+    pub ceiling_kbps: u32,
+}
+
+/// Format a bitrate in kbps for concise tray menu labels ("500 kbps", "2.5 Mbps", "50 Mbps").
+pub fn format_bitrate(kbps: u32) -> String {
+    if kbps < 1_000 {
+        return format!("{kbps} kbps");
+    }
+    let mbps = kbps / 1_000;
+    let tenths = (kbps % 1_000) / 100;
+    if tenths == 0 {
+        format!("{mbps} Mbps")
+    } else {
+        format!("{mbps}.{tenths} Mbps")
+    }
+}
+
+/// Clamp `kbps` to the tray control bounds `[min_floor, ceiling]`.
+pub fn clamp_bitrate_kbps(kbps: u32, ceiling_kbps: u32) -> u32 {
+    let ceiling = ceiling_kbps.max(1);
+    let floor = MIN_BITRATE_KBPS.min(ceiling);
+    kbps.clamp(floor, ceiling)
+}
+
+/// Apply a signed quick-adjust delta (in kbps) to `current_kbps`, clamped to valid bounds.
+pub fn adjust_bitrate_kbps(current_kbps: u32, delta_kbps: i32, ceiling_kbps: u32) -> u32 {
+    let next = if delta_kbps >= 0 {
+        current_kbps.saturating_add(delta_kbps as u32)
+    } else {
+        current_kbps.saturating_sub(delta_kbps.unsigned_abs())
+    };
+    clamp_bitrate_kbps(next, ceiling_kbps)
+}
+
+/// Preset bitrates available up to `ceiling_kbps` (ascending, deduplicated).
+pub fn bitrate_presets(ceiling_kbps: u32) -> Vec<u32> {
+    let ceiling = ceiling_kbps.max(1);
+    let mut list: Vec<u32> = BITRATE_PRESETS_KBPS
+        .iter()
+        .copied()
+        .filter(|&kbps| kbps <= ceiling)
+        .collect();
+    if ceiling >= MIN_BITRATE_KBPS && list.last().copied() != Some(ceiling) {
+        list.push(ceiling);
+    } else if list.is_empty() {
+        list.push(ceiling);
+    }
+    list
+}
+
+/// Whether `current_kbps` matches `preset_kbps` closely enough to display the active checkmark.
+pub fn is_active_bitrate(current_kbps: u32, preset_kbps: u32) -> bool {
+    current_kbps.abs_diff(preset_kbps) <= ACTIVE_PRESET_TOLERANCE_KBPS
+}
+
 /// A line of the tray's menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
@@ -156,6 +226,12 @@ pub enum Item {
         action: Action,
         label: String,
         enabled: bool,
+        checked: bool,
+    },
+    /// Nested popup submenu (such as live bitrate quick control during active streaming).
+    Submenu {
+        label: String,
+        items: Vec<Item>,
     },
 }
 
@@ -164,12 +240,80 @@ fn entry(action: Action, label: impl Into<String>) -> Item {
         action,
         label: label.into(),
         enabled: true,
+        checked: false,
+    }
+}
+
+/// Build the live stream bitrate quick-adjust + preset submenu.
+pub fn bitrate_submenu(live: LiveBitrate) -> Item {
+    let ceiling = live.ceiling_kbps.max(1);
+    let floor = MIN_BITRATE_KBPS.min(ceiling);
+    let presets = bitrate_presets(ceiling);
+    let matched_preset = presets.iter().any(|&p| is_active_bitrate(live.current_kbps, p));
+
+    let mut sub = Vec::new();
+    if !matched_preset {
+        sub.push(Item::Header(format!(
+            "Current: {}",
+            format_bitrate(live.current_kbps)
+        )));
+        sub.push(Item::Separator);
+    }
+    sub.extend([
+        Item::Entry {
+            action: Action::AdjustBitrateKbps(10_000),
+            label: "+10 Mbps".to_owned(),
+            enabled: live.current_kbps < ceiling,
+            checked: false,
+        },
+        Item::Entry {
+            action: Action::AdjustBitrateKbps(5_000),
+            label: "+5 Mbps".to_owned(),
+            enabled: live.current_kbps < ceiling,
+            checked: false,
+        },
+        Item::Entry {
+            action: Action::AdjustBitrateKbps(-5_000),
+            label: "-5 Mbps".to_owned(),
+            enabled: live.current_kbps > floor,
+            checked: false,
+        },
+        Item::Entry {
+            action: Action::AdjustBitrateKbps(-10_000),
+            label: "-10 Mbps".to_owned(),
+            enabled: live.current_kbps > floor,
+            checked: false,
+        },
+        Item::Separator,
+    ]);
+    for preset in presets {
+        sub.push(Item::Entry {
+            action: Action::SetBitrateKbps(preset),
+            label: format_bitrate(preset),
+            enabled: true,
+            checked: is_active_bitrate(live.current_kbps, preset),
+        });
+    }
+    Item::Submenu {
+        label: format!("Live bitrate ({})", format_bitrate(live.current_kbps)),
+        items: sub,
     }
 }
 
 /// The status-first menu. `hide_controls` leaves out what changes the host
 /// or ends a stream, as before.
 pub fn menu(status: Status, app: Option<&str>, hide_controls: bool) -> Vec<Item> {
+    menu_with_bitrate(status, app, hide_controls, None)
+}
+
+/// The status-first menu with optional live bitrate control while streaming.
+/// Has zero extra items when idle or when `hide_controls` is enabled.
+pub fn menu_with_bitrate(
+    status: Status,
+    app: Option<&str>,
+    hide_controls: bool,
+    bitrate: Option<LiveBitrate>,
+) -> Vec<Item> {
     let mut items = vec![
         Item::Header(header(status, app)),
         Item::Separator,
@@ -178,8 +322,13 @@ pub fn menu(status: Status, app: Option<&str>, hide_controls: bool) -> Vec<Item>
         entry(Action::EnterPin, "Enter PIN"),
     ];
     if !hide_controls {
+        items.push(Item::Separator);
+        if status == Status::Streaming
+            && let Some(live) = bitrate
+        {
+            items.push(bitrate_submenu(live));
+        }
         items.extend([
-            Item::Separator,
             entry(Action::StopSessions, "Stop streams and restore displays"),
             Item::Entry {
                 action: Action::QuitApp,
@@ -188,6 +337,7 @@ pub fn menu(status: Status, app: Option<&str>, hide_controls: bool) -> Vec<Item>
                     None => "No app running".to_owned(),
                 },
                 enabled: app.is_some(),
+                checked: false,
             },
         ]);
     }

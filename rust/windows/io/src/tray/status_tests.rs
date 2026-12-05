@@ -224,6 +224,96 @@ fn the_menu_leads_with_the_status_and_keeps_every_entry() {
     );
 }
 
+#[test]
+fn tray_bitrate_formatting_bounds_presets_and_active_checkmark() {
+    assert_eq!(format_bitrate(500), "500 kbps");
+    assert_eq!(format_bitrate(2_000), "2 Mbps");
+    assert_eq!(format_bitrate(2_500), "2.5 Mbps");
+    assert_eq!(format_bitrate(50_000), "50 Mbps");
+    assert_eq!(format_bitrate(150_000), "150 Mbps");
+
+    assert_eq!(clamp_bitrate_kbps(500, 100_000), MIN_BITRATE_KBPS);
+    assert_eq!(clamp_bitrate_kbps(250_000, 100_000), 100_000);
+    assert_eq!(adjust_bitrate_kbps(20_000, 5_000, 100_000), 25_000);
+    assert_eq!(adjust_bitrate_kbps(5_000, -10_000, 100_000), MIN_BITRATE_KBPS);
+    assert_eq!(adjust_bitrate_kbps(95_000, 10_000, 100_000), 100_000);
+
+    // Custom ceiling appends itself when not a standard preset.
+    let presets = bitrate_presets(42_000);
+    assert_eq!(presets, vec![5_000, 10_000, 20_000, 35_000, 42_000]);
+
+    // Idle menu never includes bitrate submenu (zero clutter/overhead when idle).
+    let idle = menu_with_bitrate(
+        Status::Idle,
+        None,
+        false,
+        Some(LiveBitrate {
+            current_kbps: 20_000,
+            ceiling_kbps: 100_000,
+        }),
+    );
+    assert!(!idle.iter().any(|item| matches!(item, Item::Submenu { .. })));
+
+    // hide_controls also suppresses the live bitrate submenu.
+    let hidden = menu_with_bitrate(
+        Status::Streaming,
+        Some("Portal 2"),
+        true,
+        Some(LiveBitrate {
+            current_kbps: 20_000,
+            ceiling_kbps: 100_000,
+        }),
+    );
+    assert!(!hidden.iter().any(|item| matches!(item, Item::Submenu { .. })));
+
+    // Streaming with a matching preset shows checkmark on 50 Mbps.
+    let streaming = menu_with_bitrate(
+        Status::Streaming,
+        Some("Portal 2"),
+        false,
+        Some(LiveBitrate {
+            current_kbps: 50_000,
+            ceiling_kbps: 100_000,
+        }),
+    );
+    let sub = streaming
+        .iter()
+        .find_map(|item| match item {
+            Item::Submenu { label, items } => Some((label.as_str(), items.as_slice())),
+            _ => None,
+        })
+        .expect("streaming menu must include live bitrate submenu");
+    assert_eq!(sub.0, "Live bitrate (50 Mbps)");
+    assert!(sub.1.iter().any(|i| matches!(
+        i,
+        Item::Entry {
+            action: Action::SetBitrateKbps(50_000),
+            checked: true,
+            ..
+        }
+    )));
+    assert!(sub.1.iter().any(|i| matches!(
+        i,
+        Item::Entry {
+            action: Action::AdjustBitrateKbps(5_000),
+            enabled: true,
+            ..
+        }
+    )));
+
+    // Non-preset rate shows a "Current: 42 Mbps" header and leaves presets unchecked.
+    let custom = bitrate_submenu(LiveBitrate {
+        current_kbps: 42_000,
+        ceiling_kbps: 100_000,
+    });
+    let Item::Submenu { label, items } = custom else {
+        panic!("expected submenu");
+    };
+    assert_eq!(label, "Live bitrate (42 Mbps)");
+    assert_eq!(items[0], Item::Header("Current: 42 Mbps".into()));
+    assert!(!items.iter().any(|i| matches!(i, Item::Entry { checked: true, .. })));
+}
+
 /// Each status at 16/24/32/48 px through the real GDI path, on a light and a dark
 /// taskbar strip, magnified 8x: `RUBYLIGHT_TRAY_DUMP_DIR=<folder>` turns it on.
 #[test]
