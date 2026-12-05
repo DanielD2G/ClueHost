@@ -93,6 +93,7 @@ final class ControllerContextLifecycle {
         handler.usbDeviceContexts.clear();
         handler.waveformControllers.clear();
         handler.inputDeviceContexts.clear();
+        handler.joyCon.clear();
         handler.defaultContext.destroy();
         if (handler.handheldContext != handler.defaultContext) handler.handheldContext.destroy();
         handler.deviceVibratorForPlayerOne = false;
@@ -350,7 +351,10 @@ final class ControllerContextLifecycle {
                 hasKeys, context.hasPaddles, context.hasShare, context.buttonMap.targetButtonFlags(),
                 hasHatX, hasHatY, hasClickpad);
 
-        short capabilities = 0;
+        JoyConControllerSupport.ArrivalContribution joyConContrib = handler.joyCon.arrivalContribution(context);
+        baseSupportedButtons |= joyConContrib.supportedButtonFlags;
+
+        short capabilities = joyConContrib.capabilities;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (context.quadVibrators) {
                 capabilities |= MoonBridge.LI_CCAP_RUMBLE | MoonBridge.LI_CCAP_TRIGGER_RUMBLE;
@@ -388,8 +392,9 @@ final class ControllerContextLifecycle {
         }
 
         int[] arrivalOut = new int[4];
+        boolean hasMotionSensors = context.sensorManager != null || joyConContrib.peerHasSensors;
         NightjarInputJni.computeInputDeviceArrival(
-                type, baseSupportedButtons, capabilities, context.sensorManager != null,
+                type, baseSupportedButtons, capabilities, hasMotionSensors,
                 context.buttonMap.connectAs(), context.buttonMap.targetButtonFlags(),
                 handler.slots.carriesTouchpadButton(context), handler.steamControlsSession, handler.onscreenOwnPlayerSession,
                 context.controllerNumber, arrivalOut);

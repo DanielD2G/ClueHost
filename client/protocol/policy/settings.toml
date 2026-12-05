@@ -3479,6 +3479,14 @@ scope = "global"
 advice = "Off until a PIN is set. Asks for a PIN to open Nightjar or to start a stream. A forgotten PIN can only be reset by clearing Nightjar's app data in Android's settings, which also removes paired PCs."
 
 [[android_setting]]
+key = "backup_and_sync"
+category = "category_ui_settings"
+tier = "more"
+kind = "action"
+scope = "global"
+advice = "Exports or restores a password-encrypted AES-256-GCM backup of Nightjar preferences, per-PC/per-game profiles, and custom touch layouts with a pre-apply diff preview. Optionally syncs backups to a user-selected Android Storage Access Framework folder with zero storage permissions; private TLS pairing keys are excluded unless explicitly opted in."
+
+[[android_setting]]
 key = "help"
 category = "category_app_main"
 tier = "main"

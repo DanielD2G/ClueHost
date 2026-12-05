@@ -413,6 +413,11 @@ public class HostStreamSettings extends NightjarActivity {
     void showHostAdministration() {
         String url = ServerHelper.getHostSettingsUrl(computer);
         if (url == null) return;
+        if (computer != null && computer.serverCert != null) {
+            startActivity(com.limelight.HostWebUiActivity.createIntent(
+                    this, url, computer.displayName(), computer.serverCert));
+            return;
+        }
         AlertDialog dialog = new NavigationDialogBuilder(this)
                 .setTitle(R.string.host_administration_menu)
                 .setMessage(getString(R.string.host_administration_help, url))

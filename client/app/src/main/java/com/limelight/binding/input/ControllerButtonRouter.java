@@ -43,8 +43,14 @@ final class ControllerButtonRouter {
         if (context.modeIsSelect) quirks |= NightjarInputJni.QUIRK_MODE_IS_SELECT;
         if (context.searchIsMode) quirks |= NightjarInputJni.QUIRK_SEARCH_IS_MODE;
 
+        int rawKeyCode = event.getKeyCode();
+        int rawScanCode = event.getScanCode();
+        if (context.joyCon != null) {
+            rawKeyCode = context.joyCon.remapKey(rawKeyCode, rawScanCode);
+        }
+
         int mapped = NightjarInputJni.remapKeyEvent(
-                handler.prefConfig.backAsGuide, event.getKeyCode(), event.getScanCode(),
+                handler.prefConfig.backAsGuide, rawKeyCode, rawScanCode,
                 event.getFlags(), event.hasNoModifiers(), context.vendorId, context.productId,
                 Build.VERSION.SDK_INT, quirks, remapOut);
         if ((remapOut[0] & 1) != 0) {

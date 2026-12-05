@@ -177,6 +177,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     final ControllerGamepadRouter gamepad = new ControllerGamepadRouter(this);
     final ControllerButtonRouter buttons = new ControllerButtonRouter(this);
     final ControllerUsbRouter usb = new ControllerUsbRouter(this);
+    final JoyConControllerSupport joyCon = new JoyConControllerSupport(inputDeviceContexts::get);
 
     public ControllerHandler(Activity activityContext, NvConnection conn, GameGestures gestures, PreferenceConfiguration prefConfig) {
         this.activityContext = activityContext;
@@ -630,6 +631,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public int emulatingButtonFlags = 0;
         public boolean hasSelect, hasMode, hasPaddles, hasShare, needsClickpadEmulation, hasHardwareDpadKeys;
         public long lastLbUpTime = 0, lastRbUpTime = 0, startDownTime = 0;
+        JoyConMapping.DeviceState joyCon;
         boolean destroyed;
 
         public final Runnable batteryStateUpdateRunnable = new Runnable() {

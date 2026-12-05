@@ -57,11 +57,16 @@ public class GameKeyboardOverlayTest {
         Game game = game(new RecordingConnection());
         int softInputMode = game.getPackageManager().getActivityInfo(
                 new ComponentName(game, Game.class), 0).softInputMode;
-        // StreamView must retain text-editor support for the explicit keyboard action, but
-        // its initial focus must not trigger Android's large-screen automatic IME policy.
+        // StreamView stays out of text-editor mode by default so Android 13+ stylus handwriting
+        // IMEs never hijack pen strokes, and exposes an InputConnection only when explicitly enabled.
         assertEquals(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN,
                 softInputMode & WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE);
-        assertTrue(new StreamView(game).onCheckIsTextEditor());
+        StreamView stream = new StreamView(game);
+        assertFalse(stream.onCheckIsTextEditor());
+        assertNull(stream.onCreateInputConnection(new EditorInfo()));
+        stream.setTextInputEnabled(true);
+        assertTrue(stream.onCheckIsTextEditor());
+        assertNotNull(stream.onCreateInputConnection(new EditorInfo()));
     }
 
     @Test

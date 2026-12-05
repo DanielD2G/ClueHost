@@ -183,6 +183,9 @@ final class HostCapsule {
             case HostMenu.FILES:
                 activity.startActivity(FileTransferActivity.forPc(activity, details.uuid));
                 break;
+            case HostMenu.WEB_UI:
+                com.limelight.HostWebUiActivity.openForComputer(activity, details);
+                break;
             case HostMenu.PC_SETTINGS:
                 HostStreamSettings.show(activity, details.uuid, details.displayName());
                 break;

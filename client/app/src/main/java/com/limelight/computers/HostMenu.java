@@ -54,6 +54,7 @@ public final class HostMenu {
     public static final int SHUT_DOWN = 23;
     public static final int UPDATE_HOST = 24;
     public static final int PAIR_ANOTHER = 25;
+    public static final int WEB_UI = 26;
 
     private HostMenu() {
     }
@@ -173,6 +174,9 @@ public final class HostMenu {
         }
         if (offersFiles(details, state)) {
             add(sheet, onAction, FILES, R.drawable.ic_files, activity.getString(R.string.files_menu));
+        }
+        if (offersWebUi(details, state)) {
+            add(sheet, onAction, WEB_UI, R.drawable.ic_web, activity.getString(R.string.host_administration_menu));
         }
         add(sheet, onAction, PC_SETTINGS, R.drawable.ic_settings, activity.getString(R.string.pc_menu_settings));
         add(sheet, onAction, RENAME, R.drawable.ic_edit, activity.getString(R.string.host_menu_rename));
@@ -325,6 +329,12 @@ public final class HostMenu {
     static boolean offersFiles(ComputerDetails details, PcGridAdapter.RowState state) {
         boolean ready = state == PcGridAdapter.RowState.RUNNING || state == PcGridAdapter.RowState.READY;
         return ready && details.caps.has(HostCapabilities.Feature.NATIVE_API);
+    }
+
+    /** Embedded host Web Console on a paired, online PC whose Web UI URL is known. */
+    public static boolean offersWebUi(ComputerDetails details, PcGridAdapter.RowState state) {
+        boolean ready = state == PcGridAdapter.RowState.RUNNING || state == PcGridAdapter.RowState.READY;
+        return ready && details != null && com.limelight.utils.ServerHelper.getHostSettingsUrl(details) != null;
     }
 
     private static void add(ActionSheet sheet, IntConsumer onAction, int action, int icon, String label) {

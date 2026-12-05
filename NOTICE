@@ -307,7 +307,16 @@ Nightjar's soft keyboard for the host's text fields
 only for focus that follows the user's own input, does not reopen a keyboard the user
 closed for the same field, and moves the stream up over the keyboard with V+'s viewport
 offset (RemoteTextContextPolicy.kt, ImeAvoidanceSession.kt) instead of resizing the
-window.
+window. Nightjar Android's stylus auto-handwriting isolation and temporary InputConnection
+lifecycle (StreamView.java, GameHostTextInput.java; PR #863), Android 16.1+ physical
+keyboard capture across main and external displays (PhysicalKeyboardCapture.java; PR #866),
+Nintendo Joy-Con Left+Right combining and Linux BTN_DPAD_* scan-code fallback
+(JoyConPairing.java, JoyConMapping.java, JoyConControllerSupport.java), password-encrypted
+full-client backup and SAF folder sync workflow (backup/BackupCrypto.java,
+ClientBackupManager.java, BackupSyncActivity.java), configurable Android home-screen PC
+widgets (widget/PcWidgetProvider.java, WidgetConfigurationActivity.java), and embedded
+TLS-pinned host web console viewer (HostWebUiActivity.java, hardened to fail-closed X.509
+SHA-256 pinning) are adapted from or inspired by Moonlight V+ (commit 5840bab3, GPL-3.0).
 
 Composite DualSense haptics
 

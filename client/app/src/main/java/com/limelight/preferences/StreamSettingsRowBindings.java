@@ -443,6 +443,13 @@ final class StreamSettingsRowBindings {
             com.limelight.pin.PinLockSettingsActivity.open(fragment.getActivity());
             return true;
         });
+        Preference backupAndSync = fragment.findPreference("backup_and_sync");
+        if (backupAndSync != null) {
+            backupAndSync.setOnPreferenceClickListener(preference -> {
+                com.limelight.backup.BackupSyncActivity.open(fragment.getActivity());
+                return true;
+            });
+        }
         fragment.findPreference("help").setOnPreferenceClickListener(preference -> {
             HelpLauncher.showHelp(fragment.getActivity());
             return true;

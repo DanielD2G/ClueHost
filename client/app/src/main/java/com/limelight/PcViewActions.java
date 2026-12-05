@@ -148,6 +148,10 @@ final class PcViewActions {
                 view.startActivity(FileTransferActivity.forPc(view, computer.details.uuid));
                 return true;
 
+            case HostMenu.WEB_UI:
+                HostWebUiActivity.openForComputer(view, computer.details);
+                return true;
+
             case HostMenu.REMOVE:
                 view.hostActions.confirmRemove(computer.details);
                 return true;

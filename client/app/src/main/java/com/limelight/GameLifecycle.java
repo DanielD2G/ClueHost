@@ -255,7 +255,13 @@ final class GameLifecycle {
         }
         game.overlays.teardownExternalOverlay();
         game.overlays.detachPerformanceOverlay();
+        if (game.streamView != null) {
+            game.streamView.setTextInputEnabled(false);
+        }
         if (game.externalPresentation != null) {
+            if (game.keyboardInput != null) {
+                game.keyboardInput.syncExternalDisplayKeyboardCapture(game.externalPresentation.getWindow(), false);
+            }
             game.externalPresentation.setOnDismissListener(null);
             game.externalPresentation.dismiss();
             game.externalPresentation = null;

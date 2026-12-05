@@ -39,13 +39,27 @@ final class ControllerSlotRouter {
 
     void onInputDeviceRemoved(int deviceId) {
         LimeLog.info("Bluetooth or Android controller detached");
+        ControllerHandler.InputDeviceContext joyConPeer = handler.joyCon.onDeviceRemoved(deviceId);
         ControllerHandler.InputDeviceContext context = handler.inputDeviceContexts.get(deviceId);
         if (context != null) {
             LimeLog.info("Removed controller: " + context.name + " (" + deviceId + ")");
+            // If this Joy-Con half held the slot reservation while its partner remains connected,
+            // hand the reservation over so the surviving half keeps the slot active.
+            if (joyConPeer != null && joyConPeer.assignedControllerNumber &&
+                    joyConPeer.controllerNumber == context.controllerNumber && context.reservedControllerNumber) {
+                joyConPeer.reservedControllerNumber = true;
+                context.reservedControllerNumber = false;
+            }
             // Out of the map first, so a built-in device no longer holds player 1 in the mask.
             handler.inputDeviceContexts.remove(deviceId);
             releaseControllerNumber(context);
             context.destroy();
+            if (joyConPeer != null && joyConPeer.assignedControllerNumber && !handler.stopped &&
+                    handler.inputDeviceContexts.containsKey(joyConPeer.id)) {
+                // Clear any buttons/axes contributed by the removed half and refresh capabilities.
+                handler.sendControllerInputPacket(joyConPeer);
+                joyConPeer.sendControllerArrival();
+            }
             if (context.external && context.assignedControllerNumber) announceBuiltInControls(context.controllerNumber);
         }
         announcePresence();
@@ -215,7 +229,14 @@ final class ControllerSlotRouter {
         if (context instanceof ControllerHandler.InputDeviceContext) {
             ControllerHandler.InputDeviceContext devContext = (ControllerHandler.InputDeviceContext) context;
             hasGamepadBtns = devContext.inputDevice != null && ControllerDeviceClassifier.hasGamepadButtons(devContext.inputDevice);
-            if (!devContext.hasJoystickAxes && hasGamepadBtns && handler.prefConfig.multiController) {
+            if (devContext.joyCon != null && devContext.joyCon.combineEnabled) {
+                handler.joyCon.refreshPairing(devContext);
+                ControllerHandler.InputDeviceContext joyConPeer = handler.joyCon.peer(devContext);
+                if (joyConPeer != null && joyConPeer.assignedControllerNumber) {
+                    associatedContext = joyConPeer;
+                }
+            }
+            if (associatedContext == null && !devContext.hasJoystickAxes && hasGamepadBtns && handler.prefConfig.multiController) {
                 InputDevice associatedDevice = InputDevice.getDevice(devContext.id + 1);
                 if (!ControllerDeviceClassifier.isAssociatedJoystick(devContext.inputDevice, associatedDevice)) {
                     associatedDevice = InputDevice.getDevice(devContext.id - 1);
@@ -269,6 +290,16 @@ final class ControllerSlotRouter {
             ControllerHandler.InputDeviceContext devContext = (ControllerHandler.InputDeviceContext) context;
 
             LimeLog.info(devContext.name + " (" + context.id + ") needs a controller number assigned");
+            if (devContext.joyCon != null && devContext.joyCon.combineEnabled &&
+                    associatedDeviceContext != null && associatedDeviceContext.assignedControllerNumber &&
+                    associatedDeviceContext.joyCon != null &&
+                    associatedDeviceContext.joyCon.side != devContext.joyCon.side) {
+                context.controllerNumber = associatedDeviceContext.controllerNumber;
+                context.assignedControllerNumber = true;
+                LimeLog.info("Combined Joy-Con half with " + associatedDeviceContext.name +
+                        " on controller " + context.controllerNumber);
+                return true;
+            }
             ControllerHandler.InputDeviceContext builtInPad = handler.onscreenOwnPlayerSession && !devContext.external && !devContext.hasJoystickAxes ?
                     builtInPad(true) : null;
             int builtInSlot = builtInPad != null ? builtInPad.controllerNumber : -1;
