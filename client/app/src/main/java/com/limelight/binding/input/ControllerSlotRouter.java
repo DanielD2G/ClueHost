@@ -58,7 +58,13 @@ final class ControllerSlotRouter {
                     handler.inputDeviceContexts.containsKey(joyConPeer.id)) {
                 // Clear any buttons/axes contributed by the removed half and refresh capabilities.
                 handler.sendControllerInputPacket(joyConPeer);
-                joyConPeer.sendControllerArrival();
+                if (joyConPeer.inputDevice != null) {
+                    joyConPeer.sendControllerArrival();
+                }
+                // If the surviving half (e.g. Left) had deferred motion to the removed Right half,
+                // re-evaluate motion sensor ownership so it seamlessly resumes streaming.
+                reapplyMotionRates(joyConPeer.controllerNumber,
+                        joyConPeer.gyroReportRateHz, joyConPeer.accelReportRateHz);
             }
             if (context.external && context.assignedControllerNumber) announceBuiltInControls(context.controllerNumber);
         }
@@ -254,6 +260,10 @@ final class ControllerSlotRouter {
             }
         }
         boolean notifyTypeChanged = false;
+        boolean recheckJoyConMotion = false;
+        short joyConSlot = 0;
+        short joyConGyroHz = 0;
+        short joyConAccelHz = 0;
         // Input on the main thread and launch preparation on the connection worker can both
         // assign a pad. Without one lock a pad could take two slots, or two pads share one.
         synchronized (handler) {
@@ -269,6 +279,17 @@ final class ControllerSlotRouter {
                             usbContext.deviceSensors = handler.deviceSensorManager;
                             notifyTypeChanged = ControllerHandler.motionOverridesType(usbContext.device.getType(), true, usbContext.buttonMap);
                         }
+                    } else if (context instanceof ControllerHandler.InputDeviceContext) {
+                        ControllerHandler.InputDeviceContext devContext = (ControllerHandler.InputDeviceContext) context;
+                        if (devContext.joyCon != null && devContext.joyCon.combineEnabled &&
+                                associatedContext != null && associatedContext.joyCon != null &&
+                                associatedContext.joyCon.side != devContext.joyCon.side &&
+                                (devContext.gyroReportRateHz != 0 || devContext.accelReportRateHz != 0)) {
+                            recheckJoyConMotion = true;
+                            joyConSlot = devContext.controllerNumber;
+                            joyConGyroHz = devContext.gyroReportRateHz;
+                            joyConAccelHz = devContext.accelReportRateHz;
+                        }
                     }
 
                     // Report attributes of this new controller to the host before releasing the lock
@@ -277,15 +298,31 @@ final class ControllerSlotRouter {
                 }
             }
         }
+        if (recheckJoyConMotion) {
+            reapplyMotionRates(joyConSlot, joyConGyroHz, joyConAccelHz);
+        }
         if (notifyTypeChanged) {
             handler.mainThreadHandler.post(() -> Toast.makeText(handler.activityContext,
                     R.string.toast_controller_type_changed, Toast.LENGTH_LONG).show());
         }
     }
 
-    private boolean assignControllerNumber(ControllerHandler.GenericControllerContext context,
-                                           boolean hasGamepadBtns,
-                                           ControllerHandler.InputDeviceContext associatedDeviceContext) {
+    /** Re-applies active host-requested motion rates so Joy-Con pair handoff/fallback updates listeners. */
+    void reapplyMotionRates(short controllerNumber, short gyroReportRateHz, short accelReportRateHz) {
+        if (handler.stopped) {
+            return;
+        }
+        if (gyroReportRateHz != 0) {
+            handler.motion.handleSetMotionEventState(controllerNumber, MoonBridge.LI_MOTION_TYPE_GYRO, gyroReportRateHz);
+        }
+        if (accelReportRateHz != 0) {
+            handler.motion.handleSetMotionEventState(controllerNumber, MoonBridge.LI_MOTION_TYPE_ACCEL, accelReportRateHz);
+        }
+    }
+
+    boolean assignControllerNumber(ControllerHandler.GenericControllerContext context,
+                                   boolean hasGamepadBtns,
+                                   ControllerHandler.InputDeviceContext associatedDeviceContext) {
         if (context instanceof ControllerHandler.InputDeviceContext) {
             ControllerHandler.InputDeviceContext devContext = (ControllerHandler.InputDeviceContext) context;
 
@@ -296,6 +333,8 @@ final class ControllerSlotRouter {
                     associatedDeviceContext.joyCon.side != devContext.joyCon.side) {
                 context.controllerNumber = associatedDeviceContext.controllerNumber;
                 context.assignedControllerNumber = true;
+                devContext.gyroReportRateHz = associatedDeviceContext.gyroReportRateHz;
+                devContext.accelReportRateHz = associatedDeviceContext.accelReportRateHz;
                 LimeLog.info("Combined Joy-Con half with " + associatedDeviceContext.name +
                         " on controller " + context.controllerNumber);
                 return true;

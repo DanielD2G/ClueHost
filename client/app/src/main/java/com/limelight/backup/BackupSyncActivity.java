@@ -54,6 +54,7 @@ public class BackupSyncActivity extends NightjarActivity {
     private MaterialButton syncNowButton;
     private MaterialButton restoreFolderButton;
     private MaterialButton clearFolderButton;
+    private boolean updatingFolderUi;
 
     public static void open(Activity from) {
         from.startActivity(new Intent(from, BackupSyncActivity.class));
@@ -61,8 +62,8 @@ public class BackupSyncActivity extends NightjarActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
         UiHelper.setLocale(this);
+        super.onCreate(savedInstanceState);
         manager = new ClientBackupManager(this);
 
         FrameLayout content = TopAppBar.setUpPage(this, R.string.backup_sync_title, this::finish);
@@ -113,8 +114,19 @@ public class BackupSyncActivity extends NightjarActivity {
         autoSyncSwitch.setText(R.string.backup_auto_sync_toggle);
         autoSyncSwitch.setTextColor(getColor(R.color.on_surface));
         autoSyncSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            manager.setAutoSyncEnabled(isChecked);
-            refreshFolderUi();
+            if (updatingFolderUi) {
+                return;
+            }
+            if (isChecked) {
+                // Keep toggle OFF until the user confirms an encryption passphrase sealed in Keystore.
+                updatingFolderUi = true;
+                autoSyncSwitch.setChecked(false);
+                updatingFolderUi = false;
+                promptPasswordToEnableAutoSync();
+            } else {
+                manager.setAutoSyncEnabled(false);
+                refreshFolderUi();
+            }
         });
         column.addView(autoSyncSwitch, matchWrap(gap));
 
@@ -173,10 +185,12 @@ public class BackupSyncActivity extends NightjarActivity {
         }
 
         boolean usable = state.isConfigured() && !state.isPermissionRevoked();
+        updatingFolderUi = true;
         autoSyncSwitch.setEnabled(usable);
         if (autoSyncSwitch.isChecked() != state.autoSyncEnabled) {
             autoSyncSwitch.setChecked(state.autoSyncEnabled);
         }
+        updatingFolderUi = false;
         syncNowButton.setEnabled(usable);
         restoreFolderButton.setEnabled(usable);
         clearFolderButton.setEnabled(state.isConfigured());
@@ -224,7 +238,7 @@ public class BackupSyncActivity extends NightjarActivity {
     }
 
     private void promptExportPassword(Uri targetUri) {
-        promptSavePasswordDialog(R.string.backup_export_dialog_title, (password, includeKeys) ->
+        promptSavePasswordDialog(R.string.backup_export_dialog_title, true, (password, includeKeys) ->
                 ioExecutor.execute(() -> {
                     try {
                         manager.writeEncryptedToUri(targetUri, password, includeKeys);
@@ -237,8 +251,43 @@ public class BackupSyncActivity extends NightjarActivity {
                 }));
     }
 
+    private void promptPasswordToEnableAutoSync() {
+        promptSavePasswordDialog(R.string.backup_auto_sync_toggle, false, (password, ignoredIncludeKeys) ->
+                ioExecutor.execute(() -> {
+                    try {
+                        if (!BackupPasswordVault.storePassphrase(this, password)) {
+                            runOnUiThread(() -> {
+                                refreshFolderUi();
+                                showError(getString(R.string.backup_export_failed, "Android Keystore unavailable"));
+                            });
+                            return;
+                        }
+                        manager.setAutoSyncEnabled(true);
+                        manager.syncBackupToConfiguredFolder(password, false);
+                        runOnUiThread(() -> {
+                            refreshFolderUi();
+                            Toast.makeText(this, R.string.backup_folder_sync_success, Toast.LENGTH_SHORT).show();
+                        });
+                    } catch (ClientBackupManager.FolderPermissionRevokedException e) {
+                        manager.setAutoSyncEnabled(false);
+                        runOnUiThread(() -> {
+                            refreshFolderUi();
+                            showError(getString(R.string.backup_folder_revoked));
+                        });
+                    } catch (Exception e) {
+                        manager.setAutoSyncEnabled(false);
+                        runOnUiThread(() -> {
+                            refreshFolderUi();
+                            showError(getString(R.string.backup_export_failed, e.getMessage()));
+                        });
+                    } finally {
+                        Arrays.fill(password, '\0');
+                    }
+                }));
+    }
+
     private void promptPasswordForFolderSync() {
-        promptSavePasswordDialog(R.string.backup_sync_now_button, (password, includeKeys) ->
+        promptSavePasswordDialog(R.string.backup_sync_now_button, true, (password, includeKeys) ->
                 ioExecutor.execute(() -> {
                     try {
                         manager.syncBackupToConfiguredFolder(password, includeKeys);
@@ -353,9 +402,11 @@ public class BackupSyncActivity extends NightjarActivity {
         new NavigationDialogBuilder(this)
                 .setTitle(R.string.backup_preview_title)
                 .setView(container)
-                .setNegativeButton(android.R.string.cancel, (d, w) -> Arrays.fill(password, '\0'))
-                .setOnCancelListener(d -> {
-                    if (!startedRestore[0]) Arrays.fill(password, '\0');
+                .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener(d -> {
+                    if (!startedRestore[0]) {
+                        Arrays.fill(password, '\0');
+                    }
                 })
                 .setPositiveButton(R.string.backup_apply_restore_button, (d, w) -> {
                     startedRestore[0] = true;
@@ -385,7 +436,7 @@ public class BackupSyncActivity extends NightjarActivity {
         void onPassword(char[] password);
     }
 
-    private void promptSavePasswordDialog(int titleRes, SavePasswordCallback callback) {
+    private void promptSavePasswordDialog(int titleRes, boolean allowIncludeKeys, SavePasswordCallback callback) {
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -401,16 +452,21 @@ public class BackupSyncActivity extends NightjarActivity {
         pass2.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         box.addView(pass2);
 
-        CheckBox includeKeys = new CheckBox(this);
-        includeKeys.setText(R.string.backup_include_keys_checkbox);
-        includeKeys.setChecked(false);
-        box.addView(includeKeys);
+        final CheckBox includeKeys;
+        if (allowIncludeKeys) {
+            includeKeys = new CheckBox(this);
+            includeKeys.setText(R.string.backup_include_keys_checkbox);
+            includeKeys.setChecked(false);
+            box.addView(includeKeys);
 
-        TextView keyWarning = new TextView(this);
-        keyWarning.setText(R.string.backup_include_keys_warning);
-        keyWarning.setTextColor(getColor(R.color.on_surface_variant));
-        keyWarning.setTextSize(12f);
-        box.addView(keyWarning);
+            TextView keyWarning = new TextView(this);
+            keyWarning.setText(R.string.backup_include_keys_warning);
+            keyWarning.setTextColor(getColor(R.color.on_surface_variant));
+            keyWarning.setTextSize(12f);
+            box.addView(keyWarning);
+        } else {
+            includeKeys = null;
+        }
 
         new NavigationDialogBuilder(this)
                 .setTitle(titleRes)
@@ -427,7 +483,7 @@ public class BackupSyncActivity extends NightjarActivity {
                         showError(getString(R.string.backup_password_mismatch));
                         return;
                     }
-                    callback.onConfirmed(p1.toCharArray(), includeKeys.isChecked());
+                    callback.onConfirmed(p1.toCharArray(), includeKeys != null && includeKeys.isChecked());
                 })
                 .show();
     }

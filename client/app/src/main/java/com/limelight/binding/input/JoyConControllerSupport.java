@@ -75,6 +75,11 @@ final class JoyConControllerSupport {
         return peerId == null ? null : lookupContext.apply(peerId);
     }
 
+    /** Package-visible hook for unit tests to populate Joy-Con pairing state without real hardware. */
+    void updatePairingForTests(Map<Integer, JoyConPairing.Side> devices) {
+        pairing.update(devices);
+    }
+
     /** Clears pairing state when the controller handler stops. */
     void clear() {
         pairing.clear();
@@ -115,6 +120,18 @@ final class JoyConControllerSupport {
         boolean hasActivePeer = peer != null && peer.assignedControllerNumber &&
                 context.assignedControllerNumber && peer.controllerNumber == context.controllerNumber;
         return context.joyCon.preferMotionSource(hasActivePeer);
+    }
+
+    /**
+     * Returns true when {@code context} should defer sensor streaming for {@code sensorType} to its
+     * combined Joy-Con partner (Right half when both halves share a slot and Right carries it).
+     */
+    boolean shouldDeferMotionToPeer(ControllerHandler.InputDeviceContext context, int sensorType) {
+        ControllerHandler.InputDeviceContext peer = peer(context);
+        return peer != null
+                && preferMotionSource(peer)
+                && peer.sensorManager != null
+                && peer.sensorManager.getDefaultSensor(sensorType) != null;
     }
 
     /**

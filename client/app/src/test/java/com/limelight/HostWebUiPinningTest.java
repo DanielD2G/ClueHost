@@ -6,7 +6,9 @@
 package com.limelight;
 
 import android.app.Application;
+import android.content.Intent;
 import android.net.http.SslCertificate;
+import android.webkit.WebView;
 
 import com.limelight.computers.HostMenu;
 import com.limelight.grid.PcGridAdapter;
@@ -20,8 +22,11 @@ import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowDialog;
 
 import java.math.BigInteger;
 import java.security.KeyPair;
@@ -30,6 +35,7 @@ import java.security.cert.X509Certificate;
 import java.util.Date;
 
 import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33, application = Application.class)
@@ -131,6 +137,70 @@ public class HostWebUiPinningTest {
         assertFalse(HostWebUiActivity.isAllowedWebUiUrl("javascript:alert(1)"));
         assertFalse(HostWebUiActivity.isAllowedWebUiUrl(""));
         assertFalse(HostWebUiActivity.isAllowedWebUiUrl(null));
+    }
+
+    @Test
+    public void sameOriginAndHostMatchingRulesEnforceStrictScoping() {
+        String initial = "https://192.168.4.10:47990/";
+        assertTrue(HostWebUiActivity.isSameHostOrigin(initial, "https://192.168.4.10:47990/config"));
+        assertTrue(HostWebUiActivity.isSameHostOrigin("https://MyHost.local/", "https://myhost.local:443/api"));
+        assertTrue(HostWebUiActivity.isSameHostOrigin("https://[fe80::1]:47990/", "https://[FE80::1]:47990/apps"));
+
+        assertFalse(HostWebUiActivity.isSameHostOrigin(initial, "https://192.168.4.10:8443/"));
+        assertFalse(HostWebUiActivity.isSameHostOrigin(initial, "https://evil.example:47990/"));
+        assertFalse(HostWebUiActivity.isSameHostOrigin(initial, "http://192.168.4.10:47990/"));
+        assertFalse(HostWebUiActivity.isSameHostOrigin(initial, null));
+
+        assertTrue(HostWebUiActivity.isSameHostName(initial, "192.168.4.10"));
+        assertTrue(HostWebUiActivity.isSameHostName("https://[fe80::1]:47990/", "fe80::1"));
+        assertTrue(HostWebUiActivity.isSameHostName("https://[fe80::1]:47990/", "[FE80::1]"));
+        assertFalse(HostWebUiActivity.isSameHostName(initial, "192.168.4.11"));
+        assertFalse(HostWebUiActivity.isSameHostName(initial, ""));
+        assertFalse(HostWebUiActivity.isSameHostName(initial, null));
+    }
+
+    @Test
+    public void crossOriginSslErrorAlwaysCancelsEvenWithMatchingCert() throws Exception {
+        X509Certificate pairedHostCert = generateSelfSignedCert("paired-host", 505L);
+        byte[] pinnedSha256 = HostWebUiActivity.sha256FingerprintFromDer(pairedHostCert.getEncoded());
+        String initialUrl = "https://192.168.4.10:47990/";
+
+        RecordingSslErrorHandler sameOrigin = new RecordingSslErrorHandler();
+        assertTrue(HostWebUiActivity.handlePinnedSslError(
+                initialUrl, "https://192.168.4.10:47990/api/settings", pinnedSha256, pairedHostCert, sameOrigin));
+        assertEquals(1, sameOrigin.proceedCount);
+        assertEquals(0, sameOrigin.cancelCount);
+
+        RecordingSslErrorHandler otherHost = new RecordingSslErrorHandler();
+        assertFalse(HostWebUiActivity.handlePinnedSslError(
+                initialUrl, "https://attacker.example:47990/", pinnedSha256, pairedHostCert, otherHost));
+        assertEquals(0, otherHost.proceedCount);
+        assertEquals(1, otherHost.cancelCount);
+
+        RecordingSslErrorHandler otherPort = new RecordingSslErrorHandler();
+        assertFalse(HostWebUiActivity.handlePinnedSslError(
+                initialUrl, "https://192.168.4.10:47991/", pinnedSha256, pairedHostCert, otherPort));
+        assertEquals(0, otherPort.proceedCount);
+        assertEquals(1, otherPort.cancelCount);
+
+        RecordingSslErrorHandler missingErrorUrl = new RecordingSslErrorHandler();
+        assertFalse(HostWebUiActivity.handlePinnedSslError(
+                initialUrl, null, pinnedSha256, pairedHostCert, missingErrorUrl));
+        assertEquals(0, missingErrorUrl.proceedCount);
+        assertEquals(1, missingErrorUrl.cancelCount);
+    }
+
+    @Test
+    public void missingServerCertFailsClosedBeforeLoadingWebView() {
+        Intent intent = HostWebUiActivity.createIntent(
+                RuntimeEnvironment.getApplication(),
+                "https://192.168.4.10:47990/", "Desk PC", (byte[]) null);
+        HostWebUiActivity activity = Robolectric.buildActivity(HostWebUiActivity.class, intent)
+                .create().start().resume().get();
+        WebView webView = activity.findViewById(R.id.webui_webview);
+        assertNotNull(webView);
+        assertNull("WebView must never load an unpinned URL", shadowOf(webView).getLastLoadedUrl());
+        assertNotNull("Cert rejection dialog must be presented", ShadowDialog.getLatestDialog());
     }
 
     @Test

@@ -340,6 +340,9 @@ final class GameLifecycle {
     }
 
     void onPause() {
+        if (game.streamView != null) {
+            game.streamView.setTextInputEnabled(false);
+        }
         game.stylusButtons.releaseAll();
         game.touchInput.releaseDesktopInput();
         if (game.trackpadPointer != null) game.trackpadPointer.stopMomentum();

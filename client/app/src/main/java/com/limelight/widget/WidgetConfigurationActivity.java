@@ -49,8 +49,8 @@ public class WidgetConfigurationActivity extends NightjarActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
         UiHelper.setLocale(this);
+        super.onCreate(savedInstanceState);
         setResult(RESULT_CANCELED);
 
         Intent intent = getIntent();

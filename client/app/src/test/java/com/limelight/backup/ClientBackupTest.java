@@ -28,6 +28,8 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 
@@ -266,5 +268,125 @@ public class ClientBackupTest {
 
         manager.clearBackupFolder();
         assertFalse(manager.getFolderSyncState().isConfigured());
+    }
+
+    @Test
+    public void malformedPairingIdentityRejectedWithoutCorruptingExistingIdentityOrPrefs() throws Exception {
+        File identityFile = new File(context.getFilesDir(), "identity.json");
+        byte[] original = "{\"uid\":\"existing-valid\"}".getBytes(StandardCharsets.UTF_8);
+        Files.write(identityFile.toPath(), original);
+        SharedPreferences defaults = PreferenceManager.getDefaultSharedPreferences(context);
+        defaults.edit().putString("video_format", "hevc").commit();
+
+        // Build an encrypted backup with malformed Base64 in pairingIdentityB64.
+        JSONObject badB64Payload = new JSONObject()
+                .put("schemaVersion", ClientBackupManager.PAYLOAD_SCHEMA_VERSION)
+                .put("appVersionName", "test")
+                .put("exportedAtMs", 1L)
+                .put("sections", new JSONObject()
+                        .put("defaultPreferences", new JSONObject()
+                                .put("video_format", new JSONObject().put("t", "s").put("v", "av1")))
+                        .put("pairingIdentityB64", "!!!not-valid-base64!!!"));
+        String badB64Env = BackupCrypto.encrypt(
+                badB64Payload.toString().getBytes(StandardCharsets.UTF_8),
+                "pass".toCharArray(), FAST_TEST_ITERATIONS);
+        try {
+            manager.restoreEncrypted(badB64Env, "pass".toCharArray(), true);
+            fail("Expected InvalidBackupFormatException for malformed Base64 identity");
+        } catch (BackupCrypto.InvalidBackupFormatException expected) {
+            // Expected
+        }
+        assertArrayEquals("Existing identity.json must remain intact", original, Files.readAllBytes(identityFile.toPath()));
+        assertEquals("Preferences must not be half-applied on bad identity", "hevc", defaults.getString("video_format", null));
+
+        // Build an encrypted backup with valid Base64 decoding to non-JSON garbage.
+        JSONObject nonJsonPayload = new JSONObject()
+                .put("schemaVersion", ClientBackupManager.PAYLOAD_SCHEMA_VERSION)
+                .put("appVersionName", "test")
+                .put("exportedAtMs", 1L)
+                .put("sections", new JSONObject()
+                        .put("defaultPreferences", new JSONObject()
+                                .put("video_format", new JSONObject().put("t", "s").put("v", "av1")))
+                        .put("pairingIdentityB64", Base64.getEncoder().encodeToString("not json".getBytes(StandardCharsets.UTF_8))));
+        String nonJsonEnv = BackupCrypto.encrypt(
+                nonJsonPayload.toString().getBytes(StandardCharsets.UTF_8),
+                "pass".toCharArray(), FAST_TEST_ITERATIONS);
+        try {
+            manager.restoreEncrypted(nonJsonEnv, "pass".toCharArray(), true);
+            fail("Expected InvalidBackupFormatException for non-JSON identity");
+        } catch (BackupCrypto.InvalidBackupFormatException expected) {
+            // Expected
+        }
+        assertArrayEquals("Existing identity.json must remain intact", original, Files.readAllBytes(identityFile.toPath()));
+        assertEquals("Preferences must not be half-applied on non-JSON identity", "hevc", defaults.getString("video_format", null));
+    }
+
+    @Test
+    public void autoSyncUsesSealedPassphraseNeverIncludesPairingKeysAndClearsVaultOnDisable() throws Exception {
+        File identityFile = new File(context.getFilesDir(), "identity.json");
+        Files.write(identityFile.toPath(), "{\"private_key\":\"must-never-auto-sync\"}".getBytes(StandardCharsets.UTF_8));
+        PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean("checkbox_enable_hdr", true).commit();
+
+        AtomicReference<char[]> sealed = new AtomicReference<>("auto-sync-pass".toCharArray());
+        AtomicBoolean cleared = new AtomicBoolean(false);
+        AtomicReference<String> writtenEnvelope = new AtomicReference<>();
+
+        ClientBackupManager.AutoSyncPassphraseStore fakeVault = new ClientBackupManager.AutoSyncPassphraseStore() {
+            @Override
+            public boolean hasPassphrase(Context ctx) {
+                return sealed.get() != null;
+            }
+
+            @Override
+            public char[] loadPassphrase(Context ctx) {
+                char[] cur = sealed.get();
+                return cur == null ? null : cur.clone();
+            }
+
+            @Override
+            public void clearPassphrase(Context ctx) {
+                cleared.set(true);
+                char[] prev = sealed.getAndSet(null);
+                if (prev != null) {
+                    Arrays.fill(prev, '\0');
+                }
+            }
+        };
+
+        Uri treeUri = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AAutoSync");
+        ClientBackupManager autoMgr = new ClientBackupManager(
+                context, fakeVault,
+                (uri, encrypted) -> {
+                    writtenEnvelope.set(encrypted);
+                    return uri;
+                },
+                FAST_TEST_ITERATIONS);
+
+        autoMgr.saveBackupFolder(treeUri);
+        autoMgr.setAutoSyncEnabled(true);
+        assertTrue(autoMgr.getFolderSyncState().autoSyncEnabled);
+
+        assertTrue(autoMgr.runAutoSyncIfEligible());
+        assertNotNull(writtenEnvelope.get());
+        assertTrue(BackupCrypto.isEncryptedEnvelope(writtenEnvelope.get()));
+        assertFalse(writtenEnvelope.get().contains("must-never-auto-sync"));
+        assertTrue(autoMgr.getFolderSyncState().lastSyncAtMs > 0L);
+
+        ClientBackupManager.BackupPreview preview = autoMgr.previewEncrypted(
+                writtenEnvelope.get(), "auto-sync-pass".toCharArray());
+        assertFalse("Auto-sync must NEVER include private TLS pairing keys", preview.includesPairingIdentity);
+
+        // Revoking SAF grant records error and fails gracefully.
+        context.getContentResolver().releasePersistableUriPermission(
+                treeUri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        assertFalse(autoMgr.runAutoSyncIfEligible());
+        assertNotNull(autoMgr.getFolderSyncState().lastSyncError);
+
+        // Disabling auto-sync clears the vault passphrase.
+        autoMgr.setAutoSyncEnabled(false);
+        assertTrue(cleared.get());
+        assertFalse(autoMgr.getFolderSyncState().autoSyncEnabled);
     }
 }

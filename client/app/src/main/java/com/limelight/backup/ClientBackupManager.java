@@ -31,7 +31,13 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -46,6 +52,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Exports, previews (with per-section diff against current state), and restores Nightjar Android
@@ -90,10 +100,119 @@ public final class ClientBackupManager {
             "settings_last_section"
     )));
 
+    private static final long AUTO_SYNC_DEBOUNCE_MS = 2000L;
+
+    /** Abstraction over Keystore passphrase storage so unit tests can verify auto-sync flows. */
+    interface AutoSyncPassphraseStore {
+        boolean hasPassphrase(Context context);
+        char[] loadPassphrase(Context context);
+        void clearPassphrase(Context context);
+    }
+
+    /** Abstraction over SAF folder document write so unit tests can exercise auto-sync cleanly. */
+    interface FolderDocumentWriter {
+        Uri writeEncrypted(Uri treeUri, String encrypted) throws IOException;
+    }
+
+    static final AutoSyncPassphraseStore DEFAULT_PASSPHRASE_STORE = new AutoSyncPassphraseStore() {
+        @Override
+        public boolean hasPassphrase(Context context) {
+            return BackupPasswordVault.hasSealedPassphrase(context);
+        }
+
+        @Override
+        public char[] loadPassphrase(Context context) {
+            return BackupPasswordVault.loadPassphrase(context);
+        }
+
+        @Override
+        public void clearPassphrase(Context context) {
+            BackupPasswordVault.clearPassphrase(context);
+        }
+    };
+
+    private static final Object AUTO_SYNC_LOCK = new Object();
+    private static ScheduledExecutorService autoSyncExecutor;
+    private static ScheduledFuture<?> pendingAutoSync;
+
     private final Context context;
+    private final AutoSyncPassphraseStore passphraseStore;
+    private final FolderDocumentWriter folderWriter;
+    private final int syncIterations;
 
     public ClientBackupManager(Context context) {
+        this(context, DEFAULT_PASSPHRASE_STORE, null, BackupCrypto.DEFAULT_ITERATIONS);
+    }
+
+    ClientBackupManager(Context context, AutoSyncPassphraseStore passphraseStore,
+                        FolderDocumentWriter folderWriter, int syncIterations) {
         this.context = context.getApplicationContext();
+        this.passphraseStore = passphraseStore != null ? passphraseStore : DEFAULT_PASSPHRASE_STORE;
+        this.folderWriter = folderWriter != null ? folderWriter : this::writeEncryptedToSafTree;
+        this.syncIterations = syncIterations;
+    }
+
+    /**
+     * Schedules a debounced background encrypted backup into the configured SAF folder whenever
+     * auto-sync is enabled and a folder URI is configured. Returns immediately with zero background
+     * work when auto-sync is disabled. Private TLS pairing keys are NEVER included in auto-sync.
+     */
+    public static void scheduleAutoSyncIfEnabled(Context context) {
+        if (context == null) {
+            return;
+        }
+        Context appContext = context.getApplicationContext();
+        SharedPreferences prefs = appContext.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean(KEY_AUTO_SYNC, false)) {
+            return;
+        }
+        String folder = prefs.getString(KEY_FOLDER_URI, null);
+        if (folder == null || folder.isEmpty()) {
+            return;
+        }
+        synchronized (AUTO_SYNC_LOCK) {
+            if (autoSyncExecutor == null) {
+                autoSyncExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "NightjarBackupAutoSync");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+            if (pendingAutoSync != null) {
+                pendingAutoSync.cancel(false);
+            }
+            pendingAutoSync = autoSyncExecutor.schedule(
+                    () -> new ClientBackupManager(appContext).runAutoSyncIfEligible(),
+                    AUTO_SYNC_DEBOUNCE_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
+     * Executes a single auto-sync pass if auto-sync is enabled, a folder is configured, the SAF
+     * grant is intact, and a sealed passphrase is available. Never includes private TLS keys.
+     */
+    boolean runAutoSyncIfEligible() {
+        FolderSyncState state = getFolderSyncState();
+        if (!state.autoSyncEnabled || !state.isConfigured()) {
+            return false;
+        }
+        if (state.isPermissionRevoked()) {
+            recordSyncError("Folder permission revoked");
+            return false;
+        }
+        char[] passphrase = passphraseStore.loadPassphrase(context);
+        if (passphrase == null || passphrase.length == 0) {
+            return false;
+        }
+        try {
+            syncBackupToConfiguredFolder(passphrase, false);
+            return true;
+        } catch (Exception e) {
+            LimeLog.warning("Auto-sync backup failed: " + e.getMessage());
+            return false;
+        } finally {
+            Arrays.fill(passphrase, '\0');
+        }
     }
 
     /** Thrown when a previously granted SAF folder URI permission has been revoked or removed. */
@@ -296,10 +415,14 @@ public final class ClientBackupManager {
                 .putBoolean(KEY_AUTO_SYNC, false)
                 .remove(KEY_LAST_SYNC_ERROR)
                 .apply();
+        passphraseStore.clearPassphrase(context);
     }
 
     public void setAutoSyncEnabled(boolean enabled) {
         syncPrefs().edit().putBoolean(KEY_AUTO_SYNC, enabled).apply();
+        if (!enabled) {
+            passphraseStore.clearPassphrase(context);
+        }
     }
 
     /** Inspects the configured SAF folder and verifies whether its URI grant is still valid. */
@@ -307,7 +430,7 @@ public final class ClientBackupManager {
         SharedPreferences prefs = syncPrefs();
         Uri uri = getConfiguredFolderUri();
         boolean granted = uri != null && hasPersistedTreeGrant(uri);
-        boolean autoSync = prefs.getBoolean(KEY_AUTO_SYNC, false);
+        boolean autoSync = prefs.getBoolean(KEY_AUTO_SYNC, false) && passphraseStore.hasPassphrase(context);
         long lastSyncAt = prefs.getLong(KEY_LAST_SYNC_AT, 0L);
         String lastError = prefs.getString(KEY_LAST_SYNC_ERROR, null);
         return new FolderSyncState(uri, granted, autoSync, lastSyncAt, lastError);
@@ -345,9 +468,8 @@ public final class ClientBackupManager {
             throw new FolderPermissionRevokedException("Backup folder permission was revoked");
         }
         try {
-            String encrypted = exportEncrypted(password, includePairingIdentity);
-            Uri target = findOrCreateBackupDocument(treeUri);
-            writeUtf8ToUri(target, encrypted);
+            String encrypted = exportEncrypted(password, includePairingIdentity, syncIterations);
+            Uri target = folderWriter.writeEncrypted(treeUri, encrypted);
             syncPrefs().edit()
                     .putLong(KEY_LAST_SYNC_AT, System.currentTimeMillis())
                     .remove(KEY_LAST_SYNC_ERROR)
@@ -394,6 +516,12 @@ public final class ClientBackupManager {
 
     private SharedPreferences syncPrefs() {
         return context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE);
+    }
+
+    private Uri writeEncryptedToSafTree(Uri treeUri, String encrypted) throws IOException {
+        Uri target = findOrCreateBackupDocument(treeUri);
+        writeUtf8ToUri(target, encrypted);
+        return target;
     }
 
     private Uri findBackupDocument(Uri treeUri) {
@@ -551,33 +679,68 @@ public final class ClientBackupManager {
                 hasIdentity, identityChanges);
     }
 
-    private RestoreResult applyPayload(JSONObject root, boolean applyPairingIdentity) throws IOException {
+    private RestoreResult applyPayload(JSONObject root, boolean applyPairingIdentity)
+            throws BackupCrypto.InvalidBackupFormatException, IOException {
         JSONObject sections = root.optJSONObject("sections");
         if (sections == null) {
             return new RestoreResult(0, 0, 0, false);
         }
 
-        Map<String, Object> incomingDefaults = decodePreferences(sections.optJSONObject("defaultPreferences"));
-        int prefCount = applyPreferenceMap(
-                PreferenceManager.getDefaultSharedPreferences(context), incomingDefaults, EXCLUDED_DEFAULT_KEYS);
-
-        int profileCount = applyNamedStores(sections.optJSONObject("profileStores"), PROFILE_STORES);
-        int layoutCount = applyNamedStores(sections.optJSONObject("touchLayoutStores"), TOUCH_LAYOUT_STORES);
-
-        boolean identityRestored = false;
+        // Validate any opted-in pairing identity upfront so malformed bytes never half-apply
+        // preferences or corrupt an existing identity.json.
+        byte[] decodedIdentity = null;
         if (applyPairingIdentity) {
             String identityB64 = sections.optString("pairingIdentityB64", "");
             if (!identityB64.isEmpty()) {
-                byte[] decoded = Base64.getDecoder().decode(identityB64);
                 try {
-                    writeFileBytes(new File(context.getFilesDir(), IDENTITY_FILE_NAME), decoded);
-                    identityRestored = true;
-                } finally {
-                    Arrays.fill(decoded, (byte) 0);
+                    decodedIdentity = Base64.getDecoder().decode(identityB64);
+                } catch (IllegalArgumentException e) {
+                    throw new BackupCrypto.InvalidBackupFormatException("Malformed pairing identity encoding", e);
+                }
+                try {
+                    validateIdentityJson(decodedIdentity);
+                } catch (BackupCrypto.InvalidBackupFormatException e) {
+                    Arrays.fill(decodedIdentity, (byte) 0);
+                    throw e;
                 }
             }
         }
-        return new RestoreResult(prefCount, profileCount, layoutCount, identityRestored);
+
+        try {
+            Map<String, Object> incomingDefaults = decodePreferences(sections.optJSONObject("defaultPreferences"));
+            int prefCount = applyPreferenceMap(
+                    PreferenceManager.getDefaultSharedPreferences(context), incomingDefaults, EXCLUDED_DEFAULT_KEYS);
+
+            int profileCount = applyNamedStores(sections.optJSONObject("profileStores"), PROFILE_STORES);
+            int layoutCount = applyNamedStores(sections.optJSONObject("touchLayoutStores"), TOUCH_LAYOUT_STORES);
+
+            boolean identityRestored = false;
+            if (decodedIdentity != null) {
+                writeFileBytesAtomic(new File(context.getFilesDir(), IDENTITY_FILE_NAME), decodedIdentity);
+                identityRestored = true;
+            }
+            return new RestoreResult(prefCount, profileCount, layoutCount, identityRestored);
+        } finally {
+            if (decodedIdentity != null) {
+                Arrays.fill(decodedIdentity, (byte) 0);
+            }
+        }
+    }
+
+    private static void validateIdentityJson(byte[] bytes) throws BackupCrypto.InvalidBackupFormatException {
+        if (bytes == null || bytes.length == 0) {
+            throw new BackupCrypto.InvalidBackupFormatException("Pairing identity payload is empty");
+        }
+        try {
+            String json = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+            new JSONObject(json);
+        } catch (CharacterCodingException | JSONException e) {
+            throw new BackupCrypto.InvalidBackupFormatException("Pairing identity payload is not valid JSON", e);
+        }
     }
 
     private Map<String, Object> readNamedStoresFlat(List<String> storeNames) {
@@ -837,14 +1000,29 @@ public final class ClientBackupManager {
         }
     }
 
-    private static void writeFileBytes(File file, byte[] bytes) throws IOException {
-        File parent = file.getParentFile();
+    private static void writeFileBytesAtomic(File target, byte[] bytes) throws IOException {
+        File parent = target.getParentFile();
         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
             throw new IOException("Could not create parent directory: " + parent);
         }
-        try (FileOutputStream out = new FileOutputStream(file)) {
-            out.write(bytes);
-            out.flush();
+        File temp = File.createTempFile(".identity-", ".tmp", parent);
+        try {
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                out.write(bytes);
+                out.flush();
+                out.getFD().sync();
+            }
+            try {
+                Files.move(temp.toPath(), target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            if (temp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                temp.delete();
+            }
         }
     }
 }

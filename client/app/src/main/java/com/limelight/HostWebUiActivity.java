@@ -173,12 +173,25 @@ public class HostWebUiActivity extends NightjarActivity {
     }
 
     /**
-     * Strictly enforces X.509 SHA-256 certificate pinning for a WebView SSL error: calls
-     * {@link SslDecisionHandler#proceed()} ONLY when the presented certificate matches
-     * {@code pinnedSha256}, and unconditionally calls {@link SslDecisionHandler#cancel()} otherwise.
+     * Strictly enforces X.509 SHA-256 certificate pinning AND same-origin host scoping for a
+     * WebView SSL error: calls {@link SslDecisionHandler#proceed()} ONLY when {@code errorUrl}
+     * matches {@code initialUrl}'s HTTPS origin (scheme, host, effective port) AND {@code presented}
+     * matches {@code pinnedSha256}. Unconditionally calls {@link SslDecisionHandler#cancel()} otherwise.
      *
-     * @return {@code true} if pinned certificate matched and proceeded; {@code false} if rejected.
+     * @return {@code true} if same-origin + pinned certificate matched and proceeded; {@code false} if rejected.
      */
+    public static boolean handlePinnedSslError(String initialUrl, String errorUrl,
+                                               byte[] pinnedSha256, X509Certificate presented,
+                                               SslDecisionHandler handler) {
+        if (isSameHostOrigin(initialUrl, errorUrl) && matchesPinnedCertificate(pinnedSha256, presented)) {
+            handler.proceed();
+            return true;
+        }
+        handler.cancel();
+        return false;
+    }
+
+    /** Overload accepting an {@link X509Certificate} directly when the caller already verified origin. */
     public static boolean handlePinnedSslError(byte[] pinnedSha256, X509Certificate presented,
                                                SslDecisionHandler handler) {
         if (matchesPinnedCertificate(pinnedSha256, presented)) {
@@ -189,6 +202,14 @@ public class HostWebUiActivity extends NightjarActivity {
         return false;
     }
 
+    /** Overload accepting Android's {@link SslCertificate} directly with origin verification. */
+    public static boolean handlePinnedSslError(String initialUrl, String errorUrl,
+                                               byte[] pinnedSha256, SslCertificate sslCertificate,
+                                               SslDecisionHandler handler) {
+        return handlePinnedSslError(initialUrl, errorUrl, pinnedSha256,
+                extractX509Certificate(sslCertificate), handler);
+    }
+
     /** Overload accepting Android's {@link SslCertificate} directly. */
     public static boolean handlePinnedSslError(byte[] pinnedSha256, SslCertificate sslCertificate,
                                                SslDecisionHandler handler) {
@@ -196,9 +217,11 @@ public class HostWebUiActivity extends NightjarActivity {
     }
 
     /** Overload accepting Android's {@link SslCertificate} and {@link SslErrorHandler} directly. */
-    public static boolean handlePinnedSslError(byte[] pinnedSha256, SslCertificate sslCertificate,
+    public static boolean handlePinnedSslError(String initialUrl, String errorUrl,
+                                               byte[] pinnedSha256, SslCertificate sslCertificate,
                                                SslErrorHandler handler) {
-        return handlePinnedSslError(pinnedSha256, extractX509Certificate(sslCertificate),
+        return handlePinnedSslError(initialUrl, errorUrl, pinnedSha256,
+                extractX509Certificate(sslCertificate),
                 new SslDecisionHandler() {
                     @Override public void proceed() { handler.proceed(); }
                     @Override public void cancel() { handler.cancel(); }
@@ -216,6 +239,46 @@ public class HostWebUiActivity extends NightjarActivity {
                 && !parsed.getHost().isEmpty();
     }
 
+    /**
+     * Returns true only when both URLs are valid HTTPS URLs sharing the same case-insensitive
+     * host and effective TCP port (defaulting to 443).
+     */
+    public static boolean isSameHostOrigin(String initialUrl, String candidateUrl) {
+        if (!isAllowedWebUiUrl(initialUrl) || !isAllowedWebUiUrl(candidateUrl)) {
+            return false;
+        }
+        Uri base = Uri.parse(initialUrl);
+        Uri cand = Uri.parse(candidateUrl);
+        String baseHost = normalizeHost(base.getHost());
+        String candHost = normalizeHost(cand.getHost());
+        if (baseHost == null || candHost == null || !baseHost.equalsIgnoreCase(candHost)) {
+            return false;
+        }
+        int basePort = base.getPort() != -1 ? base.getPort() : 443;
+        int candPort = cand.getPort() != -1 ? cand.getPort() : 443;
+        return basePort == candPort;
+    }
+
+    /** Returns true when {@code authHost} matches the pinned host name from {@code initialUrl}. */
+    public static boolean isSameHostName(String initialUrl, String authHost) {
+        if (!isAllowedWebUiUrl(initialUrl) || authHost == null || authHost.isEmpty()) {
+            return false;
+        }
+        String baseHost = normalizeHost(Uri.parse(initialUrl).getHost());
+        String candHost = normalizeHost(authHost);
+        return baseHost != null && candHost != null && baseHost.equalsIgnoreCase(candHost);
+    }
+
+    private static String normalizeHost(String host) {
+        if (host == null || host.isEmpty()) {
+            return null;
+        }
+        if (host.startsWith("[") && host.endsWith("]") && host.length() > 2) {
+            return host.substring(1, host.length() - 1);
+        }
+        return host;
+    }
+
     private static byte[] sha256(byte[] data) {
         try {
             return MessageDigest.getInstance("SHA-256").digest(data);
@@ -227,8 +290,8 @@ public class HostWebUiActivity extends NightjarActivity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
         UiHelper.setLocale(this);
+        super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_host_webui);
 
         initialUrl = getIntent().getStringExtra(EXTRA_URL);
@@ -257,10 +320,22 @@ public class HostWebUiActivity extends NightjarActivity {
             }
         });
         findViewById(R.id.webui_refresh).setOnClickListener(v -> {
+            if (pinnedCertSha256 == null) {
+                showCertRejectedDialog();
+                return;
+            }
             certMismatchAlertShown = false;
             webView.reload();
         });
         findViewById(R.id.webui_open_browser).setOnClickListener(v -> openInExternalBrowser());
+
+        // Fail closed BEFORE loading any network resource when no paired host certificate pin is present.
+        if (pinnedCertSha256 == null) {
+            LimeLog.warning("HostWebUiActivity: refusing unpinned WebUI load (missing paired serverCert)");
+            showCertRejectedDialog();
+            UiHelper.notifyNewRootView(this);
+            return;
+        }
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -277,23 +352,41 @@ public class HostWebUiActivity extends NightjarActivity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
                 Uri target = request != null ? request.getUrl() : null;
-                return target == null || !isAllowedWebUiUrl(target.toString());
+                if (target == null) {
+                    return true;
+                }
+                String targetUrl = target.toString();
+                if (isSameHostOrigin(initialUrl, targetUrl)) {
+                    return false;
+                }
+                if (isAllowedWebUiUrl(targetUrl)) {
+                    openUrlInExternalBrowser(targetUrl);
+                }
+                return true;
             }
 
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 SslCertificate cert = error != null ? error.getCertificate() : null;
-                boolean allowed = handlePinnedSslError(pinnedCertSha256, cert, handler);
+                String errorUrl = error != null ? error.getUrl() : null;
+                boolean allowed = handlePinnedSslError(initialUrl, errorUrl, pinnedCertSha256, cert, handler);
                 if (!allowed) {
-                    LimeLog.warning("HostWebUiActivity: rejected unpinned/mismatched TLS certificate for "
-                            + (error != null ? error.getUrl() : initialUrl));
-                    showCertRejectedDialog();
+                    LimeLog.warning("HostWebUiActivity: rejected unpinned/mismatched/cross-origin TLS certificate for "
+                            + (errorUrl != null ? errorUrl : initialUrl));
+                    if (isSameHostOrigin(initialUrl, errorUrl)) {
+                        showCertRejectedDialog();
+                    }
                 }
             }
 
             @Override
             public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler,
                                                   String host, String realm) {
+                if (!isSameHostName(initialUrl, host)) {
+                    LimeLog.warning("HostWebUiActivity: rejected cross-host HTTP auth request from " + host);
+                    handler.cancel();
+                    return;
+                }
                 promptHttpAuth(handler, host, realm);
             }
 
@@ -379,7 +472,11 @@ public class HostWebUiActivity extends NightjarActivity {
     private void openInExternalBrowser() {
         String url = (webView != null && webView.getUrl() != null && isAllowedWebUiUrl(webView.getUrl()))
                 ? webView.getUrl() : initialUrl;
-        if (url == null) {
+        openUrlInExternalBrowser(url);
+    }
+
+    private void openUrlInExternalBrowser(String url) {
+        if (url == null || !isAllowedWebUiUrl(url)) {
             return;
         }
         try {

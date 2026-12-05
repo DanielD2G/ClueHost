@@ -1,13 +1,33 @@
 /**
- * Unit tests for Nintendo Joy-Con Left+Right pairing state machine, stick axis mapping,
- * Linux BTN_DPAD_* scan-code fallback, and disconnect teardown.
+ * Unit and Robolectric tests for Nintendo Joy-Con Left+Right pairing state machine, stick axis
+ * mapping, Linux BTN_DPAD_* scan-code fallback, motion sensor late-pair handoff, and disconnect
+ * fallback/teardown.
  */
 package com.limelight.binding.input;
 
+import android.app.Application;
+import android.content.Context;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 
+import com.limelight.nvstream.NvConnection;
+import com.limelight.nvstream.StreamConfiguration;
+import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.preferences.PreferenceConfiguration;
+
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowSensor;
+import org.robolectric.shadows.ShadowSensorManager;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -18,6 +38,10 @@ import java.util.Set;
 
 import static org.junit.Assert.*;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 29, application = Application.class,
+        shadows = com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class,
+        instrumentedPackages = "com.limelight.nvstream.jni")
 public class JoyConSupportTest {
 
     @Test
@@ -133,5 +157,106 @@ public class JoyConSupportTest {
         assertTrue(right.preferMotionSource(true));
         assertFalse(right.preferMotionSource(false));
         assertFalse(left.preferMotionSource(true));
+    }
+
+    @Test
+    public void latePairHandsMotionToRightAndRightDisconnectRestoresLeft() {
+        org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).declareComponentUnbindable(
+                new android.content.ComponentName("com.nvidia.blakepairing", "com.nvidia.blakepairing.AccessoryService"));
+        ControllerInputReleaseTest.MenuGame activity = Robolectric.buildActivity(ControllerInputReleaseTest.MenuGame.class).get();
+
+        SensorManager leftSensors = (SensorManager) activity.createConfigurationContext(
+                activity.getResources().getConfiguration()).getSystemService(Context.SENSOR_SERVICE);
+        SensorManager rightSensors = (SensorManager) activity.createConfigurationContext(
+                activity.getResources().getConfiguration()).getSystemService(Context.SENSOR_SERVICE);
+        assertNotSame(leftSensors, rightSensors);
+
+        ShadowSensorManager shadowLeft = Shadow.extract(leftSensors);
+        ShadowSensorManager shadowRight = Shadow.extract(rightSensors);
+        shadowLeft.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GYROSCOPE));
+        shadowLeft.addSensor(ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER));
+        shadowRight.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GYROSCOPE));
+        shadowRight.addSensor(ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER));
+
+        NvConnection connection = new NvConnection(
+                null, new ComputerDetails.AddressTuple("127.0.0.1", 47989), 47984, "test",
+                new StreamConfiguration.Builder().build(), null, null) {
+            @Override
+            public void sendControllerInput(short number, short mask, int buttons, byte leftTrigger,
+                                            byte rightTrigger, short leftX, short leftY, short rightX, short rightY) {}
+
+            @Override
+            public int sendControllerArrivalEvent(byte controllerNumber, short activeAddressFlags, byte type,
+                                                  int supportedButtonFlags, short capabilities) {
+                return 0;
+            }
+        };
+
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.gamepadMotionSensors = true;
+        ControllerHandler handler = new ControllerHandler(activity, connection, null, prefs);
+        try {
+            Map<Integer, ControllerHandler.InputDeviceContext> contexts =
+                    ReflectionHelpers.getField(handler, "inputDeviceContexts");
+
+            // 1. Left Joy-Con connects alone on slot 0 and starts streaming gyro + accel.
+            ControllerHandler.InputDeviceContext left = handler.new InputDeviceContext();
+            left.id = 101;
+            left.name = "Joy-Con (L)";
+            left.external = true;
+            left.controllerNumber = 0;
+            left.assignedControllerNumber = true;
+            left.reservedControllerNumber = true;
+            left.sensorManager = leftSensors;
+            left.joyCon = JoyConMapping.DeviceState.create(
+                    JoyConPairing.NINTENDO_VENDOR_ID, JoyConPairing.JOYCON_LEFT_PRODUCT_ID, true);
+            contexts.put(left.id, left);
+
+            handler.handleSetMotionEventState((short) 0, MoonBridge.LI_MOTION_TYPE_GYRO, (short) 100);
+            handler.handleSetMotionEventState((short) 0, MoonBridge.LI_MOTION_TYPE_ACCEL, (short) 100);
+            assertNotNull("Left should stream gyro while solo", left.gyroListener);
+            assertNotNull("Left should stream accel while solo", left.accelListener);
+            assertTrue(shadowLeft.hasListener(left.gyroListener));
+            assertTrue(shadowLeft.hasListener(left.accelListener));
+
+            // 2. Right Joy-Con connects later and joins Left's slot.
+            ControllerHandler.InputDeviceContext right = handler.new InputDeviceContext();
+            right.id = 102;
+            right.name = "Joy-Con (R)";
+            right.external = true;
+            right.sensorManager = rightSensors;
+            right.joyCon = JoyConMapping.DeviceState.create(
+                    JoyConPairing.NINTENDO_VENDOR_ID, JoyConPairing.JOYCON_RIGHT_PRODUCT_ID, true);
+            contexts.put(right.id, right);
+
+            Map<Integer, JoyConPairing.Side> pairMap = new HashMap<>();
+            pairMap.put(left.id, JoyConPairing.Side.LEFT);
+            pairMap.put(right.id, JoyConPairing.Side.RIGHT);
+            handler.joyCon.updatePairingForTests(pairMap);
+
+            assertTrue(handler.slots.assignControllerNumber(right, true, left));
+            assertEquals(0, right.controllerNumber);
+            assertEquals(100, right.gyroReportRateHz);
+            assertEquals(100, right.accelReportRateHz);
+            handler.slots.reapplyMotionRates(right.controllerNumber, right.gyroReportRateHz, right.accelReportRateHz);
+
+            assertNull("Left must stop gyro once Right joins", left.gyroListener);
+            assertNull("Left must stop accel once Right joins", left.accelListener);
+            assertNotNull("Right must take over gyro", right.gyroListener);
+            assertNotNull("Right must take over accel", right.accelListener);
+            assertTrue(shadowRight.hasListener(right.gyroListener));
+            assertTrue(shadowRight.hasListener(right.accelListener));
+
+            // 3. Right Joy-Con disconnects -> Left seamlessly resumes motion without a new host request.
+            handler.slots.onInputDeviceRemoved(right.id);
+            assertNull(right.gyroListener);
+            assertNull(right.accelListener);
+            assertNotNull("Surviving Left must resume gyro", left.gyroListener);
+            assertNotNull("Surviving Left must resume accel", left.accelListener);
+            assertTrue(shadowLeft.hasListener(left.gyroListener));
+            assertTrue(shadowLeft.hasListener(left.accelListener));
+        } finally {
+            handler.destroy();
+        }
     }
 }

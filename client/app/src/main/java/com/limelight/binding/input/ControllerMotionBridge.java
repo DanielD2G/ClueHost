@@ -184,11 +184,7 @@ final class ControllerMotionBridge {
     }
 
     private boolean deferredToJoyConMotionPeer(ControllerHandler.InputDeviceContext context, int sensorType) {
-        ControllerHandler.InputDeviceContext peer = handler.joyCon.peer(context);
-        return peer != null
-                && handler.joyCon.preferMotionSource(peer)
-                && peer.sensorManager != null
-                && peer.sensorManager.getDefaultSensor(sensorType) != null;
+        return handler.joyCon.shouldDeferMotionToPeer(context, sensorType);
     }
 
     MotionListener createSensorListener(final short controllerNumber, final byte motionType,
