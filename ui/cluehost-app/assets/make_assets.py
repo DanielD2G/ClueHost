@@ -1,7 +1,7 @@
 """Genera los recursos de la app nativa que no se escriben a mano.
 
 - icons/*.svg: Material Symbols rellenos (Apache-2.0), con los trazos exactos que trae
-  inline el mockup `mockups/cluehost-app/option-2-momento.html`.
+  inline el mockup `mockups/cluehost-app/option-2-moment.html`.
 
 Uso (desde la raíz del repo):  python3 ui/cluehost-app/assets/make_assets.py
 Solo usa la biblioteca estándar.

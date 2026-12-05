@@ -73,7 +73,7 @@ Every change on the host is measured against the upstream baseline before it lan
     <td valign="top">
       <img src="docs/readme/icons/hdr.svg" width="48" alt=""><br>
       <b>HDR10 end to end</b><br>
-      HEVC Main10 with PQ metadata to an HDR tablet, with no measurable latency cost over SDR (<a href="docs/clue/measurements/2026-12-03-colores-apagados.md">report</a>).
+      HEVC Main10 with PQ metadata to an HDR tablet, with no measurable latency cost over SDR (<a href="docs/clue/measurements/2026-12-03-washed-out-colors.md">report</a>).
     </td>
   </tr>
   <tr>

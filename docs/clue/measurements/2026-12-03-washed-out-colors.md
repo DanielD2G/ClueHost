@@ -57,7 +57,7 @@ No hace falta cambiar código en el host ni en Clue: la cadena SDR es exacta y n
 
 ## HDR medido
 
-Sesión Desktop real con **Enable HDR (Experimental)** activado en los ajustes de Clue. No cambié ningún valor por defecto en el código. Usé la misma resolución y los mismos fps que la línea base SDR: 3040×1904, HEVC, ~155 fps de stream sobre el panel a 60 Hz. En el host había un patrón animado ([`patron.html`](2026-12-03-colores-apagados/patron.html)). La latencia viene de la herramienta `measure.sh` de Clue (frametimeline de SurfaceFlinger y traza `ClueTrace`) y del log del host.
+Sesión Desktop real con **Enable HDR (Experimental)** activado en los ajustes de Clue. No cambié ningún valor por defecto en el código. Usé la misma resolución y los mismos fps que la línea base SDR: 3040×1904, HEVC, ~155 fps de stream sobre el panel a 60 Hz. En el host había un patrón animado ([`pattern.html`](2026-12-03-washed-out-colors/pattern.html)). La latencia viene de la herramienta `measure.sh` de Clue (frametimeline de SurfaceFlinger y traza `ClueTrace`) y del log del host.
 
 ### HDR10/PQ de punta a punta
 
@@ -81,12 +81,12 @@ Sesión Desktop real con **Enable HDR (Experimental)** activado en los ajustes d
 | Cola → pantalla p50 / p90 / p99 | 19.76 / 22.21 / 26.36 ms | 19.87 / 22.24 / 25.58 ms |
 | Cadencia de SF en 1× | 99.6 % | 99.8 % |
 
-Las diferencias quedan dentro del ruido entre corridas: **HDR no tiene un costo de latencia medible** ni en el host ni en el cliente. Las líneas crudas están en [`measure-sdr.txt`](2026-12-03-colores-apagados/measure-sdr.txt) y [`measure-hdr.txt`](2026-12-03-colores-apagados/measure-hdr.txt).
+Las diferencias quedan dentro del ruido entre corridas: **HDR no tiene un costo de latencia medible** ni en el host ni en el cliente. Las líneas crudas están en [`measure-sdr.txt`](2026-12-03-washed-out-colors/measure-sdr.txt) y [`measure-hdr.txt`](2026-12-03-washed-out-colors/measure-hdr.txt).
 
 ### Capturas
 
-- [`screencap-sdr.png`](2026-12-03-colores-apagados/screencap-sdr.png): idéntica al patrón (±1), igual que en la medición de arriba.
-- [`screencap-hdr.png`](2026-12-03-colores-apagados/screencap-hdr.png): `screencap` convierte las capas HDR a sRGB con el tone mapper de SurfaceFlinger, así que **no muestra lo que emite el panel**. En esa conversión el blanco queda en `c8c9c9`, el gris `808080` en `666666`, el `e0e0e0` en `b1b1b1` y el `c04020` en `8d3d29`. Los primarios se ven menos saturados (rojo `b92623`, verde `57c83e`, azul `170bbe`). Con una captura no se puede saber si en el panel la imagen también se ve más oscura o si solo es un efecto de la conversión. Para saberlo hace falta medir el panel con un colorímetro o comparar a ojo.
+- [`screencap-sdr.png`](2026-12-03-washed-out-colors/screencap-sdr.png): idéntica al patrón (±1), igual que en la medición de arriba.
+- [`screencap-hdr.png`](2026-12-03-washed-out-colors/screencap-hdr.png): `screencap` convierte las capas HDR a sRGB con el tone mapper de SurfaceFlinger, así que **no muestra lo que emite el panel**. En esa conversión el blanco queda en `c8c9c9`, el gris `808080` en `666666`, el `e0e0e0` en `b1b1b1` y el `c04020` en `8d3d29`. Los primarios se ven menos saturados (rojo `b92623`, verde `57c83e`, azul `170bbe`). Con una captura no se puede saber si en el panel la imagen también se ve más oscura o si solo es un efecto de la conversión. Para saberlo hace falta medir el panel con un colorímetro o comparar a ojo.
 
 ### Recomendación
 
