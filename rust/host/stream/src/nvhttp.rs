@@ -319,6 +319,7 @@ pub fn release_device(h: &Shared, device: &str) {
         h.controller_sessions.unplug_device(&uuid);
         h.radeon.release_device(&uuid);
         h.game_files.release_device(&h.directory, &uuid);
+        crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.release_device(&uuid);
     }
     crate::internet_play::refresh(h);
 }
@@ -329,6 +330,7 @@ pub fn release_all_devices(h: &Shared) {
     h.controller_sessions.unplug_all();
     h.radeon.release_all();
     h.game_files.release_all(&h.directory);
+    crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.release_all();
     crate::internet_play::refresh(h);
 }
 /// Watching a stream needs the view or the launch permission, as in
@@ -388,6 +390,23 @@ pub fn router_with(h: Shared, https: bool, extra: Option<Router<Shared>>) -> Rou
                     axum::routing::post(clipboard_write)
                         .layer(axum::extract::DefaultBodyLimit::disable()),
                 ),
+            )
+            // Out-of-band clipboard blobs (>60 KiB PNGs / large file manifests) and
+            // bidirectional OS clipboard file transfer routes (paired TLS only).
+            .route(
+                "/api/v1/clipboard/blob",
+                axum::routing::post(clipboard_blob_upload)
+                    .layer(axum::extract::DefaultBodyLimit::disable()),
+            )
+            .route("/api/v1/clipboard/blob/{id}", get(clipboard_blob_download))
+            .route(
+                "/api/v1/file-transfer/{id}/{index}",
+                get(file_transfer_download),
+            )
+            .route(
+                "/api/v1/file-transfer/chunk/{ticket}",
+                axum::routing::post(file_transfer_chunk_upload)
+                    .layer(axum::extract::DefaultBodyLimit::disable()),
             )
             // Sleep PC, as Vibepollo serves it. Every method reaches the
             // sleep route, which refuses all but POST in its own format.

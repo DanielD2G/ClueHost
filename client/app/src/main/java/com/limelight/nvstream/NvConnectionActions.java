@@ -418,6 +418,36 @@ final class NvConnectionActions {
         }
     }
 
+    static NvHTTP.ClipboardBlobRef uploadClipboardBlob(NvConnection conn, String mime, File file)
+            throws IOException, XmlPullParserException {
+        if (!conn.nativeImageClipboard) {
+            throw noImageClipboard();
+        }
+        if (conn.context.streamConfig.getApp().getRole() == NvApp.Role.REMOTE_MONITOR
+                || !conn.refreshHostDetails().canWriteClipboard()) {
+            throw new IOException("Host clipboard write permission denied");
+        }
+        if (conn.isMonkey) {
+            throw new IOException("Unavailable in monkey mode");
+        }
+        return conn.http.uploadClipboardBlob(mime, file);
+    }
+
+    static String downloadClipboardBlob(NvConnection conn, String id, File dest)
+            throws IOException, XmlPullParserException {
+        if (!conn.nativeImageClipboard) {
+            throw noImageClipboard();
+        }
+        if (conn.context.streamConfig.getApp().getRole() == NvApp.Role.REMOTE_MONITOR
+                || !conn.refreshHostDetails().canReadClipboard()) {
+            throw new IOException("Host clipboard read permission denied");
+        }
+        if (conn.isMonkey) {
+            throw new IOException("Unavailable in monkey mode");
+        }
+        return conn.http.downloadClipboardBlob(id, dest);
+    }
+
     static boolean sendServerCommand(NvConnection conn, int index, String name)
             throws IOException, XmlPullParserException {
         ComputerDetails details = conn.refreshHostDetails();

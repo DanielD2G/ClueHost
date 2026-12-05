@@ -3,6 +3,7 @@
 //! (`butterpollo_session::clipboard_image`).
 use anyhow::{Result, bail};
 use butterpollo_session::clipboard_image::{self, ImageError};
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use windows::{
     Win32::{
@@ -14,6 +15,7 @@ use windows::{
 };
 const MAX_BYTES: usize = 1024 * 1024;
 const CF_UNICODETEXT: u32 = 13;
+const CF_HDROP: u32 = 15;
 const CF_DIB: u32 = 8;
 const CF_DIBV5: u32 = 17;
 static LOCK: Mutex<()> = Mutex::new(());
@@ -298,6 +300,152 @@ pub fn write_png(png: &[u8]) -> Result<()> {
     set(format, &png)
 }
 
+/// Puts both UTF-8 `text` (`CF_UNICODETEXT`) and `png` (`CF_DIBV5` + `PNG`) on the
+/// clipboard in one atomic transaction so compound copies survive pasting into both
+/// plain-text and image targets.
+pub fn write_text_and_png(text: &str, png: &[u8]) -> Result<()> {
+    if text.len() > MAX_BYTES / 2 || text.contains('\0') {
+        bail!("invalid clipboard text size or NUL character");
+    }
+    let text_utf16: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    let text_bytes: Vec<u8> = text_utf16
+        .iter()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    let (png, dib) = converting(|| -> Result<_> {
+        let image = clipboard_image::decode_png(png)?;
+        let png = clipboard_image::encode_png(&image)?;
+        Ok((png, clipboard_image::encode_dibv5(&image)?))
+    })?;
+    let format = png_format()?;
+    let _lock = lock(&LOCK);
+    let _open = Open::new()?;
+    // SAFETY: the clipboard is open for `_open`.
+    unsafe { EmptyClipboard()? };
+    set(CF_UNICODETEXT, &text_bytes)?;
+    set(CF_DIBV5, &dib)?;
+    set(format, &png)
+}
+
+/// Whether the Windows clipboard currently carries `CF_HDROP` file references.
+pub fn has_files() -> bool {
+    // SAFETY: `IsClipboardFormatAvailable` leaves the clipboard closed and takes no pointers.
+    unsafe { IsClipboardFormatAvailable(CF_HDROP).is_ok() }
+}
+
+/// Encodes local file paths into a Win32 `DROPFILES` (`fWide = 1`) buffer for `CF_HDROP`.
+pub(crate) fn encode_dropfiles(paths: &[PathBuf]) -> Result<Vec<u8>> {
+    if paths.is_empty() {
+        bail!("cannot write an empty CF_HDROP list");
+    }
+    const DROPFILES_HEADER: usize = 20;
+    let mut out = Vec::with_capacity(DROPFILES_HEADER + paths.len() * 64);
+    out.extend_from_slice(&(DROPFILES_HEADER as u32).to_le_bytes()); // pFiles
+    out.extend_from_slice(&0i32.to_le_bytes()); // pt.x
+    out.extend_from_slice(&0i32.to_le_bytes()); // pt.y
+    out.extend_from_slice(&0i32.to_le_bytes()); // fNC
+    out.extend_from_slice(&1i32.to_le_bytes()); // fWide = TRUE
+    for path in paths {
+        let Some(s) = path.to_str() else {
+            bail!("clipboard file path is not valid UTF-8");
+        };
+        if s.is_empty() || s.contains('\0') {
+            bail!("clipboard file path is empty or contains NUL");
+        }
+        for unit in s.encode_utf16() {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        out.extend_from_slice(&0u16.to_le_bytes());
+    }
+    // Double-NUL terminator.
+    out.extend_from_slice(&0u16.to_le_bytes());
+    Ok(out)
+}
+
+/// Parses a Win32 `DROPFILES` buffer (`CF_HDROP`) into local `PathBuf`s.
+pub(crate) fn decode_dropfiles(bytes: &[u8]) -> Result<Vec<PathBuf>> {
+    const DROPFILES_HEADER: usize = 20;
+    if bytes.len() < DROPFILES_HEADER {
+        bail!("CF_HDROP buffer shorter than DROPFILES header");
+    }
+    let offset = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+    let wide = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) != 0;
+    if offset < DROPFILES_HEADER || offset > bytes.len() {
+        bail!("invalid DROPFILES pFiles offset");
+    }
+    let data = &bytes[offset..];
+    let mut paths = Vec::new();
+    if wide {
+        let mut units = Vec::with_capacity(data.len() / 2);
+        for chunk in data.chunks_exact(2) {
+            units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        }
+        let mut start = 0usize;
+        while start < units.len() {
+            let rel_end = units[start..]
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(units.len() - start);
+            if rel_end == 0 {
+                break;
+            }
+            let s = String::from_utf16_lossy(&units[start..start + rel_end]);
+            paths.push(PathBuf::from(s));
+            start += rel_end + 1;
+        }
+    } else {
+        let mut start = 0usize;
+        while start < data.len() {
+            let rel_end = data[start..]
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(data.len() - start);
+            if rel_end == 0 {
+                break;
+            }
+            let s = String::from_utf8_lossy(&data[start..start + rel_end]).into_owned();
+            paths.push(PathBuf::from(s));
+            start += rel_end + 1;
+        }
+    }
+    Ok(paths)
+}
+
+/// Reads the `CF_HDROP` file list from the Windows clipboard, or returns an empty list
+/// when none is present (or when excluded from monitor processing).
+pub fn read_files() -> Result<Vec<PathBuf>> {
+    let _lock = lock(&LOCK);
+    let _open = Open::new()?;
+    // SAFETY: the clipboard is open for `_open`; format registration uses a static literal.
+    unsafe {
+        let excluded = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+        if excluded != 0 && IsClipboardFormatAvailable(excluded).is_ok() {
+            return Ok(Vec::new());
+        }
+    }
+    let raw = with_data(CF_HDROP, |bytes| {
+        if bytes.len() > MAX_BYTES {
+            bail!("CF_HDROP list exceeds size limit");
+        }
+        Ok(bytes.to_vec())
+    })?;
+    match raw {
+        Some(bytes) => decode_dropfiles(&bytes),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Places local file paths on the Windows clipboard as `CF_HDROP` so `Ctrl+V` in Explorer
+/// pastes them natively.
+pub fn write_files(paths: &[PathBuf]) -> Result<()> {
+    let dropfiles = encode_dropfiles(paths)?;
+    let _lock = lock(&LOCK);
+    let _open = Open::new()?;
+    // SAFETY: the clipboard is open for `_open`.
+    unsafe { EmptyClipboard()? };
+    set(CF_HDROP, &dropfiles)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,6 +605,31 @@ mod tests {
         drop(lock(&LOCK));
         let _ = std::thread::spawn(|| converting(|| panic!("a conversion failed"))).join();
         assert_eq!(converting(|| 7), 7);
+    }
+
+    #[test]
+    fn dropfiles_utf16_and_ansi_round_trip_and_reject_malformed() {
+        let paths = vec![
+            PathBuf::from(r"C:\Users\Alice\report.pdf"),
+            PathBuf::from(r"C:\Users\Alice\photos\cat.png"),
+        ];
+        let encoded = encode_dropfiles(&paths).unwrap();
+        assert_eq!(decode_dropfiles(&encoded).unwrap(), paths);
+
+        // ANSI DROPFILES (fWide = 0).
+        let mut ansi = vec![0u8; 20];
+        ansi[0..4].copy_from_slice(&20u32.to_le_bytes());
+        ansi.extend_from_slice(b"C:\\a.txt\0C:\\b.txt\0\0");
+        assert_eq!(
+            decode_dropfiles(&ansi).unwrap(),
+            vec![PathBuf::from(r"C:\a.txt"), PathBuf::from(r"C:\b.txt")]
+        );
+
+        assert!(encode_dropfiles(&[]).is_err());
+        assert!(decode_dropfiles(&[0; 10]).is_err());
+        let mut bad_offset = vec![0u8; 24];
+        bad_offset[0..4].copy_from_slice(&100u32.to_le_bytes());
+        assert!(decode_dropfiles(&bad_offset).is_err());
     }
 
     #[test]

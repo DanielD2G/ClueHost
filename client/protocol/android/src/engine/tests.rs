@@ -65,6 +65,20 @@ fn clipboard_sync_runs_only_with_a_host_that_offered_it_and_ends_with_the_stream
         clipboard_sync_local("x".repeat(70_000)),
         CLIPBOARD_COPY_TOO_LARGE
     );
+    // Live PNG + hash echo suppression when images are enabled.
+    *lock(&ENGINE.clipboard) = Some(ClipboardSync::new(true));
+    let png_frame = Frame {
+        kind: rubylight_protocol::clipboard_sync::KIND_PNG,
+        token: 12,
+        payload: vec![0x89, b'P', b'N', b'G', 1, 2, 3, 4],
+    };
+    assert!(matches!(
+        clipboard_sync_received(png_frame),
+        Some(Received::Apply(ClipboardItem::Png(_)))
+    ));
+    clipboard_sync_record_hash(0xDEAD_BEEF_1234_5678);
+    assert!(clipboard_sync_is_recent_hash(0xDEAD_BEEF_1234_5678));
+    assert!(!clipboard_sync_is_recent_hash(0x1111_2222_3333_4444));
     stop();
     assert!(clipboard_sync_received(from_host()).is_none());
 }

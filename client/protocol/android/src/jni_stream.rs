@@ -190,7 +190,10 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendMicrophon
         return -1;
     }
     let mut buf = [0i16; 2880];
-    if env.get_short_array_region(&pcm, 0, &mut buf[..samples]).is_err() {
+    if env
+        .get_short_array_region(&pcm, 0, &mut buf[..samples])
+        .is_err()
+    {
         return -1;
     }
     engine::send_microphone(&buf[..samples])
@@ -413,9 +416,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendCursorSha
 ) -> jboolean {
     let enabled = enabled == JNI_TRUE;
     let want_position = enabled
-        && engine::host_supports(
-            rubylight_protocol::cursor_shape::CURSOR_POSITION_MESSAGE_TYPE,
-        );
+        && engine::host_supports(rubylight_protocol::cursor_shape::CURSOR_POSITION_MESSAGE_TYPE);
     jbool(engine::send(ClientMessage::CursorShapeRequest {
         enabled,
         want_position,
@@ -511,6 +512,17 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_clipboardSync
     engine::clipboard_sync_start(string(&mut env, &current))
 }
 
+/// Starts clipboard sync with optional live PNG image support.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_clipboardSyncStartWithImages(
+    mut env: JNIEnv,
+    _: JClass,
+    current: JString,
+    images: jboolean,
+) -> jint {
+    engine::clipboard_sync_start_with_images(string(&mut env, &current), images != 0)
+}
+
 /// Text copied here, for clipboard sync: `MoonBridge.CLIPBOARD_COPY_*`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_clipboardSyncLocal(
@@ -519,6 +531,60 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_clipboardSync
     text: JString,
 ) -> jint {
     string(&mut env, &text).map_or(engine::CLIPBOARD_COPY_SKIPPED, engine::clipboard_sync_local)
+}
+
+/// Inline PNG copied here, for live clipboard sync: `MoonBridge.CLIPBOARD_COPY_*`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_clipboardSyncLocalPng(
+    env: JNIEnv,
+    _: JClass,
+    png: JByteArray,
+) -> jint {
+    if png.is_null() {
+        return engine::CLIPBOARD_COPY_SKIPPED;
+    }
+    match env.convert_byte_array(&png) {
+        Ok(bytes) => engine::clipboard_sync_local_png(bytes),
+        Err(_) => engine::CLIPBOARD_COPY_FAILED,
+    }
+}
+
+/// Out-of-band uploaded clipboard blob reference (`KIND_REF = 3`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_clipboardSyncLocalBlobRef(
+    mut env: JNIEnv,
+    _: JClass,
+    id: JString,
+    mime: JString,
+    size: jlong,
+) -> jint {
+    let (Some(id), Some(mime)) = (string(&mut env, &id), string(&mut env, &mime)) else {
+        return engine::CLIPBOARD_COPY_SKIPPED;
+    };
+    let Ok(size) = u64::try_from(size) else {
+        return engine::CLIPBOARD_COPY_SKIPPED;
+    };
+    engine::clipboard_sync_local_blob_ref(id, mime, size)
+}
+
+/// Records an inbound image/content hash for echo suppression.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_clipboardSyncRecordHash(
+    _env: JNIEnv,
+    _: JClass,
+    hash: jlong,
+) {
+    engine::clipboard_sync_record_hash(hash as u64);
+}
+
+/// Whether `hash` was recently received from the host.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_clipboardSyncIsRecentHash(
+    _env: JNIEnv,
+    _: JClass,
+    hash: jlong,
+) -> jboolean {
+    jbool(engine::clipboard_sync_is_recent_hash(hash as u64))
 }
 
 /// DualSense microphone PCM (0x5534) or USB audio endpoint status (0x5535).

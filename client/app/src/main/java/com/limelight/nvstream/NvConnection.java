@@ -631,6 +631,8 @@ public class NvConnection {
     public int setBitrate(int kbps) throws IOException, XmlPullParserException { return NvConnectionActions.setBitrate(this, kbps); }
     public void sendClipboard(String text) throws IOException, XmlPullParserException { NvConnectionActions.sendClipboard(this, text); }
     public void sendClipboardImage(File png) throws IOException, XmlPullParserException { NvConnectionActions.sendClipboardImage(this, png); }
+    public NvHTTP.ClipboardBlobRef uploadClipboardBlob(String mime, File file) throws IOException, XmlPullParserException { return NvConnectionActions.uploadClipboardBlob(this, mime, file); }
+    public String downloadClipboardBlob(String id, File dest) throws IOException, XmlPullParserException { return NvConnectionActions.downloadClipboardBlob(this, id, dest); }
     public boolean sendServerCommand(int index, String name) throws IOException, XmlPullParserException { return NvConnectionActions.sendServerCommand(this, index, name); }
 
     // --- Input Forwarding ---

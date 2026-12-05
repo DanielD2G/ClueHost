@@ -197,6 +197,161 @@ impl HostClient {
         write_answer(self.clipboard_image_request(Some(png))?)
     }
 
+    /// Uploads an out-of-band clipboard blob (`POST /api/v1/clipboard/blob`) and returns its
+    /// [`rubylight_protocol::clipboard_sync::BlobRef`] for `KIND_REF = 3`.
+    pub fn upload_clipboard_blob(
+        &self,
+        mime: &'static str,
+        data: &[u8],
+    ) -> Result<rubylight_protocol::clipboard_sync::BlobRef, ImageClipboardError> {
+        if mime == rubylight_protocol::clipboard_sync::MIME_PNG {
+            png_size(data)?;
+        }
+        let target = self.url_target("api/v1/clipboard/blob", None);
+        let request = Request {
+            host: &self.host,
+            port: self.https_port(true)?,
+            target: &target,
+            tls: Some(self.tls()?),
+            timeouts: Timeouts {
+                connect: LONG_CONNECT_TIMEOUT,
+                read: Some(IMAGE_READ_TIMEOUT),
+            },
+            body_limit: 4096,
+        };
+        let upload = Upload {
+            reader: &mut &data[..],
+            length: data.len() as u64,
+            content_type: mime,
+            method: "POST",
+        };
+        let resp = transport::upload(
+            &request,
+            &self.cancel,
+            upload,
+            &mut |_, _| {},
+            &Default::default(),
+        )?;
+        if resp.status != 200 {
+            return Err(refused(resp.status, resp.reason));
+        }
+        rubylight_protocol::clipboard_sync::BlobRef::decode_json(&resp.body)
+            .ok_or_else(|| Error::Malformed("malformed clipboard blob response".into()).into())
+    }
+
+    /// Downloads an out-of-band clipboard blob (`GET /api/v1/clipboard/blob/{id}`).
+    pub fn download_clipboard_blob(
+        &self,
+        id: &str,
+    ) -> Result<(String, Vec<u8>), ImageClipboardError> {
+        if !rubylight_protocol::clipboard_sync::is_hex_id(id, 1, 128) {
+            return Err(Error::Malformed("invalid clipboard blob id".into()).into());
+        }
+        let path = format!("api/v1/clipboard/blob/{id}");
+        let target = self.url_target(&path, None);
+        let request = Request {
+            host: &self.host,
+            port: self.https_port(true)?,
+            target: &target,
+            tls: Some(self.tls()?),
+            timeouts: Timeouts {
+                connect: LONG_CONNECT_TIMEOUT,
+                read: Some(IMAGE_READ_TIMEOUT),
+            },
+            body_limit: MAX_CLIPBOARD_IMAGE_BYTES + 1,
+        };
+        let resp = transport::get(&request, &self.cancel)?;
+        if resp.status != 200 {
+            return Err(refused(resp.status, resp.reason));
+        }
+        let mime = resp
+            .content_type
+            .as_deref()
+            .and_then(|ct| ct.split(';').next())
+            .map(str::trim)
+            .unwrap_or(rubylight_protocol::clipboard_sync::MIME_PNG)
+            .to_ascii_lowercase();
+        if mime == rubylight_protocol::clipboard_sync::MIME_PNG {
+            png_size(&resp.body)?;
+        }
+        Ok((mime, resp.body))
+    }
+
+    /// Downloads one file from a host clipboard file offer (`GET /api/v1/file-transfer/{offer_id}/{index}`).
+    pub fn download_clipboard_file(
+        &self,
+        offer_id: &str,
+        index: usize,
+    ) -> Result<Vec<u8>, ImageClipboardError> {
+        if !rubylight_protocol::clipboard_sync::is_hex_id(offer_id, 16, 128) {
+            return Err(Error::Malformed("invalid file offer id".into()).into());
+        }
+        let path = format!("api/v1/file-transfer/{offer_id}/{index}");
+        let target = self.url_target(&path, None);
+        let request = Request {
+            host: &self.host,
+            port: self.https_port(true)?,
+            target: &target,
+            tls: Some(self.tls()?),
+            timeouts: Timeouts {
+                connect: LONG_CONNECT_TIMEOUT,
+                read: Some(IMAGE_READ_TIMEOUT),
+            },
+            body_limit: usize::try_from(
+                rubylight_protocol::clipboard_sync::MAX_CLIPBOARD_FILE_TOTAL_BYTES,
+            )
+            .unwrap_or(usize::MAX)
+            .saturating_add(1),
+        };
+        let resp = transport::get(&request, &self.cancel)?;
+        if resp.status != 200 && resp.status != 206 {
+            return Err(refused(resp.status, resp.reason));
+        }
+        Ok(resp.body)
+    }
+
+    /// Uploads a requested file chunk (`POST /api/v1/file-transfer/chunk/{ticket}`) in response
+    /// to `KIND_FILE_CHUNK_REQ = 5`.
+    pub fn upload_file_transfer_chunk(
+        &self,
+        ticket: &str,
+        data: &[u8],
+    ) -> Result<(), ImageClipboardError> {
+        if !rubylight_protocol::clipboard_sync::is_hex_id(ticket, 16, 128) {
+            return Err(Error::Malformed("invalid file chunk ticket".into()).into());
+        }
+        let path = format!("api/v1/file-transfer/chunk/{ticket}");
+        let target = self.url_target(&path, None);
+        let request = Request {
+            host: &self.host,
+            port: self.https_port(true)?,
+            target: &target,
+            tls: Some(self.tls()?),
+            timeouts: Timeouts {
+                connect: LONG_CONNECT_TIMEOUT,
+                read: Some(IMAGE_READ_TIMEOUT),
+            },
+            body_limit: 4096,
+        };
+        let upload = Upload {
+            reader: &mut &data[..],
+            length: data.len() as u64,
+            content_type: "application/octet-stream",
+            method: "POST",
+        };
+        let resp = transport::upload(
+            &request,
+            &self.cancel,
+            upload,
+            &mut |_, _| {},
+            &Default::default(),
+        )?;
+        if resp.status != 200 {
+            return Err(refused(resp.status, resp.reason));
+        }
+        Ok(())
+    }
+
     /// Streams the PNG on the PC's clipboard directly into `sink`, or returns `Ok(None)` on 404.
     pub fn clipboard_image_stream(
         &self,

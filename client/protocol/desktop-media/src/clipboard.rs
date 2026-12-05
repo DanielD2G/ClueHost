@@ -95,6 +95,90 @@ pub fn from_png(png: &[u8]) -> Result<Prepared, String> {
     }
 }
 
+/// Canonical FNV-1a hash of a PNG's decoded RGBA8 pixels, used for platform-independent
+/// echo suppression across Windows DIB / PNG re-encodes.
+pub fn png_pixel_hash(png: &[u8]) -> Option<u64> {
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
+    let (w, h) = image.dimensions();
+    Some(rubylight_protocol::clipboard_sync::content_hash_rgba(
+        w,
+        h,
+        image.as_raw(),
+    ))
+}
+
+/// Puts both UTF-8 `text` and `image` on the clipboard atomically in one update so
+/// compound copies (e.g. spreadsheet cells, web images with alt text) preserve both formats.
+/// Main thread.
+pub fn write_text_and_image(text: &str, image: Prepared) -> Result<(), String> {
+    const TEXT_MIME: &CStr = c"text/plain;charset=utf-8";
+    struct Compound {
+        text: Vec<u8>,
+        image: Prepared,
+    }
+    unsafe extern "C" fn provide(
+        userdata: *mut std::ffi::c_void,
+        mime: *const std::ffi::c_char,
+        size: *mut usize,
+    ) -> *const std::ffi::c_void {
+        // SAFETY: `userdata` is `Handed<Compound>` boxed by `hand_over`, alive until `cleanup`.
+        let compound = unsafe { &(*userdata.cast::<Handed<Compound>>()).value };
+        if mime.is_null() {
+            unsafe { *size = 0 };
+            return std::ptr::null();
+        }
+        let requested = unsafe { CStr::from_ptr(mime) };
+        if requested == TEXT_MIME {
+            unsafe { *size = compound.text.len() };
+            compound.text.as_ptr().cast()
+        } else if requested == compound.image.mime {
+            unsafe { *size = compound.image.data.len() };
+            compound.image.data.as_ptr().cast()
+        } else {
+            unsafe { *size = 0 };
+            std::ptr::null()
+        }
+    }
+    let types = [TEXT_MIME.as_ptr(), image.mime.as_ptr()];
+    let compound = Compound {
+        text: text.as_bytes().to_vec(),
+        image,
+    };
+    let mut error = String::new();
+    let set = hand_over(
+        compound,
+        |userdata| {
+            // SAFETY: valid callbacks and NUL-terminated types; SDL frees `userdata` via `cleanup`.
+            let set = unsafe {
+                SDL_SetClipboardData(
+                    Some(provide),
+                    Some(cleanup::<Compound>),
+                    userdata,
+                    types.as_ptr(),
+                    types.len(),
+                )
+            };
+            if !set {
+                error = crate::sdl::error();
+            }
+            set
+        },
+        // SAFETY: main thread, like the set.
+        || unsafe {
+            SDL_ClearClipboardData();
+        },
+    );
+    if set {
+        Ok(())
+    } else if error.is_empty() {
+        Err("the clipboard could not be set".into())
+    } else {
+        Err(error)
+    }
+}
+
 /// Puts `image` on the clipboard. Main thread.
 pub fn write(image: Prepared) -> Result<(), String> {
     unsafe extern "C" fn provide(
@@ -313,7 +397,7 @@ fn bmp_v5(image: &RgbaImage) -> Vec<u8> {
     out.extend_from_slice(&BI_RGB.to_le_bytes());
     out.extend_from_slice(&pixels.to_le_bytes());
     out.extend_from_slice(&[0; 16]); // resolution, palette
-                                     // The colour masks count only with BI_BITFIELDS; the alpha mask names the fourth byte.
+    // The colour masks count only with BI_BITFIELDS; the alpha mask names the fourth byte.
     for mask in [0u32, 0, 0, 0xff00_0000] {
         out.extend_from_slice(&mask.to_le_bytes());
     }

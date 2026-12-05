@@ -97,6 +97,12 @@ public interface NvConnectionListener {
      */
     default void clipboardSync(String text) {}
 
+    /** Clipboard sync (0x5508): inline PNG image (and optional companion text) from the host. */
+    default void clipboardSyncImage(byte[] png, String companionText) {}
+
+    /** Clipboard sync (0x5508): out-of-band blob reference (KIND_REF = 3) from the host. */
+    default void clipboardSyncBlobRef(String id, String mime, long size, String companionText) {}
+
     /** A host copy clipboard sync refused: MoonBridge.CLIPBOARD_REFUSED_*. On the receive thread. */
     default void clipboardSyncRefused(int reason) {}
 

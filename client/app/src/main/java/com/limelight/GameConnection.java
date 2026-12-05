@@ -124,7 +124,22 @@ final class GameConnection {
     private void startClipboardSync() {
         if (game.clipboardSync != null) { game.clipboardSync.stop(); game.clipboardSync = null; }
         if (game.conn == null || !game.conn.askedForClipboardSync()) return;
-        game.clipboardSync = ClipboardSync.forStream(game, text -> game.messages.alert(text, Toast.LENGTH_LONG));
+        final com.limelight.nvstream.NvConnection conn = game.conn;
+        ClipboardSync.ImageTransport transport = conn.hasImageClipboard()
+                ? new ClipboardSync.ImageTransport() {
+                    @Override public com.limelight.nvstream.http.NvHTTP.ClipboardBlobRef uploadBlob(String mime, java.io.File file) throws Exception {
+                        return conn.uploadClipboardBlob(mime, file);
+                    }
+                    @Override public String downloadBlob(String id, java.io.File dest) throws Exception {
+                        return conn.downloadClipboardBlob(id, dest);
+                    }
+                }
+                : null;
+        game.clipboardSync = ClipboardSync.forStream(
+                game,
+                text -> game.messages.alert(text, Toast.LENGTH_LONG),
+                conn.hasImageClipboard(),
+                transport);
         game.clipboardSync.connectionStarted(game.hasWindowFocus());
     }
 

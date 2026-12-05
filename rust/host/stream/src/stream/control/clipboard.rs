@@ -141,14 +141,19 @@ pub(super) fn send_clipboard_and_focus_updates(
             }
         }
     }
-    // The PC's newest copy for a device that syncs the clipboard (0x5508):
-    // reliable.
+    // The PC's queued copies (including 2-frame compound text+image bursts and
+    // file chunk requests) for a device that syncs the clipboard (0x5508): reliable.
     // A guest's permission is asked per copy: one made view only gets no more.
-    if p.clipboard_sync.queued()
-        && let Some(frame) = p
+    for _ in 0..4 {
+        if !p.clipboard_sync.queued() {
+            break;
+        }
+        let Some(frame) = p
             .clipboard_sync
             .take(Instant::now(), || h.device_guests.full_access(s))
-    {
+        else {
+            break;
+        };
         match p.encrypt(
             s,
             rubylight_protocol::clipboard_sync::CLIPBOARD_SYNC_MESSAGE_TYPE,

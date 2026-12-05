@@ -1,18 +1,22 @@
 //! Nightjar desktop media decode, GPU presentation, streaming pipeline, SDL3 runtime, USB
 //! forwarding, controller input and audio modules, without `egui` or `nightjar-desktop-ui`.
 
-#![allow(clippy::not_unsafe_ptr_arg_deref, reason = "SDL3 raw pointers are valid only on the UI thread by crate contract")]
+#![allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "SDL3 raw pointers are valid only on the UI thread by crate contract"
+)]
 
-pub use nightjar_desktop_config::{
-    app_types, config, gamepad_types, hosts_types, latency_bench_state, network_types, pads_view,
-    pin_lock, power_types, shortcuts, stream_types, strings, version_name, window_place_types,
-    wol_types, VERSION,
-};
 pub use hosts_types as hosts;
+pub use nightjar_desktop_config::{
+    VERSION, app_types, config, gamepad_types, hosts_types, latency_bench_state, network_types,
+    pads_view, pin_lock, power_types, shortcuts, stream_types, strings, version_name,
+    window_place_types, wol_types,
+};
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod amd_decode;
 pub mod clipboard;
+pub mod clipboard_files;
 pub mod controller_audio;
 pub mod controller_mouse;
 pub mod dmabuf;
@@ -44,10 +48,10 @@ pub mod stream;
 pub mod timing_csv;
 pub mod usb;
 pub mod usb_arbitration;
-#[cfg(any(windows, test))]
-pub mod usb_windows;
 #[cfg(target_os = "linux")]
 pub mod usb_linux;
+#[cfg(any(windows, test))]
+pub mod usb_windows;
 #[cfg(any(windows, test, feature = "test-support"))]
 pub mod usb_winusb;
 // Linux and macOS (Unix) share Vulkan video decode.

@@ -539,6 +539,36 @@ public class NvHTTP implements AutoCloseable {
         catch (Json.SyntaxException e) { throw new IOException(e); }
     }
 
+    /** Metadata returned by POST /api/v1/clipboard/blob for KIND_REF = 3. */
+    public static final class ClipboardBlobRef {
+        public final String id;
+        public final String mime;
+        public final long size;
+
+        public ClipboardBlobRef(String id, String mime, long size) {
+            this.id = id;
+            this.mime = mime;
+            this.size = size;
+        }
+    }
+
+    public ClipboardBlobRef uploadClipboardBlob(String mime, File file) throws IOException {
+        try {
+            Json.Obj reply = NvHttpJson.unwrapClipboard(
+                    NightjarHttpJni.uploadClipboardBlobFile(handle, mime, file.getAbsolutePath()), null);
+            Json.Obj ok = reply.getObject("ok");
+            return new ClipboardBlobRef(ok.getString("id"), ok.getString("mime"), ok.getLong("size"));
+        } catch (Json.SyntaxException e) { throw new IOException(e); }
+    }
+
+    public String downloadClipboardBlob(String id, File dest) throws IOException {
+        try {
+            Json.Obj reply = NvHttpJson.unwrapClipboard(
+                    NightjarHttpJni.downloadClipboardBlobToFile(handle, id, dest.getAbsolutePath()), null);
+            return reply.getString("ok");
+        } catch (Json.SyntaxException e) { throw new IOException(e); }
+    }
+
     static Json.Obj unwrapOkObj(String raw, boolean xmlErrors) throws IOException, XmlPullParserException {
         return NvHttpJson.unwrapOkObj(raw, xmlErrors);
     }
