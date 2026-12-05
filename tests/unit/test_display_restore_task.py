@@ -41,7 +41,7 @@ int main() {
   using namespace display_helper;
   IRegisteredTask task;
   ITaskFolder folder {0, &task};
-  auto probe = [&] { return read_restore_task_state(&folder, L"VibepolloDisplayRestore"); };
+  auto probe = [&] { return read_restore_task_state(&folder, L"ClueHostDisplayRestore"); };
   assert(probe() == restore_task_state_e::enabled);
   assert(can_manage_restore_task(probe()));
   // A user-disabled task remains opted out across both registration and cleanup.

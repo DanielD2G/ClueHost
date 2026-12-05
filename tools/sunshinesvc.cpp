@@ -23,7 +23,7 @@ SERVICE_STATUS service_status;
 HANDLE stop_event;
 HANDLE session_change_event;
 
-constexpr auto SERVICE_NAME = "ApolloService";
+constexpr auto SERVICE_NAME = "ClueHostService";
 constexpr DWORD FAST_EXIT_WINDOW_MS = 60 * 1000;
 constexpr DWORD CRASH_LOOP_RESTART_DELAY_MS = 30 * 1000;
 constexpr DWORD CRASH_LOOP_FAST_EXIT_THRESHOLD = 3;
@@ -262,7 +262,7 @@ HANDLE OpenLogFileHandle() {
     return open_null();
   }
   program_data.resize(wcslen(program_data.c_str()));
-  const std::wstring service_root = program_data + L"\\Vibepollo";
+  const std::wstring service_root = program_data + L"\\ClueHost";
   const std::wstring log_directory = service_root + L"\\Logs";
   if (!SecureServiceDirectory(service_root) || !SecureServiceDirectory(log_directory)) {
     // Never traverse an untrusted or reparse-backed directory merely to retain

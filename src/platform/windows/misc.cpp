@@ -767,7 +767,7 @@ namespace platf {
     if (elevated && (elevationType == TokenElevationTypeDefault && !IsUserAdmin(userToken))) {
       // We don't have to strip the token or do anything here, but let's give the user a warning so they're aware what is happening.
       BOOST_LOG(warning) << "This command requires elevation and the current user account logged in does not have administrator rights. "
-                         << "For security reasons Sunshine will retain the same access level as the current user and will not elevate it.";
+                         << "For security reasons ClueHost will retain the same access level as the current user and will not elevate it.";
     }
 
     // User has a limited token, this means they have UAC enabled and is an Administrator
@@ -2469,7 +2469,7 @@ namespace platf {
       }
       return utf_utils::to_utf8(hostname);
     }};
-    return services::host_name_or(provider, "Apollo");
+    return services::host_name_or(provider, "ClueHost");
   }
 
   namespace {

@@ -1231,7 +1231,7 @@ namespace platf {
    */
   platform_caps::caps_t get_capabilities();
 
-  inline constexpr std::string_view SERVICE_NAME = "Apollo";
+  inline constexpr std::string_view SERVICE_NAME = "ClueHost";
   inline constexpr std::string_view SERVICE_TYPE = "_nvstream._tcp";
 
   namespace publish {

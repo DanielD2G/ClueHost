@@ -46,11 +46,11 @@ endif()
 set_target_properties(sunshine PROPERTIES LINK_SEARCH_START_STATIC 1)
 set(CMAKE_FIND_LIBRARY_SUFFIXES ".dll")
 
-# Look for zlib1.dll in Sunshine install directory or Apollo
+# zlib1.dll ships next to the toolchain (MSYS2 UCRT64), so no installed Sunshine or Apollo is needed.
+get_filename_component(SUNSHINE_TOOLCHAIN_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
 find_library(ZLIB ZLIB1
     HINTS
-        "C:/Program Files (x86)/Sunshine"
-        "C:/Program Files/Apollo"
+        "${SUNSHINE_TOOLCHAIN_BIN_DIR}"
 )
 list(APPEND SUNSHINE_EXTERNAL_LIBRARIES
         $<TARGET_OBJECTS:sunshine_rc_object>

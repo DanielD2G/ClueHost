@@ -118,15 +118,15 @@ Measured with a Lenovo Legion Tab (TB323FU) at 165 Hz, HEVC at 150 Mbps, over ho
 > There is no installer or release yet. ClueHost is built from source and installed **next to an existing Vibepollo (Apollo) install**, whose virtual display and gamepad drivers it reuses. It listens on base port **57989**, so Vibepollo keeps 47989 and both can stay installed.
 
 1. **Build** ClueHost (see [Build from source](#build-from-source)).
-2. **Install** it to `C:\ClueHost` from an MSYS2 UCRT64 shell. This also builds and copies the desktop app, and creates a config with the name `ClueHost`:
+2. **Install** it to `C:\ClueHost` from an MSYS2 UCRT64 shell. This also builds and copies the desktop app, adds it to the Start menu and to Windows sign-in (it starts in the tray), and creates a config with the name `ClueHost`:
    ```bash
    tools/clue/install.sh
    ```
-3. **Set up** the firewall rule (Private networks) and `ClueHostService` once, from an elevated PowerShell:
+3. **Set up** the firewall rule (Private networks) and `ClueHostService` (automatic start) once, from an elevated PowerShell:
    ```powershell
    powershell -ExecutionPolicy Bypass -File tools\clue\setup-admin.ps1
    ```
-   Add `-ManualApollo` to set Vibepollo's service to manual start, so only one host runs at a time.
+   Add `-ManualApollo` to set Vibepollo's service to manual start, so ClueHost is the only host that starts with Windows.
 4. **Start** the host and open the app:
    ```powershell
    Start-Service ClueHostService

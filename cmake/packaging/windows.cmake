@@ -8,15 +8,11 @@ install(FILES "${CMAKE_SOURCE_DIR}/packaging/windows/dualsense_usbip_NOTICES.txt
         DESTINATION "licenses" COMPONENT application)
 
 # Hardening: include zlib1.dll (loaded via LoadLibrary() in openssl's libcrypto.a)
-# Check for zlib in Sunshine or Apollo install directories
+# (found next to the toolchain in cmake/targets/windows.cmake).
 if(EXISTS "${ZLIB}")
     install(FILES "${ZLIB}" DESTINATION "." COMPONENT application)
-elseif(EXISTS "C:/Program Files (x86)/Sunshine/zlib1.dll")
-    install(FILES "C:/Program Files (x86)/Sunshine/zlib1.dll" DESTINATION "." COMPONENT application)
-elseif(EXISTS "C:/Program Files/Apollo/zlib1.dll")
-    install(FILES "C:/Program Files/Apollo/zlib1.dll" DESTINATION "." COMPONENT application)
 else()
-    message(FATAL_ERROR "zlib1.dll not found in expected locations")
+    message(FATAL_ERROR "zlib1.dll not found (ZLIB=${ZLIB}); reconfigure, or pass -DZLIB=<path to zlib1.dll>")
 endif()
 
 if(WEBRTC_RUNTIME_DLL)
