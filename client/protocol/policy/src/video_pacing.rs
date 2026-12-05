@@ -167,6 +167,12 @@ pub fn recovers_decoder_debt(host_times: bool, pacing: i32) -> bool {
     !schedules_frames(host_times, pacing) && !drop_queued_frames(pacing)
 }
 
+/// Whether 1:1 Balanced mode runs display-gated decoder debt recovery (`Debt` + `DisplayGate`)
+/// on decoders whose output cadence can lock to a saturated display `BufferQueue` (nightjar#7).
+pub fn recovers_balanced_display_debt(scheduled: bool, pacing: i32, watches_display: bool) -> bool {
+    !scheduled && pacing == FramePacingMode::Balanced as i32 && watches_display
+}
+
 /// Floor on smooth-mode catch-up age so high-refresh streams (120/144/240 fps, where one frame
 /// period is 4-8 ms) do not drop healthy hardware-decoded frames whose normal decode latency is
 /// 6-12 ms (Rubylight #176).
@@ -216,11 +222,18 @@ pub struct RefreshSlot {
 pub struct RefreshSlots {
     last_vsync_ns: i64,
     interval_ns: i64,
+    held_since_ns: Option<i64>,
     planned: i64,
     shared: i64,
 }
 
 impl RefreshSlots {
+    /// Longest continuous 1-refresh hold before shedding the latched offset back onto `earliest`.
+    /// Short decode/network bursts (< 3 s, nightjar#194) keep consecutive refreshes untouched, while
+    /// a permanently latched +1-refresh hold (e.g. +50 ppm drift crossing a latch edge in Balanced,
+    /// nightjar#7) releases after 3 s instead of holding +16.7 ms latency for the rest of the stream.
+    pub const SUSTAINED_HOLD_NS: i64 = 3_000_000_000;
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -228,6 +241,7 @@ impl RefreshSlots {
     pub fn reset(&mut self) {
         self.last_vsync_ns = 0;
         self.interval_ns = 0;
+        self.held_since_ns = None;
     }
 
     fn next_claimed_vsync(&self, vsync_ns: i64, iv: i64) -> i64 {
@@ -254,6 +268,7 @@ impl RefreshSlots {
         if iv != self.interval_ns {
             self.last_vsync_ns = 0;
             self.interval_ns = iv;
+            self.held_since_ns = None;
         }
         let earliest = first_vsync_ns(release, vsync_ns, iv, lead);
         let (claimed, vsync) = if self.last_vsync_ns == 0 {
@@ -264,14 +279,46 @@ impl RefreshSlots {
         };
         if self.last_vsync_ns != 0 && i128::from(vsync) - i128::from(earliest) >= 2 * i128::from(iv)
         {
+            let hold_ns = claimed.saturating_sub(earliest).max(0);
+            if hold_ns > 0 {
+                self.held_since_ns = self.held_since_ns.or(Some(earliest));
+            } else {
+                self.held_since_ns = None;
+            }
             self.last_vsync_ns = claimed;
             self.shared += 1;
             return RefreshSlot {
                 vsync_ns: claimed,
                 target_ns: claimed - iv / 2,
                 shared: true,
-                hold_ns: claimed.saturating_sub(earliest).max(0),
+                hold_ns,
             };
+        }
+        let hold_ns = vsync.saturating_sub(earliest).max(0);
+        if hold_ns > 0 {
+            match self.held_since_ns {
+                Some(since) if earliest < since => {
+                    self.held_since_ns = Some(earliest);
+                }
+                Some(since)
+                    if i128::from(earliest) - i128::from(since)
+                        >= i128::from(Self::SUSTAINED_HOLD_NS) =>
+                {
+                    self.last_vsync_ns = earliest;
+                    self.held_since_ns = None;
+                    self.shared += 1;
+                    return RefreshSlot {
+                        vsync_ns: earliest,
+                        target_ns: earliest - iv / 2,
+                        shared: true,
+                        hold_ns: 0,
+                    };
+                }
+                Some(_) => {}
+                None => self.held_since_ns = Some(earliest),
+            }
+        } else {
+            self.held_since_ns = None;
         }
         self.last_vsync_ns = vsync;
         self.planned += 1;
@@ -279,7 +326,7 @@ impl RefreshSlots {
             vsync_ns: vsync,
             target_ns: vsync - iv / 2,
             shared: false,
-            hold_ns: vsync.saturating_sub(earliest).max(0),
+            hold_ns,
         }
     }
 
@@ -728,6 +775,54 @@ mod tests {
         assert!(!apply_output_pacing_fallback(true, false, false, 1));
         assert!(!schedules_frames(true, 1) && schedules_frames(true, 0));
         assert!(recovers_decoder_debt(true, 3) && !recovers_decoder_debt(true, 1));
+        assert!(recovers_balanced_display_debt(false, 1, true));
+        assert!(!recovers_balanced_display_debt(true, 1, true));
+        assert!(!recovers_balanced_display_debt(false, 1, false));
+        assert!(!recovers_balanced_display_debt(false, 0, true));
+        assert!(!recovers_balanced_display_debt(false, 3, true));
+    }
+
+    #[test]
+    fn refresh_slots_releases_sustained_one_refresh_hold_while_preserving_short_bursts() {
+        // 60 Hz panel (Shield TV Balanced, nightjar#7): one early frame latches a 1-refresh
+        // (+16.67 ms) hold. Short bursts (< 3 s) stay unshared; a continuous hold >= 3 s shares
+        // `earliest` once to clear the offset so all subsequent frames return to `hold_ns == 0`.
+        let (iv, lead) = (16_666_667_i64, 4_000_000_i64);
+        let mut vsync = 1_000_000_000_i64;
+        let mut slots = RefreshSlots::new();
+        let s0 = slots.plan(vsync + 2_000_000, vsync, iv, lead);
+        assert_eq!(s0.hold_ns, 0);
+        // Same-refresh second output initiates a 1-refresh hold.
+        let s1 = slots.plan(vsync + 4_000_000, vsync, iv, lead);
+        assert!(!s1.shared && s1.hold_ns == iv);
+
+        // Next 2 seconds (120 frames): stay held without sharing (nightjar#194 burst preservation).
+        for _ in 0..120 {
+            vsync += iv;
+            let s = slots.plan(vsync + 2_000_000, vsync, iv, lead);
+            assert!(!s.shared && s.hold_ns == iv);
+        }
+
+        // Cross the 3-second sustained-hold threshold: one frame shares `earliest` (`hold_ns == 0`).
+        let mut released = false;
+        for _ in 0..70 {
+            vsync += iv;
+            let s = slots.plan(vsync + 2_000_000, vsync, iv, lead);
+            if s.shared {
+                assert_eq!(s.hold_ns, 0);
+                released = true;
+                break;
+            }
+            assert_eq!(s.hold_ns, iv);
+        }
+        assert!(released, "sustained 1-refresh hold must release after 3 s");
+
+        // All subsequent frames stay cleanly at `hold_ns == 0` with zero sharing.
+        for _ in 0..180 {
+            vsync += iv;
+            let s = slots.plan(vsync + 2_000_000, vsync, iv, lead);
+            assert!(!s.shared && s.hold_ns == 0);
+        }
     }
 
     #[test]

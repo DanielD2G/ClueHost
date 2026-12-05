@@ -31,7 +31,8 @@ import com.limelight.utils.ProblemReport;
  * statistics window flips, and failure reporting for {@link MediaCodecDecoderRenderer}.
  */
 final class MediaCodecTelemetry {
-    private static final long MAX_LATENCY_CSV_BYTES = 8 * 1024 * 1024;
+    // 32 MiB holds ~20-25 minutes of per-frame 60 fps diagnostics before rotating (nightjar#7).
+    private static final long MAX_LATENCY_CSV_BYTES = 32 * 1024 * 1024;
 
     private final MediaCodecDecoderRenderer r;
 

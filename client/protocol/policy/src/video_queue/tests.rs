@@ -271,6 +271,89 @@ fn display_queue_watch_applies_detects_sustained_over_and_probes() {
 }
 
 #[test]
+fn display_queue_watch_keeps_known_floor_after_mid_stream_recovery() {
+    // Regression for nightjar#7 (Shield C1/C2/R2): once the startup probe proved the display's
+    // own floor (~41 ms), a later over-floor recovery (58 -> 42 ms) must keep `floor_known = true`
+    // and not schedule a spurious blind probe 12 seconds later.
+    let mut watch = DisplayQueueWatch::new();
+    watch.configure(true, REFRESH_NS);
+    let mut render_ns = 100_000 * MS;
+    let step_until_drop =
+        |watch: &mut DisplayQueueWatch, seconds: usize, wait_ns: i64, t: &mut i64| -> bool {
+            let frames = (seconds as f64 * 1e9 / REFRESH_NS as f64).round() as usize;
+            for _ in 0..frames {
+                *t += REFRESH_NS;
+                let handoff = *t - wait_ns;
+                if watch.take_drop(handoff) {
+                    return true;
+                }
+                watch.on_rendered(*t - handoff, *t);
+            }
+            false
+        };
+    let step_count_drops =
+        |watch: &mut DisplayQueueWatch, seconds: usize, wait_ns: i64, t: &mut i64| -> usize {
+            let frames = (seconds as f64 * 1e9 / REFRESH_NS as f64).round() as usize;
+            let mut drops = 0;
+            for _ in 0..frames {
+                *t += REFRESH_NS;
+                let handoff = *t - wait_ns;
+                if watch.take_drop(handoff) {
+                    drops += 1;
+                    continue;
+                }
+                watch.on_rendered(*t - handoff, *t);
+            }
+            drops
+        };
+
+    // Startup probe at 43 ms (> 2.5 refreshes) finds no extra buffer -> floor_known = true at 43 ms.
+    assert!(step_until_drop(&mut watch, 20, 43 * MS, &mut render_ns));
+    assert!(watch.take_event().unwrap().contains("not known yet"));
+    assert_eq!(step_count_drops(&mut watch, 5, 43 * MS, &mut render_ns), 0);
+    assert!(watch.take_event().unwrap().contains("no buffer too many"));
+
+    // Mid-stream +1 refresh spike (61 ms >= 43 + 16.683 + 1.0) triggers an over-floor drop (not a probe).
+    assert!(step_until_drop(&mut watch, 12, 61 * MS, &mut render_ns));
+    assert!(
+        watch
+            .take_event()
+            .unwrap()
+            .contains("over its lowest level")
+    );
+
+    // Wait returns to 44 ms (1 ms over the 43 ms floor) and stays steady for 90 s:
+    // the recovery confirms a buffer was freed, and NO follow-up probe fires.
+    assert_eq!(step_count_drops(&mut watch, 5, 44 * MS, &mut render_ns), 0);
+    assert!(
+        watch
+            .take_event()
+            .unwrap()
+            .contains("held a buffer too many")
+    );
+    assert_eq!(step_count_drops(&mut watch, 90, 44 * MS, &mut render_ns), 0);
+    assert!(watch.take_event().is_none());
+
+    // Two extra buffers accumulated mid-stream (78 ms) still recover both buffers in turn
+    // because the known 43 ms floor was preserved rather than raised to 61 ms.
+    assert!(step_until_drop(&mut watch, 12, 78 * MS, &mut render_ns));
+    assert!(
+        watch
+            .take_event()
+            .unwrap()
+            .contains("over its lowest level")
+    );
+    assert!(step_until_drop(&mut watch, 15, 61 * MS, &mut render_ns));
+    assert!(
+        watch
+            .take_event()
+            .unwrap()
+            .contains("over its lowest level")
+    );
+    assert_eq!(step_count_drops(&mut watch, 60, 43 * MS, &mut render_ns), 0);
+}
+
+#[test]
 fn present_scheduler_state_warmup_discontinuity_p97_and_overlay() {
     let mut ps = PresentSchedulerState::new();
     assert!(ps.overlay_line().is_none());

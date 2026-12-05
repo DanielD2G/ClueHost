@@ -107,6 +107,11 @@ public final class FramePacingPolicy {
         return NightjarPolicyJni.framePacingBool(3, framePacing, hostFrameTimes, false, false, 0, 0, 0, 0);
     }
 
+    /** Whether 1:1 Balanced mode runs display-gated decoder debt recovery (nightjar#7). */
+    static boolean recoversBalancedDisplayDebt(boolean scheduled, int framePacing, boolean watchesDisplay) {
+        return NightjarPolicyJni.framePacingBool(10, framePacing, scheduled, watchesDisplay, false, 0, 0, 0, 0);
+    }
+
     static boolean shouldDrainOutput(int mode, long enqueueNs, long nowNs, int fpsMilliHz, int drained) {
         return NightjarPolicyJni.framePacingBool(7, mode, false, false, false, enqueueNs, nowNs, drained, fpsMilliHz);
     }

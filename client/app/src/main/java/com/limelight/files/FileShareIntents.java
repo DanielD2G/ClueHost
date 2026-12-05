@@ -67,6 +67,19 @@ public final class FileShareIntents {
         return sendable(uri, ownPackage, providerPackage);
     }
 
+    /**
+     * As above, allowing any exact Nightjar-owned report URI in {@code reports} (problem report or
+     * latency CSV) when opened through {@link FileTransferActivity#REPORT_ALIAS}.
+     */
+    static boolean sendable(Uri uri, String ownPackage, String providerPackage, Uri[] reports) {
+        if (reports != null) {
+            for (Uri report : reports) {
+                if (report != null && report.equals(uri)) return true;
+            }
+        }
+        return sendable(uri, ownPackage, providerPackage);
+    }
+
     /** Whether Report a problem opened the screen, through {@link FileTransferActivity#REPORT_ALIAS}. */
     static boolean forReport(Intent intent) {
         ComponentName component = intent.getComponent();

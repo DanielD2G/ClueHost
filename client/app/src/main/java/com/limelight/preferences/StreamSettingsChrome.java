@@ -28,9 +28,11 @@ import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.ui.AppTheme;
 import com.limelight.ui.GlassForm;
 import com.limelight.ui.GlassHost;
+import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.ui.NightSkyView;
 import com.limelight.ui.ShellBar;
 import com.limelight.ui.VideoScaling;
+import com.limelight.utils.ProblemReport;
 
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
@@ -258,10 +260,26 @@ final class StreamSettingsChrome {
     }
 
     void exportLatencyCsv() {
-        if (!new File(activity.getFilesDir(), MediaCodecDecoderRenderer.LATENCY_CSV_NAME).isFile()) {
+        File csv = new File(activity.getFilesDir(), MediaCodecDecoderRenderer.LATENCY_CSV_NAME);
+        if (!csv.isFile()) {
             Toast.makeText(activity, R.string.latency_csv_empty, Toast.LENGTH_LONG).show();
             return;
         }
+        // Android TV (e.g. Shield TV, nightjar#7) typically lacks a working DocumentsUI file picker,
+        // so offer Send to PC directly alongside the document picker (mirroring ProblemReport.show).
+        if (StreamSettings.isTelevision(activity)) {
+            new NavigationDialogBuilder(activity)
+                    .setTitle(R.string.title_export_latency_csv)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setNeutralButton(R.string.host_profile_save, (dialog, which) -> launchLatencyCsvPicker(csv))
+                    .setPositiveButton(R.string.files_share_label, (dialog, which) -> ProblemReport.sendLatencyCsvToPc(activity, csv))
+                    .show();
+            return;
+        }
+        launchLatencyCsvPicker(csv);
+    }
+
+    private void launchLatencyCsvPicker(File csv) {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("text/csv");
@@ -269,7 +287,7 @@ final class StreamSettingsChrome {
         try {
             activity.startActivityForResult(intent, StreamSettings.EXPORT_LATENCY_REQUEST);
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(activity, R.string.latency_csv_no_picker, Toast.LENGTH_LONG).show();
+            ProblemReport.sendLatencyCsvToPc(activity, csv);
         }
     }
 

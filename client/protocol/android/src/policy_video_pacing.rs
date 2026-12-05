@@ -191,10 +191,11 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_framePa
         6 => video_pacing::balanced_paces_on_vsync(ba, bb, fps_milli_hz, c),
         7 => video_pacing::should_drain_output(mode, a, b, fps_milli_hz, c as i32),
         8 => video_pacing::has_output_drain_time_remaining(a, fps_milli_hz),
-        _ => Some(video_pacing::stream_exceeds_display_refresh(
+        9 => Some(video_pacing::stream_exceeds_display_refresh(
             fps_milli_hz,
             c,
         )),
+        _ => Some(video_pacing::recovers_balanced_display_debt(ba, mode, bb)),
     };
     match res {
         Some(v) => jbool(v),

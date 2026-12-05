@@ -32,14 +32,19 @@ final class MediaCodecFramePresenter {
     private static final class PacingPolicyCache {
         final boolean hostFrameTimes;
         final int framePacing;
+        final boolean watchesDisplay;
         final boolean schedulesFrames;
         final boolean recoversDebt;
+        final boolean recoversBalancedDisplayDebt;
 
-        PacingPolicyCache(boolean hostFrameTimes, int framePacing, boolean schedulesFrames, boolean recoversDebt) {
+        PacingPolicyCache(boolean hostFrameTimes, int framePacing, boolean watchesDisplay,
+                          boolean schedulesFrames, boolean recoversDebt, boolean recoversBalancedDisplayDebt) {
             this.hostFrameTimes = hostFrameTimes;
             this.framePacing = framePacing;
+            this.watchesDisplay = watchesDisplay;
             this.schedulesFrames = schedulesFrames;
             this.recoversDebt = recoversDebt;
+            this.recoversBalancedDisplayDebt = recoversBalancedDisplayDebt;
         }
     }
 
@@ -82,15 +87,20 @@ final class MediaCodecFramePresenter {
     private PacingPolicyCache pacingPolicy() {
         boolean hostTimes = r.hostFrameTimes;
         int pacing = r.prefs.framePacing;
+        boolean watchesDisplay = r.debt.watchesDisplay();
         PacingPolicyCache cache = pacingPolicyCache;
-        if (cache != null && cache.hostFrameTimes == hostTimes && cache.framePacing == pacing) {
+        if (cache != null && cache.hostFrameTimes == hostTimes && cache.framePacing == pacing
+                && cache.watchesDisplay == watchesDisplay) {
             return cache;
         }
+        boolean schedules = FramePacingPolicy.schedulesFrames(hostTimes, pacing);
         cache = new PacingPolicyCache(
                 hostTimes,
                 pacing,
-                FramePacingPolicy.schedulesFrames(hostTimes, pacing),
-                FramePacingPolicy.recoversDecoderDebt(hostTimes, pacing));
+                watchesDisplay,
+                schedules,
+                FramePacingPolicy.recoversDecoderDebt(hostTimes, pacing),
+                FramePacingPolicy.recoversBalancedDisplayDebt(schedules, pacing, watchesDisplay));
         pacingPolicyCache = cache;
         return cache;
     }
@@ -101,6 +111,10 @@ final class MediaCodecFramePresenter {
 
     private boolean cachedRecoversDebt() {
         return pacingPolicy().recoversDebt;
+    }
+
+    private boolean cachedRecoversBalancedDisplayDebt() {
+        return pacingPolicy().recoversBalancedDisplayDebt;
     }
 
     private boolean cachedDropQueuedFrames(int mode) {
@@ -276,8 +290,9 @@ final class MediaCodecFramePresenter {
                 r.debt.watchDisplay(PacingCadenceGuard.watchesDisplayQueue(decoderName, true));
             }
         }
+        boolean balancedDebt = !exceedsRefresh && cachedRecoversBalancedDisplayDebt();
         if (scheduled) noteResidency(lastIndex);
-        else if (smooth) noteDebt(lastIndex);
+        else if (smooth || balancedDebt) noteDebt(lastIndex);
         while (!r.stopping && r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE &&
                 r.vsyncPacer.hasOutputDrainTimeRemaining(
                         r.elapsedNs() - outputDrainStartNs,
@@ -298,14 +313,15 @@ final class MediaCodecFramePresenter {
             lastPtsUs = info.presentationTimeUs;
             drained++;
             if (scheduled) noteResidency(lastIndex);
-            else if (smooth) noteDebt(lastIndex);
+            else if (smooth || balancedDebt) noteDebt(lastIndex);
         }
 
-        boolean canRecoverDebt = smooth && outIndex != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED && !r.stopping &&
+        boolean recoverEligible = outIndex != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED && !r.stopping &&
                 r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE;
+        boolean canRecoverDebt = (smooth || balancedDebt) && recoverEligible;
         // Capture debt.shouldDrop() at most once per frame instead of re-crossing JNI up to 3 times.
         int debtShouldDropState = -1;
-        if (canRecoverDebt) {
+        if (smooth && recoverEligible) {
             long refreshNs = r.vsyncIntervalNs;
             boolean adaptive = r.prefs.vrr || r.vsyncPacer.adaptiveInUse();
             if (!adaptive) {
@@ -339,6 +355,9 @@ final class MediaCodecFramePresenter {
                     r.frameLatencyStats.onOutputDropped(lastIndex, "debt", r.nowNs(), reportsRenderTimes());
                     r.videoDecoder.releaseOutputBuffer(lastIndex, false);
                     r.debt.onDropped();
+                    if (r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED) {
+                        r.refreshSlots.reset();
+                    }
                     return outIndex;
                 }
                 if (depth >= 1) {
@@ -354,6 +373,9 @@ final class MediaCodecFramePresenter {
                         r.frameLatencyStats.onOutputDropped(lastIndex, "debt", nowNs, reportsRenderTimes());
                         r.videoDecoder.releaseOutputBuffer(lastIndex, false);
                         r.debt.onDropped();
+                        if (r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED) {
+                            r.refreshSlots.reset();
+                        }
                         r.numFramesOut++;
                         lastIndex = newer;
                         lastPtsUs = info.presentationTimeUs;
@@ -475,6 +497,9 @@ final class MediaCodecFramePresenter {
     void dropForDisplayQueue(int index, long nowNs) {
         r.frameLatencyStats.onOutputDropped(index, "display_queue", nowNs, reportsRenderTimes());
         r.videoDecoder.releaseOutputBuffer(index, false);
+        if (r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED) {
+            r.refreshSlots.reset();
+        }
     }
 
     void dropOutputsQueuedForDisplay() {

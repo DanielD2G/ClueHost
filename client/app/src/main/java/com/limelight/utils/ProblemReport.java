@@ -18,6 +18,7 @@ import com.limelight.nvstream.jni.StreamEngine;
 import com.limelight.ui.NavigationDialogBuilder;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -175,22 +176,88 @@ public final class ProblemReport {
                 .setType("text/plain").putExtra(Intent.EXTRA_STREAM, report);
     }
 
+    public static Intent sendLatencyCsvToPcIntent(Context context, Uri csv) {
+        return new Intent(Intent.ACTION_SEND).setClassName(context, FileTransferActivity.REPORT_ALIAS)
+                .setType("text/csv").putExtra(Intent.EXTRA_STREAM, csv);
+    }
+
+    /**
+     * Copies a completed latency CSV into the reports provider folder off the UI thread and opens
+     * Send to PC through {@link FileTransferActivity#REPORT_ALIAS} so Android TV devices without a
+     * document picker can transfer diagnostics directly to a PC (nightjar#7).
+     */
+    public static void sendLatencyCsvToPc(Activity activity, File source) {
+        new Thread(() -> {
+            try {
+                Uri uri = copyLatencyCsv(activity, source);
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    try {
+                        activity.startActivity(sendLatencyCsvToPcIntent(activity, uri));
+                    } catch (ActivityNotFoundException e) {
+                        Toast.makeText(activity, R.string.latency_csv_failed, Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (IOException e) {
+                LimeLog.warning("Unable to prepare latency CSV for Send to PC: " + e);
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    Toast.makeText(activity, R.string.latency_csv_failed, Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "Latency CSV send to PC").start();
+    }
+
     /** The reports provider's root for the report (res/xml/report_paths.xml): cache-path "reports/" named so. */
     static final String REPORT_ROOT = "reports";
     static final String REPORT_NAME = "nightjar-problem.txt";
+    static final String LATENCY_CSV_REPORT_NAME = "nightjar-latency.csv";
 
     private static File reportFile(Context context) {
         return new File(new File(context.getCacheDir(), REPORT_ROOT), REPORT_NAME);
     }
 
+    private static File latencyCsvReportFile(Context context) {
+        return new File(new File(context.getCacheDir(), REPORT_ROOT), LATENCY_CSV_REPORT_NAME);
+    }
+
     /**
-     * The report's content URI, the one file of the reports provider that Send to PC may send: what
-     * FileProvider.getUriForFile gives for {@link #reportFile} (root name, then the file's path under the root),
-     * built here because FileProvider cannot place a Windows path under its root in unit tests.
+     * The report's content URI, one of the two fixed files of the reports provider that Send to PC may
+     * send: what FileProvider.getUriForFile gives for {@link #reportFile} (root name, then the file's
+     * path under the root), built here because FileProvider cannot place a Windows path under its root
+     * in unit tests.
      */
     public static Uri reportUri() {
         return new Uri.Builder().scheme("content").authority(BuildConfig.APPLICATION_ID + ".reports")
                 .appendPath(REPORT_ROOT).appendPath(REPORT_NAME).build();
+    }
+
+    /** The latency CSV's content URI served by the reports provider for Send to PC (nightjar#7). */
+    public static Uri latencyCsvUri() {
+        return new Uri.Builder().scheme("content").authority(BuildConfig.APPLICATION_ID + ".reports")
+                .appendPath(REPORT_ROOT).appendPath(LATENCY_CSV_REPORT_NAME).build();
+    }
+
+    /** The exact Nightjar-owned report URIs allowed through {@link FileTransferActivity#REPORT_ALIAS}. */
+    public static Uri[] reportUris() {
+        return new Uri[] {reportUri(), latencyCsvUri()};
+    }
+
+    static Uri copyLatencyCsv(Context context, File source) throws IOException {
+        File target = latencyCsvReportFile(context);
+        File directory = target.getParentFile();
+        if (!directory.isDirectory() && !directory.mkdirs()) {
+            throw new IOException("Cannot create report directory");
+        }
+        try (FileInputStream input = new FileInputStream(source);
+             FileOutputStream output = new FileOutputStream(target)) {
+            byte[] buffer = new byte[16384];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+        }
+        return latencyCsvUri();
     }
 
     /** The report's opening lines; the device line names exactly what device-specific fixes are gated on. */
