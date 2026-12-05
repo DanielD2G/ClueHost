@@ -863,7 +863,13 @@ impl App {
         } else {
             self.hdr_probed_for_settings = false;
         }
-        if self.launcher.screen == Screen::HdrCalibration {
+        // Sync the HDR calibration swapchain BEFORE `gui.run` so any renderer recreation
+        // (and its egui font-atlas rebuild) happens before building the frame's UI output,
+        // never between `gui.run` and `paint_if_changed`.
+        #[cfg(windows)]
+        self.sync_hdr_calibration_swapchain();
+        let was_calibrating = self.launcher.screen == Screen::HdrCalibration;
+        if was_calibrating {
             self.launcher.hdr_calibration_output_hdr = sdl::hdr_available(self.renderer);
         }
         let mut commands = Vec::new();
@@ -898,8 +904,6 @@ impl App {
             self.refresh_hdr_display();
             self.hdr_probed_for_settings = true;
         }
-        #[cfg(windows)]
-        self.sync_hdr_calibration_swapchain();
         if let Some(screen) = screen_of(self.window) {
             if self.launcher.current_display_id != screen.id {
                 self.launcher.current_display_id = screen.id.clone();
@@ -907,12 +911,7 @@ impl App {
                 self.launcher.profiles.screen = Some(screen);
             }
         }
-        let calibrating = self.launcher.screen == Screen::HdrCalibration;
-        if calibrating {
-            self.launcher.hdr_calibration_output_hdr = sdl::hdr_available(self.renderer);
-        } else {
-            self.hdr_cal_painter.release();
-        }
+        let calibrating_after = self.launcher.screen == Screen::HdrCalibration;
         // Before the frame's commands, so a cover it asks for is sized for this window.
         self.hosts.covers_shown(&self.gui.ctx, &self.store);
         self.gui.platform(self.window, &output.platform_output);
@@ -928,7 +927,7 @@ impl App {
         let rescaled = false;
         // The latency benchmark's frames each reach the screen, paced by V-Sync, as Android's
         // Choreographer frames are.
-        let must_draw = std::mem::take(&mut self.window_changed) || self.screenshot_requested || rescaled || self.latency_bench.timing() || calibrating;
+        let must_draw = std::mem::take(&mut self.window_changed) || self.screenshot_requested || rescaled || self.latency_bench.timing() || was_calibrating;
         // A screenshot or capture reads the frame back, and so does live glass's timed chain: the
         // frame stays in the GPU renderer's back buffer.
         #[cfg(feature = "demo-library")]
@@ -936,7 +935,7 @@ impl App {
         #[cfg(not(feature = "demo-library"))]
         let read_back = self.screenshot_requested || self.gui.glass_timing();
         sdl::read_back_frames(renderer, read_back);
-        let pattern = calibrating.then(|| self.launcher.hdr_calibration.pattern());
+        let pattern = was_calibrating.then(|| self.launcher.hdr_calibration.pattern());
         let painter = &mut self.hdr_cal_painter;
         // SAFETY: drawing on the live renderer.
         let drew = self.gui.paint_if_changed(renderer, output, must_draw, || {
@@ -969,6 +968,23 @@ impl App {
         self.recover_after_launcher_present(present_failed);
         for command in commands {
             self.command(command);
+        }
+        // Apply post-frame HDR calibration screen transitions AFTER `paint_if_changed`/present so
+        // recreating the Windows D3D11 swapchain never wipes egui's font atlas mid-frame.
+        let now_calibrating = self.launcher.screen == Screen::HdrCalibration;
+        if !now_calibrating {
+            self.hdr_cal_painter.release();
+        }
+        #[cfg(windows)]
+        let swapchain_switched = self.sync_hdr_calibration_swapchain();
+        #[cfg(not(windows))]
+        let swapchain_switched = false;
+        if now_calibrating {
+            self.launcher.hdr_calibration_output_hdr = sdl::hdr_available(self.renderer);
+        }
+        if swapchain_switched || was_calibrating != calibrating_after || was_calibrating != now_calibrating {
+            self.window_changed = true;
+            self.gui.ctx.request_repaint();
         }
     }
 }

@@ -619,7 +619,28 @@ fn hdr_calibration_parameters_are_capability_gated_for_stock_compatibility() {
     assert!(!req.query(&HostCapabilities::UNKNOWN, false).contains("rlHdrPeakNits"));
     let input_only = LaunchRequest {
         role: AppRole::InputOnly,
-        ..req
+        ..req.clone()
     };
     assert!(!input_only.query(&offering, false).contains("rlHdrPeakNits"));
+
+    // Plain SDR launches omit rlHdr* calibration parameters, while RTX HDR launches retain them.
+    let sdr = LaunchRequest {
+        hdr: false,
+        rtx_hdr: None,
+        ..req.clone()
+    };
+    assert!(!sdr.query(&offering, false).contains("rlHdrPeakNits"));
+    assert!(!sdr.query(&offering, false).contains("rlHdrMinMillinits"));
+    assert!(!sdr.query(&offering, false).contains("rlHdrMaxFallNits"));
+
+    let rtx_hdr_sdr = LaunchRequest {
+        hdr: false,
+        rtx_hdr: Some(true),
+        ..req
+    };
+    assert!(
+        rtx_hdr_sdr
+            .query(&offering, false)
+            .contains("&rlHdrMinMillinits=5&rlHdrPeakNits=1450&rlHdrMaxFallNits=520&")
+    );
 }

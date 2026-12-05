@@ -655,6 +655,12 @@ public class NvHTTPLaunchParityTest {
         assertEquals("1400", capableQuery.queryParameter("rlHdrPeakNits"));
         assertEquals("500", capableQuery.queryParameter("rlHdrMaxFallNits"));
 
+        // Plain SDR launches omit rlHdr* calibration params even when the host supports them.
+        Query sdrQuery = query(capable, false);
+        assertNull(sdrQuery.queryParameter("rlHdrMinMillinits"));
+        assertNull(sdrQuery.queryParameter("rlHdrPeakNits"));
+        assertNull(sdrQuery.queryParameter("rlHdrMaxFallNits"));
+
         // Stock Sunshine, GameStream, and older Rubylight hosts without HdrCalibrationVersion never receive them.
         for (String server : new String[] {"sunshine-serverinfo.xml", "gamestream-serverinfo.xml", "rubylight-serverinfo.xml"}) {
             ConnectionContext legacy = context(server);

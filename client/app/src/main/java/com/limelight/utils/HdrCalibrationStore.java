@@ -155,8 +155,9 @@ public final class HdrCalibrationStore {
                 .put("min_millinits", volume.minMillinits)
                 .put("peak_nits", volume.peakNits)
                 .put("max_fall_nits", volume.maxFallNits));
-        if (reply != null && !reply.isNull("ok")) {
-            String nextJson = reply.getObject("ok").getString("json");
+        Json.Obj ok = reply == null ? null : reply.optObject("ok");
+        String nextJson = ok == null ? null : ok.optString("json", null);
+        if (nextJson != null) {
             p.edit().putString(KEY_JSON, nextJson).apply();
         }
     }
@@ -171,8 +172,9 @@ public final class HdrCalibrationStore {
                 .put("op", "store_remove")
                 .put("json", stored)
                 .put("display_id", displayId));
-        if (reply != null && !reply.isNull("ok")) {
-            String nextJson = reply.getObject("ok").getString("json");
+        Json.Obj ok = reply == null ? null : reply.optObject("ok");
+        String nextJson = ok == null ? null : ok.optString("json", null);
+        if (nextJson != null) {
             p.edit().putString(KEY_JSON, nextJson).apply();
         }
     }
@@ -245,31 +247,42 @@ public final class HdrCalibrationStore {
     private static Volume volumeFromObj(Json.Obj obj) {
         if (obj == null) return null;
         return new Volume(
-                obj.getInt("min_millinits"),
-                obj.getInt("peak_nits"),
-                obj.getInt("max_fall_nits"));
+                obj.optInt("min_millinits", Volume.DEFAULT.minMillinits),
+                obj.optInt("peak_nits", Volume.DEFAULT.peakNits),
+                obj.optInt("max_fall_nits", Volume.DEFAULT.maxFallNits));
     }
 
     private static Sample sampleFromObj(Json.Obj obj) {
+        if (obj == null) return null;
         return new Sample(
-                obj.getDouble("nits"),
-                (float) obj.getDouble("pq"),
-                obj.getInt("pq10"),
-                (float) obj.getDouble("scrgb"),
-                obj.getInt("sdr_preview"));
+                obj.optDouble("nits", 0.0),
+                (float) obj.optDouble("pq", 0.0),
+                obj.optInt("pq10", 0),
+                (float) obj.optDouble("scrgb", 0.0),
+                obj.optInt("sdr_preview", 0));
     }
 
-    private static PatternState patternFromReply(Json.Obj reply) {
-        Json.Obj ok = reply.getObject("ok");
+    /** Parses a JNI calibration reply into a {@link PatternState}, returning null on null/error replies. */
+    public static PatternState patternFromReply(Json.Obj reply) {
+        if (reply == null || reply.isNull("ok")) return null;
+        Json.Obj ok = reply.optObject("ok");
+        if (ok == null) return null;
+        Volume volume = volumeFromObj(ok.optObject("volume"));
+        Sample surround = sampleFromObj(ok.optObject("surround"));
+        Sample outerPatch = sampleFromObj(ok.optObject("outer_patch"));
+        Sample innerTarget = sampleFromObj(ok.optObject("inner_target"));
+        if (volume == null || surround == null || outerPatch == null || innerTarget == null) {
+            return null;
+        }
         return new PatternState(
-                ok.getInt("step"),
-                volumeFromObj(ok.getObject("volume")),
-                ok.getInt("current_raw"),
-                ok.getInt("min_raw"),
-                ok.getInt("max_raw"),
-                ok.getBoolean("full_frame"),
-                sampleFromObj(ok.getObject("surround")),
-                sampleFromObj(ok.getObject("outer_patch")),
-                sampleFromObj(ok.getObject("inner_target")));
+                ok.optInt("step", STEP_MIN_LUMINANCE),
+                volume,
+                ok.optInt("current_raw", 0),
+                ok.optInt("min_raw", 0),
+                ok.optInt("max_raw", 0),
+                ok.optBoolean("full_frame", false),
+                surround,
+                outerPatch,
+                innerTarget);
     }
 }

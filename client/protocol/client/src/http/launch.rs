@@ -511,10 +511,11 @@ impl LaunchRequest {
                 rubylight_protocol::hdr::DYNAMIC_LAUNCH_PARAMETER
             ));
         }
-        if let Some(calibrated) = self
-            .hdr_calibration
-            .filter(|_| !input_only && caps.has(Feature::HdrCalibration))
-        {
+        if let Some(calibrated) = self.hdr_calibration.filter(|_| {
+            (self.hdr || self.rtx_hdr == Some(true))
+                && !input_only
+                && caps.has(Feature::HdrCalibration)
+        }) {
             for (name, value) in calibrated.launch_parameters() {
                 q.push_str(&format!("&{name}={value}"));
             }

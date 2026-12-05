@@ -86,6 +86,11 @@ pub fn launched_through_steam(h: &Shared, launch: &Launch) -> bool {
             .is_some_and(|app| butterpollo_session::steam::launched_through_steam(&app))
 }
 
+/// Internal effective-config marker recording that a device or app layer explicitly chose
+/// `hdr_peak_brightness`, so virtual display EDID and frame-1 HDR metadata respect the override
+/// instead of letting client launch calibration (`rlHdrPeakNits`) contradict it.
+const HDR_PEAK_OVERRIDDEN_KEY: &str = "__runtime_override_hdr_peak_brightness";
+
 /// Client-calibrated HDR display luminance volume sent on `/launch` or `/resume`
 /// (`rlHdrMinMillinits`, `rlHdrPeakNits`, `rlHdrMaxFallNits`), if present and valid.
 pub fn launch_hdr_calibration(
@@ -94,6 +99,27 @@ pub fn launch_hdr_calibration(
     butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume::parse_launch(|key| {
         launch.options.get(key).map(String::as_str)
     })
+}
+
+/// Effective calibrated HDR luminance volume for `launch` under `config`.
+///
+/// Respects explicit per-device/per-app `hdr_peak_brightness` overrides recorded by
+/// [`effective_config`]: when peak brightness was explicitly overridden, the override peak
+/// replaces `rlHdrPeakNits` (clamping `max_fall_nits <= peak_nits` while keeping the display's
+/// measured black floor) so virtual display EDID metadata and frame-1 HDR caps agree with
+/// `hdr_peak_brightness`.
+pub fn effective_hdr_calibration(
+    launch: &Launch,
+    config: &Config,
+) -> Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume> {
+    let mut calibrated = launch_hdr_calibration(launch)?;
+    if config.boolean(HDR_PEAK_OVERRIDDEN_KEY, false) {
+        let peak = config.integer("hdr_peak_brightness", 1000).clamp(400, 2000) as u16;
+        calibrated.peak_nits = peak;
+        calibrated.max_fall_nits = calibrated.max_fall_nits.min(peak);
+        calibrated = calibrated.normalized();
+    }
+    Some(calibrated)
 }
 
 /// Whether sound keeps playing on this PC during `launch`: true when either the client asked for
@@ -285,30 +311,32 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     // Client-calibrated HDR luminance volume (`rlHdrPeakNits` etc.) sets the stream's peak
     // brightness unless the device or app explicitly chose one; otherwise fall back to a
     // Windows HDR calibration profile assigned to the device.
-    if !peak_chosen {
-        if let Some(calibrated) = launch_hdr_calibration(launch) {
-            config.values.insert(
-                "hdr_peak_brightness".into(),
-                u32::from(calibrated.peak_nits).clamp(400, 2000).to_string(),
-            );
-        } else if let Some(selection) = launch
-            .client
-            .extra
-            .get("hdr_profile")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            match butterpollo_win_display::hdr_profile::peak_luminance(selection) {
-                Ok(Some(peak)) => {
-                    config.values.insert(
-                        "hdr_peak_brightness".into(),
-                        peak.clamp(400, 2000).to_string(),
-                    );
-                }
-                Ok(None) => tracing::debug!(%selection, "HDR calibration has no MHC2 peak"),
-                Err(error) => {
-                    tracing::debug!(%error, %selection, "HDR calibration peak unavailable")
-                }
+    if peak_chosen {
+        config
+            .values
+            .insert(HDR_PEAK_OVERRIDDEN_KEY.into(), "true".into());
+    } else if let Some(calibrated) = launch_hdr_calibration(launch) {
+        config.values.insert(
+            "hdr_peak_brightness".into(),
+            u32::from(calibrated.peak_nits).clamp(400, 2000).to_string(),
+        );
+    } else if let Some(selection) = launch
+        .client
+        .extra
+        .get("hdr_profile")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        match butterpollo_win_display::hdr_profile::peak_luminance(selection) {
+            Ok(Some(peak)) => {
+                config.values.insert(
+                    "hdr_peak_brightness".into(),
+                    peak.clamp(400, 2000).to_string(),
+                );
+            }
+            Ok(None) => tracing::debug!(%selection, "HDR calibration has no MHC2 peak"),
+            Err(error) => {
+                tracing::debug!(%error, %selection, "HDR calibration peak unavailable")
             }
         }
     }
@@ -822,17 +850,70 @@ mod tests {
         );
         let eff = effective_config(&f.host, &launch).unwrap();
         assert_eq!(eff.integer("hdr_peak_brightness", 1000), 1500);
+        assert_eq!(
+            effective_hdr_calibration(&launch, &eff),
+            Some(HdrCalibrationVolume {
+                min_millinits: 10,
+                peak_nits: 1500,
+                max_fall_nits: 550,
+            })
+        );
 
-        // Explicit device override takes precedence over launch calibration for hdr_peak_brightness.
+        // Explicit device override takes precedence over launch calibration consistently across
+        // hdr_peak_brightness, effective_hdr_calibration (virtual display EDID), and DisplayCaps
+        // (including clamping max_fall_nits <= override peak while preserving measured black floor).
         client.extra.insert(
             "config_overrides".into(),
             serde_json::json!({"hdr_peak_brightness": 900}),
         );
-        let mut overridden_launch = f.launch(client, Role::Stream);
+        let mut overridden_launch = f.launch(client.clone(), Role::Stream);
+        overridden_launch
+            .options
+            .insert(MIN_MILLINITS_PARAMETER.into(), "10".into());
         overridden_launch
             .options
             .insert(PEAK_NITS_PARAMETER.into(), "1500".into());
+        overridden_launch
+            .options
+            .insert(MAX_FALL_NITS_PARAMETER.into(), "1100".into());
         let overridden = effective_config(&f.host, &overridden_launch).unwrap();
         assert_eq!(overridden.integer("hdr_peak_brightness", 1000), 900);
+        let eff_vol = effective_hdr_calibration(&overridden_launch, &overridden).unwrap();
+        assert_eq!(
+            eff_vol,
+            HdrCalibrationVolume {
+                min_millinits: 10,
+                peak_nits: 900,
+                max_fall_nits: 900,
+            }
+        );
+        assert_eq!(eff_vol.to_display_caps().max_nits(), Some(900));
+
+        // App-level peak override also overrides launch calibration consistently.
+        let mut app_client = f.client(u32::MAX);
+        app_client.extra.remove("config_overrides");
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("rtx-hdr-peak-brightness".into(), serde_json::json!(750));
+        let mut app_launch = f.launch(app_client, Role::Stream);
+        app_launch
+            .options
+            .insert(MIN_MILLINITS_PARAMETER.into(), "5".into());
+        app_launch
+            .options
+            .insert(PEAK_NITS_PARAMETER.into(), "1600".into());
+        app_launch
+            .options
+            .insert(MAX_FALL_NITS_PARAMETER.into(), "600".into());
+        let app_cfg = effective_config(&f.host, &app_launch).unwrap();
+        assert_eq!(app_cfg.integer("hdr_peak_brightness", 1000), 750);
+        assert_eq!(
+            effective_hdr_calibration(&app_launch, &app_cfg),
+            Some(HdrCalibrationVolume {
+                min_millinits: 5,
+                peak_nits: 750,
+                max_fall_nits: 600,
+            })
+        );
     }
 }

@@ -11,6 +11,7 @@ import android.view.KeyEvent;
 import android.view.View;
 
 import com.limelight.binding.video.DisplayCapsReporter;
+import com.limelight.nvstream.jni.Json;
 import com.limelight.preferences.StreamScreen;
 import com.limelight.ui.HdrCalibrationPatternView;
 import com.limelight.utils.HdrBrightness;
@@ -223,5 +224,14 @@ public class HdrCalibrationTest {
         assertEquals(3500f, sent.get()[1], 0.01f);
         assertEquals(1200f, sent.get()[2], 0.01f);
         assertEquals(0f, sent.get()[3], 0.0001f);
+    }
+
+    @Test
+    public void patternFromReplyHandlesNullErrorAndIncompleteJniPayloadsWithoutThrowing() {
+        assertNull(HdrCalibrationStore.patternFromReply(null));
+        assertNull(HdrCalibrationStore.patternFromReply(Json.parseObject("{\"error\":\"jni failure\"}")));
+        assertNull(HdrCalibrationStore.patternFromReply(Json.parseObject("{\"ok\":null}")));
+        assertNull(HdrCalibrationStore.patternFromReply(Json.parseObject("{\"ok\":\"not-an-object\"}")));
+        assertNull(HdrCalibrationStore.patternFromReply(Json.parseObject("{\"ok\":{\"step\":0}}")));
     }
 }

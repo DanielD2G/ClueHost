@@ -26,45 +26,71 @@ impl Launcher {
         ctx: &egui::Context,
         commands: &mut Vec<Command>,
     ) {
-        let (fine_delta, coarse_delta, activate, back, reset) = ctx.input(|i| {
+        let slider_id_key = Id::unique("hdr-cal-slider-id");
+        let focused = ctx.memory(|m| m.focused());
+        let slider_id = ctx.data(|d| d.get_temp::<Id>(slider_id_key));
+        // When a HUD button (Cancel / Previous / Reset step / Clear saved / Next / Save) holds
+        // keyboard focus, let that button handle Enter/Space alone instead of double-firing with
+        // the global step-advance shortcut.
+        let button_focused = focused.is_some() && focused != slider_id;
+        let mut fine_delta = 0i32;
+        let mut coarse_delta = 0i32;
+        let mut activate = false;
+        let mut back = false;
+        let mut reset = false;
+        // Consume handled calibration keys before drawing HUD widgets so arrows never fight
+        // `egui::Slider` and global Enter/Space never double-fires on buttons.
+        ctx.input_mut(|i| {
             let shift = i.modifiers.shift;
-            let mut fine = 0i32;
-            let mut coarse = 0i32;
-            let mut activate = false;
-            let mut back = false;
-            let mut reset = false;
-            for event in &i.events {
-                if let egui::Event::Key {
+            i.events.retain(|event| {
+                let egui::Event::Key {
                     key,
                     pressed: true,
                     ..
                 } = event
-                {
-                    match key {
-                        Key::ArrowLeft | Key::Minus => {
-                            if shift {
-                                coarse -= 1;
-                            } else {
-                                fine -= 1;
-                            }
+                else {
+                    return true;
+                };
+                match key {
+                    Key::ArrowLeft | Key::Minus => {
+                        if shift {
+                            coarse_delta -= 1;
+                        } else {
+                            fine_delta -= 1;
                         }
-                        Key::ArrowRight | Key::Plus | Key::Equals => {
-                            if shift {
-                                coarse += 1;
-                            } else {
-                                fine += 1;
-                            }
-                        }
-                        Key::ArrowDown | Key::PageDown => coarse -= 1,
-                        Key::ArrowUp | Key::PageUp => coarse += 1,
-                        Key::Enter | Key::Space => activate = true,
-                        Key::Escape | Key::Backspace => back = true,
-                        Key::R | Key::F2 => reset = true,
-                        _ => {}
+                        false
                     }
+                    Key::ArrowRight | Key::Plus | Key::Equals => {
+                        if shift {
+                            coarse_delta += 1;
+                        } else {
+                            fine_delta += 1;
+                        }
+                        false
+                    }
+                    Key::ArrowDown | Key::PageDown => {
+                        coarse_delta -= 1;
+                        false
+                    }
+                    Key::ArrowUp | Key::PageUp => {
+                        coarse_delta += 1;
+                        false
+                    }
+                    Key::Enter | Key::Space if !button_focused => {
+                        activate = true;
+                        false
+                    }
+                    Key::Escape | Key::Backspace => {
+                        back = true;
+                        false
+                    }
+                    Key::R | Key::F2 => {
+                        reset = true;
+                        false
+                    }
+                    _ => true,
                 }
-            }
-            (fine, coarse, activate, back, reset)
+            });
         });
         if fine_delta != 0 {
             self.hdr_calibration.step_fine(fine_delta);
@@ -223,6 +249,7 @@ impl Launcher {
                                     .show_value(false)
                                     .trailing_fill(true),
                             );
+                            ctx.data_mut(|d| d.insert_temp(slider_id_key, slider.id));
                             if slider.changed() {
                                 self.hdr_calibration.set_current_raw(raw);
                             }
@@ -240,12 +267,22 @@ impl Launcher {
                             } else {
                                 en("Previous")
                             };
-                            if quiet_button(ui, back_label).clicked() {
+                            let back_btn = quiet_button(ui, back_label);
+                            #[cfg(test)]
+                            ctx.data_mut(|d| {
+                                d.insert_temp(Id::unique("hdr-cal-back-id"), back_btn.id)
+                            });
+                            if back_btn.clicked() {
                                 if !self.hdr_calibration.prev_step() {
                                     exit_calibration = true;
                                 }
                             }
-                            if quiet_button(ui, "Reset step").clicked() {
+                            let reset_btn = quiet_button(ui, "Reset step");
+                            #[cfg(test)]
+                            ctx.data_mut(|d| {
+                                d.insert_temp(Id::unique("hdr-cal-reset-id"), reset_btn.id)
+                            });
+                            if reset_btn.clicked() {
                                 self.hdr_calibration.reset_current();
                             }
                             if has_saved && quiet_button(ui, "Clear saved").clicked() {
@@ -257,7 +294,12 @@ impl Launcher {
                                 } else {
                                     en("Next")
                                 };
-                                if primary_button(ui, next_label).clicked() {
+                                let next_btn = primary_button(ui, next_label);
+                                #[cfg(test)]
+                                ctx.data_mut(|d| {
+                                    d.insert_temp(Id::unique("hdr-cal-next-id"), next_btn.id)
+                                });
+                                if next_btn.clicked() {
                                     if !self.hdr_calibration.next_step() {
                                         save_and_close = true;
                                     }
@@ -364,5 +406,118 @@ mod tests {
         assert_eq!(launcher.screen, Screen::HdrCalibration);
         assert_eq!(launcher.hdr_calibration.volume(), saved);
         assert_eq!(launcher.hdr_calibration.step, CalibrationStep::MinLuminance);
+    }
+
+    fn run_overlay_frame(
+        ctx: &egui::Context,
+        launcher: &mut Launcher,
+        events: Vec<egui::Event>,
+    ) -> Vec<Command> {
+        let mut commands = Vec::new();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(raw, |ui| {
+            launcher.hdr_calibration_overlay(ui.ctx(), &mut commands);
+        });
+        commands
+    }
+
+    fn key_press(key: Key) -> Vec<egui::Event> {
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]
+    }
+
+    #[test]
+    fn enter_and_arrows_never_double_fire_with_focused_hud_widgets() {
+        let ctx = egui::Context::default();
+        let mut launcher = Launcher::new(
+            Settings::default(),
+            Profiles::default(),
+            crate::shortcuts::Shortcuts::default(),
+            Display {
+                width: 1920,
+                height: 1080,
+                refresh_hz: 60.0,
+                refresh_reported: true,
+            },
+        );
+        launcher.current_display_id = "external:oled".into();
+        launcher.current_display_name = "OLED TV".into();
+        launcher.open_hdr_calibration();
+
+        // Initial layout pass with no focus.
+        run_overlay_frame(&ctx, &mut launcher, vec![]);
+        assert_eq!(launcher.hdr_calibration.step, CalibrationStep::MinLuminance);
+
+        // Single Enter with no focused button advances exactly one step (Step 1 -> Step 2).
+        run_overlay_frame(&ctx, &mut launcher, key_press(Key::Enter));
+        assert_eq!(
+            launcher.hdr_calibration.step,
+            CalibrationStep::PeakLuminance
+        );
+
+        // Focus the slider and press ArrowRight: must apply exact policy fine step (+10 nits on
+        // Step 2: 1000 -> 1010), never overwritten by egui::Slider's own keyboard stepping.
+        let slider_id = ctx
+            .data(|d| d.get_temp::<Id>(Id::unique("hdr-cal-slider-id")))
+            .expect("slider id recorded");
+        ctx.memory_mut(|m| m.request_focus(slider_id));
+        run_overlay_frame(&ctx, &mut launcher, vec![]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(slider_id));
+        run_overlay_frame(&ctx, &mut launcher, key_press(Key::ArrowRight));
+        assert_eq!(launcher.hdr_calibration.volume().peak_nits, 1010);
+
+        // Focus "Next" button and press Enter: must advance exactly one step (Step 2 -> Step 3),
+        // never double-firing into save-and-close.
+        let next_id = ctx
+            .data(|d| d.get_temp::<Id>(Id::unique("hdr-cal-next-id")))
+            .expect("next button id recorded");
+        ctx.memory_mut(|m| m.request_focus(next_id));
+        run_overlay_frame(&ctx, &mut launcher, vec![]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(next_id));
+        let cmds = run_overlay_frame(&ctx, &mut launcher, key_press(Key::Enter));
+        assert_eq!(launcher.hdr_calibration.step, CalibrationStep::MaxFullFrame);
+        assert_eq!(launcher.screen, Screen::HdrCalibration);
+        assert!(cmds.is_empty(), "must not double-fire into SaveHdrCalibration");
+
+        // Raise MaxFullFrame (400 -> 410), focus "Reset step", and press Enter: must reset
+        // MaxFullFrame back to 400 WITHOUT saving or closing calibration.
+        run_overlay_frame(&ctx, &mut launcher, key_press(Key::ArrowRight));
+        assert_eq!(launcher.hdr_calibration.volume().max_fall_nits, 410);
+        let reset_id = ctx
+            .data(|d| d.get_temp::<Id>(Id::unique("hdr-cal-reset-id")))
+            .expect("reset button id recorded");
+        ctx.memory_mut(|m| m.request_focus(reset_id));
+        run_overlay_frame(&ctx, &mut launcher, vec![]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(reset_id));
+        let cmds = run_overlay_frame(&ctx, &mut launcher, key_press(Key::Enter));
+        assert_eq!(launcher.hdr_calibration.volume().max_fall_nits, 400);
+        assert_eq!(launcher.screen, Screen::HdrCalibration);
+        assert!(cmds.is_empty(), "Reset step must not save or close");
+
+        // On Step 1, focusing "Cancel" and pressing Enter must exit calibration without advancing
+        // or saving.
+        launcher.open_hdr_calibration();
+        run_overlay_frame(&ctx, &mut launcher, vec![]);
+        let cancel_id = ctx
+            .data(|d| d.get_temp::<Id>(Id::unique("hdr-cal-back-id")))
+            .expect("cancel button id recorded");
+        ctx.memory_mut(|m| m.request_focus(cancel_id));
+        run_overlay_frame(&ctx, &mut launcher, vec![]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(cancel_id));
+        let cmds = run_overlay_frame(&ctx, &mut launcher, key_press(Key::Enter));
+        assert_ne!(launcher.screen, Screen::HdrCalibration);
+        assert!(cmds.is_empty(), "Cancel must not save");
     }
 }

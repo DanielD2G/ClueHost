@@ -100,7 +100,8 @@ impl SessionThread<'_> {
         let c = effective_config(&h, &s.launch)?;
         if s.config.hdr
             && s.launch.role != Role::InputOnly
-            && let Some(calibrated) = crate::stream::config::launch_hdr_calibration(&s.launch)
+            && let Some(calibrated) =
+                crate::stream::config::effective_hdr_calibration(&s.launch, &c)
         {
             // Seed the session's target display peak from the client's calibrated volume so
             // HDR10+/dynamic metadata uses the calibrated display volume from frame 1.

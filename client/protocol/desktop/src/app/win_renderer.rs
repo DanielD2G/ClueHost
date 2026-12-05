@@ -30,13 +30,14 @@ impl App {
 
     /// Switches the Windows D3D11 swapchain into 16-bit float scRGB while the interactive HDR
     /// calibration page is open on an HDR-enabled display, and back to 8-bit sRGB once left.
-    pub(crate) fn sync_hdr_calibration_swapchain(&mut self) {
+    /// Returns `true` when the renderer was recreated for the new colorspace.
+    pub(crate) fn sync_hdr_calibration_swapchain(&mut self) -> bool {
         let wants_linear = self.launcher.screen == Screen::HdrCalibration
             && sdl::window_display_hdr(self.window);
-        self.switch_swapchain_linear(wants_linear, "HDR calibration");
+        self.switch_swapchain_linear(wants_linear, "HDR calibration")
     }
 
-    fn switch_swapchain_linear(&mut self, linear: bool, reason: &str) {
+    fn switch_swapchain_linear(&mut self, linear: bool, reason: &str) -> bool {
         if self.streaming.is_some()
             || self.attempts.is_busy()
             || self.probe.is_some()
@@ -44,10 +45,10 @@ impl App {
             || self.pending_replace.is_some()
             || self.recovery.is_lost()
         {
-            return;
+            return false;
         }
         if sdl::renderer_linear(self.renderer) == linear {
-            return;
+            return false;
         }
         if !self.join_teardowns(stream::LEAVE_WAIT)
             || !stream::decoder_cache::clear(Instant::now() + stream::LEAVE_WAIT)
@@ -59,7 +60,7 @@ impl App {
                     "nightjar: keeping current swapchain for {reason}: a previous stream is still releasing the device"
                 );
             }
-            return;
+            return false;
         }
         stream::pyrowave_mode::settings_probe_reset();
         self.latency_bench.finish();
@@ -108,6 +109,7 @@ impl App {
         self.base_probe_retried = None;
         self.packed_probed = None;
         self.window_changed = true;
+        self.gui.ctx.request_repaint();
         self.refresh_hdr_display();
         eprintln!(
             "nightjar: renderer switched to {} swapchain for {reason}",
@@ -117,5 +119,6 @@ impl App {
                 "sRGB (8-bit)"
             }
         );
+        true
     }
 }
