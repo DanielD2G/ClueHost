@@ -65,7 +65,10 @@ mod tests {
     fn cipher_choice_validation_gates_unoffered_bits() {
         assert!(valid_cipher_choice(0, 0));
         assert!(valid_cipher_choice(0, MASK_AES_128_GCM));
-        assert!(!valid_cipher_choice(MASK_AES_128_GCM, MASK_CHACHA20_POLY1305));
+        assert!(!valid_cipher_choice(
+            MASK_AES_128_GCM,
+            MASK_CHACHA20_POLY1305
+        ));
         assert!(valid_cipher_choice(
             MASK_AES_128_GCM | MASK_CHACHA20_POLY1305,
             MASK_CHACHA20_POLY1305
