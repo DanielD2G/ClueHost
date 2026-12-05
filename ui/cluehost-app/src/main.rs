@@ -1,3 +1,4 @@
+// CI timing measurement: a one-line change to one Rust file. Not for merging.
 //! ClueHost: desktop app that controls the host over the local pipe.
 //!
 //! Environment variable `CLUEHOST_PIPE`: alternate pipe name (only for tests
