@@ -1,3 +1,4 @@
+// CI timing measurement: a one-line change to one C++ file. Not for merging.
 /**
  * @file src/upnp.cpp
  * @brief Definitions for UPnP port mapping.
