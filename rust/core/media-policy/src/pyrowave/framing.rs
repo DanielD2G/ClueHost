@@ -75,6 +75,8 @@ pub struct Framing {
     records: Option<Vec<Record>>,
     /// The packet payload the framing was built for.
     packet: usize,
+    /// The video frame header size the framing was built for (`8` or `16` bytes).
+    header_bytes: usize,
     /// Where the coarse records end on the wire, marked by the framing pass.
     coarse: Option<usize>,
     /// Where the framed writes start packets, marked as they are written.
@@ -114,6 +116,7 @@ impl Framing {
             extent: 0,
             records: None,
             packet: 0,
+            header_bytes: super::BASE_FRAME_HEADER_BYTES,
             coarse: None,
             starts: Vec::new(),
             layout: None,
@@ -122,9 +125,27 @@ impl Framing {
 
     /// [`super::record_frame_with`] as pieces of `bitstream`.
     pub fn records(bitstream: &[u8], payload: usize, limit: usize, rows: bool) -> Result<Self> {
+        Self::records_with_header(
+            bitstream,
+            payload,
+            limit,
+            rows,
+            super::BASE_FRAME_HEADER_BYTES,
+        )
+    }
+
+    /// [`super::record_frame_with_header`] as pieces of `bitstream`.
+    pub fn records_with_header(
+        bitstream: &[u8],
+        payload: usize,
+        limit: usize,
+        rows: bool,
+        header_bytes: usize,
+    ) -> Result<Self> {
         let mut out = Self::new();
         out.packet = payload;
-        let all = super::frame_into(&mut out, bitstream, payload, limit, rows)?;
+        out.header_bytes = header_bytes;
+        let all = super::frame_into(&mut out, bitstream, payload, limit, rows, header_bytes)?;
         out.records = Some(all.into_inner());
         out.finish(bitstream);
         Ok(out)
@@ -134,13 +155,13 @@ impl Framing {
     /// end it reported for the coarse records. A picture that goes out whole
     /// keeps none; its bytes are parsed where a layout is needed.
     fn finish(&mut self, bitstream: &[u8]) {
-        let (coarse, packet) = (self.coarse, self.packet);
+        let (coarse, packet, header_bytes) = (self.coarse, self.packet, self.header_bytes);
         self.layout = match coarse {
             Some(coarse) if packet > 0 && !self.is_whole(bitstream) => {
                 let mut starts = std::mem::take(&mut self.starts);
-                starts.resize((self.len + 8).div_ceil(packet), false);
+                starts.resize((self.len + header_bytes).div_ceil(packet), false);
                 Some(Layout {
-                    critical_shards: (coarse + 8).div_ceil(packet),
+                    critical_shards: (coarse + header_bytes).div_ceil(packet),
                     starts,
                 })
             }
@@ -156,10 +177,11 @@ impl Framing {
     /// framed bytes would.
     fn mark(&mut self) {
         let at = self.len;
-        if self.packet == 0 || !(at == 0 || (at + 8).is_multiple_of(self.packet)) {
+        let header_bytes = self.header_bytes;
+        if self.packet == 0 || !(at == 0 || (at + header_bytes).is_multiple_of(self.packet)) {
             return;
         }
-        let index = (at + 8) / self.packet;
+        let index = (at + header_bytes) / self.packet;
         if self.starts.len() <= index {
             self.starts.resize(index + 1, false);
         }
@@ -172,10 +194,14 @@ impl Framing {
         self.records.as_deref()
     }
 
-    /// The layout the framing pass left, when `payload` is the packet payload
-    /// the picture was framed for.
+    /// The layout the framing pass left, when `payload` and `header_bytes` are
+    /// what the picture was framed for.
     pub fn layout(&self, payload: usize) -> Option<&Layout> {
-        if payload == self.packet {
+        self.layout_for_header(payload, super::BASE_FRAME_HEADER_BYTES)
+    }
+
+    pub fn layout_for_header(&self, payload: usize, header_bytes: usize) -> Option<&Layout> {
+        if payload == self.packet && header_bytes == self.header_bytes {
             self.layout.as_ref()
         } else {
             None
@@ -402,9 +428,17 @@ impl<'a> Payload<'a> {
     /// The layout the framing was built with, when `payload` is the one it was
     /// framed for; a picture as plain bytes keeps none.
     pub fn stored_layout(&self, payload: usize) -> Option<&'a Layout> {
+        self.stored_layout_for_header(payload, super::BASE_FRAME_HEADER_BYTES)
+    }
+
+    pub fn stored_layout_for_header(
+        &self,
+        payload: usize,
+        header_bytes: usize,
+    ) -> Option<&'a Layout> {
         match self {
             Self::Bytes(_) | Self::Pieces(_) => None,
-            Self::Framed(framed) => framed.framing.layout(payload),
+            Self::Framed(framed) => framed.framing.layout_for_header(payload, header_bytes),
         }
     }
 

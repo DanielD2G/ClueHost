@@ -50,9 +50,22 @@ impl Sink for Vec<u8> {
         padding(self, bytes);
     }
 }
+pub const BASE_FRAME_HEADER_BYTES: usize = 8;
+pub const CAPTURE_TIMING_BYTES: usize = 8;
+
+/// Size in bytes of the video short frame header on the wire (`8` normally, `16` when
+/// negotiated capture timing appends the 64-bit host capture-start timestamp).
+pub const fn frame_header_bytes(capture_timing: bool) -> usize {
+    BASE_FRAME_HEADER_BYTES + if capture_timing { CAPTURE_TIMING_BYTES } else { 0 }
+}
+
 pub fn aligned_payload(packet_size: usize) -> usize {
+    aligned_payload_for_header(packet_size, BASE_FRAME_HEADER_BYTES)
+}
+
+pub fn aligned_payload_for_header(packet_size: usize, header_bytes: usize) -> usize {
     let size = packet_size.saturating_sub(16);
-    if size >= 24 && size.is_multiple_of(4) {
+    if size >= header_bytes + 16 && size.is_multiple_of(4) {
         size
     } else {
         0
@@ -86,15 +99,47 @@ fn bitrate_kbps(width: u32, height: u32, fps_millihz: u32, bpp_tenths: u32) -> u
         .min(u128::from(u32::MAX)) as u32
 }
 pub fn max_frame_bytes(packet_size: usize, critical_fec: bool) -> usize {
-    (packet_size.saturating_sub(16) * if critical_fec { 3000 } else { 4000 }).saturating_sub(8)
+    max_frame_bytes_for_header(packet_size, critical_fec, BASE_FRAME_HEADER_BYTES)
+}
+pub fn max_frame_bytes_for_header(
+    packet_size: usize,
+    critical_fec: bool,
+    header_bytes: usize,
+) -> usize {
+    (packet_size.saturating_sub(16) * if critical_fec { 3000 } else { 4000 })
+        .saturating_sub(header_bytes)
 }
 /// Wire bytes a packet costs beyond its packet size: RTP, encryption, UDP,
 /// IPv6 and Ethernet preamble, gap and FCS.
 pub const WIRE_OVERHEAD: usize = 134;
 /// Parity shards a critical block always gets, at any percentage above zero.
 pub const MIN_PARITY_SHARDS: usize = 2;
-/// The parity of the largest critical block `packets` data packets can need.
-fn max_critical_parity(critical_fec_percentage: u32, packets: usize, minimum: usize) -> usize {
+/// Maximum data packets in a frame of `packets` wire packets (up to one 255-shard block)
+/// that fit alongside the largest feasible critical parity any critical prefix `1..=data` can
+/// require. Mirrors Vibepollo's feasible-only critical parity reservation while respecting
+/// Moonlight's 8-bit representable FEC percentage ceiling (`critical_parity_bound`).
+pub fn protected_data_capacity(
+    packets: usize,
+    critical_fec_percentage: u32,
+    minimum: usize,
+) -> usize {
+    let packets = packets.min(255);
+    if critical_fec_percentage == 0 || packets == 0 {
+        return packets;
+    }
+    let (mut lo, mut hi) = (0usize, packets);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if mid + max_critical_parity(critical_fec_percentage, mid, minimum) <= packets {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    lo
+}
+/// The parity of the largest feasible critical block up to `packets` data packets.
+pub fn max_critical_parity(critical_fec_percentage: u32, packets: usize, minimum: usize) -> usize {
     if critical_fec_percentage == 0 {
         return 0;
     }
@@ -109,32 +154,69 @@ pub fn critical_parity_bound(critical: usize, percentage: usize, minimum: usize)
     if critical + parity <= 255 { parity } else { 0 }
 }
 /// The picture bytes a frame's wire allowance carries: whole packets with
-/// their wire overhead, less one critical block's parity, the frame header
-/// and the shard headers. Vibeshine's `pyrowave::bandwidth::image_bytes`,
-/// which Nonary's Moonlight calibrates with.
+/// their wire overhead, less only the feasible critical parity a frame of that
+/// size can use, the frame header and the shard headers. Mirrors Vibepollo's
+/// `pyrowave::bandwidth::image_bytes` (feasible-only critical parity reservation).
 pub fn image_bytes(wire_bytes: usize, packet_size: usize, critical_fec_percentage: u32) -> usize {
-    image_bytes_with_minimum(
+    image_bytes_with_header(
         wire_bytes,
         packet_size,
         critical_fec_percentage,
         MIN_PARITY_SHARDS,
+        BASE_FRAME_HEADER_BYTES,
     )
 }
+/// Minimum wire bytes required to carry `image` picture bytes plus `header_bytes`
+/// and only the feasible critical parity for the resulting packet count.
+pub fn wire_bytes_for_image(
+    image: usize,
+    packet_size: usize,
+    critical_fec_percentage: u32,
+    minimum: usize,
+    header_bytes: usize,
+) -> usize {
+    if packet_size <= 16 || image == 0 {
+        return 0;
+    }
+    let payload = packet_size - 16;
+    let aligned_image = (image + 3) & !3;
+    let data = (aligned_image + header_bytes).div_ceil(payload);
+    let parity = max_critical_parity(critical_fec_percentage, data, minimum);
+    (data + parity) * (packet_size + WIRE_OVERHEAD)
+}
+#[cfg(test)]
 fn image_bytes_with_minimum(
     wire_bytes: usize,
     packet_size: usize,
     critical_fec_percentage: u32,
     minimum: usize,
 ) -> usize {
+    image_bytes_with_header(
+        wire_bytes,
+        packet_size,
+        critical_fec_percentage,
+        minimum,
+        BASE_FRAME_HEADER_BYTES,
+    )
+}
+pub fn image_bytes_with_header(
+    wire_bytes: usize,
+    packet_size: usize,
+    critical_fec_percentage: u32,
+    minimum: usize,
+    header_bytes: usize,
+) -> usize {
     if packet_size <= 16 {
         return 0;
     }
     let packets = wire_bytes / (packet_size + WIRE_OVERHEAD);
-    let parity = max_critical_parity(critical_fec_percentage, packets, minimum);
-    if packets <= parity {
-        return 0;
-    }
-    ((packets - parity) * (packet_size - 16)).saturating_sub(8) & !3
+    let full_block_parity = max_critical_parity(critical_fec_percentage, 255, minimum);
+    // A small frame needs parity for at most its own data. Larger frames
+    // reserve the maximum feasible critical block and can fill the rest with detail.
+    let data_packets = protected_data_capacity(packets, critical_fec_percentage, minimum)
+        .max(packets.saturating_sub(full_block_parity));
+    let data = data_packets * (packet_size - 16);
+    data.saturating_sub(header_bytes) & !3
 }
 /// A frame's picture budget. With record framing (Nonary's Moonlight,
 /// Nightjar, Aurora) the bitrate is the video's total on the wire, as
@@ -166,12 +248,41 @@ pub fn budget_with_minimum(
     critical_fec_percentage: u32,
     minimum: usize,
 ) -> usize {
+    budget_with_header(
+        kbps,
+        interval,
+        packet_size,
+        records,
+        critical_fec_percentage,
+        minimum,
+        BASE_FRAME_HEADER_BYTES,
+    )
+}
+pub fn budget_with_header(
+    kbps: u32,
+    interval: Duration,
+    packet_size: usize,
+    records: bool,
+    critical_fec_percentage: u32,
+    minimum: usize,
+    header_bytes: usize,
+) -> usize {
     let minimum = minimum.clamp(MIN_PARITY_SHARDS, 255);
-    let limit = max_frame_bytes(packet_size, records && critical_fec_percentage > 0);
+    let limit = max_frame_bytes_for_header(
+        packet_size,
+        records && critical_fec_percentage > 0,
+        header_bytes,
+    );
     let allowance = (f64::from(kbps) * 125. * interval.as_secs_f64()) as usize;
     if records {
-        image_bytes_with_minimum(allowance, packet_size, critical_fec_percentage, minimum)
-            .min(limit * 95 / 100)
+        image_bytes_with_header(
+            allowance,
+            packet_size,
+            critical_fec_percentage,
+            minimum,
+            header_bytes,
+        )
+        .min(limit * 95 / 100)
             & !3
     } else {
         legacy_budget(
@@ -180,6 +291,7 @@ pub fn budget_with_minimum(
             packet_size,
             critical_fec_percentage,
             minimum,
+            header_bytes,
         )
     }
 }
@@ -192,19 +304,21 @@ fn legacy_budget(
     packet_size: usize,
     percentage: u32,
     minimum: usize,
+    header_bytes: usize,
 ) -> usize {
     if packet_size <= 16 {
         return 0;
     }
     let allowance = (f64::from(kbps) * 125. * interval.as_secs_f64()) as usize;
-    let limit = max_frame_bytes(packet_size, false);
+    let limit = max_frame_bytes_for_header(packet_size, false, header_bytes);
     // Every codec block may be only eight bytes, with a four-byte length.
     let raw = allowance.min(limit.saturating_sub(4) / 12 * 8) & !3;
     if percentage == 0 {
         return raw;
     }
     let slice = packet_size - 16;
-    let packets = (12 + raw + raw / 8 * 4).div_ceil(slice);
+    let overhead = header_bytes + 4;
+    let packets = (overhead + raw + raw / 8 * 4).div_ceil(slice);
     let percentage = (percentage as usize).min(255);
     let minimum = minimum.clamp(MIN_PARITY_SHARDS, 255);
     let mut data = packets * 100 / (100 + percentage);
@@ -223,7 +337,7 @@ fn legacy_budget(
             })
             .sum();
         if data + fec <= packets {
-            return ((data * slice).saturating_sub(12) / 12 * 8).min(raw);
+            return ((data * slice).saturating_sub(overhead) / 12 * 8).min(raw);
         }
         data -= 1;
     }
@@ -541,7 +655,25 @@ pub fn record_frame_into(
     rows: bool,
     mut out: Vec<u8>,
 ) -> Result<Vec<u8>> {
-    frame_into(&mut out, bitstream, payload, limit, rows)?;
+    frame_into(
+        &mut out,
+        bitstream,
+        payload,
+        limit,
+        rows,
+        BASE_FRAME_HEADER_BYTES,
+    )?;
+    Ok(out)
+}
+pub fn record_frame_with_header(
+    bitstream: &[u8],
+    payload: usize,
+    limit: usize,
+    rows: bool,
+    header_bytes: usize,
+) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    frame_into(&mut out, bitstream, payload, limit, rows, header_bytes)?;
     Ok(out)
 }
 /// The record framing of `bitstream` into `out`, as bytes or as pieces, and
@@ -552,6 +684,7 @@ fn frame_into<S: Sink>(
     payload: usize,
     limit: usize,
     rows: bool,
+    header_bytes: usize,
 ) -> Result<Records> {
     let all = records(bitstream)?;
     if bitstream.len() > limit {
@@ -577,18 +710,19 @@ fn frame_into<S: Sink>(
                 steps,
                 &mut ordinary.0,
                 payload,
+                header_bytes,
             )?;
             continue;
         }
         let mut ordinary = Records::spare();
         for r in all.iter().filter(|r| (r.index < coarse) == required) {
             if r.size > payload - 8 {
-                pack::big(out, bitstream, r, payload);
+                pack::big(out, bitstream, r, payload, header_bytes);
             } else {
                 ordinary.0.push(*r);
             }
         }
-        pack::first_fit(out, bitstream, &ordinary, payload);
+        pack::first_fit(out, bitstream, &ordinary, payload, header_bytes);
         if required {
             out.coarse_done(out.written());
         }
@@ -607,12 +741,19 @@ pub struct Layout {
 /// Where `frame`'s records start packets, and how many packets its coarse
 /// records fill; `frame` is the framed picture, contiguous or in pieces.
 pub fn layout<'a>(frame: impl Into<Payload<'a>>, payload: usize) -> Result<Layout> {
+    layout_with_header(frame, payload, BASE_FRAME_HEADER_BYTES)
+}
+pub fn layout_with_header<'a>(
+    frame: impl Into<Payload<'a>>,
+    payload: usize,
+    header_bytes: usize,
+) -> Result<Layout> {
     let frame = frame.into();
     let all = records_in(&mut frame.reader())?;
     let len = frame.len();
     let mut layout = Layout {
         critical_shards: 0,
-        starts: vec![false; (len + 8).div_ceil(payload.max(1))],
+        starts: vec![false; (len + header_bytes).div_ceil(payload.max(1))],
     };
     if payload == 0 {
         return Ok(layout);
@@ -630,15 +771,15 @@ pub fn layout<'a>(frame: impl Into<Payload<'a>>, payload: usize) -> Result<Layou
         } else {
             fine_seen = true;
         }
-        if r.size <= payload - 8 && (r.offset + 8) % payload + r.size > payload {
+        if r.size <= payload - 8 && (r.offset + header_bytes) % payload + r.size > payload {
             return Ok(layout);
         }
     }
-    layout.critical_shards = (critical + 8).div_ceil(payload);
+    layout.critical_shards = (critical + header_bytes).div_ceil(payload);
     let mut offset = 0;
     while offset < len {
-        if offset == 0 || (offset + 8).is_multiple_of(payload) {
-            layout.starts[(offset + 8) / payload] = true;
+        if offset == 0 || (offset + header_bytes).is_multiple_of(payload) {
+            layout.starts[(offset + header_bytes) / payload] = true;
         }
         let header = words.word(offset);
         offset += if header == PADDING {
