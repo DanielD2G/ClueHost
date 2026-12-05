@@ -696,7 +696,9 @@
     "background_stream": "Streamelés a háttérben (kooperatív megosztó, csak kontrollerek)",
     "away_wake_relay": "Távoli ébresztési közvetítő (egy másik eszköz ezen a hálózaton felébreszti a gépet, amikor nem vagy otthon)",
     "game_exit_grace_secs": "Várakozás a játék bezárása után",
-    "game_exit_grace_secs_desc": "Hány másodpercet várjon a figyelés alatt álló játék önálló kilépése után a stream leállítása előtt. 0 esetén azonnal leáll."
+    "game_exit_grace_secs_desc": "Hány másodpercet várjon a figyelés alatt álló játék önálló kilépése után a stream leállítása előtt. 0 esetén azonnal leáll.",
+    "pairing_pin_popup": "Teljes képernyős párosítási PIN-ablak",
+    "pairing_pin_popup_desc": "Nagy, távolról is olvasható PIN-ablakot jelenít meg ezen a PC-n helyi hálózati párosítási kérelemnél, billentyűzettel, érintéssel vagy XInput kontrollerrel kezelhető. Soha nem nyílik meg internetes kéréseknél vagy aktív stream közben."
   },
   "index": {
     "description": "A Rubylight saját üzemeltetésű játékstream-host a Moonlight-hoz.",

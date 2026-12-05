@@ -1397,6 +1397,7 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
 | Pairing: Allow new pairings | `enable_pairing` | `true` | Allow new devices to pair with this PC. Already paired devices continue working when turned off. |
+| Pairing: Full-screen pairing PIN prompt | `pairing_pin_popup` | `false` | Show a couch-readable PIN prompt on this PC when a local network device asks to pair, navigable by keyboard, touch, or XInput controller. Never opens for internet requests or during active streams. |
 | Discovery and internet: Automatic port forwarding | `upnp` | `false` | Forward streaming ports automatically through UPnP, PCP, or NAT-PMP for remote play. [Play over the internet](#play-over-the-internet) |
 | Discovery and internet: Play over the internet | `internet_play` | `false` | Let paired Nightjar devices connect over the internet without port forwarding using STUN and a public DHT. Requires a restart. [Play over the internet](#play-over-the-internet) |
 | Discovery and internet: Local network discovery | `enable_discovery` | `true` | Broadcast this PC on your local network (mDNS) so clients find it automatically. When off, add this PC by IP address. |

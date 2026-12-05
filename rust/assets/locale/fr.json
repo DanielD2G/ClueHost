@@ -696,7 +696,9 @@
     "background_stream": "Diffuser en arrière-plan (séparateur coopératif, manettes uniquement)",
     "away_wake_relay": "Relais de réveil à distance (un autre appareil de ce réseau réveille le PC quand vous n’êtes pas chez vous)",
     "game_exit_grace_secs": "Délai après la fermeture du jeu",
-    "game_exit_grace_secs_desc": "Secondes d'attente après qu'un jeu suivi se ferme de lui-même avant de terminer le flux. Mettez 0 pour terminer immédiatement."
+    "game_exit_grace_secs_desc": "Secondes d'attente après qu'un jeu suivi se ferme de lui-même avant de terminer le flux. Mettez 0 pour terminer immédiatement.",
+    "pairing_pin_popup": "Invite PIN d'appairage plein écran",
+    "pairing_pin_popup_desc": "Affiche une fenêtre PIN lisible à distance sur ce PC lorsqu'un appareil du réseau local demande un appairage, navigable au clavier, au tactile ou à la manette XInput. Ne s'ouvre jamais pour les demandes Internet ni pendant un flux actif."
   },
   "index": {
     "description": "Rubylight est un serveur de streaming auto-hébergé pour Moonlight.",

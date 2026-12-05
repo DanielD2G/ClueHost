@@ -34,6 +34,15 @@ export const settings: Setting[] = [
     default: true,
   },
   {
+    key: 'pairing_pin_popup',
+    label: 'Full-screen pairing PIN prompt',
+    description: 'Show a couch-readable PIN prompt on this PC when a local network device asks to pair, navigable by keyboard, touch, or XInput controller. Never opens for internet requests or during active streams.',
+    category: 'network',
+    group: 'Pairing',
+    control: { kind: 'toggle' },
+    default: false,
+  },
+  {
     key: 'system_tray',
     label: 'System tray icon',
     description: 'Show a Rubylight icon in the Windows system tray with a quick link to this console.',

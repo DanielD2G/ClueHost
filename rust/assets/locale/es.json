@@ -696,7 +696,9 @@
     "background_stream": "Transmitir en segundo plano (divisor cooperativo, solo mandos)",
     "away_wake_relay": "Relé para despertar a distancia (otro dispositivo de esta red despierta el PC cuando estás fuera de casa)",
     "game_exit_grace_secs": "Espera tras cerrar el juego",
-    "game_exit_grace_secs_desc": "Segundos de espera después de que un juego supervisado se cierre por sí solo antes de finalizar la transmisión. Pon 0 para finalizar al instante."
+    "game_exit_grace_secs_desc": "Segundos de espera después de que un juego supervisado se cierre por sí solo antes de finalizar la transmisión. Pon 0 para finalizar al instante.",
+    "pairing_pin_popup": "Aviso de PIN de emparejamiento a pantalla completa",
+    "pairing_pin_popup_desc": "Muestra un aviso de PIN grande en este PC cuando un dispositivo de la red local solicita emparejarse, navegable con teclado, pantalla táctil o mando XInput. Nunca se abre para solicitudes de internet ni durante una transmisión activa."
   },
   "index": {
     "description": "Rubylight es un servidor de transmisión de juego autoalojado para Moonlight.",

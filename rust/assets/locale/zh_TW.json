@@ -696,7 +696,9 @@
     "background_stream": "背景串流（合作分割元件，僅限控制器）",
     "away_wake_relay": "外出喚醒中繼（此網路中的另一台裝置會在你外出時喚醒 PC）",
     "game_exit_grace_secs": "遊戲結束寬限延遲",
-    "game_exit_grace_secs_desc": "被追蹤的遊戲自行結束後，結束串流前等待的秒數。設為 0 可立即結束。"
+    "game_exit_grace_secs_desc": "被追蹤的遊戲自行結束後，結束串流前等待的秒數。設為 0 可立即結束。",
+    "pairing_pin_popup": "全螢幕配對 PIN 提示視窗",
+    "pairing_pin_popup_desc": "當區域網路裝置請求配對時，在此電腦上顯示適合客廳觀看的 PIN 輸入提示，支援鍵盤、觸控或 XInput 控制器操作。絕不會針對網際網路請求或在進行中的串流期間彈出。"
   },
   "index": {
     "description": "Rubylight 是 Moonlight 的自架遊戲串流主機。",

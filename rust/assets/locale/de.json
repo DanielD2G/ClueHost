@@ -699,7 +699,9 @@
     "background_stream": "Im Hintergrund streamen (Koop-Aufteilung, nur Controller)",
     "away_wake_relay": "Aufweck-Relay für unterwegs (ein anderes Gerät in diesem Netzwerk weckt den PC, wenn Sie unterwegs sind)",
     "game_exit_grace_secs": "Wartezeit nach Spielende",
-    "game_exit_grace_secs_desc": "Sekunden, die gewartet wird, nachdem ein überwachtes Spiel sich selbst beendet hat, bevor der Stream endet. 0 beendet sofort."
+    "game_exit_grace_secs_desc": "Sekunden, die gewartet wird, nachdem ein überwachtes Spiel sich selbst beendet hat, bevor der Stream endet. 0 beendet sofort.",
+    "pairing_pin_popup": "Vollbild-PIN-Eingabe beim Koppeln",
+    "pairing_pin_popup_desc": "Zeigt auf diesem PC eine gut lesbare PIN-Abfrage für lokale Kopplungsanfragen, bedienbar per Tastatur, Touch oder XInput-Controller. Öffnet sich nie bei Internetanfragen oder während eines aktiven Streams."
   },
   "index": {
     "description": "Rubylight ist ein selbst gehosteter Game-Stream-Host für Moonlight.",

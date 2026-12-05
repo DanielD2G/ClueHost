@@ -696,7 +696,9 @@
     "background_stream": "Streamovat na pozadí (rozdělovač pro kooperaci, jen ovladače)",
     "away_wake_relay": "Relé pro probuzení na dálku (jiné zařízení v této síti probudí počítač, když nejste doma)",
     "game_exit_grace_secs": "Prodleva po ukončení hry",
-    "game_exit_grace_secs_desc": "Počet sekund čekání po samovolném ukončení sledované hry před ukončením streamu. Nastavte 0 pro okamžité ukončení."
+    "game_exit_grace_secs_desc": "Počet sekund čekání po samovolném ukončení sledované hry před ukončením streamu. Nastavte 0 pro okamžité ukončení.",
+    "pairing_pin_popup": "Celoobrazovková výzva pro PIN při párování",
+    "pairing_pin_popup_desc": "Zobrazí na tomto PC velkou výzvu k zadání PIN při žádosti o párování z místní sítě, ovladatelnou klávesnicí, dotykem nebo ovladačem XInput. Nikdy se neotevře pro požadavky z internetu ani během aktivního streamu."
   },
   "index": {
     "description": "Sluneční stream je hostitelem pro Měsíční světlo.",

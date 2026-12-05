@@ -696,7 +696,9 @@
     "background_stream": "Streaming in background (divisore cooperativo, solo controller)",
     "away_wake_relay": "Relay di riattivazione a distanza (un altro dispositivo di questa rete riattiva il PC da fuori casa)",
     "game_exit_grace_secs": "Attesa dopo la chiusura del gioco",
-    "game_exit_grace_secs_desc": "Secondi di attesa dopo che un gioco monitorato si chiude da solo prima di terminare lo streaming. Imposta 0 per terminare subito."
+    "game_exit_grace_secs_desc": "Secondi di attesa dopo che un gioco monitorato si chiude da solo prima di terminare lo streaming. Imposta 0 per terminare subito.",
+    "pairing_pin_popup": "Finestra PIN di abbinamento a schermo intero",
+    "pairing_pin_popup_desc": "Mostra una finestra PIN ben leggibile su questo PC quando un dispositivo sulla rete locale chiede di abbinarsi, navigabile con tastiera, touch o controller XInput. Non si apre mai per richieste da Internet o durante uno stream attivo."
   },
   "index": {
     "description": "Rubylight è una piattaforma autonoma di game stream per Moonlight.",

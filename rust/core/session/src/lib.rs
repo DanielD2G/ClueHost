@@ -40,6 +40,7 @@ pub mod native;
 pub mod network_path;
 pub mod neural;
 pub mod nucleus;
+pub mod pairing_popup;
 pub mod paths;
 pub mod playnite;
 pub mod power_action;

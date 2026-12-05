@@ -248,6 +248,7 @@ pub async fn do_pair(
                 if pins.get(&self.id).is_none_or(|p| p.created == self.created) {
                     pins.remove(&self.id);
                     butterpollo_win_io::tray::pairing_request_ended(&self.id);
+                    crate::state::dismiss_pairing_popup(Some(&self.id));
                 }
             }
         }
@@ -261,6 +262,7 @@ pub async fn do_pair(
             let (title, text) = crate::state::pairing_notice(&name, peer);
             butterpollo_win_io::tray::notify_pairing(&id, &title, &text);
         }
+        crate::state::maybe_show_pairing_popup(&h, &id, &name, peer);
         let response = tokio::time::timeout(Duration::from_secs(300), receiver).await;
         drop(guard);
         let (pin, name, permission, approver) = response
