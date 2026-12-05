@@ -261,6 +261,54 @@ mod tests {
     }
 
     #[test]
+    fn the_flatpak_exposes_steam_input_and_host_gamescope_wsi_safely() {
+        let manifest =
+            include_str!("../packaging/linux/flatpak/io.github.ramazankara.nightjar.yml.in");
+        for arg in [
+            "- --device=all",
+            "- --filesystem=xdg-data/Steam/config/virtualgamepadinfo.txt:ro",
+            "- --filesystem=xdg-run/gamescope-0",
+            "- --filesystem=xdg-run/nightjar-gr10-vrr:create",
+            "- --filesystem=host-os:ro",
+        ] {
+            assert!(
+                manifest.lines().any(|l| l.trim() == arg),
+                "missing Flatpak permission: {arg}"
+            );
+        }
+        // Exporting xdg-run/gamescope-stats aborts bwrap on stale SteamOS symlinks.
+        assert!(
+            !manifest.lines().any(|l| l.trim().starts_with("- --filesystem=xdg-run/gamescope-stats")),
+            "Flatpak must not export xdg-run/gamescope-stats"
+        );
+        // Host Gamescope WSI manifest must parse cleanly and point at the host layer library.
+        let layer: serde_json::Value = serde_json::from_str(include_str!(
+            "../packaging/linux/flatpak/VkLayer_FROG_gamescope_wsi.x86_64.json"
+        ))
+        .expect("valid Gamescope WSI Vulkan layer JSON");
+        assert_eq!(
+            layer["layer"]["library_path"],
+            "/var/run/host/usr/lib/libVkLayer_FROG_gamescope_wsi_x86_64.so"
+        );
+        assert_eq!(layer["layer"]["enable_environment"]["ENABLE_GAMESCOPE_WSI"], "1");
+        assert_eq!(layer["layer"]["disable_environment"]["DISABLE_GAMESCOPE_WSI"], "1");
+        let launcher = include_str!(
+            "../packaging/linux/flatpak/nightjar-gamescope-launcher.sh"
+        );
+        assert!(launcher.contains("VK_ADD_IMPLICIT_LAYER_PATH"));
+        assert!(launcher.contains("NIGHTJAR_FLATPAK_SAVED_PRELOAD"));
+        assert!(launcher.contains("probe-gamescope-wsi"));
+        assert_eq!(crate::startup::decode_saved_flatpak_preload(None), None);
+        assert_eq!(crate::startup::decode_saved_flatpak_preload(Some("")), Some(None));
+        assert_eq!(
+            crate::startup::decode_saved_flatpak_preload(Some("x/usr/lib/libfoo.so")),
+            Some(Some("/usr/lib/libfoo.so"))
+        );
+        assert_eq!(crate::startup::decode_saved_flatpak_preload(Some("x")), Some(Some("")));
+        assert_eq!(crate::startup::decode_saved_flatpak_preload(Some("bad")), None);
+    }
+
+    #[test]
     fn each_action_has_its_own_words() {
         for action in PowerAction::ALL {
             let others = PowerAction::ALL.into_iter().filter(|a| *a != action);

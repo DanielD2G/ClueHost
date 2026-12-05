@@ -116,6 +116,12 @@ for file in nightjar-usb-helper $app_id.usb.policy 90-nightjar-usb.rules; do
 	install -Dm644 "$here/packaging/linux/usb/$file" "$stage/usb/$file"
 done
 chmod 755 "$stage/usb/nightjar-usb-helper"
+# Flatpak Gamescope WSI launcher and load probe, consumed by the standalone Flatpak recipe
+# (`io.github.ramazankara.nightjar.yml.in`) and stripped from .deb/.rpm/AppImage by build-packages.sh.
+for file in VkLayer_FROG_gamescope_wsi.x86_64.json probe-gamescope-wsi.c nightjar-gamescope-launcher.sh; do
+	install -Dm644 "$here/packaging/linux/flatpak/$file" "$stage/flatpak/$file"
+done
+chmod 755 "$stage/flatpak/nightjar-gamescope-launcher.sh"
 # FFmpeg and dav1d, found through the executable's run path $ORIGIN/lib (and libavcodec's own,
 # $ORIGIN, for libavutil and libdav1d). cp -a keeps the soname symlinks; the dev symlinks
 # (libavcodec.so) and the build tree's pkg-config files and headers stay out.
