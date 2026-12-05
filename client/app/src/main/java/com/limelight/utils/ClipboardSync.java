@@ -119,24 +119,44 @@ public final class ClipboardSync {
         if (running && focused) send(true);
     }
 
+    /**
+     * Sends {@code text} to the PC immediately when clipboard sync is running, without waiting
+     * for window focus to return (e.g. when copying from an in-stream diagnostics dialog, nightjar#269).
+     * Returns true when the sync engine accepted and sent the copy.
+     */
+    public boolean sendText(String text) {
+        if (!running || text == null || text.isEmpty()) return false;
+        return pushLocal(text) == MoonBridge.CLIPBOARD_COPY_SENT;
+    }
+
+    /** Reads the local clipboard and pushes it immediately when clipboard sync is running. */
+    public boolean pushNow() {
+        if (!running) return false;
+        return send(false);
+    }
+
     /** Reads the clipboard and sends it unless the rules know it. A change notice means a clip is there. */
-    private void send(boolean noticed) {
+    private boolean send(boolean noticed) {
         String text;
         try {
             text = clipboard.read();
         } catch (SecurityException e) {
             LimeLog.warning("Clipboard sync: Android refused the read: " + e.getMessage());
             tell(TOLD_READ, context.getString(R.string.clipboard_sync_read_refused));
-            return;
+            return false;
         }
         if (text == null) {
             if (noticed) {
                 LimeLog.warning("Clipboard sync: Android gave no clip after a change notice");
                 tell(TOLD_READ, context.getString(R.string.clipboard_sync_read_refused));
             }
-            return;
+            return false;
         }
-        if (text.isEmpty()) return;
+        if (text.isEmpty()) return false;
+        return pushLocal(text) == MoonBridge.CLIPBOARD_COPY_SENT;
+    }
+
+    private int pushLocal(String text) {
         int result = bridge.local(text);
         if (result == MoonBridge.CLIPBOARD_COPY_TOO_LARGE) {
             tell(TOLD_LARGE, context.getString(R.string.clipboard_sync_too_large,
@@ -144,6 +164,7 @@ public final class ClipboardSync {
         } else if (result == MoonBridge.CLIPBOARD_COPY_FAILED) {
             tell(TOLD_SEND, context.getString(R.string.clipboard_sync_send_failed));
         }
+        return result;
     }
 
     /** A copy from the PC. Android tells of the write as a change, which the rules then skip. */

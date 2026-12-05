@@ -511,7 +511,7 @@ pub(super) fn draw_video_sections(
             rows.note(reason, *ON_SURFACE_VARIANT);
         }
     }
-    setting_row(ui, s, rows, &["vsync", "fractional_vsync"], "V-Sync", &format!("{} {}", tr("Prevents screen tearing by syncing frames to display refreshes, adding slight latency. Turn off for lowest delay if tearing is acceptable."), tr("On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.")), |ui, s| {
+    setting_row(ui, s, rows, &["vsync", "fractional_vsync"], "V-Sync", &format!("{} {}", tr("Prevents screen tearing by syncing frames to display refreshes, adding slight latency. Turn off for lowest delay if tearing is acceptable."), tr("Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.")), |ui, s| {
         let current = vsync_choice(s);
         let mut choice = current;
         let response = Combo::from_id_salt("vsync").selected_text(vsync_name(current)).show_ui(ui, |ui| {

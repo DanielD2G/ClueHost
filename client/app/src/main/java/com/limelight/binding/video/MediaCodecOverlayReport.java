@@ -46,6 +46,7 @@ final class MediaCodecOverlayReport {
         String vulkanLine = vulkan != null ? vulkan.getDiagnosticsText() : null;
         if (vulkanLine == null) vulkanLine = r.vulkanHelper.vulkanDiagnostics;
         r.vulkanHelper.vulkanDiagnostics = null;
+        String directHdr10PlusLine = describeDirectHdr10Plus(r);
         String row = Instant.ofEpochMilli(startMs).truncatedTo(ChronoUnit.SECONDS) + " " +
                 (SystemClock.uptimeMillis() - r.streamStartUptimeMs) / 1000 + " s" +
                 " | " + (pyroWave ? "PyroWave" : r.activeDecoderName + " " + configuredMime(r)) +
@@ -66,6 +67,7 @@ final class MediaCodecOverlayReport {
                 " | input waits " + r.telemetry.inputStalls.total() + ", worst " + r.telemetry.inputStalls.totalMaxMs() + " ms" +
                 ", input buffer " + r.telemetry.inputBufferBytes + " B, " + r.telemetry.receiveBufferStats() +
                 " | output " + (output == null ? "none" : FullRangePolicy.outputDescription(output)) +
+                (directHdr10PlusLine != null ? " | " + directHdr10PlusLine : "") +
                 (vulkanLine != null ? " | " + vulkanLine : "") +
                 " | hottest " + thermalName(r.hottestThermalLevel) + ", thermal protection " + onOff(r.prefs.thermalProtection);
         RecentStreams.add(row);
@@ -131,6 +133,34 @@ final class MediaCodecOverlayReport {
 
     private static String onOff(boolean on) {
         return on ? "on" : "off";
+    }
+
+    /**
+     * Concise direct-surface HDR10+ dynamic metadata status for recent-stream problem-report rows
+     * ({@code nightjar-problem.txt}), or null when standard HDR10/SDR/Vulkan/Dolby Vision is active (nightjar#272).
+     */
+    static String describeDirectHdr10Plus(MediaCodecDecoderRenderer r) {
+        if (r.vulkanRenderer != null || r.upscaler != null || r.packing != null ||
+                r.dolbyVisionActive || (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0 ||
+                !r.directHdr10Plus || !Boolean.TRUE.equals(r.currentHdrMode)) {
+            return null;
+        }
+        boolean active = MediaCodecHdrControl.directPassesHdr10Plus(r);
+        if (!active && r.directHdr10PlusNoted == null) {
+            return null;
+        }
+        StringBuilder flags = new StringBuilder();
+        if (r.directHdr10PlusNoted != null) appendFlag(flags, "sei");
+        if (r.directHdr10PlusParamApplied) appendFlag(flags, "param");
+        else if (r.directHdr10PlusParamRefused) appendFlag(flags, "refused");
+        if (r.directHdr10PlusProfileSupported) appendFlag(flags, "profile");
+        if (r.directHdr10PlusOutputConfirmed) appendFlag(flags, "out");
+        return (active ? "hdr10+ direct (" : "hdr10+ direct inactive (") + flags + ")";
+    }
+
+    private static void appendFlag(StringBuilder sb, String flag) {
+        if (sb.length() > 0) sb.append('/');
+        sb.append(flag);
     }
 
     static String formatPacingDropsLine(String drops, long sharedSlots) {

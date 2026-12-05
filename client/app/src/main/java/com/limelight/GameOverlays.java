@@ -533,10 +533,11 @@ final class GameOverlays {
             game.messages.alert(R.string.overlay_empty, Toast.LENGTH_LONG);
             return;
         }
+        String copied = text.toString();
         ClipboardManager clipboard = (ClipboardManager) game.getSystemService(Context.CLIPBOARD_SERVICE);
-        clipboard.setPrimaryClip(ClipData.newPlainText(game.getString(R.string.overlay_copy),
-                text));
-        game.messages.alert(R.string.overlay_copied, Toast.LENGTH_SHORT);
+        clipboard.setPrimaryClip(ClipData.newPlainText(game.getString(R.string.overlay_copy), copied));
+        boolean synced = game.clipboardSync != null && game.clipboardSync.sendText(copied);
+        game.messages.alert(synced ? R.string.overlay_copied_synced : R.string.overlay_copied, Toast.LENGTH_SHORT);
     }
 
     /** Formats a copyable plain-text Stream & device diagnostics snapshot for Control Center and ProblemReport. */
@@ -635,7 +636,8 @@ final class GameOverlays {
                 .setPositiveButton(R.string.diagnostics_copy, (d, which) -> {
                     ClipboardManager clipboard = (ClipboardManager) game.getSystemService(Context.CLIPBOARD_SERVICE);
                     clipboard.setPrimaryClip(ClipData.newPlainText(game.getString(R.string.stream_diagnostics), text));
-                    game.messages.alert(R.string.diagnostics_copied, Toast.LENGTH_SHORT);
+                    boolean synced = game.clipboardSync != null && game.clipboardSync.sendText(text);
+                    game.messages.alert(synced ? R.string.diagnostics_copied_synced : R.string.diagnostics_copied, Toast.LENGTH_SHORT);
                 })
                 .setNeutralButton(R.string.report_problem, (d, which) -> com.limelight.utils.ProblemReport.show(game))
                 .setNegativeButton(android.R.string.ok, null)

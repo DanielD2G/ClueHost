@@ -85,12 +85,20 @@ final class AudioEncodedOutput {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     static AudioTrack createTrack(int encoding, int channelMask, int bufferBytes) {
+        return createTrack(encoding, channelMask, bufferBytes, null);
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    static AudioTrack createTrack(int encoding, int channelMask, int bufferBytes, AudioDeviceInfo preferredDevice) {
         AudioTrack created = new AudioTrack.Builder()
                 .setAudioFormat(AudioPassthrough.format(encoding, channelMask))
                 .setAudioAttributes(AudioPassthrough.attributes())
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .setBufferSizeInBytes(bufferBytes)
                 .build();
+        if (preferredDevice != null) {
+            created.setPreferredDevice(preferredDevice);
+        }
         return startTrack(created);
     }
 

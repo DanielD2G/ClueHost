@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "Не використовується при {} Гц, на які перемикає повноекранний режим: це не в 2–4 рази більше за частоту кадрів"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "Автоматично відкриває екранну клавіатуру при фокусі на текстовому полі на ПК і закриває після. Потрібна підтримка ПК."]
 ["On, even cadence", "Увімкнено, рівний темп"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "На екранах із частотою у 2x-4x вищою за FPS потоку (наприклад, 60 FPS на 120 Гц) рівномірно утримує кожен кадр, зменшуючи ривки з невеликою додатковою затримкою."]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "Виберіть, чи ПК використовує фізичний монітор або віртуальний дисплей і як поводяться монітори під час потоку. Потрібна підтримка ПК."]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "Цей ПК не підтримує розташування дисплеїв: він транслює так, як показано тут, а не «{}»"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "Файли ще передаються з іншим ПК. Дочекайтеся завершення або скасуйте передавання на сторінці «Файли» того ПК, потім спробуйте ще раз."]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "Копіювати статистику"]
 ["Stream & device diagnostics", "Діагностика потоку та пристрою"]
 ["Copy diagnostics", "Копіювати діагностику"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "На екранах із фіксованою частотою у 2x-4x вищою за FPS потоку (наприклад, 60 FPS на 120 Гц) рівномірно утримує кожен кадр, зменшуючи ривки з невеликою додатковою затримкою. Не має впливу й не додає затримки на екранах 1:1, некратних або з VRR."]

@@ -228,6 +228,7 @@ final class PreferenceReader {
         else {
             config.audioConfiguration = MoonBridge.AUDIO_CONFIGURATION_STEREO;
         }
+        config.audioOutputDevice = prefs.getString(AUDIO_OUTPUT_DEVICE_PREF_STRING, "auto");
     }
 
     private static void readStreamAndControlPrefs(Context context, SharedPreferences prefs, PreferenceConfiguration config) {
@@ -341,6 +342,14 @@ final class PreferenceReader {
         config.trackpadSensitivityY = Math.max(-200, Math.min(200, prefs.getInt(TRACKPAD_SENSITIVITY_Y_PREF_STRING, DEFAULT_TRACKPAD_SENSITIVITY)));
         config.trackpadSwapAxis = prefs.getBoolean(TRACKPAD_SWAP_AXIS_PREF_STRING, false);
         config.nativeTouchpad = prefs.getBoolean(NATIVE_TOUCHPAD_PREF_STRING, false);
+        config.stylusButtonPrimary = prefs.getString(STYLUS_BUTTON_PRIMARY_PREF_STRING,
+                com.limelight.binding.input.StylusButtonMapper.VALUE_DEFAULT);
+        config.stylusButtonSecondary = prefs.getString(STYLUS_BUTTON_SECONDARY_PREF_STRING,
+                com.limelight.binding.input.StylusButtonMapper.VALUE_DEFAULT);
+        config.stylusButtonTertiary = prefs.getString(STYLUS_BUTTON_TERTIARY_PREF_STRING,
+                com.limelight.binding.input.StylusButtonMapper.VALUE_DEFAULT);
+        config.stylusButtonTail = prefs.getString(STYLUS_BUTTON_TAIL_PREF_STRING,
+                com.limelight.binding.input.StylusButtonMapper.VALUE_DEFAULT);
         config.trackpadScrollSpeed = Math.max(10, Math.min(300, prefs.getInt(TRACKPAD_SCROLL_SPEED_PREF_STRING, DEFAULT_TRACKPAD_SCROLL_SPEED)));
     }
 

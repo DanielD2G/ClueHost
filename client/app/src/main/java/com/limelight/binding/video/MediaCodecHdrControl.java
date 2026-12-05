@@ -224,6 +224,9 @@ final class MediaCodecHdrControl {
         params.putByteArray(MediaCodec.PARAMETER_KEY_HDR10_PLUS_INFO, t35);
         try {
             decoder.setParameters(params);
+            if (!r.directHdr10PlusParamApplied) {
+                LimeLog.info("Decoder applied direct HDR10+ metadata via PARAMETER_KEY_HDR10_PLUS_INFO (" + t35.length + " bytes)");
+            }
             r.directHdr10PlusParamApplied = true;
         } catch (UnsupportedOperationException | IllegalStateException | IllegalArgumentException e) {
             r.directHdr10PlusParamRefused = true;

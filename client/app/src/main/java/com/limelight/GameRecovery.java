@@ -38,7 +38,7 @@ final class GameRecovery {
     private static final String EXTRA_OUTPUT_RESUME_ONLY = "rubylight.outputResumeOnly";
 
     // This start joins the game the PC runs, also another device's. Only the press that asked for it does.
-    static final String EXTRA_JOIN_RUNNING = "rubylight.joinRunning";
+    static final String EXTRA_JOIN_RUNNING = Game.EXTRA_JOIN_RUNNING;
 
     private static final String EXTRA_RECOVERY_ATTEMPTS = "RecoveryAttempts";
 

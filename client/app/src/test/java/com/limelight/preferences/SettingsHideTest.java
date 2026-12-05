@@ -53,10 +53,11 @@ public class SettingsHideTest {
 
     /** Device facts a test switches. */
     static final class Devices implements SettingDevices {
-        boolean touchpad, mouse, keyboard, folds, television, touchscreen = true;
+        boolean touchpad, mouse, stylus, keyboard, folds, television, touchscreen = true;
         @Override public boolean touchscreen() { return touchscreen; }
         @Override public boolean touchpad() { return touchpad; }
         @Override public boolean mouse() { return mouse; }
+        @Override public boolean stylus() { return stylus; }
         @Override public boolean keyboard() { return keyboard; }
         @Override public boolean folds() { return folds; }
         @Override public boolean television() { return television; }
@@ -249,6 +250,10 @@ public class SettingsHideTest {
             new Row("seekbar_trackpad_sensitivity_y", "input", true, NOTHING, (e, d) -> d.touchpad = true, number("seekbar_trackpad_sensitivity_y", 150)),
             new Row("checkbox_trackpad_swap_axis", "input", true, NOTHING, (e, d) -> d.touchpad = true, on("checkbox_trackpad_swap_axis")),
             new Row("checkbox_native_touchpad", "input", true, NOTHING, (e, d) -> d.touchpad = true, on("checkbox_native_touchpad")),
+            new Row("stylus_button_primary", "input", true, NOTHING, (e, d) -> d.stylus = true, set("stylus_button_primary", "key_ctrl_z")),
+            new Row("stylus_button_secondary", "input", true, NOTHING, (e, d) -> d.stylus = true, set("stylus_button_secondary", "key_shift")),
+            new Row("stylus_button_tertiary", "input", true, NOTHING, (e, d) -> d.stylus = true, set("stylus_button_tertiary", "key_space")),
+            new Row("stylus_button_tail", "input", true, NOTHING, (e, d) -> d.stylus = true, set("stylus_button_tail", "control_center")),
             new Row("checkbox_back_as_meta", "input", true, NOTHING, (e, d) -> d.keyboard = true, on("checkbox_back_as_meta")),
             new Row("performance_overlay_position", "streaming", NOTHING, (e, d) -> OverlayChoice.save(e, 1),
                     set("performance_overlay_position", "bottom_right")),
@@ -262,7 +267,7 @@ public class SettingsHideTest {
     private void reset(BiConsumer<SharedPreferences.Editor, Devices> state) {
         prefs().edit().clear().commit();
         gameInfoKeys().edit().clear().commit();
-        devices.touchpad = devices.mouse = devices.keyboard = devices.folds = devices.television = false;
+        devices.touchpad = devices.mouse = devices.stylus = devices.keyboard = devices.folds = devices.television = false;
         devices.touchscreen = true;
         SharedPreferences.Editor editor = prefs().edit();
         state.accept(editor, devices);

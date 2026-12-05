@@ -642,13 +642,33 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         }
         ByteBuffer direct = decodeUnitData == null ? directInput : null;
         boolean dolbyVision = dolbyVisionActive && HdrBitstream.endsAtRpu(videoFormat);
+        boolean av1DolbyVision = dolbyVisionActive && (videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0;
         int rpuTrimmedLength = -1;
+        int av1TdEnd = 0;
         if (dolbyVision && decodeUnitType == MoonBridge.BUFFER_TYPE_PICDATA) {
             rpuTrimmedLength = direct != null ?
                     HdrBitstream.rpuQueuedLength(direct, decodeUnitLength) :
                     HdrBitstream.rpuQueuedLength(decodeUnitData, decodeUnitLength);
             if (rpuTrimmedLength < 0) {
                 return recovery.leaveDolbyVision();
+            }
+        } else if (av1DolbyVision && decodeUnitType == MoonBridge.BUFFER_TYPE_PICDATA) {
+            if (!decodeLoop.dolbyVisionPaddingLogged) {
+                decodeLoop.dolbyVisionPaddingLogged = true;
+                HdrBitstream.Av1ObuSummary summary = direct != null ?
+                        HdrBitstream.inspectAv1(direct, decodeUnitLength) :
+                        HdrBitstream.inspectAv1(decodeUnitData, decodeUnitLength);
+                av1TdEnd = summary.leadingTdBytes;
+                LimeLog.info("Dolby Vision decoder AV1 first frame: OBUs=[" + summary.obuTypes +
+                        "], dvRpu=" + summary.hasDolbyVisionRpu +
+                        ", strippedTd=" + av1TdEnd + "B, bytes=" + decodeUnitLength);
+                if (!summary.hasDolbyVisionRpu) {
+                    return recovery.leaveDolbyVision();
+                }
+            } else {
+                av1TdEnd = direct != null ?
+                        HdrBitstream.av1TemporalDelimiterEnd(direct, decodeUnitLength) :
+                        HdrBitstream.av1TemporalDelimiterEnd(decodeUnitData, decodeUnitLength);
             }
         }
         int csd = decodeLoop.handleIdrCsd(decodeUnitData, decodeUnitLength, decodeUnitType, frameType);
@@ -675,16 +695,21 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                     HdrBitstream.tail(direct, queuedLength, 8) : HdrBitstream.tail(decodeUnitData, queuedLength, 8)) +
                     ", dropped " + (decodeUnitLength - queuedLength) + " zero bytes after it");
         }
-        int[] vividRange = vividDecoder != null && hdrPossible && (direct != null ?
+        int[] dropRange = vividDecoder != null && hdrPossible && (direct != null ?
                 HdrBitstream.findVividSei(direct, queuedLength, decodeLoop.vividSeiRange) :
                 HdrBitstream.findVividSei(decodeUnitData, queuedLength, decodeLoop.vividSeiRange)) ? decodeLoop.vividSeiRange : null;
-        decodeLoop.logVividDropIfNeeded(vividDecoder, vividRange);
-        int putLength = HdrBitstream.putLength(queuedLength, vividRange);
+        decodeLoop.logVividDropIfNeeded(vividDecoder, dropRange);
+        if (dropRange == null && av1TdEnd > 0 && av1TdEnd < queuedLength) {
+            decodeLoop.vividSeiRange[0] = 0;
+            decodeLoop.vividSeiRange[1] = av1TdEnd;
+            dropRange = decodeLoop.vividSeiRange;
+        }
+        int putLength = HdrBitstream.putLength(queuedLength, dropRange);
         if (!decodeLoop.ensureInputCapacity(putLength)) return MoonBridge.DR_NEED_IDR;
         if (direct != null) {
-            HdrBitstream.put(nextInputBuffer, direct, queuedLength, vividRange);
+            HdrBitstream.put(nextInputBuffer, direct, queuedLength, dropRange);
         } else {
-            HdrBitstream.put(nextInputBuffer, decodeUnitData, queuedLength, vividRange);
+            HdrBitstream.put(nextInputBuffer, decodeUnitData, queuedLength, dropRange);
         }
         if (vulkanHelper.frameWarp) MoonBridge.frameWarpNoteFrame(timestampUs, frameNumber);
         VulkanRendererBridge vulkan = vulkanRenderer;

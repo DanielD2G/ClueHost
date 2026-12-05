@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "Không dùng ở {} Hz mà chế độ toàn màn hình chuyển sang: không gấp 2 đến 4 lần tốc độ khung hình"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "Tự động mở bàn phím ảo khi chọn ô nhập chữ trên PC và đóng lại sau đó. Cần PC hỗ trợ."]
 ["On, even cadence", "Bật, nhịp đều"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "Trên màn hình chạy ở tần số gấp 2x-4x FPS luồng (như 60 FPS trên 120 Hz), giữ mỗi khung hình đều nhau để giảm giật với thêm chút độ trễ."]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "Chọn PC dùng màn hình thật hay màn hình ảo và cách các màn hình hoạt động khi truyền phát. Cần PC hỗ trợ."]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "PC này không hỗ trợ cách sắp xếp màn hình: nó phát như hiển thị ở đây, không theo {}"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "Tệp vẫn đang được truyền với một PC khác. Hãy chờ xong, hoặc hủy chúng trong trang Tệp của PC đó, rồi thử lại."]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "Sao chép thống kê"]
 ["Stream & device diagnostics", "Chẩn đoán luồng & thiết bị"]
 ["Copy diagnostics", "Sao chép chẩn đoán"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Giữ mỗi khung hình đều nhau trên màn hình tần số cố định chạy ở 2x-4x FPS luồng (như 60 FPS trên 120 Hz) để giảm giật với thêm chút độ trễ. Không có tác dụng hay độ trễ trên màn hình 1:1, không bội số hoặc VRR."]

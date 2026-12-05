@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "Nicht verwendet bei den {} Hz, auf die das Vollbild wechselt: Das ist nicht das 2- bis 4-Fache der Bildrate"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "Öffnet die Bildschirmtastatur automatisch, wenn auf dem PC ein Textfeld fokussiert ist, und schließt sie danach. Erfordert PC-Unterstützung."]
 ["On, even cadence", "An, gleichmäßiger Takt"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "Hält auf Displays mit 2x–4x Stream-FPS (z. B. 60 FPS auf 120 Hz) jedes Bild gleichmäßig, um Ruckeln bei leicht erhöhter Verzögerung zu reduzieren."]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "Legt fest, ob der PC seinen physischen Monitor oder ein virtuelles Display nutzt und wie Monitore beim Streamen reagieren. Erfordert PC-Unterstützung."]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "Dieser PC unterstützt keine Display-Anordnungen: Er streamt wie hier angezeigt, nicht mit {}"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "Mit einem anderen PC werden noch Dateien übertragen. Warte darauf oder brich sie auf der Seite Dateien jenes PCs ab und versuche es dann erneut."]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "Werte kopieren"]
 ["Stream & device diagnostics", "Stream- & Gerätediagnose"]
 ["Copy diagnostics", "Diagnose kopieren"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Hält auf Displays mit fester Bildwiederholrate bei 2x–4x Stream-FPS (z. B. 60 FPS auf 120 Hz) jedes Bild gleichmäßig, um Ruckeln bei leicht erhöhter Verzögerung zu reduzieren. Hat keine Wirkung oder Verzögerung auf 1:1-, Nicht-Vielfach- oder VRR-Displays."]

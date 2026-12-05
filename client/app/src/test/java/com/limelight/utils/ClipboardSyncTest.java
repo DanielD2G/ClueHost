@@ -200,4 +200,16 @@ public class ClipboardSyncTest {
         assertTrue(clipboard.written.isEmpty());
         assertTrue(bridge.sent.isEmpty());
     }
+
+    @Test
+    public void sendTextPushesImmediatelyEvenWhileDialogHoldsWindowFocus() {
+        sync.connectionStarted(true);
+        sync.focusChanged(false);
+        assertTrue("Diagnostics copy pushes immediately without waiting for focus", sync.sendText("Client\n  Nightjar"));
+        assertEquals(Collections.singletonList("Client\n  Nightjar"), bridge.sent);
+        assertFalse(sync.sendText(""));
+        assertFalse(sync.sendText(null));
+        sync.stop();
+        assertFalse(sync.sendText("after stop"));
+    }
 }

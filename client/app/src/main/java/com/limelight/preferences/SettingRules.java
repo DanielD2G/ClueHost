@@ -310,6 +310,10 @@ final class SettingRules {
     static final String TRACKPAD_SENSITIVITY_Y = "seekbar_trackpad_sensitivity_y";
     static final String TRACKPAD_SWAP_AXIS = "checkbox_trackpad_swap_axis";
     static final String NATIVE_TOUCHPAD = "checkbox_native_touchpad";
+    static final String STYLUS_BUTTON_PRIMARY = PreferenceConfiguration.STYLUS_BUTTON_PRIMARY_PREF_STRING;
+    static final String STYLUS_BUTTON_SECONDARY = PreferenceConfiguration.STYLUS_BUTTON_SECONDARY_PREF_STRING;
+    static final String STYLUS_BUTTON_TERTIARY = PreferenceConfiguration.STYLUS_BUTTON_TERTIARY_PREF_STRING;
+    static final String STYLUS_BUTTON_TAIL = PreferenceConfiguration.STYLUS_BUTTON_TAIL_PREF_STRING;
     static final String MOUSE_SPEED = "seekbar_mouse_speed";
     static final String MOUSE_NAV_BUTTONS = "checkbox_mouse_nav_buttons";
     static final String LOCAL_MOUSE_CURSOR = "checkbox_local_mouse_cursor";
@@ -333,6 +337,7 @@ final class SettingRules {
             VIBRATE_STRENGTH, MOUSE_SPEED, MOUSE_NAV_BUTTONS, LOCAL_MOUSE_CURSOR,
             TRACKPAD_SPEED, LOCAL_CURSOR_SPEED, ACCELERATION_CURVE,
             MOMENTUM_GLIDE, TRACKPAD_AREA, FINGER_TAPS, FINGER_TAP_ON_CANCEL, PINCH_TO_ZOOM, TRACKPAD_SENSITIVITY_X, TRACKPAD_SENSITIVITY_Y, TRACKPAD_SWAP_AXIS, NATIVE_TOUCHPAD,
+            STYLUS_BUTTON_PRIMARY, STYLUS_BUTTON_SECONDARY, STYLUS_BUTTON_TERTIARY, STYLUS_BUTTON_TAIL,
             BACK_AS_META, OVERLAY_POSITION, OVERLAY_OPACITY, SCREEN2_RESOLUTION, IGDB_SECRET);
 
     /**
@@ -387,6 +392,11 @@ final class SettingRules {
             case TRACKPAD_SWAP_AXIS:
             case NATIVE_TOUCHPAD:
                 return devices.touchpad();
+            case STYLUS_BUTTON_PRIMARY:
+            case STYLUS_BUTTON_SECONDARY:
+            case STYLUS_BUTTON_TERTIARY:
+            case STYLUS_BUTTON_TAIL:
+                return devices.stylus();
             case BACK_AS_META:
                 return devices.keyboard();
             case OVERLAY_POSITION:
@@ -439,6 +449,11 @@ final class SettingRules {
             case TRACKPAD_SWAP_AXIS:
             case NATIVE_TOUCHPAD:
                 return context.getString(R.string.tag_unused_no_touchpad);
+            case STYLUS_BUTTON_PRIMARY:
+            case STYLUS_BUTTON_SECONDARY:
+            case STYLUS_BUTTON_TERTIARY:
+            case STYLUS_BUTTON_TAIL:
+                return context.getString(R.string.tag_unused_no_stylus);
             case BACK_AS_META:
                 return context.getString(R.string.tag_unused_no_keyboard);
             case OVERLAY_POSITION:

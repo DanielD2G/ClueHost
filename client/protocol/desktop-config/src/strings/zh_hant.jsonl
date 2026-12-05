@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "未使用：全螢幕切換到的 {} Hz 不是畫面更新率的 2 到 4 倍"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "當電腦上的文字輸入框取得焦點時自動開啟螢幕鍵盤，結束後自動關閉。需要電腦支援。"]
 ["On, even cadence", "開啟，節奏均勻"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "在更新頻率為串流 FPS 2 至 4 倍的顯示器上（例如 120 Hz 顯示 60 FPS），均勻維持每個影格以減少卡頓，延遲略增。"]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "選擇串流期間電腦使用實體螢幕或虛擬顯示器，以及螢幕的運作方式。需要電腦支援。"]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "這台電腦不支援顯示器排列：它會依此處顯示的方式串流，而不是「{}」"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "仍在與另一台電腦傳輸檔案。請等待傳輸完成，或在那台電腦的「檔案」頁面中取消，然後重試。"]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "複製統計資料"]
 ["Stream & device diagnostics", "串流與裝置診斷"]
 ["Copy diagnostics", "複製診斷資訊"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "在更新率為串流 FPS 2 至 4 倍的固定更新率顯示器上（例如 120 Hz 顯示 60 FPS），均勻維持每個影格以減少卡頓，延遲略增。在 1:1、非倍數或 VRR 顯示器上無作用也不會增加延遲。"]

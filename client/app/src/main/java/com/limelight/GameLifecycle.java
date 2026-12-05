@@ -334,6 +334,7 @@ final class GameLifecycle {
     }
 
     void onPause() {
+        game.stylusButtons.releaseAll();
         game.touchInput.releaseDesktopInput();
         if (game.trackpadPointer != null) game.trackpadPointer.stopMomentum();
         if (game.gameTouchControls != null) game.gameTouchControls.releaseInput();

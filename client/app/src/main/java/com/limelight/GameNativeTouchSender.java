@@ -4,6 +4,7 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 
+import com.limelight.binding.input.StylusButtonMapper;
 import com.limelight.nvstream.jni.MoonBridge;
 
 /**
@@ -181,10 +182,12 @@ final class GameNativeTouchSender {
 
     private static boolean sendPenEventForPointer(Game game, View view, MotionEvent event, byte eventType, byte toolType, int pointerIndex, int sample) {
         byte penButtons = 0;
-        if ((event.getButtonState() & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) {
+        if ((event.getButtonState() & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 &&
+                !StylusButtonMapper.isCustomized(game.stylusButtonMapping(StylusButtonMapper.Button.PRIMARY))) {
             penButtons |= MoonBridge.LI_PEN_BUTTON_PRIMARY;
         }
-        if ((event.getButtonState() & MotionEvent.BUTTON_STYLUS_SECONDARY) != 0) {
+        if ((event.getButtonState() & MotionEvent.BUTTON_STYLUS_SECONDARY) != 0 &&
+                !StylusButtonMapper.isCustomized(game.stylusButtonMapping(StylusButtonMapper.Button.SECONDARY))) {
             penButtons |= MoonBridge.LI_PEN_BUTTON_SECONDARY;
         }
 

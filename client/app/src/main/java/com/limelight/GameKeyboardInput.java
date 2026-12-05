@@ -3,6 +3,7 @@ package com.limelight;
 import com.limelight.binding.input.ControllerHandler;
 import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.StreamHotkeys;
+import com.limelight.binding.input.StylusButtonMapper;
 import com.limelight.nvstream.input.KeyboardPacket;
 import com.limelight.nvstream.input.MouseButtonPacket;
 import com.limelight.nvstream.jni.MoonBridge;
@@ -220,6 +221,12 @@ final class GameKeyboardInput {
             case StreamHotkeys.OVERLAY:
                 game.overlays.togglePerformanceOverlay();
                 break;
+            case StreamHotkeys.SEND_CLIPBOARD:
+                game.menuActions.transferClipboard(true);
+                break;
+            case StreamHotkeys.FETCH_CLIPBOARD:
+                game.menuActions.transferClipboard(false);
+                break;
             case StreamHotkeys.CURSOR:
                 game.touchInput.toggleCursorVisibility();
                 break;
@@ -336,11 +343,46 @@ final class GameKeyboardInput {
         return true;
     }
 
+    private boolean handleStylusButtonKey(KeyEvent event, boolean down) {
+        StylusButtonMapper.Button button = StylusButtonMapper.Button.fromKeyCode(event.getKeyCode());
+        if (button == null) {
+            return false;
+        }
+        String mapping = game.stylusButtonMapping(button);
+        if (!down) {
+            // Always clear tracked keyHeld state on release, even if Control Center opened,
+            // capture dropped, or the stream disconnected while the button was held.
+            game.stylusButtons.onKeyButton(button, false, mapping);
+            return game.connected && game.streamMenu == null;
+        }
+        if (!game.connected || game.streamMenu != null) {
+            return false;
+        }
+        if (event.getRepeatCount() > 0) {
+            return true;
+        }
+        if (!game.grabbedInput && !StylusButtonMapper.VALUE_CONTROL_CENTER.equals(mapping)) {
+            return true;
+        }
+        game.stylusButtons.onKeyButton(button, true, mapping);
+        return true;
+    }
+
+    private boolean canConsumeUngrabbedEscape(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_ESCAPE
+                && game.connected
+                && game.streamMenu == null
+                && game.spinner == null
+                && (game.streamConnection == null || game.streamConnection.launchConfirmationDialog == null)
+                && !isKeyboardOverlayVisible();
+    }
+
     boolean handleKeyDown(KeyEvent event) {
         if (game.isSteamControllerLizardEvent(event.getDevice())) return true;
         if (handleRemoteMenuKey(event)) return true;
         // A key the keyboard took keeps being the keyboard's after it closed, so its repeats stay away from the game.
         if ((isPcKeyboardVisible() || pcKeyboardKeys.get(event.getKeyCode())) && handlePcKeyboardKey(event)) return true;
+        if (handleStylusButtonKey(event, true)) return true;
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -349,8 +391,10 @@ final class GameKeyboardInput {
         // Handle a synthetic back button event that some Android OS versions
         // create as a result of a right-click. This event WILL repeat if
         // the right mouse button is held down, so we ignore those.
+        // Do not misclassify composite keyboard+touchpad folios whose KeyEvent also carries SOURCE_KEYBOARD.
         if ((event.isFromSource(InputDevice.SOURCE_MOUSE) ||
                 event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) &&
+                !event.isFromSource(InputDevice.SOURCE_KEYBOARD) &&
                 event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
 
             // Like other mouse input, synthetic Back must respect capture. If mouse
@@ -370,7 +414,7 @@ final class GameKeyboardInput {
 
         boolean handled = false;
 
-        if (!ControllerHandler.isRemoteControlEvent(event) && ControllerHandler.isGameControllerDevice(event.getDevice())) {
+        if (game.controllerHandler != null && !ControllerHandler.isRemoteControlEvent(event) && ControllerHandler.isGameControllerDevice(event.getDevice())) {
             // Always try the controller handler first, unless it's an alphanumeric keyboard device.
             // Otherwise, controller handler will eat keyboard d-pad events.
             handled = game.controllerHandler.handleButtonDown(event);
@@ -385,8 +429,22 @@ final class GameKeyboardInput {
                 return true;
             }
 
-            // Pass through keyboard input if we're not grabbing
+            // Pass through keyboard input if we're not grabbing, except Esc while connected without an
+            // in-app dialog/Control Center: forward VK_ESCAPE instead of letting Android exit the Activity (nightjar#291).
             if (!game.grabbedInput) {
+                if (canConsumeUngrabbedEscape(keyCode)) {
+                    if (event.getRepeatCount() > 0) {
+                        return true;
+                    }
+                    if (game.conn != null && game.conn.canSendInput() && game.keyboardTranslator != null) {
+                        short translated = game.keyboardTranslator.translate(keyCode, event.getScanCode(), event.getDeviceId());
+                        if (translated != 0) {
+                            sendKeyboardInput(translated, KeyboardPacket.KEY_DOWN, getModifierState(event),
+                                    game.keyboardTranslator.hasNormalizedMapping(keyCode, event.getDeviceId()) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
+                        }
+                    }
+                    return true;
+                }
                 return false;
             }
             hostKeyboard.onInput(SystemClock.uptimeMillis());
@@ -426,6 +484,7 @@ final class GameKeyboardInput {
         if (game.isSteamControllerLizardEvent(event.getDevice())) return true;
         if (handleRemoteMenuKey(event)) return true;
         if ((pcKeyboardKeys.size() > 0 || isPcKeyboardVisible()) && handlePcKeyboardKey(event)) return true;
+        if (handleStylusButtonKey(event, false)) return true;
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -435,6 +494,7 @@ final class GameKeyboardInput {
         // create as a result of a right-click.
         if ((event.isFromSource(InputDevice.SOURCE_MOUSE) ||
                 event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) &&
+                !event.isFromSource(InputDevice.SOURCE_KEYBOARD) &&
                 event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
 
             // Releasing capture already releases held mouse buttons. Ignore any
@@ -453,7 +513,7 @@ final class GameKeyboardInput {
         if (game.connected && game.controllerHandler != null && game.controllerHandler.handleHandheldBackAsGuide(event)) return true;
 
         boolean handled = false;
-        if (!ControllerHandler.isRemoteControlEvent(event) && ControllerHandler.isGameControllerDevice(event.getDevice())) {
+        if (game.controllerHandler != null && !ControllerHandler.isRemoteControlEvent(event) && ControllerHandler.isGameControllerDevice(event.getDevice())) {
             // Always try the controller handler first, unless it's an alphanumeric keyboard device.
             // Otherwise, controller handler will eat keyboard d-pad events.
             handled = game.controllerHandler.handleButtonUp(event);
@@ -466,8 +526,19 @@ final class GameKeyboardInput {
                 return true;
             }
 
-            // Pass through keyboard input if we're not grabbing
+            // Pass through keyboard input if we're not grabbing, except Esc while connected without an
+            // in-app dialog/Control Center (nightjar#291).
             if (!game.grabbedInput) {
+                if (canConsumeUngrabbedEscape(keyCode)) {
+                    if (game.conn != null && game.conn.canSendInput() && game.keyboardTranslator != null) {
+                        short translated = game.keyboardTranslator.translate(keyCode, event.getScanCode(), event.getDeviceId());
+                        if (translated != 0) {
+                            sendKeyboardInput(translated, KeyboardPacket.KEY_UP, getModifierState(event),
+                                    game.keyboardTranslator.hasNormalizedMapping(keyCode, event.getDeviceId()) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
+                        }
+                    }
+                    return true;
+                }
                 return false;
             }
 
@@ -702,10 +773,13 @@ final class GameKeyboardInput {
     }
 
     void sendCustomKey(int keyCode, boolean down) {
+        if (game.keyboardTranslator == null) return;
+        boolean canSend = game.conn != null && game.conn.canSendInput();
+        if (down && !canSend) return;
         short key = game.keyboardTranslator.translate(keyCode, -1);
         synchronized (pressedKeys) {
             if (down) customPressedKeys.put(key, keyCode); else customPressedKeys.remove(key);
-            if (!pressedKeys.containsKey(key) && !stickPressedKeys.contains(key)) {
+            if (canSend && !pressedKeys.containsKey(key) && !stickPressedKeys.contains(key)) {
                 game.conn.sendKeyboardInput(key, down ? KeyboardPacket.KEY_DOWN : KeyboardPacket.KEY_UP,
                         (byte)(getModifierState() | customModifierState() | onScreenModifierState()), (byte)0);
             }
@@ -713,6 +787,7 @@ final class GameKeyboardInput {
     }
 
     void releaseKeyboardInput() {
+        game.stylusButtons.releaseAll();
         if (game.gameTouchControls != null) game.gameTouchControls.releaseInput();
         pcKeyboard.releaseAll();
         // A shortcut still held goes up below with the other keys, once.
@@ -720,16 +795,25 @@ final class GameKeyboardInput {
             shortcutRelease.removeCallbacks(pendingShortcutRelease);
             pendingShortcutRelease = null;
         }
+        boolean canSend = game.conn != null && game.conn.canSendInput();
         synchronized (pressedKeys) {
             // The stick's keys first: one a keyboard also holds goes up once, with the keyboard's below.
             for (short key : stickPressedKeys) {
-                if (!pressedKeys.containsKey(key) && !customPressedKeys.containsKey(key)) {
+                if (canSend && !pressedKeys.containsKey(key) && !customPressedKeys.containsKey(key)) {
                     game.conn.sendKeyboardInput(key, KeyboardPacket.KEY_UP, (byte) 0, (byte) 0);
                 }
             }
             stickPressedKeys.clear();
+            for (short key : customPressedKeys.keySet()) {
+                if (canSend && !pressedKeys.containsKey(key)) {
+                    game.conn.sendKeyboardInput(key, KeyboardPacket.KEY_UP, (byte) 0, (byte) 0);
+                }
+            }
+            customPressedKeys.clear();
             for (Map.Entry<Short, Byte> key : pressedKeys.entrySet()) {
-                game.conn.sendKeyboardInput(key.getKey(), KeyboardPacket.KEY_UP, (byte) 0, key.getValue());
+                if (canSend) {
+                    game.conn.sendKeyboardInput(key.getKey(), KeyboardPacket.KEY_UP, (byte) 0, key.getValue());
+                }
             }
             pressedKeys.clear();
         }

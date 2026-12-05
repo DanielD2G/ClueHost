@@ -661,24 +661,24 @@ public class MediaCodecAsyncAndFixesTest {
     }
 
     @Test
-    public void av1DolbyVisionBaseFormatOmitsCsdAndClampsAdvertisedLevel() {
+    public void av1DolbyVisionBaseFormatOmitsCsdAndKeyLevel() {
         renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
         renderer.videoFormat = MoonBridge.VIDEO_FORMAT_AV1_MAIN10;
         renderer.initialWidth = 2560;
         renderer.initialHeight = 1600;
         renderer.refreshRate = 165;
 
-        // Without an advertised max level, AV1 Dolby Vision Profile 10 sets KEY_PROFILE only
-        // and omits synthetic csd-0/csd-2 (Media3 #2830/#3153, nightjar#249).
+        // Per Dolby's Media3 MediaCodecVideoRenderer, Media3 #2830/#3153, and Nightjar's working
+        // HEVC Profile 8.1 path, AV1 Dolby Vision Profile 10 sets KEY_PROFILE only and omits
+        // KEY_LEVEL and synthetic csd-0/csd-2 (nightjar#249).
         MediaFormat unadvertised = renderer.session.createBaseMediaFormat(HdrFormatPolicy.MIME_DOLBY_VISION);
         assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110,
                 unadvertised.getInteger(MediaFormat.KEY_PROFILE));
-        assertFalse("AV1 DV must omit KEY_LEVEL when decoder advertises no level",
-                unadvertised.containsKey(MediaFormat.KEY_LEVEL));
+        assertFalse("AV1 DV must omit KEY_LEVEL", unadvertised.containsKey(MediaFormat.KEY_LEVEL));
         assertFalse("AV1 DV must not attach synthetic av1C in csd-0", unadvertised.containsKey("csd-0"));
         assertFalse("AV1 DV must not attach orphaned dvvC in csd-2", unadvertised.containsKey("csd-2"));
 
-        // With an advertised max level, KEY_LEVEL is populated and clamped to maxAdvertised.
+        // Even when c2.dolby.vision.decoder advertises an explicit max level, KEY_LEVEL stays omitted.
         MediaCodecInfo.CodecProfileLevel uhd120 = new MediaCodecInfo.CodecProfileLevel();
         uhd120.profile = MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110;
         uhd120.level = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd120;
@@ -695,18 +695,19 @@ public class MediaCodecAsyncAndFixesTest {
         MediaFormat format = renderer.session.createBaseMediaFormat(HdrFormatPolicy.MIME_DOLBY_VISION);
         assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110,
                 format.getInteger(MediaFormat.KEY_PROFILE));
-        assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd120,
-                format.getInteger(MediaFormat.KEY_LEVEL));
+        assertFalse("AV1 DV must omit KEY_LEVEL even when decoder advertises UHD120",
+                format.containsKey(MediaFormat.KEY_LEVEL));
         assertFalse(format.containsKey("csd-0"));
         assertFalse(format.containsKey("csd-2"));
 
-        // A lower advertised max level clamps KEY_LEVEL to the decoder's ceiling.
         uhd120.level = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd60;
-        MediaFormat clamped = renderer.session.createBaseMediaFormat(HdrFormatPolicy.MIME_DOLBY_VISION);
-        assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd60,
-                clamped.getInteger(MediaFormat.KEY_LEVEL));
-        assertFalse(clamped.containsKey("csd-0"));
-        assertFalse(clamped.containsKey("csd-2"));
+        MediaFormat withUhd60 = renderer.session.createBaseMediaFormat(HdrFormatPolicy.MIME_DOLBY_VISION);
+        assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110,
+                withUhd60.getInteger(MediaFormat.KEY_PROFILE));
+        assertFalse("AV1 DV must omit KEY_LEVEL even when decoder advertises UHD60",
+                withUhd60.containsKey(MediaFormat.KEY_LEVEL));
+        assertFalse(withUhd60.containsKey("csd-0"));
+        assertFalse(withUhd60.containsKey("csd-2"));
     }
 
     @Test

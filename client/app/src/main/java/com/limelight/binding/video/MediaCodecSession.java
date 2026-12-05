@@ -107,20 +107,10 @@ final class MediaCodecSession {
                     MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110 :
                     MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheSt;
             videoFormat.setInteger(MediaFormat.KEY_PROFILE, dvProfile);
-            if (av1) {
-                // Per AOSP MediaCodec::extractCSD (stops at the first missing csd-N) and AndroidX
-                // Media3 (#2830, #3153), AV1-based Dolby Vision Profile 10 delivers Sequence Header
-                // and RPU OBUs in-band with keyframes without csd-0/csd-2; forwarding synthetic
-                // av1C in csd-0 to the underlying AV1 decoder causes c2.dolby.vision.decoder to
-                // fail (nightjar#249).
-                int maxAdvertised = MediaCodecDiscovery.maxDolbyVisionLevel(r.dolbyVisionAv1Decoder, dvProfile);
-                if (maxAdvertised > 0) {
-                    int levelFlag = dolbyVisionLevelFlag(r.initialWidth, r.initialHeight, r.refreshRate, maxAdvertised);
-                    if (levelFlag != 0) {
-                        videoFormat.setInteger(MediaFormat.KEY_LEVEL, levelFlag);
-                    }
-                }
-            }
+            // Match Dolby's Media3 MediaCodecVideoRenderer, AOSP MediaCodec::extractCSD (stops at
+            // the first missing csd-N), AndroidX Media3 (#2830, #3153), and Nightjar's working
+            // HEVC Profile 8.1 path: omit KEY_LEVEL and synthetic csd-0/csd-2 for AV1 Dolby
+            // Vision Profile 10 (nightjar#249) — Sequence Header and RPU OBUs arrive in-band.
         } else if (shouldRequestHdr10PlusProfile(mimeType)) {
             videoFormat.setInteger(MediaFormat.KEY_PROFILE, hdr10PlusProfileForMime(mimeType));
         }
@@ -145,47 +135,6 @@ final class MediaCodecSession {
                 r.codecSelector.assumesHdr());
 
         return videoFormat;
-    }
-
-    /**
-     * Picks the lowest {@link MediaCodecInfo.CodecProfileLevel} Dolby Vision level flag that covers
-     * {@code width x height @ fps}, clamped to {@code maxAdvertised} when non-zero.
-     */
-    static int dolbyVisionLevelFlag(int width, int height, int fps, int maxAdvertised) {
-        long pixelsPerSec = (long) Math.max(1, width) * Math.max(1, height) * Math.max(1, fps);
-        int maxDim = Math.max(width, height);
-        int flag;
-        if (maxDim <= 1280 && pixelsPerSec <= 22_118_400L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelHd24;
-        } else if (maxDim <= 1280 && pixelsPerSec <= 27_648_000L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelHd30;
-        } else if (maxDim <= 1920 && pixelsPerSec <= 49_766_400L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelFhd24;
-        } else if (maxDim <= 1920 && pixelsPerSec <= 62_208_000L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelFhd30;
-        } else if (maxDim <= 1920 && pixelsPerSec <= 124_416_000L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelFhd60;
-        } else if (maxDim <= 3840 && pixelsPerSec <= 199_065_600L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd24;
-        } else if (maxDim <= 3840 && pixelsPerSec <= 248_832_000L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd30;
-        } else if (maxDim <= 3840 && pixelsPerSec <= 398_131_200L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd48;
-        } else if (maxDim <= 3840 && pixelsPerSec <= 497_664_000L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd60;
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && maxDim <= 3840 && pixelsPerSec <= 995_328_000L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd120;
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && maxDim <= 7680 && pixelsPerSec <= 995_328_000L) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevel8k30;
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevel8k60;
-        } else {
-            flag = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd60;
-        }
-        if (maxAdvertised > 0 && flag > maxAdvertised) {
-            flag = maxAdvertised;
-        }
-        return flag;
     }
 
     static int hdr10PlusProfileForMime(String mimeType) {

@@ -1,6 +1,7 @@
 package com.limelight.binding.audio;
 
 import android.content.Context;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
@@ -22,6 +23,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
     private final Context context;
     private final boolean enableAudioFx;
+    private final String audioOutputDevice;
     public interface HeadphoneSink {
         boolean write(short[] pcm, int length, float volume);
         // Lets the audio thread skip AudioService volume reads while no headset route exists.
@@ -79,7 +81,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
     private int nativeStalls;
     static final int MAX_NATIVE_STALLS = 3;
 
-    private static native long nativeOpenAudio(int sampleRate, int channels, int channelMask, long concealer);
+    private static native long nativeOpenAudio(int sampleRate, int channels, int channelMask, long concealer, int preferredDeviceId);
     /**
      * nativeWriteAudio's answers: the buffer is in the ring; the AAudio callback took nothing for
      * 100 ms while the stream still runs (a short stall: the rest of the buffer is dropped, the
@@ -101,15 +103,25 @@ public class AndroidAudioRenderer implements AudioRenderer {
     private static native void nativeAbortAudio(long handle);
 
     public AndroidAudioRenderer(Context context, boolean enableAudioFx) {
-        this(context, enableAudioFx, null);
+        this(context, enableAudioFx, null, AudioOutputSupport.OUTPUT_AUTO);
     }
 
     public AndroidAudioRenderer(Context context, boolean enableAudioFx, HeadphoneSink headphoneSink) {
+        this(context, enableAudioFx, headphoneSink, AudioOutputSupport.OUTPUT_AUTO);
+    }
+
+    public AndroidAudioRenderer(Context context, boolean enableAudioFx, HeadphoneSink headphoneSink, String audioOutputDevice) {
         this.context = context;
         this.enableAudioFx = enableAudioFx;
+        this.audioOutputDevice = AudioOutputSupport.normalizeOutputPreference(audioOutputDevice);
         this.headphoneSink = headphoneSink;
         this.audioTrack = new AudioTrackBackend(this, context, enableAudioFx);
         this.encodedOutput = new AudioEncodedOutput(this);
+    }
+
+    /** Resolves the preferred output device fresh on each open/reopen for hot-plug safety (nightjar#285). */
+    AudioDeviceInfo preferredOutputDevice() {
+        return AudioOutputSupport.findPreferredOutputDevice(context, audioOutputDevice);
     }
 
     AudioTrack createAudioTrack(int channelConfig, int sampleRate, int bufferSize, boolean lowLatency) {
@@ -148,7 +160,13 @@ public class AndroidAudioRenderer implements AudioRenderer {
             return false;
         }
         // AAudio takes the native positional mask: AudioFormat's, shifted down two bits.
-        long opened = nativeOpenAudio(sampleRate, channels, channelConfig >>> 2, MoonBridge.audioConcealer());
+        AudioDeviceInfo preferred = preferredOutputDevice();
+        int preferredId = preferred != null ? preferred.getId() : 0;
+        if (preferredId > 0) {
+            LimeLog.info("Audio output: preference (" + audioOutputDevice + ") requesting device id " +
+                    preferredId + " (" + preferred.getProductName() + ", type " + preferred.getType() + ")");
+        }
+        long opened = nativeOpenAudio(sampleRate, channels, channelConfig >>> 2, MoonBridge.audioConcealer(), preferredId);
         synchronized (nativeLock) {
             nativeAudio = opened;
         }
@@ -647,7 +665,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     AudioTrack createEncodedTrack(int encoding, int channelMask, int bufferBytes) {
-        return AudioEncodedOutput.createTrack(encoding, channelMask, bufferBytes);
+        return AudioEncodedOutput.createTrack(encoding, channelMask, bufferBytes, preferredOutputDevice());
     }
 
     // A lost frame never reaches here: the sink hears a gap, never a broken frame.

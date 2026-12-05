@@ -256,6 +256,7 @@ final class GameConnection {
         if (hostLossWatch != null) hostLossWatch.stop();
         if (openPlaySettled != null) game.bitrateHandler.removeCallbacks(openPlaySettled);
         game.adaptation.stopFoundationAbr();
+        game.stylusButtons.releaseAll();
         game.touchInput.releaseDesktopInput();
         if (game.trackpadPointer != null) game.trackpadPointer.stopMomentum();
         game.streamRecovery.rememberMicrophoneMute();
@@ -600,7 +601,8 @@ final class GameConnection {
             game.decoderRenderer.setRenderTarget(game.videoSurface, game.renderView.getWidth(), game.renderView.getHeight());
             Renderers renderers = renderers(game.app.isSmallStreamInputOnly(), game.prefConfig.muteAudio,
                     game.decoderRenderer, game, game.prefConfig.enableAudioFx,
-                    game.prefConfig.usbDualSenseHaptics ? game.controllerHandler.headphoneAudioSink() : null);
+                    game.prefConfig.usbDualSenseHaptics ? game.controllerHandler.headphoneAudioSink() : null,
+                    game.prefConfig.audioOutputDevice);
             game.conn.start(renderers.audio, renderers.video, game);
         }
     }
@@ -613,9 +615,14 @@ final class GameConnection {
 
     static Renderers renderers(boolean inputOnly, boolean muteAudio, VideoDecoderRenderer decoder,
             Context context, boolean audioFx, AndroidAudioRenderer.HeadphoneSink headphones) {
+        return renderers(inputOnly, muteAudio, decoder, context, audioFx, headphones, "auto");
+    }
+
+    static Renderers renderers(boolean inputOnly, boolean muteAudio, VideoDecoderRenderer decoder,
+            Context context, boolean audioFx, AndroidAudioRenderer.HeadphoneSink headphones, String audioOutputDevice) {
         if (inputOnly) return new Renderers(new SilentAudioRenderer(), new DiscardingDecoderRenderer());
         if (muteAudio) return new Renderers(new SilentAudioRenderer(), decoder);
-        return new Renderers(new AndroidAudioRenderer(context, audioFx, headphones), decoder);
+        return new Renderers(new AndroidAudioRenderer(context, audioFx, headphones, audioOutputDevice), decoder);
     }
 
     void configureVideoSurface(Surface surface) {

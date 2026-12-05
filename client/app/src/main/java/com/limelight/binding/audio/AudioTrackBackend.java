@@ -1,6 +1,7 @@
 package com.limelight.binding.audio;
 
 import android.content.Context;
+import android.media.AudioDeviceInfo;
 import android.media.AudioTrack;
 import android.os.Build;
 import android.os.SystemClock;
@@ -99,6 +100,12 @@ final class AudioTrackBackend {
                         granted, track.getUnderrunCount(), SystemClock.uptimeMillis(),
                         AudioBufferPolicy.maxReserveFrames(renderer.sampleRate));
                 renderer.setReserve(granted);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    AudioDeviceInfo preferred = renderer.preferredOutputDevice();
+                    if (preferred != null) {
+                        track.setPreferredDevice(preferred);
+                    }
+                }
                 track.play();
                 renderer.refreshRoute(-1);
 

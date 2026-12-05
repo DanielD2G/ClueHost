@@ -79,7 +79,42 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     final GameOverlays overlays = new GameOverlays(this);
     final GameKeyboardInput keyboardInput = new GameKeyboardInput(this);
     final GameTouchInput touchInput = new GameTouchInput(this);
+    final com.limelight.binding.input.StylusButtonMapper stylusButtons =
+            new com.limelight.binding.input.StylusButtonMapper(new com.limelight.binding.input.StylusButtonMapper.Dispatcher() {
+                @Override public void sendMouseButton(byte button, boolean down) {
+                    if (conn != null && conn.canSendInput()) {
+                        if (down) conn.sendMouseButtonDown(button);
+                        else conn.sendMouseButtonUp(button);
+                    }
+                }
+                @Override public void sendKey(int keyCode, boolean down) {
+                    if (keyboardTranslator == null) return;
+                    if (down && (conn == null || !conn.canSendInput())) return;
+                    keyboardInput.sendCustomKey(keyCode, down);
+                }
+                @Override public void sendShortcut(int... keyCodes) {
+                    if (keyboardTranslator != null) {
+                        keyboardInput.sendKeyboardShortcut(keyCodes);
+                    }
+                }
+                @Override public void openControlCenter() {
+                    showStreamMenu();
+                }
+            });
     final GameMenuActions menuActions = new GameMenuActions(this);
+
+    String stylusButtonMapping(com.limelight.binding.input.StylusButtonMapper.Button button) {
+        if (prefConfig == null || button == null) {
+            return com.limelight.binding.input.StylusButtonMapper.VALUE_DEFAULT;
+        }
+        switch (button) {
+            case PRIMARY: return prefConfig.stylusButtonPrimary;
+            case SECONDARY: return prefConfig.stylusButtonSecondary;
+            case TERTIARY: return prefConfig.stylusButtonTertiary;
+            case TAIL: return prefConfig.stylusButtonTail;
+            default: return com.limelight.binding.input.StylusButtonMapper.VALUE_DEFAULT;
+        }
+    }
     final GameAdaptation adaptation = new GameAdaptation(this);
     final GameRecovery streamRecovery = new GameRecovery(this);
     final GameVideoOutput videoOutput = new GameVideoOutput(this);
@@ -362,6 +397,8 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     public static final String EXTRA_APP_ART_KEY = "AppArtKey";
     public static final String EXTRA_MONITOR_RESUME = "MonitorResume";
     public static final String EXTRA_SMALL_STREAM_INPUT_ONLY = "SmallStreamInputOnly";
+    /** Joins the game already running on the host via {@code /resume} (e.g. "Stream here too" / "Join", nightjar#292). */
+    public static final String EXTRA_JOIN_RUNNING = "rubylight.joinRunning";
     public static final String EXTRA_UNIQUEID = "UniqueId";
     public static final String EXTRA_PC_UUID = "UUID";
     public static final String EXTRA_PC_NAME = "PcName";

@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "Kullanılmıyor: tam ekranın geçtiği {} Hz kare hızının 2 ila 4 katı değil"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "Bilgisayarda bir metin kutusuna odaklanıldığında ekran klavyesini otomatik açar ve sonrasında kapatır. Bilgisayar desteği gerekir."]
 ["On, even cadence", "Açık, eşit aralık"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "Akış FPS'sinin 2x-4x katında çalışan ekranlarda (ör. 120 Hz'de 60 FPS), hafif ek gecikmeyle takılmayı azaltmak için her kareyi eşit süre tutar."]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "Bilgisayarın fiziksel monitörünü mü yoksa sanal ekranı mı kullanacağını ve akış sırasında monitörlerin nasıl davranacağını seçer. Bilgisayar desteği gerekir."]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "Bu bilgisayar ekran yerleşimlerini desteklemez: {} ile değil, burada gösterildiği gibi yayın yapar"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "Dosyalar hâlâ başka bir bilgisayarla aktarılıyor. Bitmelerini bekleyin veya o bilgisayarın Dosyalar sayfasından iptal edin, ardından tekrar deneyin."]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "İstatistikleri kopyala"]
 ["Stream & device diagnostics", "Akış ve cihaz tanılaması"]
 ["Copy diagnostics", "Tanılamayı kopyala"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Akış FPS’sinin 2x-4x katında çalışan sabit yenilemeli ekranlarda (ör. 120 Hz’de 60 FPS) hafif ek gecikmeyle takılmayı azaltmak için her kareyi eşit süre tutar. 1:1, tam kat olmayan veya VRR ekranlarda etkisi ya da gecikmesi yoktur."]

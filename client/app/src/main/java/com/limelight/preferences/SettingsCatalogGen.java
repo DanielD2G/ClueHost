@@ -53,6 +53,11 @@ public class SettingsCatalogGen {
     static final String SEND_CONTROLLERS_PREF_STRING = "checkbox_send_controllers";
     static final String AUDIO_CONFIG_PREF_STRING = "list_audio_config";
     static final String AUDIO_CONFIG_714 = "714";
+    static final String AUDIO_OUTPUT_DEVICE_PREF_STRING = "audio_output_device";
+    static final String STYLUS_BUTTON_PRIMARY_PREF_STRING = "stylus_button_primary";
+    static final String STYLUS_BUTTON_SECONDARY_PREF_STRING = "stylus_button_secondary";
+    static final String STYLUS_BUTTON_TERTIARY_PREF_STRING = "stylus_button_tertiary";
+    static final String STYLUS_BUTTON_TAIL_PREF_STRING = "stylus_button_tail";
     static final String USB_DRIVER_PREF_SRING = "checkbox_usb_driver";
     static final String USB_DUALSENSE_PREF_STRING = "checkbox_usb_dualsense";
     static final String USB_SWITCH_PRO_PREF_STRING = "checkbox_usb_switch_pro";

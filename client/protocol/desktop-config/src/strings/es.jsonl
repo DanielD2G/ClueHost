@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "No se usa con los {} Hz a los que cambia la pantalla completa: no son de 2 a 4 veces la tasa de fotogramas"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "Abre automáticamente el teclado en pantalla al enfocar un campo de texto en el PC y lo cierra después. Requiere soporte en el PC."]
 ["On, even cadence", "Activado, cadencia uniforme"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "En pantallas a 2x-4x los FPS de la transmisión (como 60 FPS en 120 Hz), mantiene cada fotograma de forma uniforme para reducir tirones con un pequeño retraso extra."]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "Elige si el PC usa su monitor físico o una pantalla virtual y cómo se comportan los monitores durante la transmisión. Requiere soporte en el PC."]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "Este PC no admite disposiciones de pantalla: transmite como se muestra aquí, no con {}"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "Aún se están transfiriendo archivos con otro PC. Espera a que terminen o cancélalos en la página Archivos de ese PC y vuelve a intentarlo."]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "Copiar estadísticas"]
 ["Stream & device diagnostics", "Diagnóstico de transmisión y dispositivo"]
 ["Copy diagnostics", "Copiar diagnóstico"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Mantiene cada fotograma de forma uniforme en pantallas de refresco fijo a 2x-4x los FPS de la transmisión (como 60 FPS en 120 Hz) para reducir tirones con un pequeño retraso extra. No tiene efecto ni añade retraso en pantallas 1:1, no múltiplos o con VRR."]

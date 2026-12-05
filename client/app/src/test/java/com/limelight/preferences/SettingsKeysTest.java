@@ -349,6 +349,10 @@ public class SettingsKeysTest {
         reads.put("seekbar_trackpad_scroll_speed", new Read(50, 100, c -> c.trackpadScrollSpeed));
         reads.put("checkbox_trackpad_swap_axis", new Read(false, true, c -> c.trackpadSwapAxis));
         reads.put("checkbox_native_touchpad", new Read(false, true, c -> c.nativeTouchpad));
+        reads.put("stylus_button_primary", new Read("default", "key_ctrl_z", c -> c.stylusButtonPrimary));
+        reads.put("stylus_button_secondary", new Read("default", "key_shift", c -> c.stylusButtonSecondary));
+        reads.put("stylus_button_tertiary", new Read("default", "key_space", c -> c.stylusButtonTertiary));
+        reads.put("stylus_button_tail", new Read("default", "control_center", c -> c.stylusButtonTail));
         reads.put("checkbox_mouse_nav_buttons", new Read(false, true, c -> c.mouseNavButtons));
         reads.put("checkbox_local_mouse_cursor", new Read(false, true, c -> c.localMouseCursor));
         reads.put("checkbox_absolute_mouse_mode", new Read(false, true, c -> c.absoluteMouseMode));
@@ -377,6 +381,7 @@ public class SettingsKeysTest {
         reads.put("seekbar_osc_stick_deadzone", new Read(8, 15, c -> c.oscStickDeadzone));
         reads.put("checkbox_enable_audiofx", new Read(false, true, c -> c.enableAudioFx));
         reads.put("checkbox_audio_passthrough", new Read(false, true, c -> c.audioPassthrough));
+        reads.put("audio_output_device", new Read("auto", "hdmi", c -> c.audioOutputDevice));
         reads.put("checkbox_mute_audio", new Read(false, true, c -> c.muteAudio));
         reads.put("checkbox_dual_screen", new Read(false, true, c -> c.dualScreen));
         reads.put("list_resolution_screen2", new Read("native", "1920x1080", c -> c.secondScreenResolution));

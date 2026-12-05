@@ -175,6 +175,11 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public int trackpadScrollSpeed = DEFAULT_TRACKPAD_SCROLL_SPEED;
     /** Forward physical touchpad contacts to a PC that takes them. */
     public boolean nativeTouchpad;
+    /** Configurable Android 14+ stylus / pen button actions (nightjar#283). */
+    public String stylusButtonPrimary = com.limelight.binding.input.StylusButtonMapper.VALUE_DEFAULT;
+    public String stylusButtonSecondary = com.limelight.binding.input.StylusButtonMapper.VALUE_DEFAULT;
+    public String stylusButtonTertiary = com.limelight.binding.input.StylusButtonMapper.VALUE_DEFAULT;
+    public String stylusButtonTail = com.limelight.binding.input.StylusButtonMapper.VALUE_DEFAULT;
     public boolean trackpadAcceleration, trackpadMomentum;
     public String trackpadAccelerationCurve, trackpadMomentumGlide, trackpadArea, threeFingerTap;
     /** The on-screen PC keyboard layout id or "auto", size, and opacity. */
@@ -186,6 +191,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean pinchToZoom;
     public boolean fingerTapOnCancel;
     public MoonBridge.AudioConfiguration audioConfiguration;
+    /** Preferred Android audio output route: auto, hdmi, speaker, bluetooth, or usb (nightjar#285). */
+    public String audioOutputDevice = "auto";
     public int framePacing;
     /** Desktop pointer: the Mouse mode is {@link MouseModeChoice#DESKTOP}. */
     public boolean absoluteMouseMode;

@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "Non usato ai {} Hz a cui passa lo schermo intero: non è da 2 a 4 volte la frequenza dei fotogrammi"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "Apre automaticamente la tastiera a schermo quando un campo di testo è attivo sul PC e la chiude dopo. Richiede supporto sul PC."]
 ["On, even cadence", "Attivo, cadenza uniforme"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "Su display a 2x-4x gli FPS dello stream (es. 60 FPS su 120 Hz), mantiene ogni fotogramma in modo uniforme per ridurre gli scatti con un lieve ritardo extra."]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "Scegli se il PC usa il monitor fisico o un display virtuale e come si comportano i monitor durante lo stream. Richiede supporto sul PC."]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "Questo PC non supporta le disposizioni dello schermo: trasmette come mostrato qui, non con {}"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "Ci sono ancora file in trasferimento con un altro PC. Attendi che finiscano o annullali nella pagina File di quel PC, poi riprova."]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "Copia statistiche"]
 ["Stream & device diagnostics", "Diagnostica stream e dispositivo"]
 ["Copy diagnostics", "Copia diagnostica"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Mantiene ogni fotogramma in modo uniforme sui display a frequenza fissa a 2x-4x gli FPS dello stream (es. 60 FPS su 120 Hz) per ridurre gli scatti con un lieve ritardo extra. Non ha effetto né ritardo su display 1:1, non multipli o VRR."]

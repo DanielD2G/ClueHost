@@ -409,6 +409,93 @@ public class GameMouseInputTest {
         assertTrue(pointer.isMouseLocalCursor());
     }
 
+    @Test
+    public void physicalMouseEventGuardFiltersVirtualOemCompositeDevicesAndPassiveHover() {
+        // Real external USB/BT mouse movement or click engages physical mouse mode.
+        assertTrue(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_MOVE, 0, MotionEvent.TOOL_TYPE_MOUSE,
+                true, false, InputDevice.SOURCE_MOUSE, false, "Logitech G Pro Wireless"));
+        assertTrue(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_HOVER_MOVE, 0, MotionEvent.TOOL_TYPE_MOUSE,
+                true, false, InputDevice.SOURCE_MOUSE, false, "Logitech G Pro Wireless"));
+        assertTrue(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY, MotionEvent.TOOL_TYPE_MOUSE,
+                true, false, InputDevice.SOURCE_MOUSE, false, "Logitech G Pro Wireless"));
+
+        // Built-in laptop / DeX touchpad (not external) is still accepted.
+        assertTrue(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_MOVE, 0, MotionEvent.TOOL_TYPE_FINGER,
+                true, false, InputDevice.SOURCE_TOUCHPAD | InputDevice.SOURCE_MOUSE, false, "Samsung Book Cover Touchpad"));
+
+        // Passive ACTION_HOVER_ENTER and ACTION_HOVER_EXIT without buttons are ignored.
+        assertFalse(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_HOVER_ENTER, 0, MotionEvent.TOOL_TYPE_MOUSE,
+                true, false, InputDevice.SOURCE_MOUSE, false, "Logitech G Pro Wireless"));
+        assertFalse(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_HOVER_EXIT, 0, MotionEvent.TOOL_TYPE_MOUSE,
+                true, false, InputDevice.SOURCE_MOUSE, false, "Logitech G Pro Wireless"));
+
+        // OEM uinput virtual mouse, Android virtual device, composite touchscreen, gamepad, and stylus are rejected.
+        assertFalse(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_MOVE, 0, MotionEvent.TOOL_TYPE_MOUSE,
+                true, false, InputDevice.SOURCE_MOUSE, false, "Retroid Pocket Virtual Mouse"));
+        assertFalse(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_MOVE, 0, MotionEvent.TOOL_TYPE_MOUSE,
+                true, false, InputDevice.SOURCE_MOUSE, false, "OEM Virtual Pointer"));
+        assertFalse(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_MOVE, 0, MotionEvent.TOOL_TYPE_MOUSE,
+                true, true, InputDevice.SOURCE_MOUSE, false, "Virtual Mouse"));
+        assertFalse(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_MOVE, 0, MotionEvent.TOOL_TYPE_MOUSE,
+                true, false, InputDevice.SOURCE_TOUCHSCREEN | InputDevice.SOURCE_KEYBOARD | InputDevice.SOURCE_MOUSE,
+                false, "sec_touchpad"));
+        assertFalse(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_MOVE, 0, MotionEvent.TOOL_TYPE_MOUSE,
+                true, false, InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_MOUSE, false, "Wireless Controller"));
+        assertFalse(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_MOVE, 0, MotionEvent.TOOL_TYPE_STYLUS,
+                false, false, 0, false, null));
+        assertFalse(GameMouseInput.isPhysicalMouseEventCandidate(
+                MotionEvent.ACTION_MOVE, 0, MotionEvent.TOOL_TYPE_ERASER,
+                false, false, 0, false, null));
+    }
+
+    @Test
+    public void passiveHoverEnterAndExitDoNotActivatePhysicalMouseMode() {
+        RecordingConnection connection = new RecordingConnection();
+        Game game = game(connection);
+        ReflectionHelpers.setField(game, "inputCaptureProvider", new InputCaptureProvider() {
+            @Override public boolean isCapturingActive() { return true; }
+        });
+        GameMouseInput mouse = new GameMouseInput(game);
+
+        MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
+        props[0].id = 0;
+        props[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
+        for (int action : new int[] {MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_EXIT}) {
+            MotionEvent event = MotionEvent.obtain(1000, 1000, action, 1, props, coords,
+                    0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+            try {
+                mouse.handleMouseOrStylusEvent(null, event, InputDevice.SOURCE_MOUSE, null);
+            } finally {
+                event.recycle();
+            }
+        }
+        assertFalse("Passive hover enter/exit must not engage physical mouse mode",
+                game.touchInput.physicalMouseActive());
+
+        MotionEvent move = MotionEvent.obtain(1000, 1010, MotionEvent.ACTION_HOVER_MOVE, 1, props, coords,
+                0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+        try {
+            mouse.handleMouseOrStylusEvent(null, move, InputDevice.SOURCE_MOUSE, null);
+        } finally {
+            move.recycle();
+        }
+        assertTrue("Active pointer movement engages physical mouse mode",
+                game.touchInput.physicalMouseActive());
+    }
+
     private static class RecordingConnection extends NvConnection {
         final List<Boolean> rightButton = new ArrayList<>();
         final List<Short> vScrolls = new ArrayList<>();

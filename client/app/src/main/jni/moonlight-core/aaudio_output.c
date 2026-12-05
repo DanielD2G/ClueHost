@@ -264,7 +264,7 @@ static void closeAudio(AudioOutput* output) {
 
 JNIEXPORT jlong JNICALL
 Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeOpenAudio(JNIEnv* env, jclass clazz, jint rate,
-        jint channels, jint channelMask, jlong concealer) {
+        jint channels, jint channelMask, jlong concealer, jint preferredDeviceId) {
     AudioOutput* output = calloc(1, sizeof(*output));
     if (!output) return 0;
     atomic_init(&output->stopped, false);
@@ -288,6 +288,9 @@ Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeOpenAudio(JNIEnv* en
     // API 32: without it AAudio cannot place surround channels, and AudioTrack plays the stream.
     void (*setChannelMask)(AAudioStreamBuilder*, int32_t) = dlsym(output->library, "AAudioStreamBuilder_setChannelMask");
     if (channels != 2 && (!setChannelMask || channelMask <= 0)) goto failed;
+    void (*setDeviceId)(AAudioStreamBuilder*, int32_t) = dlsym(output->library, "AAudioStreamBuilder_setDeviceId");
+    int32_t (*getDeviceId)(AAudioStream*) = dlsym(output->library, "AAudioStream_getDeviceId");
+    if (preferredDeviceId > 0 && !setDeviceId) goto failed;
     AAudioStreamBuilder* builder = NULL;
     if (output->AAudio_createStreamBuilder(&builder) != AAUDIO_OK) goto failed;
     output->AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
@@ -300,6 +303,12 @@ Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeOpenAudio(JNIEnv* en
     if (setUsage) setUsage(builder, AAUDIO_USAGE_GAME);
     output->AAudioStreamBuilder_setDataCallback(builder, audioData, output);
     output->AAudioStreamBuilder_setErrorCallback(builder, audioError, output);
+    // When a preferred device ID is requested (nightjar#285), do not fall back to AAUDIO_UNSPECIFIED:
+    // if AAudio cannot open on that exact device, return 0 so AndroidAudioRenderer falls back cleanly
+    // to AudioTrackBackend with AudioTrack.setPreferredDevice(preferred).
+    if (preferredDeviceId > 0) {
+        setDeviceId(builder, (int32_t)preferredDeviceId);
+    }
     // Some TV HALs never answer an exclusive request for surround, so only stereo tries it.
     for (int attempt = channels == 2 ? 0 : 1; attempt < 2; attempt++) {
         output->AAudioStreamBuilder_setSharingMode(builder, attempt == 0 ? AAUDIO_SHARING_MODE_EXCLUSIVE : AAUDIO_SHARING_MODE_SHARED);
@@ -307,7 +316,10 @@ Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeOpenAudio(JNIEnv* en
             output->stream = NULL;
             continue;
         }
-        if (output->AAudioStream_getSampleRate(output->stream) == rate &&
+        bool deviceMatches = preferredDeviceId <= 0 ||
+                (getDeviceId == NULL || getDeviceId(output->stream) == (int32_t)preferredDeviceId);
+        if (deviceMatches &&
+                output->AAudioStream_getSampleRate(output->stream) == rate &&
                 output->AAudioStream_getChannelCount(output->stream) == channels &&
                 output->AAudioStream_getFormat(output->stream) == AAUDIO_FORMAT_PCM_I16 &&
                 output->AAudioStream_getPerformanceMode(output->stream) == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY) break;

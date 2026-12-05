@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "Não usado com os {} Hz para os quais a tela cheia muda: não são de 2 a 4 vezes a taxa de quadros"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "Abre automaticamente o teclado virtual quando um campo de texto recebe foco no PC e o fecha depois. Requer suporte do PC."]
 ["On, even cadence", "Ativado, cadência uniforme"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "Em telas rodando a 2x-4x os FPS da transmissão (como 60 FPS em 120 Hz), mantém cada quadro de forma uniforme para reduzir engasgos com pequeno atraso extra."]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "Escolha se o PC usa o monitor físico ou uma tela virtual e como os monitores se comportam durante a transmissão. Requer suporte do PC."]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "Este PC não aceita disposições de tela: transmite como mostrado aqui, não com {}"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "Ainda há arquivos sendo transferidos com outro PC. Aguarde ou cancele-os na página Arquivos desse PC e tente novamente."]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "Copiar estatísticas"]
 ["Stream & device diagnostics", "Diagnóstico de transmissão e dispositivo"]
 ["Copy diagnostics", "Copiar diagnóstico"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Mantém cada quadro de forma uniforme em telas de taxa fixa a 2x-4x os FPS da transmissão (como 60 FPS em 120 Hz) para reduzir engasgos com pequeno atraso extra. Não tem efeito nem atraso em telas 1:1, não múltiplas ou com VRR."]

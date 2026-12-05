@@ -470,7 +470,7 @@ final class GameMenuActions {
 
     void startUsbAutoForwarding() { hostActions.startUsbAutoForwarding(); }
 
-    private void transferClipboard(boolean send) { hostActions.transferClipboard(send); }
+    void transferClipboard(boolean send) { hostActions.transferClipboard(send); }
 
     private void transferClipboardImage(boolean send) { hostActions.transferClipboardImage(send); }
 

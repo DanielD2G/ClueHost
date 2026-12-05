@@ -263,6 +263,11 @@ public class GameKeyboardOverlayTest {
     @Test
     public void anOldChordSaysOnceWhereItMoved() {
         Game game = pcKeyboardGame(new RecordingConnection());
+        // Ctrl+Alt+Shift+C now fetches the clipboard on Android (nightjar#269); when turned off,
+        // cursor's legacy C chord resurfaces and says once where it moved.
+        com.limelight.binding.input.StreamHotkeys.turnOff(
+                android.preference.PreferenceManager.getDefaultSharedPreferences(game),
+                com.limelight.binding.input.StreamHotkeys.FETCH_CLIPBOARD);
         int[] chord = {KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_C};
         for (int press = 0; press < 2; press++) {
             org.robolectric.shadows.ShadowToast.reset();

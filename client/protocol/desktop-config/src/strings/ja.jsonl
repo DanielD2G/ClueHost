@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "使用されません: 全画面表示で切り替わる {} Hz はフレームレートの 2～4 倍ではありません"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "PC 上のテキスト入力欄にフォーカスすると自動で画面キーボードを開き、終了後に閉じます。PC の対応が必要です。"]
 ["On, even cadence", "オン（均等なリズム）"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "ストリーム FPS の2〜4倍で動作する画面（120 Hz で 60 FPS など）で、各フレームを均等に保持してわずかな遅延でカクつきを抑えます。"]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "PC が物理モニターと仮想ディスプレイのどちらを使うか、配信中のモニター挙動を選択します。PC の対応が必要です。"]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "この PC はディスプレイの配置に対応していません。{} ではなく、ここに表示されているとおりに配信します"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "別の PC とのファイル転送がまだ続いています。完了を待つか、その PC の「ファイル」ページでキャンセルしてから、もう一度お試しください。"]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "統計をコピー"]
 ["Stream & device diagnostics", "ストリームとデバイスの診断"]
 ["Copy diagnostics", "診断をコピー"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "ストリーム FPS の2〜4倍の固定リフレッシュ画面（120 Hz で 60 FPS など）で、各フレームを均等に保持してわずかな遅延でカクつきを抑えます。1:1、非整数倍、または VRR 画面では効果も遅延もありません。"]

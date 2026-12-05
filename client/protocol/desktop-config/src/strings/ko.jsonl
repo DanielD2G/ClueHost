@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "사용되지 않음: 전체 화면이 전환하는 {} Hz는 프레임 속도의 2~4배가 아닙니다"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "PC에서 텍스트 입력란에 포커스가 맞춰지면 화면 키보드를 자동으로 열고, 끝나면 닫습니다. PC 지원이 필요합니다."]
 ["On, even cadence", "사용, 균일한 간격"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "스트림 FPS의 2~4배 주사율(예: 120 Hz에서 60 FPS) 디스플레이에서 각 프레임을 균일하게 유지해 끊김을 줄입니다(약간의 지연 추가)."]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "스트리밍 중 PC가 물리 모니터와 가상 디스플레이 중 무엇을 사용할지와 모니터 동작을 선택합니다. PC 지원이 필요합니다."]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "이 PC는 디스플레이 배치를 지원하지 않습니다. {}이(가) 아니라 여기 표시된 대로 스트리밍합니다"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "다른 PC와 아직 파일을 전송하고 있습니다. 전송이 끝날 때까지 기다리거나 그 PC의 ‘파일’ 페이지에서 취소한 다음 다시 시도하세요."]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "통계 복사"]
 ["Stream & device diagnostics", "스트림 및 기기 진단"]
 ["Copy diagnostics", "진단 복사"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "스트림 FPS의 2~4배 고정 주사율 디스플레이(예: 120 Hz에서 60 FPS)에서 각 프레임을 균일하게 유지해 약간의 지연으로 끊김을 줄입니다. 1:1, 비배수 또는 VRR 디스플레이에서는 효과나 지연이 없습니다."]

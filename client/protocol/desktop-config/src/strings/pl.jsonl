@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "Nie używane przy {} Hz, na które przełącza pełny ekran: to nie jest 2–4 razy liczba klatek na sekundę"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "Automatycznie otwiera klawiaturę ekranową po zaznaczeniu pola tekstowego na komputerze i zamyka ją po zakończeniu. Wymaga wsparcia komputera."]
 ["On, even cadence", "Wł., równy rytm"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "Na ekranach odświeżanych 2x-4x szybciej niż FPS strumienia (np. 60 FPS na 120 Hz) utrzymuje każdą klatkę równomiernie, redukując zacięcia przy lekkim wzroście opóźnienia."]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "Wybierz, czy komputer używa monitora fizycznego czy ekranu wirtualnego oraz jak monitory zachowują się podczas strumienia. Wymaga wsparcia komputera."]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "Ten komputer nie obsługuje układów ekranu: przesyła obraz tak, jak pokazano tutaj, a nie z opcją {}"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "Pliki są nadal przesyłane z innym komputerem. Poczekaj na nie albo anuluj je na stronie Pliki tamtego komputera, a potem spróbuj ponownie."]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "Kopiuj statystyki"]
 ["Stream & device diagnostics", "Diagnostyka strumienia i urządzenia"]
 ["Copy diagnostics", "Kopiuj diagnostykę"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Na ekranach ze stałym odświeżaniem 2x-4x wyższym niż FPS strumienia (np. 60 FPS na 120 Hz) równomiernie utrzymuje każdą klatkę, redukując zacięcia kosztem lekkiego opóźnienia. Nie ma żadnego efektu ani opóźnienia na ekranach 1:1, niewiększościowych ani z VRR."]

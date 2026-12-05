@@ -851,6 +851,36 @@ type = "String"
 value = "714"
 
 [[android_const]]
+name = "AUDIO_OUTPUT_DEVICE_PREF_STRING"
+vis = "package"
+type = "String"
+value = "audio_output_device"
+
+[[android_const]]
+name = "STYLUS_BUTTON_PRIMARY_PREF_STRING"
+vis = "package"
+type = "String"
+value = "stylus_button_primary"
+
+[[android_const]]
+name = "STYLUS_BUTTON_SECONDARY_PREF_STRING"
+vis = "package"
+type = "String"
+value = "stylus_button_secondary"
+
+[[android_const]]
+name = "STYLUS_BUTTON_TERTIARY_PREF_STRING"
+vis = "package"
+type = "String"
+value = "stylus_button_tertiary"
+
+[[android_const]]
+name = "STYLUS_BUTTON_TAIL_PREF_STRING"
+vis = "package"
+type = "String"
+value = "stylus_button_tail"
+
+[[android_const]]
 name = "USB_DRIVER_PREF_SRING"
 vis = "package"
 type = "String"
@@ -2835,6 +2865,46 @@ shown_only = "while a touchpad is connected (always on the desktop, which can't 
 advice = "Enable to send a physical touchpad's fingers, such as a keyboard cover's, to a PC that takes them, so the PC's own touchpad gestures (two-finger scroll, three- and four-finger swipes) work there. Needs a PC that takes touchpad fingers; otherwise the touchpad moves the mouse as before and the stream says so once. Off by default."
 
 [[android_setting]]
+key = "stylus_button_primary"
+category = "category_input_settings"
+tier = "more"
+kind = "list"
+xml_default = "default"
+scope = "global"
+shown_only = "while a stylus is connected"
+advice = "Choose what the stylus primary barrel button sends. Default uses the pen button or right-click; change it to another mouse button, holdable modifier key, Undo/Redo, or Control Center."
+
+[[android_setting]]
+key = "stylus_button_secondary"
+category = "category_input_settings"
+tier = "more"
+kind = "list"
+xml_default = "default"
+scope = "global"
+shown_only = "while a stylus is connected"
+advice = "Choose what the stylus secondary barrel button sends. Default uses the secondary pen button or middle-click; change it to another mouse button, holdable modifier key, Undo/Redo, or Control Center."
+
+[[android_setting]]
+key = "stylus_button_tertiary"
+category = "category_input_settings"
+tier = "more"
+kind = "list"
+xml_default = "default"
+scope = "global"
+shown_only = "while a stylus is connected"
+advice = "Choose what the stylus tertiary button (Android 14+) sends. Default sends Mouse Back; change it to another mouse button, holdable modifier key, Undo/Redo, or Control Center."
+
+[[android_setting]]
+key = "stylus_button_tail"
+category = "category_input_settings"
+tier = "more"
+kind = "list"
+xml_default = "default"
+scope = "global"
+shown_only = "while a stylus is connected"
+advice = "Choose what the stylus tail button (Android 14+) sends. Default acts as Eraser/right-click; change it to another mouse button, holdable modifier key, Undo/Redo, or Control Center."
+
+[[android_setting]]
 key = "stream_hotkeys"
 category = "category_keyboard_shortcuts"
 tier = "more"
@@ -3155,6 +3225,16 @@ scope = "global"
 desktop_key = "mic_gain"
 shown_while = { parent = "checkbox_enable_mic", on = true }
 advice = "Raise if the PC hears you too quietly, lower if it hears you too loudly. Applied before sending; loud peaks are rounded off rather than clipped. 100 % leaves the sound as it is."
+
+[[android_setting]]
+key = "audio_output_device"
+category = "category_audio_settings"
+tier = "more"
+kind = "list"
+xml_default = "auto"
+scope = "global"
+desktop_key = "audio_output_device"
+advice = "Choose which output plays stream audio on this device. Automatic follows Android while avoiding USB game-controller audio interfaces (such as DualSense or DS5Dongle) when TV/HDMI or speakers are available; pick TV / HDMI, Device speaker, Bluetooth, or USB audio to force one output."
 
 [[android_setting]]
 key = "checkbox_mute_audio"
@@ -3764,6 +3844,7 @@ rust_type = "String"
 default_expr = "String::new()"
 scope = "layer"
 override_allowed = true
+android_key = "audio_output_device"
 
 [[desktop_setting]]
 key = "play_audio_on_host"
@@ -3799,7 +3880,7 @@ override_allowed = true
 [[desktop_setting]]
 key = "windowed_launcher"
 rust_type = "bool"
-default_expr = "false"
+default_expr = "cfg!(target_os = \"macos\")"
 scope = "global"
 override_allowed = false
 

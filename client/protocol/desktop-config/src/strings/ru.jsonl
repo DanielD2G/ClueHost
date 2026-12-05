@@ -1538,7 +1538,6 @@
 ["Not used at the {} Hz Fullscreen switches to: that isn’t 2 to 4 times the frame rate", "Не используется при {} Гц, на которые переключает полноэкранный режим: это не в 2–4 раза больше частоты кадров"]
 ["Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.", "Автоматически открывает экранную клавиатуру при фокусе на текстовом поле на ПК и закрывает после. Требует поддержки ПК."]
 ["On, even cadence", "Вкл., ровный темп"]
-["On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.", "На экранах с частотой в 2x-4x выше FPS потока (например, 60 FPS на 120 Гц) ровно удерживает каждый кадр, уменьшая рывки при небольшой доп. задержке."]
 ["Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", "Выберите, использует ли ПК физический монитор или виртуальный дисплей и как ведут себя мониторы во время потока. Требует поддержки ПК."]
 ["This PC doesn’t take display arrangements: it streams as shown here, not as {}", "Этот ПК не поддерживает расположение дисплеев: он транслирует так, как показано здесь, а не «{}»"]
 ["Files are still transferring with another PC. Wait for them, or cancel them on that PC’s Files page, then try again.", "Файлы ещё передаются с другим ПК. Дождитесь окончания или отмените передачу на странице «Файлы» того ПК, затем повторите попытку."]
@@ -1986,3 +1985,4 @@
 ["Copy stats", "Копировать статистику"]
 ["Stream & device diagnostics", "Диагностика потока и устройства"]
 ["Copy diagnostics", "Копировать диагностику"]
+["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "На экранах с фиксированной частотой в 2x-4x выше FPS потока (например, 60 FPS на 120 Гц) равномерно удерживает каждый кадр, уменьшая рывки при небольшой доп. задержке. Не влияет и не добавляет задержку на экранах 1:1, некратных или с VRR."]
