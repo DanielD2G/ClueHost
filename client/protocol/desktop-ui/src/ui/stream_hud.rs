@@ -610,26 +610,28 @@ mod tests {
         let mut orb = FloatingOrbState::default();
         let target = orb.rect_in(vp).center();
         let mut action = FloatingButtonAction::None;
-        for events in [
+        for (idx, events) in [
             vec![],
-            vec![
-                egui::Event::PointerMoved(target),
-                egui::Event::PointerButton {
-                    pos: target,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
+            vec![egui::Event::PointerMoved(target)],
+            vec![egui::Event::PointerButton {
+                pos: target,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
             vec![egui::Event::PointerButton {
                 pos: target,
                 button: egui::PointerButton::Primary,
                 pressed: false,
                 modifiers: egui::Modifiers::NONE,
             }],
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let input = egui::RawInput {
                 screen_rect: Some(vp),
+                time: Some(idx as f64 * 0.05),
                 events,
                 ..Default::default()
             };

@@ -92,10 +92,10 @@ pub fn step_value<N: egui::emath::Numeric>(
         }
     }
     if ui.is_enabled() && ui.memory(|m| m.has_focus(id)) && !crate::ui::numpad::is_open(ui.ctx()) {
+        let pad_active = crate::ui::numpad::pad_active(ui.ctx());
         let open_keypad = ui.input_mut(|i| {
             i.consume_key(egui::Modifiers::NONE, egui::Key::F2)
-                || (crate::ui::numpad::pad_active(ui.ctx())
-                    && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+                || (pad_active && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
         });
         if open_keypad {
             let allow_decimal = !N::INTEGRAL;
@@ -271,10 +271,10 @@ fn slider_along<N: egui::emath::Numeric>(
                     slid.mark_changed();
                 }
             }
+            let pad_active = crate::ui::numpad::pad_active(ui.ctx());
             let open_keypad = ui.input_mut(|i| {
                 i.consume_key(egui::Modifiers::NONE, egui::Key::F2)
-                    || (crate::ui::numpad::pad_active(ui.ctx())
-                        && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+                    || (pad_active && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
             });
             if open_keypad {
                 crate::ui::numpad::open(ui.ctx(), slid.id, value.to_f64(), low, high, step, !N::INTEGRAL);
