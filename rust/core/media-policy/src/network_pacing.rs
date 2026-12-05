@@ -103,16 +103,18 @@ pub fn rate_bps_following_client(
     }
 }
 
-/// Granted client UDP receive buffers at or above this size (2 MiB) are large
-/// enough for normal burst pacing and receive zero throttling or added latency.
-pub const SMALL_RECV_BUF_THRESHOLD_KIB: u32 = 2048;
+/// Granted client UDP receive buffers at or above this size (1 MiB) fit full
+/// 4K60 keyframes without overflowing and receive zero throttling or added
+/// latency (Rubylight#144). Smaller buffers (`< 1024 KiB`, e.g. 256 KiB Android
+/// TV boxes in `nightjar#268`) remain shaped to avoid socket-queue drops.
+pub const SMALL_RECV_BUF_THRESHOLD_KIB: u32 = 1024;
 
 /// Receive-thread scheduling window over which a constrained client socket
 /// buffer (`< SMALL_RECV_BUF_THRESHOLD_KIB`) must absorb a paced burst without
-/// overflowing (at 75% buffer fill). At 2048 KiB this meets the 800 Mbps wired
-/// ceiling smoothly (`2048 KiB * 0.75 * 8 / 16 ms = 786 Mbps`); at 256 KiB
-/// (typical constrained Android TV `SO_RCVBUF`, nightjar#268) it shapes bursts
-/// to ~98 Mbps so 500 KB keyframes cannot overflow the 256 KiB kernel buffer.
+/// overflowing (at 75% buffer fill). At 256 KiB (typical constrained Android TV
+/// `SO_RCVBUF`, `nightjar#268`) this shapes bursts to ~98 Mbps so 500 KB
+/// keyframes cannot overflow the 256 KiB kernel buffer; at `>= 1024 KiB` (e.g.
+/// wired Shield TV Pro) full route pacing applies with zero artificial cap.
 pub const RECV_BUF_DRAIN_WINDOW: Duration = Duration::from_millis(16);
 
 /// Maximum burst-pacing rate in bps for a client that reported a small granted
@@ -137,8 +139,9 @@ pub fn recv_buf_pace_cap_bps(recv_buf_kib: u32, stream_kbps: u32, needed_bps: u6
 }
 
 /// Applies [`recv_buf_pace_cap_bps`] to `pace_bps` unless the user set an
-/// explicit `configured_kbps` manual pacing override. Healthy large-buffer
-/// clients (`recv_buf_kib == 0 || >= 2048`) are returned completely untouched.
+/// explicit `configured_kbps` manual pacing override. Healthy buffer clients
+/// (`recv_buf_kib == 0 || >= SMALL_RECV_BUF_THRESHOLD_KIB`) are returned
+/// completely untouched.
 pub fn apply_recv_buf_pace_cap(
     pace_bps: u64,
     configured_kbps: i64,

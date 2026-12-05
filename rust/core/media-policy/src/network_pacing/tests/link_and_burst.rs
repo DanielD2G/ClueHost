@@ -617,8 +617,9 @@ fn small_recv_buf_shapes_pacing_burst_and_keyframe_cap_while_large_buffers_stay_
     let needed_bps = 52_000_000;
     let wired_base = 800_000_000;
 
-    // Healthy large-buffer clients (>= 2 MiB) and unknown (0) receive zero throttling.
-    for healthy_kib in [0, SMALL_RECV_BUF_THRESHOLD_KIB, 2816, 4096] {
+    // Healthy clients (>= 1 MiB, including Shield TV Pro 1024 KiB, Rubylight#144) and
+    // unknown (0) receive zero throttling.
+    for healthy_kib in [0, SMALL_RECV_BUF_THRESHOLD_KIB, 1024, 2048, 2816, 4096] {
         assert_eq!(
             recv_buf_pace_cap_bps(healthy_kib, stream_kbps, needed_bps),
             None,
@@ -630,6 +631,13 @@ fn small_recv_buf_shapes_pacing_burst_and_keyframe_cap_while_large_buffers_stay_
         );
         assert_eq!(recv_buf_batch_cap(healthy_kib, 64 * 1024), 64 * 1024);
     }
+
+    // 512 KiB constrained buffers remain shaped (~196.6 Mbps, 64 KiB batch).
+    assert_eq!(
+        apply_recv_buf_pace_cap(wired_base, 0, 512, stream_kbps, needed_bps),
+        196_608_000
+    );
+    assert_eq!(recv_buf_batch_cap(512, 128 * 1024), 64 * 1024);
 
     // Constrained Android TV box (nightjar#268: 256 KiB granted SO_RCVBUF, 40 Mbps @ 60 fps):
     // paces around 98.3 Mbps instead of 290–800 Mbps, caps batch to 32 KiB, and shrinks

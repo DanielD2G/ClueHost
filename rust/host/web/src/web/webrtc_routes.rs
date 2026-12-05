@@ -459,6 +459,9 @@ pub(super) fn app_file(
         );
     }
     if kind.starts_with("text/html") {
+        // Revalidate HTML entrypoints on load so browser tabs pick up new hashed
+        // assets after a host upgrade without requiring Ctrl+F5 (Rubylight#144).
+        headers.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
         headers.insert(header::CONTENT_SECURITY_POLICY, policy.parse().unwrap());
     }
     response
