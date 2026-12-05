@@ -265,7 +265,7 @@ pub(super) fn default_settings() -> Settings {
         mute_audio: false,
         audio_passthrough: false,
         window_mode: WindowMode::Borderless,
-        windowed_launcher: false,
+        windowed_launcher: cfg!(target_os = "macos"),
         video_scaling: VideoScaling::Fit,
         align_video_top: false,
         vrr: true,

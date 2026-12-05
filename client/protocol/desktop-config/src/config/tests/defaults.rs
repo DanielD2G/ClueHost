@@ -63,14 +63,18 @@ fn native_scale_defaults_normalizes_and_scales_preserving_aspect() {
 }
 
 #[test]
-fn windowed_launcher_defaults_off_and_round_trips() {
-    assert!(!Settings::default().windowed_launcher);
+fn windowed_launcher_defaults_on_macos_and_round_trips() {
+    let expected = cfg!(target_os = "macos");
+    assert_eq!(Settings::default().windowed_launcher, expected);
     let old: Settings = serde_json::from_str("{}").unwrap();
-    assert!(!old.windowed_launcher);
-    let on: Settings = serde_json::from_str(r#"{"windowed_launcher":true}"#).unwrap();
-    assert!(on.windowed_launcher);
-    let back: Settings = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
-    assert!(back.windowed_launcher);
+    assert_eq!(old.windowed_launcher, expected);
+    for value in [true, false] {
+        let json = format!(r#"{{"windowed_launcher":{value}}}"#);
+        let parsed: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.windowed_launcher, value);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
+        assert_eq!(back.windowed_launcher, value);
+    }
 }
 
 /// The simple layer's choices are stored beside the settings they write; a file from before them

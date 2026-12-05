@@ -192,11 +192,42 @@ pub(crate) fn blend_title_bar(window: *mut SDL_Window, bg: egui::Color32, fg: eg
     sdl::blend_title_bar(window, [bg.r(), bg.g(), bg.b()], [fg.r(), fg.g(), fg.b()]);
 }
 
-/// The launcher window's flags for how it opens (handheld.rs).
-pub(crate) fn start_flags(start: handheld::StartWindow) -> SDL_WindowFlags {
+/// Whether fullscreen entry must be deferred until after `SDL_ShowWindow`.
+/// On macOS, creating a window with `SDL_WINDOW_HIDDEN | SDL_WINDOW_FULLSCREEN` triggers an
+/// SDL3/Cocoa startup race that breaks initial fullscreen and window management (nightjar#289):
+/// create the hidden window in windowed mode, show it, and then enter desktop fullscreen.
+pub(crate) fn defer_fullscreen_until_shown(is_macos: bool, start_fullscreen: bool) -> bool {
+    is_macos && start_fullscreen
+}
+
+/// The launcher window's flags passed to `SDL_CreateWindow` (handheld.rs), omitting
+/// `SDL_WINDOW_FULLSCREEN` when fullscreen entry is deferred until after `SDL_ShowWindow`.
+pub(crate) fn create_window_flags(start: handheld::StartWindow, defer_fullscreen: bool) -> SDL_WindowFlags {
     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN
-        | if start.fullscreen { SDL_WINDOW_FULLSCREEN } else { SDL_WindowFlags(0) }
+        | if start.fullscreen && !defer_fullscreen { SDL_WINDOW_FULLSCREEN } else { SDL_WindowFlags(0) }
         | if start.borderless { SDL_WINDOW_BORDERLESS } else { SDL_WindowFlags(0) }
+}
+
+/// Shows the newly created launcher window, then enters desktop fullscreen when fullscreen was
+/// deferred to avoid the SDL3/Cocoa `SDL_WINDOW_HIDDEN | SDL_WINDOW_FULLSCREEN` startup race.
+pub(crate) fn show_window(window: *mut SDL_Window, defer_fullscreen: bool) {
+    // SAFETY: a live window, on the main thread.
+    unsafe {
+        SDL_ShowWindow(window);
+        if defer_fullscreen {
+            SDL_SetWindowFullscreenMode(window, std::ptr::null());
+            SDL_SetWindowFullscreen(window, true);
+        }
+    }
+}
+
+/// The launcher window and renderer created at startup.
+pub(crate) struct OpenedWindow {
+    pub(crate) window: *mut SDL_Window,
+    pub(crate) renderer: *mut SDL_Renderer,
+    pub(crate) wake_event: u32,
+    pub(crate) launcher_mode: WindowMode,
+    pub(crate) defer_fullscreen: bool,
 }
 
 /// Deduplicates repeated PyroWave GPU probe failure log lines while Settings is open.
@@ -534,7 +565,7 @@ pub(crate) fn open_window_and_renderer(
     settings: &config::Settings,
     gpu: bool,
     vulkan_video: bool,
-) -> Result<(*mut SDL_Window, *mut SDL_Renderer, u32, WindowMode), String> {
+) -> Result<OpenedWindow, String> {
     // Steam's Game Mode, and straight to the display: fullscreen without a border from the start
     // (handheld.rs), at the display's current mode in KMS mode. On a desktop the Window setting
     // opens the launcher as it opens its streams' window: Fullscreen and Borderless fill the
@@ -545,6 +576,7 @@ pub(crate) fn open_window_and_renderer(
         app::effective_launcher_window_mode(settings.window_mode, settings.windowed_launcher)
     };
     let start = handheld::start_window(launcher_mode, handheld::fills_screen());
+    let defer_fullscreen = defer_fullscreen_until_shown(cfg!(target_os = "macos"), start.fullscreen);
     if handheld::gamescope() {
         eprintln!("nightjar: gamescope: starting fullscreen without a border; Start+Back opens the stream menu");
     }
@@ -565,7 +597,7 @@ pub(crate) fn open_window_and_renderer(
             c"Nightjar".as_ptr(),
             width,
             height,
-            start_flags(start),
+            create_window_flags(start, defer_fullscreen),
         );
         if window.is_null() {
             return Err(format!("No window: {}", sdl::error()));
@@ -594,7 +626,7 @@ pub(crate) fn open_window_and_renderer(
     sdl::exclude_from_capture_if_asked(window);
     // Before the window shows, so its first frame already has the dark bar; again when the palette changes.
     blend_title_bar(window, *theme::NIGHT, *theme::ON_SURFACE);
-    Ok((window, renderer, wake_event, launcher_mode))
+    Ok(OpenedWindow { window, renderer, wake_event, launcher_mode, defer_fullscreen })
 }
 
 /// Announces direct touch screens to egui before the window shows so finger-drag scrolling works.

@@ -1050,7 +1050,6 @@ jobs:
       WINDOWS_SIGNED: ${{ needs.sign-windows.outputs.signed }}
     steps:
       - name: Check out release scripts and changelog
-        if: ${{ env.PUBLISH == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -1058,6 +1057,7 @@ jobs:
             .github/scripts
             app/build.gradle
             fastlane/metadata/android/en-US/changelogs
+            scripts/gen_flatpak_repo_meta.py
       - name: Fetch the desktop packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1101,6 +1101,28 @@ jobs:
           ipk="webos/com.butterpollo.nightjar_${VERSION}_arm.ipk"
           test -s "$ipk" || { echo "::error::$ipk is missing from the webOS artifacts"; exit 1; }
           ls -l desktop android webos
+      - name: Generate nightjar.flatpakref
+        env:
+          PAGES_BASE_URL: https://ramazankara.github.io/nightjar
+          FLATPAK_GPG_KEY_B64: ${{ secrets.FLATPAK_GPG_KEY_B64 }}
+          FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+        run: |
+          meta_gpg_args=()
+          if [ -n "$FLATPAK_GPG_KEY_B64" ] && [ -n "$FLATPAK_GPG_KEY_ID" ]; then
+            gpg_home="$RUNNER_TEMP/flatpak-gpg"
+            mkdir -p -m 700 "$gpg_home"
+            printf '%s' "$FLATPAK_GPG_KEY_B64" | base64 -d | gpg --homedir "$gpg_home" --batch --import
+            gpg --homedir "$gpg_home" --export "$FLATPAK_GPG_KEY_ID" > "$RUNNER_TEMP/flatpak-pub.gpg"
+            rm -rf "$gpg_home"
+            meta_gpg_args+=(--gpg-key-file "$RUNNER_TEMP/flatpak-pub.gpg")
+          fi
+          python3 scripts/gen_flatpak_repo_meta.py \
+            --repo-url "${PAGES_BASE_URL}/flatpak/repo/" \
+            --out-dir flatpak-meta \
+            "${meta_gpg_args[@]}"
+          test -s flatpak-meta/nightjar.flatpakref
+          grep -Fxq "Url=${PAGES_BASE_URL}/flatpak/repo/" flatpak-meta/nightjar.flatpakref
+          grep -Fxq "Branch=stable" flatpak-meta/nightjar.flatpakref
       - name: Publish to the release
         id: publish
         if: ${{ env.PUBLISH == 'true' }}
@@ -1134,8 +1156,8 @@ jobs:
           else
             printf '%s\n' "$SIGNING_NOTE" > release-notes.md
           fi
-          cp desktop/nightjar-desktop-* android/* webos/*.ipk out/
-          (cd out && sha256sum nightjar-* nightjar.apk com.butterpollo.nightjar_*.ipk >"SHA256SUMS-$VERSION.txt")
+          cp desktop/nightjar-desktop-* android/* webos/*.ipk flatpak-meta/nightjar.flatpakref out/
+          (cd out && sha256sum nightjar-* nightjar.apk nightjar.flatpakref com.butterpollo.nightjar_*.ipk >"SHA256SUMS-$VERSION.txt")
           flags=()
           if [[ $VERSION == *-* ]]; then flags+=(--prerelease --latest=false); fi
           # rc.yml made a release candidate's release as a draft with its text: publish it now.

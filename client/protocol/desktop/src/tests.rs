@@ -275,14 +275,14 @@ fn a_stream_starts_with_what_became_of_4_4_4_and_10_bit_next_to_the_warning() {
 
 #[test]
 fn under_gamescope_the_launcher_window_opens_borderless_fullscreen() {
-    let deck = start_flags(handheld::start_window(WindowMode::Windowed, true));
+    let deck = create_window_flags(handheld::start_window(WindowMode::Windowed, true), false);
     assert!(deck.0 & SDL_WINDOW_FULLSCREEN.0 != 0 && deck.0 & SDL_WINDOW_BORDERLESS.0 != 0);
     assert!(deck.0 & SDL_WINDOW_HIDDEN.0 != 0, "shown after the GUI is ready");
-    let windowed = start_flags(handheld::start_window(WindowMode::Windowed, false));
+    let windowed = create_window_flags(handheld::start_window(WindowMode::Windowed, false), false);
     assert_eq!(windowed.0, (SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN).0);
     // The Window setting opens the launcher as it opens its streams' window, on a desktop.
     for mode in [WindowMode::Fullscreen, WindowMode::Borderless, WindowMode::Space] {
-        let desktop = start_flags(handheld::start_window(mode, false));
+        let desktop = create_window_flags(handheld::start_window(mode, false), false);
         assert!(desktop.0 & SDL_WINDOW_FULLSCREEN.0 != 0, "{mode:?}");
         assert_eq!(desktop.0 & SDL_WINDOW_BORDERLESS.0, 0, "SDL's fullscreen has no border");
     }
@@ -294,6 +294,34 @@ fn under_gamescope_the_launcher_window_opens_borderless_fullscreen() {
     for mode in [WindowMode::Fullscreen, WindowMode::Windowed, WindowMode::Borderless, WindowMode::Space] {
         assert_eq!(stream_window_mode(mode, false, true), WindowMode::Borderless);
     }
+}
+
+#[test]
+fn macos_defers_fullscreen_until_after_window_is_shown() {
+    assert!(defer_fullscreen_until_shown(true, true));
+    assert!(!defer_fullscreen_until_shown(true, false));
+    assert!(!defer_fullscreen_until_shown(false, true));
+    assert!(!defer_fullscreen_until_shown(false, false));
+
+    for mode in [WindowMode::Fullscreen, WindowMode::Borderless, WindowMode::Space] {
+        let start = handheld::start_window(mode, false);
+        assert!(start.fullscreen, "{mode:?} requests fullscreen");
+        let defer = defer_fullscreen_until_shown(true, start.fullscreen);
+        assert!(defer, "macOS defers fullscreen for {mode:?}");
+        let flags = create_window_flags(start, defer);
+        assert_eq!(
+            flags.0,
+            (SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN).0,
+            "macOS never passes SDL_WINDOW_HIDDEN | SDL_WINDOW_FULLSCREEN to SDL_CreateWindow ({mode:?})"
+        );
+    }
+
+    let windowed = handheld::start_window(WindowMode::Windowed, false);
+    assert!(!defer_fullscreen_until_shown(true, windowed.fullscreen));
+    assert_eq!(
+        create_window_flags(windowed, false).0,
+        (SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN).0
+    );
 }
 
 #[test]

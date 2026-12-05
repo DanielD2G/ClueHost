@@ -414,7 +414,7 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         .flat_map(|host| host.settings.iter().chain(host.app_settings.values()))
         .chain(profiles.entries.iter().map(|profile| &profile.settings)));
     sdl::set_hdr_asked(hdr_asked);
-    let (window, renderer, wake_event, launcher_mode) = startup::open_window_and_renderer(&store, &settings, gpu, vulkan_video)?;
+    let OpenedWindow { window, renderer, wake_event, launcher_mode, defer_fullscreen } = startup::open_window_and_renderer(&store, &settings, gpu, vulkan_video)?;
     // usbipd-win's administrator prompts open over this window, never behind a fullscreen stream.
     #[cfg(windows)]
     // SAFETY: a live window, on the main thread; the property is SDL's HWND for it.
@@ -437,8 +437,7 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
     if let Err(e) = gui.attach_accessibility(window, waker.clone()) {
         eprintln!("nightjar: screen readers cannot read this window: {e}");
     }
-    // SAFETY: a live window.
-    unsafe { SDL_ShowWindow(window) };
+    startup::show_window(window, defer_fullscreen);
     theme::apply(&gui.ctx);
     let display = display_of(window);
     gui.set_refresh(display.refresh_hz);

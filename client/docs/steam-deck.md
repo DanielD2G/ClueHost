@@ -51,6 +51,20 @@ Every Nightjar release also carries `nightjar-desktop-X-x86_64.flatpak` (X is th
 
 Settings and paired PCs stay across updates. They live in `~/.var/app/io.github.ramazankara.nightjar/config/nightjar`.
 
+### Upgrading from 7.2.0 or earlier (`master` to `stable` branch)
+
+Nightjar switched its Flatpak branch from `master` to `stable` after 7.2.0. If you installed a 7.2.0 or earlier `.flatpak` bundle and then installed a newer release (from the Flatpak repository or a newer `.flatpak`), Flatpak can keep both branches installed side by side and launch the older `master` branch by default. Remove the old `master` branch once:
+
+```sh
+flatpak uninstall --user io.github.ramazankara.nightjar//master
+```
+
+Your settings and paired PCs are shared and stay untouched. To launch the newer `stable` branch explicitly before removing the old one, run:
+
+```sh
+flatpak run --branch=stable io.github.ramazankara.nightjar
+```
+
 Nightjar's self-hosted Flatpak repository provides Discover updates today; Flathub itself builds every app from source on its own servers and remains a future distribution step.
 
 ## Add a Non-Steam Game

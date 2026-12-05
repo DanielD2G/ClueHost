@@ -418,13 +418,14 @@ fn resolution_offers_native_aspect_scales_and_windowed_launcher_saves_live() {
     open_folds(&mut f);
     f.settle();
     assert!(shows(&f, "Windowed launcher"), "{:?}", f.drawn);
+    let before = f.l.settings.windowed_launcher;
     let bounds = f.access.as_ref().expect("AccessKit is on").nodes.iter()
         .find(|(_, n)| n.label() == Some("Windowed launcher") && n.toggled().is_some())
         .map(|(_, n)| n.bounds().expect("laid out"))
         .expect("the Windowed launcher switch");
     let at = Pos2::new(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32);
     let commands = f.click_at(at, egui::PointerButton::Primary);
-    assert!(f.l.settings.windowed_launcher);
+    assert_eq!(f.l.settings.windowed_launcher, !before);
     assert!(commands.iter().any(|c| matches!(c, Command::SaveSettings)), "toggling Windowed launcher saves live ({} commands)", commands.len());
 }
 
