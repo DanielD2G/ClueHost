@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.view.InputDevice;
@@ -21,7 +22,9 @@ import android.view.MotionEvent;
 import com.limelight.Game;
 import com.limelight.binding.audio.AndroidAudioRenderer;
 import com.limelight.binding.input.driver.AbstractController;
+import com.limelight.binding.input.driver.DualSenseController;
 import com.limelight.binding.input.driver.UsbDriverListener;
+import com.limelight.binding.input.haptics.WaveformHapticsSink;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.jni.MoonBridge;
@@ -116,6 +119,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     final ConcurrentHashMap<Integer, InputDeviceContext> inputDeviceContexts = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Integer, UsbDeviceContext> usbDeviceContexts = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Short, AbstractController> waveformControllers = new ConcurrentHashMap<>();
+    final ConcurrentHashMap<Short, WaveformHapticsSink> companionWaveformSinks = new ConcurrentHashMap<>();
     final Set<Integer> failedUsbDevices = ConcurrentHashMap.newKeySet();
     final AtomicIntegerArray controllerSlotsWithInput = new AtomicIntegerArray(MAX_GAMEPADS);
 
@@ -166,6 +170,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     ModelListener modelListener;
     java.util.List<String[]> controllerModels = java.util.Collections.emptyList();
     Runnable controllerAddedListener;
+    private volatile Runnable slotTopologyListener;
     volatile PadCapture padCapture;
     volatile RadialWheelHost radialWheelHost;
     final AtomicInteger captureGeneration = new AtomicInteger();
@@ -336,11 +341,129 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     /** Clears active and focus-cached rumble across all slots (e.g. when Quick Suspend pauses the game). */
     public void stopAllRumble() {
         backgroundThreadHandler.post(() -> {
+            rumble.clearSecondaryState();
             for (short slot = 0; slot < 16; slot++) {
                 rumble.handleRumble(slot, (short) 0, (short) 0);
                 rumble.handleRumbleTriggers(slot, (short) 0, (short) 0);
             }
         });
+    }
+
+    public void submitAudioHapticsRumble(short low, short high) {
+        rumble.submitAudioHapticsRumble(low, high, SystemClock.uptimeMillis());
+    }
+
+    public void clearAudioHapticsRumble() {
+        rumble.clearAudioHapticsRumble(SystemClock.uptimeMillis());
+    }
+
+    public boolean isDeviceHostRumbleActive() {
+        return rumble.isDeviceHostRumbleActive(SystemClock.uptimeMillis());
+    }
+
+    public boolean hasRumbleCapableController() {
+        return rumble.hasRumbleCapableController();
+    }
+
+    public void submitAuthoredFallbackRumble(short controllerNumber, short low, short high) {
+        rumble.submitAuthoredFallbackRumble(controllerNumber, low, high, SystemClock.uptimeMillis());
+    }
+
+    public void expireAuthoredFallbackRumble() {
+        rumble.expireAuthoredFallbackRumble(SystemClock.uptimeMillis());
+    }
+
+    public void setHardwareWaveformActive(short controllerNumber, boolean active) {
+        rumble.setHardwareWaveformActive(controllerNumber, active, SystemClock.uptimeMillis());
+    }
+
+    /** Registers an output-only USB waveform companion (e.g. Razer Kishi) for a player slot. */
+    public void registerCompanionWaveformSink(short controllerNumber, WaveformHapticsSink sink) {
+        if (controllerNumber < 0 || sink == null || stopped) {
+            return;
+        }
+        companionWaveformSinks.put(controllerNumber, sink);
+        resendControllerArrivals();
+    }
+
+    /** Unregisters an output-only USB waveform companion for a player slot. */
+    public void unregisterCompanionWaveformSink(short controllerNumber, WaveformHapticsSink sink) {
+        if (controllerNumber < 0 || sink == null) {
+            return;
+        }
+        if (companionWaveformSinks.remove(controllerNumber, sink)) {
+            setHardwareWaveformActive(controllerNumber, false);
+            if (!stopped) {
+                resendControllerArrivals();
+            }
+        }
+    }
+
+    /**
+     * Finds the unique assigned Android InputDevice slot matching a USB vendor/product ID.
+     * Returns -1 if zero or multiple distinct slots match, preventing mis-association.
+     */
+    public synchronized short findUniqueInputSlotForUsb(int vendorId, int productId) {
+        short matchedSlot = -1;
+        for (InputDeviceContext ctx : inputDeviceContexts.values()) {
+            if (ctx.assignedControllerNumber && ctx.vendorId == vendorId && ctx.productId == productId) {
+                if (matchedSlot == -1) {
+                    matchedSlot = ctx.controllerNumber;
+                } else if (matchedSlot != ctx.controllerNumber) {
+                    return -1;
+                }
+            }
+        }
+        return matchedSlot;
+    }
+
+    /** Populates active USB DualSense controllers keyed by USB device name along with their slots. */
+    public synchronized void collectActiveDualSenses(
+            Map<String, DualSenseController> outControllers,
+            Map<String, Short> outSlots) {
+        for (UsbDeviceContext ctx : usbDeviceContexts.values()) {
+            if (ctx.device instanceof DualSenseController) {
+                DualSenseController ds = (DualSenseController) ctx.device;
+                String name = ds.getUsbDeviceName();
+                if (name != null) {
+                    outControllers.put(name, ds);
+                    outSlots.put(name, ctx.assignedControllerNumber ? ctx.controllerNumber : (short) -1);
+                }
+            }
+        }
+    }
+
+    /** Finds an active USB DualSense controller by its USB device name, or null. */
+    public synchronized DualSenseController findDualSenseByUsbName(String deviceKey) {
+        if (deviceKey == null) {
+            return null;
+        }
+        for (UsbDeviceContext ctx : usbDeviceContexts.values()) {
+            if (ctx.device instanceof DualSenseController) {
+                DualSenseController ds = (DualSenseController) ctx.device;
+                if (deviceKey.equals(ds.getUsbDeviceName())) {
+                    return ds;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Clears authored waveform-to-rumble fallback state (e.g. when toggled off live). */
+    public void resetWaveformFallback() {
+        usb.resetWaveformFallback();
+    }
+
+    /** Registers a listener notified asynchronously when controller slot assignments change. */
+    public void setSlotTopologyListener(Runnable listener) {
+        slotTopologyListener = listener;
+    }
+
+    void notifySlotTopologyChanged() {
+        Runnable listener = slotTopologyListener;
+        if (listener != null) {
+            listener.run();
+        }
     }
 
     public void disableSensors() {

@@ -173,6 +173,8 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     final PointerMove pointerMove = new PointerMove();
 
     ControllerHandler controllerHandler;
+    com.limelight.binding.audio.AudioHapticsEngine audioHapticsEngine;
+    com.limelight.binding.input.haptics.UsbWaveformCompanion usbWaveformCompanion;
     KeyboardTranslator keyboardTranslator;
     KeyboardOverlay keyboardOverlay;
     PcKeyboardOverlay pcKeyboard;

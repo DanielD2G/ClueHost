@@ -45,6 +45,17 @@ final class DualSenseHapticsQueue {
         queuedFrames += frames;
     }
 
+    /** Queues a local test pulse without disturbing host sequence tracking. */
+    synchronized void offerTest(byte[] pcm, long now) {
+        if (pcm == null || pcm.length == 0 || pcm.length > 960 || (pcm.length & 3) != 0) return;
+        lastNonzero = now;
+        haveNonzero = true;
+        int frames = pcm.length / 4;
+        if (queuedFrames + frames > MAX_FRAMES) clearSamples();
+        chunks.addLast(new Chunk(pcm, now));
+        queuedFrames += frames;
+    }
+
     synchronized boolean active(long now) {
         return haveNonzero && now - lastNonzero < IDLE_NS;
     }

@@ -283,7 +283,15 @@ final class SettingRules {
             PreferenceConfiguration.OSC_STEAM_CONTROLS_PREF_STRING, "seekbar_osc_opacity", "reset_osc"};
     /** Rows hidden while the microphone is not sent. */
     static final String[] MIC_ROWS = {"checkbox_mic_button", PreferenceConfiguration.MIC_ECHO_PREF_STRING,
-            PreferenceConfiguration.MIC_NOISE_PREF_STRING, PreferenceConfiguration.MIC_AUTO_GAIN_PREF_STRING, "seekbar_mic_gain"};
+            PreferenceConfiguration.MIC_NOISE_PREF_STRING, PreferenceConfiguration.MIC_AUTO_GAIN_PREF_STRING,
+            "seekbar_mic_gain", PreferenceConfiguration.MIC_INPUT_DEVICE_PREF_STRING,
+            PreferenceConfiguration.MIC_ALLOW_BLUETOOTH_PREF_STRING};
+    /** Rows hidden while client-side audio-to-haptics is off. */
+    static final String[] AUDIO_HAPTICS_ROWS = {
+            PreferenceConfiguration.AUDIO_HAPTICS_SCENE_PREF_STRING,
+            PreferenceConfiguration.AUDIO_HAPTICS_TARGET_PREF_STRING,
+            PreferenceConfiguration.AUDIO_HAPTICS_INTENSITY_PREF_STRING,
+            PreferenceConfiguration.AUDIO_HAPTICS_NOISE_GATE_PREF_STRING};
 
     /** "Show debug settings": the Debug section is listed with it on, or while one of its settings is changed. */
     static final String SHOW_DEBUG = "checkbox_show_debug_settings";

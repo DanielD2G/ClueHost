@@ -23,6 +23,11 @@ final class DualSenseHaptics implements AutoCloseable {
     private final Consumer<Boolean> mode;
     private final Thread worker;
     private volatile boolean stopped;
+    private volatile boolean playbackActive;
+    private volatile boolean testing;
+    private volatile boolean testCancelRequested;
+    private volatile Runnable testStateListener;
+    private Thread testThread;
 
     DualSenseHaptics(DualSenseUsbAudio audio, Consumer<Boolean> mode) {
         this.audio = audio;
@@ -35,6 +40,93 @@ final class DualSenseHaptics implements AutoCloseable {
 
     boolean isReady() {
         return !stopped;
+    }
+
+    boolean isPlaybackActive() {
+        return playbackActive;
+    }
+
+    boolean isTesting() {
+        return testing;
+    }
+
+    void setOnTestStateChanged(Runnable listener) {
+        this.testStateListener = listener;
+    }
+
+    private void updateTesting(boolean active) {
+        if (testing == active) {
+            return;
+        }
+        testing = active;
+        Runnable listener = testStateListener;
+        if (listener != null) {
+            listener.run();
+        }
+    }
+
+    synchronized void testChannels() {
+        if (stopped) {
+            return;
+        }
+        cancelTest();
+        testCancelRequested = false;
+        updateTesting(true);
+        Thread t = new Thread(this::runChannelTest, "DualSense waveform test");
+        t.setDaemon(true);
+        testThread = t;
+        t.start();
+    }
+
+    synchronized void cancelTest() {
+        testCancelRequested = true;
+        Thread t = testThread;
+        testThread = null;
+        if (t != null && t != Thread.currentThread()) {
+            t.interrupt();
+            try {
+                t.join(150);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        updateTesting(false);
+    }
+
+    private void runChannelTest() {
+        final int framesPerChunk = 240; // 5 ms at 48 kHz
+        final byte[] buf = new byte[framesPerChunk * 4];
+        int sampleIndex = 0;
+        try {
+            sampleIndex = streamTestSegment(buf, framesPerChunk, 70, true, false, sampleIndex);
+            sampleIndex = streamTestSegment(buf, framesPerChunk, 20, false, false, sampleIndex);
+            streamTestSegment(buf, framesPerChunk, 70, false, true, sampleIndex);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        } finally {
+            updateTesting(false);
+        }
+    }
+
+    private int streamTestSegment(
+            byte[] buf, int framesPerChunk, int chunks, boolean leftOn, boolean rightOn, int sampleIndex)
+            throws InterruptedException {
+        for (int c = 0; c < chunks && !testCancelRequested && !stopped; c++) {
+            for (int f = 0; f < framesPerChunk; f++) {
+                double theta = (2.0 * Math.PI * 150.0 * sampleIndex++) / 48_000.0;
+                short sample = (short) Math.round(Math.sin(theta) * 16_000.0);
+                short l = leftOn ? sample : 0;
+                short r = rightOn ? sample : 0;
+                int off = f * 4;
+                buf[off] = (byte) (l & 0xFF);
+                buf[off + 1] = (byte) ((l >>> 8) & 0xFF);
+                buf[off + 2] = (byte) (r & 0xFF);
+                buf[off + 3] = (byte) ((r >>> 8) & 0xFF);
+            }
+            queue.offerTest(buf, System.nanoTime());
+            Thread.sleep(5);
+        }
+        return sampleIndex;
     }
 
     void offer(int sequence, byte[] pcm) {
@@ -94,6 +186,7 @@ final class DualSenseHaptics implements AutoCloseable {
                 boolean nextActive = queue.render(samples, now);
                 if (active != nextActive) {
                     active = nextActive;
+                    playbackActive = active;
                     mode.accept(active);
                 }
                 speaker.render(sound, now, 0, true);
@@ -117,6 +210,8 @@ final class DualSenseHaptics implements AutoCloseable {
         }
         finally {
             stopped = true;
+            playbackActive = false;
+            updateTesting(false);
             queue.clear(); speaker.clear(); headphones.clear();
             microphoneWorker.interrupt();
             boolean interrupted = false;
@@ -136,6 +231,7 @@ final class DualSenseHaptics implements AutoCloseable {
 
     @Override
     public void close() {
+        cancelTest();
         stopped = true;
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(CLOSE_WAIT_MS);
         boolean interrupted = false;

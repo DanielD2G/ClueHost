@@ -186,6 +186,8 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         for (String key : SettingRules.ON_SCREEN_ROWS) setShown(key, onScreen);
         boolean mic = SettingRules.micOn(prefs);
         for (String key : SettingRules.MIC_ROWS) setShown(key, mic);
+        boolean audioHaptics = prefs.getBoolean(PreferenceConfiguration.AUDIO_HAPTICS_PREF_STRING, false);
+        for (String key : SettingRules.AUDIO_HAPTICS_ROWS) setShown(key, audioHaptics);
         // The rows that do nothing in this mode or on this device leave the list but not search, and a changed value
         // keeps its row (SettingRules.WHEN_ROWS).
         StreamSettings activity = (StreamSettings) getActivity();

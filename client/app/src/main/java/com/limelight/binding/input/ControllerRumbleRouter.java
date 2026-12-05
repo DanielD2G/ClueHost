@@ -4,6 +4,7 @@ import android.annotation.TargetApi;
 import android.media.AudioAttributes;
 import android.os.Build;
 import android.os.CombinedVibration;
+import android.os.SystemClock;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -12,7 +13,11 @@ import android.os.VibratorManager;
 import com.limelight.binding.input.driver.AbstractController;
 import com.limelight.nvstream.jni.NightjarInputJni;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Routes motor and trigger rumble requests from the host to Android {@link VibratorManager} /
@@ -27,6 +32,9 @@ final class ControllerRumbleRouter {
     // Under handler.rumbleLock: while the stream has no focus the motors stay off, and the host's latest
     // levels per controller number ({low, high, left trigger, right trigger}) come back with focus.
     private boolean rumblePaused;
+    // Under handler.rumbleLock: arbitrates host rumble, hardware waveforms, authored fallback, and audio-to-haptics.
+    final RumblePriorityTracker priority = new RumblePriorityTracker();
+    private final Map<Short, Long> lastSecondarySent = new HashMap<>();
 
     ControllerRumbleRouter(ControllerHandler handler) {
         this.handler = handler;
@@ -61,6 +69,7 @@ final class ControllerRumbleRouter {
                     }
                 }
                 handler.deviceVibrator.cancel();
+                lastSecondarySent.clear();
             }
             else if (kind == 2) {
                 for (int i = 0; i < count; i++) {
@@ -241,6 +250,9 @@ final class ControllerRumbleRouter {
         short[] levels = levelsOf(controllerNumber);
         levels[0] = lowFreqMotor;
         levels[1] = highFreqMotor;
+        long nowMs = SystemClock.uptimeMillis();
+        priority.setHostRumble(controllerNumber, lowFreqMotor, highFreqMotor, nowMs);
+        lastSecondarySent.remove(controllerNumber);
 
         for (ControllerHandler.InputDeviceContext deviceContext : handler.inputDeviceContexts.values()) {
 
@@ -283,13 +295,192 @@ final class ControllerRumbleRouter {
                 handler.prefConfig.vibrateFallbackToDevice, handler.prefConfig.vibrateFallbackToDeviceStrength,
                 rumbleSingleOut);
         if (route == 1) {
+            priority.setDeviceHostRumble(rumbleSingleOut[0] != 0, nowMs);
             vibrateSinglePlan(handler.deviceVibrator, (int) rumbleSingleOut[0], rumbleSingleOut[1], rumbleSingleOut[2]);
             if (handler.stopped) handler.deviceVibrator.cancel();
         }
         else if (route == 2) {
             handler.deviceVibratorForPlayerOne = true;
+            priority.setDeviceHostRumble(rumbleSingleOut[0] != 0, nowMs);
             vibrateSinglePlan(handler.deviceVibrator, (int) rumbleSingleOut[0], rumbleSingleOut[1], rumbleSingleOut[2]);
             if (handler.stopped) handler.deviceVibrator.cancel();
+        }
+        if (lowFreqMotor == 0 && highFreqMotor == 0) {
+            RumblePriorityTracker.ResolvedRumble fallback = priority.resolve(controllerNumber, nowMs);
+            if (fallback.source == RumblePriorityTracker.Source.AUTHORED_FALLBACK) {
+                applySecondaryToSlotLocked(controllerNumber, fallback.low, fallback.high);
+            }
+        }
+    }
+
+    /** Routes authored waveform-to-rumble fallback onto a controller slot unless host/hardware waveform owns it. */
+    void submitAuthoredFallbackRumble(short controllerNumber, short low, short high, long nowMs) {
+        synchronized (handler.rumbleLock) {
+            if (handler.stopped || rumblePaused || !handler.rumbleAllowed) {
+                return;
+            }
+            priority.setAuthoredFallback(controllerNumber, low, high, nowMs);
+            RumblePriorityTracker.ResolvedRumble resolved = priority.resolve(controllerNumber, nowMs);
+            if (resolved.source == RumblePriorityTracker.Source.HOST) {
+                return;
+            }
+            applySecondaryToSlotLocked(controllerNumber, resolved.low, resolved.high);
+        }
+    }
+
+    /** Expires stale authored waveform-to-rumble fallback targets and updates affected slots. */
+    void expireAuthoredFallbackRumble(long nowMs) {
+        synchronized (handler.rumbleLock) {
+            if (handler.stopped || rumblePaused) {
+                return;
+            }
+            if (!priority.expireAuthoredFallbacks(nowMs)) {
+                return;
+            }
+            for (short slot : activeRumbleSlotsLocked()) {
+                RumblePriorityTracker.ResolvedRumble resolved = priority.resolve(slot, nowMs);
+                if (resolved.source != RumblePriorityTracker.Source.HOST) {
+                    applySecondaryToSlotLocked(slot, resolved.low, resolved.high);
+                }
+            }
+        }
+    }
+
+    /** Marks whether a hardware waveform sink (DualSense or Kishi) is actively playing on a slot. */
+    void setHardwareWaveformActive(short controllerNumber, boolean active, long nowMs) {
+        synchronized (handler.rumbleLock) {
+            priority.setHardwareWaveformActive(controllerNumber, active);
+            if (handler.stopped || rumblePaused) {
+                return;
+            }
+            RumblePriorityTracker.ResolvedRumble resolved = priority.resolve(controllerNumber, nowMs);
+            if (resolved.source != RumblePriorityTracker.Source.HOST) {
+                applySecondaryToSlotLocked(controllerNumber, resolved.low, resolved.high);
+            }
+        }
+    }
+
+    /** Routes client-side audio-to-haptics rumble across rumble-capable controllers, yielding to authored rumble. */
+    void submitAudioHapticsRumble(short low, short high, long nowMs) {
+        synchronized (handler.rumbleLock) {
+            if (handler.stopped || rumblePaused || !handler.rumbleAllowed) {
+                return;
+            }
+            priority.expireAuthoredFallbacks(nowMs);
+            priority.setAudioHaptics(low, high);
+            for (short slot : activeRumbleSlotsLocked()) {
+                RumblePriorityTracker.ResolvedRumble resolved = priority.resolve(slot, nowMs);
+                if (resolved.source == RumblePriorityTracker.Source.HOST) {
+                    continue;
+                }
+                applySecondaryToSlotLocked(slot, resolved.low, resolved.high);
+            }
+        }
+    }
+
+    /** Clears audio-to-haptics rumble on all slots without disturbing active host rumble. */
+    void clearAudioHapticsRumble(long nowMs) {
+        submitAudioHapticsRumble((short) 0, (short) 0, nowMs);
+    }
+
+    /** Clears secondary and priority tracking for one released controller slot. */
+    void resetSlot(short controllerNumber) {
+        synchronized (handler.rumbleLock) {
+            priority.resetSlot(controllerNumber);
+            lastSecondarySent.remove(controllerNumber);
+        }
+    }
+
+    /** Clears all secondary rumble bookkeeping (on stream teardown / Quick Suspend). */
+    void clearSecondaryState() {
+        synchronized (handler.rumbleLock) {
+            priority.clearSecondary();
+            lastSecondarySent.clear();
+        }
+    }
+
+    boolean isDeviceHostRumbleActive(long nowMs) {
+        synchronized (handler.rumbleLock) {
+            return priority.isDeviceVibratorBlockedByHost(nowMs);
+        }
+    }
+
+    boolean hasRumbleCapableController() {
+        synchronized (handler.rumbleLock) {
+            return !activeRumbleSlotsLocked().isEmpty();
+        }
+    }
+
+    private Set<Short> activeRumbleSlotsLocked() {
+        Set<Short> slots = new HashSet<>();
+        for (ControllerHandler.InputDeviceContext ctx : handler.inputDeviceContexts.values()) {
+            if (ctx.assignedControllerNumber && hasInputDeviceMotor(ctx)) {
+                slots.add(ctx.controllerNumber);
+            }
+        }
+        for (ControllerHandler.UsbDeviceContext ctx : handler.usbDeviceContexts.values()) {
+            if (ctx.assignedControllerNumber) {
+                slots.add(ctx.controllerNumber);
+            }
+        }
+        return slots;
+    }
+
+    private boolean hasInputDeviceMotor(ControllerHandler.InputDeviceContext ctx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ctx.vibratorManager != null) {
+            return true;
+        }
+        return ctx.vibrator != null
+                || (ctx.inputDevice != null && handler.sceManager.isRecognizedDevice(ctx.inputDevice));
+    }
+
+    private void applySecondaryToSlotLocked(short controllerNumber, short low, short high) {
+        long packed = (((long) low & 0xFFFFL) << 16) | ((long) high & 0xFFFFL);
+        Long previous = lastSecondarySent.get(controllerNumber);
+        long prevVal = previous != null ? previous : 0L;
+        if (prevVal == packed) {
+            return;
+        }
+        if (packed == 0L) {
+            lastSecondarySent.remove(controllerNumber);
+        } else {
+            lastSecondarySent.put(controllerNumber, packed);
+        }
+
+        for (ControllerHandler.InputDeviceContext deviceContext : handler.inputDeviceContexts.values()) {
+            if (deviceContext.assignedControllerNumber && deviceContext.controllerNumber == controllerNumber) {
+                applyDirectMotorsToInputDevice(deviceContext, low, high);
+            }
+        }
+        List<AbstractController> usbPads = handler.usb.usbPadsOf(controllerNumber);
+        if (usbPads != null && !usbPads.isEmpty()) {
+            synchronized (handler.usbRumbleLock) {
+                if (handler.stopped) {
+                    return;
+                }
+                for (AbstractController pad : usbPads) {
+                    pad.rumble(feel(low), feel(high));
+                }
+            }
+        }
+    }
+
+    private void applyDirectMotorsToInputDevice(
+            ControllerHandler.InputDeviceContext deviceContext, short low, short high) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && deviceContext.vibratorManager != null) {
+            if (deviceContext.quadVibrators) {
+                rumbleQuadVibrators(deviceContext.vibratorManager,
+                        low, high, deviceContext.leftTriggerMotor, deviceContext.rightTriggerMotor);
+            } else {
+                rumbleDualVibrators(deviceContext.vibratorManager, low, high);
+            }
+        } else if (handler.sceManager.rumble(deviceContext.inputDevice, feel(low), feel(high))) {
+            // Driven via SHIELD Controller Extensions.
+        } else if (deviceContext.vibrator != null) {
+            rumbleSingleVibrator(deviceContext.vibrator, low, high);
+        }
+        if (handler.stopped) {
+            deviceContext.cancelMotors();
         }
     }
 

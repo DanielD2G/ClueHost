@@ -33,6 +33,7 @@ import java.util.function.Supplier;
 public final class StreamMenu {
     public enum Item {
         KEYBOARD, PC_KEYBOARD, OVERLAY, MICROPHONE, NIGHT_MODE, HEADPHONE_SURROUND, PARTY_MIX,
+        AUDIO_HAPTICS, MIC_INPUT_DEVICE, WAVEFORM_HAPTICS,
         TOUCH_MODE, MOUSE_CURSOR, CONTROLLER_MOUSE, ONSCREEN_CONTROLS, CONTROLS_LAYOUT, MIC_BUTTON, MENU_BUTTON, GAME_CONTROLS, KEYBOARD_KEYS,
         VIDEO_SCALING, PICTURE_POSITION, FLIP_SCREEN, ZOOM, ZOOM_RESET, OVERLAY_PAGE, PICTURE_IN_PICTURE, VIDEO_OUTPUT,
         BITRATE, RATE_CHANGE, AUTOMATIC_QUALITY, AUTOMATIC_BITRATE,
@@ -95,6 +96,12 @@ public final class StreamMenu {
         public boolean bitrateWaiting;
         public boolean canSendInput = true;
         public boolean microphoneOffered, microphoneMuted;
+        /** Client-side audio-to-haptics live sheet availability and active state. */
+        public boolean audioHapticsAvailable, audioHapticsEnabled;
+        /** Mid-stream Android microphone input device switcher availability. */
+        public boolean micInputSwitcherAvailable;
+        /** USB waveform haptics & PCM-to-rumble fallback status/test sheet availability. */
+        public boolean waveformHapticsAvailable;
         /** The stream has a microphone button (not on a remote monitor), and whether it shows (its setting is on). */
         public boolean micButtonAvailable, micButtonShown;
         /** The stream has a floating menu button, and whether it shows (its setting is on). */

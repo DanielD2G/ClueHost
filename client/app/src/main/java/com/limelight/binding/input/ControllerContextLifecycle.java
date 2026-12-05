@@ -92,10 +92,12 @@ final class ControllerContextLifecycle {
         }
         handler.usbDeviceContexts.clear();
         handler.waveformControllers.clear();
+        handler.companionWaveformSinks.clear();
         handler.inputDeviceContexts.clear();
         handler.defaultContext.destroy();
         if (handler.handheldContext != handler.defaultContext) handler.handheldContext.destroy();
         handler.deviceVibratorForPlayerOne = false;
+        handler.rumble.clearSecondaryState();
         handler.deviceVibrator.cancel();
     }
 
@@ -386,6 +388,11 @@ final class ControllerContextLifecycle {
         if (hasTouchpadSource) {
             capabilities |= MoonBridge.LI_CCAP_TOUCHPAD;
         }
+        if (handler.companionWaveformSinks.containsKey(context.controllerNumber)
+                || (handler.prefConfig.waveformRumbleFallback
+                && (capabilities & MoonBridge.LI_CCAP_RUMBLE) != 0)) {
+            capabilities |= MoonBridge.LI_CCAP_HAPTICS_PCM;
+        }
 
         int[] arrivalOut = new int[4];
         NightjarInputJni.computeInputDeviceArrival(
@@ -596,6 +603,14 @@ final class ControllerContextLifecycle {
         short capabilities = context.capabilities();
         if ((capabilities & MoonBridge.LI_CCAP_HAPTICS_PCM) != 0) {
             handler.waveformControllers.put((short) context.controllerNumber, context.device);
+            if (context.device instanceof com.limelight.binding.input.driver.DualSenseController) {
+                short slot = context.controllerNumber;
+                ((com.limelight.binding.input.driver.DualSenseController) context.device)
+                        .setWaveformActivityListener(active -> handler.setHardwareWaveformActive(slot, active));
+            }
+        } else if (handler.prefConfig.waveformRumbleFallback
+                && (capabilities & MoonBridge.LI_CCAP_RUMBLE) != 0) {
+            capabilities |= MoonBridge.LI_CCAP_HAPTICS_PCM;
         }
         if (!handler.prefConfig.gamepadMotionSensors) {
             capabilities &= ~(MoonBridge.LI_CCAP_ACCEL | MoonBridge.LI_CCAP_GYRO);

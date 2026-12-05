@@ -6,6 +6,8 @@ import com.limelight.Game;
 import com.limelight.LimeLog;
 import com.limelight.binding.audio.AndroidAudioRenderer;
 import com.limelight.binding.input.driver.AbstractController;
+import com.limelight.binding.input.haptics.WaveformHapticsSink;
+import com.limelight.binding.input.haptics.WaveformPcmToRumbleFallback;
 import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarInputJni;
@@ -19,10 +21,15 @@ import java.util.List;
  * haptics, adaptive triggers, RGB LEDs, and attach/detach events for {@link ControllerHandler}.
  */
 final class ControllerUsbRouter {
+    private static final long FALLBACK_EXPIRY_POLL_MS = 65L;
+
     private final ControllerHandler handler;
+    private final WaveformPcmToRumbleFallback waveformFallback = new WaveformPcmToRumbleFallback();
+    private final Runnable expireFallbackRunnable;
 
     ControllerUsbRouter(ControllerHandler handler) {
         this.handler = handler;
+        this.expireFallbackRunnable = handler::expireAuthoredFallbackRumble;
     }
 
     /** The USB pads that play as this controller, or null once the handler has stopped. */
@@ -79,7 +86,31 @@ final class ControllerUsbRouter {
         if (handler.stopped || !handler.rumbleAllowed || !handler.conn.canSendControllerInput()) return;
         // Avoid the input monitor and HID transfers on the control receive thread.
         AbstractController controller = handler.waveformControllers.get(controllerNumber);
-        if (controller != null) controller.controllerHaptics(sequence, pcm);
+        if (controller != null) {
+            controller.controllerHaptics(sequence, pcm);
+            return;
+        }
+        WaveformHapticsSink companion = handler.companionWaveformSinks.get(controllerNumber);
+        if (companion != null && companion.isOperational()) {
+            companion.offer(sequence, pcm);
+            return;
+        }
+        if (handler.prefConfig.waveformRumbleFallback) {
+            WaveformPcmToRumbleFallback.MotorLevel level = waveformFallback.process(controllerNumber, sequence, pcm);
+            if (level != null) {
+                handler.submitAuthoredFallbackRumble(controllerNumber, level.low, level.high);
+                handler.backgroundThreadHandler.removeCallbacks(expireFallbackRunnable);
+                if (level.low != 0 || level.high != 0) {
+                    handler.backgroundThreadHandler.postDelayed(expireFallbackRunnable, FALLBACK_EXPIRY_POLL_MS);
+                }
+            }
+        }
+    }
+
+    void resetWaveformFallback() {
+        waveformFallback.clear();
+        handler.backgroundThreadHandler.removeCallbacks(expireFallbackRunnable);
+        handler.rumble.expireAuthoredFallbackRumble(Long.MAX_VALUE);
     }
 
     void handleSetAdaptiveTriggers(short controllerNumber, byte eventFlags, byte typeLeft,
@@ -638,6 +669,16 @@ final class ControllerUsbRouter {
             handler.slots.releaseControllerNumber(context);
             handler.waveformControllers.remove((short) context.controllerNumber, context.device);
             handler.waveformControllers.values().removeIf(c -> c == context.device);
+            if (context.device instanceof com.limelight.binding.input.driver.DualSenseController) {
+                com.limelight.binding.input.driver.DualSenseController ds =
+                        (com.limelight.binding.input.driver.DualSenseController) context.device;
+                ds.setWaveformActivityListener(null);
+                ds.setWaveformUiListener(null);
+            }
+            if (context.assignedControllerNumber) {
+                handler.setHardwareWaveformActive(context.controllerNumber, false);
+                waveformFallback.resetSlot(context.controllerNumber);
+            }
             handler.usbDeviceContexts.remove(controller.getControllerId(), context);
             context.destroy();
             if (context.assignedControllerNumber) handler.slots.announceBuiltInControls(context.controllerNumber);

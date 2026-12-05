@@ -84,6 +84,9 @@ final class GameLifecycle {
 
                 // Disable sensors while in PiP mode
                 game.controllerHandler.disableSensors();
+                if (game.audioHapticsEngine != null) {
+                    game.audioHapticsEngine.setPaused(true);
+                }
 
                 if (game.trackpadPointer != null) {
                     game.trackpadPointer.stopMomentum();
@@ -121,6 +124,9 @@ final class GameLifecycle {
 
                 // Enable sensors again after exiting PiP
                 game.controllerHandler.enableSensors();
+                if (game.audioHapticsEngine != null) {
+                    game.audioHapticsEngine.setPaused(!game.hasWindowFocus());
+                }
 
                 // Update GameManager state to indicate we're out of PiP (gaming, non-interruptible)
                 UiHelper.notifyStreamExitingPiP(game);
@@ -192,6 +198,9 @@ final class GameLifecycle {
         }
         if (game.controllerHandler != null) {
             game.controllerHandler.setInputEnabled(hasFocus && game.grabbedInput);
+        }
+        if (game.audioHapticsEngine != null) {
+            game.audioHapticsEngine.setPaused(!hasFocus && game.streamMenu == null);
         }
 
         // We can't guarantee the state of modifiers keys which may have
@@ -281,6 +290,14 @@ final class GameLifecycle {
         if (game.legacyKeyboard != null) game.legacyKeyboard.stop();
 
         game.streamConnection.releaseUsbDriverBinder();
+        if (game.audioHapticsEngine != null) {
+            game.audioHapticsEngine.stop();
+            game.audioHapticsEngine = null;
+        }
+        if (game.usbWaveformCompanion != null) {
+            game.usbWaveformCompanion.stop();
+            game.usbWaveformCompanion = null;
+        }
         if (game.controllerHandler != null) {
             game.controllerHandler.destroy();
         }
@@ -311,6 +328,9 @@ final class GameLifecycle {
 
     void onResume() {
         game.foreground = true;
+        if (game.audioHapticsEngine != null) {
+            game.audioHapticsEngine.setPaused(false);
+        }
         game.videoOutput.updateCompositorHeartbeat();
         game.videoOutput.armHdrRecomposition();
         if (game.streamRecovery.resumeStoppedStreamIfNeeded()) {
@@ -345,6 +365,9 @@ final class GameLifecycle {
         // Shown again on the next stream unless it was read.
         game.overlays.dismissStreamMenuHint(false);
         game.foreground = false;
+        if (game.audioHapticsEngine != null) {
+            game.audioHapticsEngine.setPaused(true);
+        }
         game.videoOutput.updateCompositorHeartbeat();
         game.recoveryCancelledOnPause = game.recoveryHandoffInProgress || game.pendingRecovery != null
                 || (game.streamRecovery.isRecoveryAttempt() && game.connecting);

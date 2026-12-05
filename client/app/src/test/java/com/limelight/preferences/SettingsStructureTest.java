@@ -235,12 +235,13 @@ public class SettingsStructureTest {
             assertEquals("keyboard_shortcuts_editor", keys(keyboard).get(keys(keyboard).size() - 1));
             PreferenceGroup usb = (PreferenceGroup) open(screen, "controller").findPreference("category_usb_controllers");
             assertEquals(Arrays.asList("checkbox_usb_driver", "checkbox_usb_bind_all", "checkbox_usb_dualsense",
-                    "checkbox_usb_switch_pro", "checkbox_usb_forwarding"), keys(usb));
+                    "checkbox_waveform_rumble_fallback", "checkbox_usb_switch_pro", "checkbox_usb_forwarding"), keys(usb));
             // DualSense haptics shows under the DualSense switch while that is on.
             prefs().edit().putBoolean("checkbox_usb_dualsense", true).commit();
             usb = (PreferenceGroup) open(screen, "controller").findPreference("category_usb_controllers");
             assertEquals(Arrays.asList("checkbox_usb_driver", "checkbox_usb_bind_all", "checkbox_usb_dualsense",
-                    "checkbox_usb_dualsense_haptics", "checkbox_usb_switch_pro", "checkbox_usb_forwarding"), keys(usb));
+                    "checkbox_usb_dualsense_haptics", "checkbox_waveform_rumble_fallback", "checkbox_usb_switch_pro",
+                    "checkbox_usb_forwarding"), keys(usb));
             // Sharper colored text is Video's one row for 4:4:4, native or packed.
             PreferenceGroup video = (PreferenceGroup) open(screen, "video").findPreference("category_basic_settings");
             assertTrue(keys(video).contains(StreamSettings.SHARP_COLOR_KEY));

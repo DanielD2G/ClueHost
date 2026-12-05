@@ -807,6 +807,11 @@
             android:dialogMessage="@string/summary_usb_dualsense_haptics"
             android:defaultValue="false" />
         <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_waveform_rumble_fallback"
+            android:title="@string/title_waveform_rumble_fallback"
+            android:dialogMessage="@string/summary_waveform_rumble_fallback"
+            android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_usb_switch_pro"
             android:title="@string/title_usb_switch_pro"
             android:dialogMessage="@string/summary_usb_switch_pro"
@@ -876,6 +881,18 @@
             android:defaultValue="100"
             android:text="%" />
         <com.limelight.preferences.MaterialListPreference
+            android:key="list_mic_input_device"
+            android:title="@string/title_list_mic_input_device"
+            android:dialogMessage="@string/summary_list_mic_input_device"
+            android:entries="@array/mic_input_device_names"
+            android:entryValues="@array/mic_input_device_values"
+            android:defaultValue="auto" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_mic_allow_bluetooth"
+            android:title="@string/title_checkbox_mic_allow_bluetooth"
+            android:dialogMessage="@string/summary_checkbox_mic_allow_bluetooth"
+            android:defaultValue="false" />
+        <com.limelight.preferences.MaterialListPreference
             android:key="audio_output_device"
             android:title="@string/title_audio_output_device"
             android:dialogMessage="@string/summary_audio_output_device"
@@ -898,6 +915,43 @@
             android:title="@string/title_checkbox_audio_passthrough"
             android:dialogMessage="@string/summary_checkbox_audio_passthrough"
             android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_audio_haptics"
+            android:title="@string/title_checkbox_audio_haptics"
+            android:dialogMessage="@string/summary_checkbox_audio_haptics"
+            android:defaultValue="false" />
+        <com.limelight.preferences.MaterialListPreference
+            android:key="list_audio_haptics_scene"
+            android:title="@string/title_list_audio_haptics_scene"
+            android:dialogMessage="@string/summary_list_audio_haptics_scene"
+            android:entries="@array/audio_haptics_scene_names"
+            android:entryValues="@array/audio_haptics_scene_values"
+            android:defaultValue="auto" />
+        <com.limelight.preferences.MaterialListPreference
+            android:key="list_audio_haptics_target"
+            android:title="@string/title_list_audio_haptics_target"
+            android:dialogMessage="@string/summary_list_audio_haptics_target"
+            android:entries="@array/audio_haptics_target_names"
+            android:entryValues="@array/audio_haptics_target_values"
+            android:defaultValue="device" />
+        <com.limelight.preferences.SeekBarPreference
+            android:key="seekbar_audio_haptics_intensity"
+            android:title="@string/title_seekbar_audio_haptics_intensity"
+            android:dialogMessage="@string/summary_seekbar_audio_haptics_intensity"
+            seekbar:min="10"
+            seekbar:step="5"
+            android:max="200"
+            android:defaultValue="100"
+            android:text="%" />
+        <com.limelight.preferences.SeekBarPreference
+            android:key="seekbar_audio_haptics_noise_gate"
+            android:title="@string/title_seekbar_audio_haptics_noise_gate"
+            android:dialogMessage="@string/summary_seekbar_audio_haptics_noise_gate"
+            seekbar:min="0"
+            seekbar:step="5"
+            android:max="100"
+            android:defaultValue="15"
+            android:text="%" />
     </PreferenceCategory>
 
     <!-- Streaming -->

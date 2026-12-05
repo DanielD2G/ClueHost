@@ -39,6 +39,8 @@ public class DualSenseController extends AbstractController {
     private volatile boolean stopped;
     private boolean batteryReported;
     private boolean waveformReported, triggersReported;
+    private volatile java.util.function.Consumer<Boolean> waveformActivityListener;
+    private volatile Runnable waveformUiListener;
     private volatile com.limelight.nvstream.NvConnection audioConnection;
     private volatile boolean audioNegotiated, microphoneAccepted, headphonesConnected, hostMicMuted;
     private volatile Object microphoneOwner;
@@ -90,6 +92,52 @@ public class DualSenseController extends AbstractController {
 
     int getUsbDeviceId() {
         return device.getDeviceId();
+    }
+
+    public String getUsbDeviceName() {
+        return device.getDeviceName();
+    }
+
+    public boolean isWaveformReady() {
+        DualSenseHaptics playback = haptics;
+        return !stopped && playback != null && playback.isReady();
+    }
+
+    public boolean isWaveformActive() {
+        DualSenseHaptics playback = haptics;
+        return !stopped && playback != null && playback.isPlaybackActive();
+    }
+
+    public boolean isWaveformTesting() {
+        DualSenseHaptics playback = haptics;
+        return !stopped && playback != null && playback.isTesting();
+    }
+
+    public void testWaveformChannels() {
+        DualSenseHaptics playback = haptics;
+        if (!stopped && playback != null && playback.isReady()) {
+            playback.testChannels();
+        }
+    }
+
+    public void cancelWaveformTest() {
+        DualSenseHaptics playback = haptics;
+        if (playback != null) {
+            playback.cancelTest();
+        }
+    }
+
+    public void setWaveformActivityListener(java.util.function.Consumer<Boolean> listener) {
+        this.waveformActivityListener = listener;
+    }
+
+    /** Registers a UI listener notified when DualSense waveform activity or test pulse state changes. */
+    public void setWaveformUiListener(Runnable listener) {
+        this.waveformUiListener = listener;
+        DualSenseHaptics playback = haptics;
+        if (playback != null) {
+            playback.setOnTestStateChanged(listener);
+        }
     }
 
     private int readFeature(int reportId, byte[] data) {
@@ -149,6 +197,7 @@ public class DualSenseController extends AbstractController {
                 DualSenseUsbAudio audio = DualSenseUsbAudio.open(waveformUsbManager, device);
                 if (audio != null) {
                     haptics = new DualSenseHaptics(audio, this::setWaveformMode);
+                    haptics.setOnTestStateChanged(waveformUiListener);
                     capabilities |= MoonBridge.LI_CCAP_HAPTICS_PCM;
                     LimeLog.info("DualSense USB waveform backend ready");
                 }
@@ -345,6 +394,14 @@ public class DualSenseController extends AbstractController {
                 if (enabled) rumblePending = false;
                 outputLock.notifyAll();
             }
+        }
+        java.util.function.Consumer<Boolean> listener = waveformActivityListener;
+        if (listener != null) {
+            listener.accept(enabled);
+        }
+        Runnable uiListener = waveformUiListener;
+        if (uiListener != null) {
+            uiListener.run();
         }
     }
 
