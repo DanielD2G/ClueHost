@@ -335,7 +335,10 @@ mod tests {
             anyhow::bail!("simulated disk write failure on mon3");
         })();
         assert!(outcome.is_err());
-        assert_eq!(*released.borrow(), vec!["mon1".to_owned(), "mon2".to_owned()]);
+        assert_eq!(
+            *released.borrow(),
+            vec!["mon1".to_owned(), "mon2".to_owned()]
+        );
     }
 
     #[test]
@@ -430,7 +433,10 @@ mod tests {
             |nodes| {
                 applied.set(true);
                 assert_eq!(nodes.len(), 2);
-                Ok((json!([{"device_id": "mon1", "x": 0, "y": 0}]), "mon-snapshot"))
+                Ok((
+                    json!([{"device_id": "mon1", "x": 0, "y": 0}]),
+                    "mon-snapshot",
+                ))
             },
             |_, monitors| {
                 assert_eq!(*monitors, "mon-snapshot");

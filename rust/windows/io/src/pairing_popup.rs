@@ -257,7 +257,11 @@ impl PromptLayout {
                 PopupFocus::Keypad(8),
                 PopupFocus::Keypad(9),
             ],
-            [PopupFocus::Clear, PopupFocus::Keypad(0), PopupFocus::Backspace],
+            [
+                PopupFocus::Clear,
+                PopupFocus::Keypad(0),
+                PopupFocus::Backspace,
+            ],
         ];
         let mut controls = Vec::with_capacity(14);
         for (r, row) in rows.iter().enumerate() {
