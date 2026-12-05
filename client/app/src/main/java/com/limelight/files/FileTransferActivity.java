@@ -206,11 +206,7 @@ public class FileTransferActivity extends NightjarActivity implements FileTransf
         return FileShareIntents.sendable(uri, ownPackage, providerPackage);
     }
 
-    static boolean sendable(Uri uri, String ownPackage, String providerPackage, Uri report) {
-        return FileShareIntents.sendable(uri, ownPackage, providerPackage, report);
-    }
-
-    static boolean sendable(Uri uri, String ownPackage, String providerPackage, Uri[] reports) {
+    static boolean sendable(Uri uri, String ownPackage, String providerPackage, Uri... reports) {
         return FileShareIntents.sendable(uri, ownPackage, providerPackage, reports);
     }
 

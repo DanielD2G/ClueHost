@@ -243,21 +243,39 @@ public final class ProblemReport {
         return new Uri[] {reportUri(), latencyCsvUri()};
     }
 
+    private static final Object LATENCY_CSV_COPY_LOCK = new Object();
+
     static Uri copyLatencyCsv(Context context, File source) throws IOException {
-        File target = latencyCsvReportFile(context);
-        File directory = target.getParentFile();
-        if (!directory.isDirectory() && !directory.mkdirs()) {
-            throw new IOException("Cannot create report directory");
-        }
-        try (FileInputStream input = new FileInputStream(source);
-             FileOutputStream output = new FileOutputStream(target)) {
-            byte[] buffer = new byte[16384];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
+        synchronized (LATENCY_CSV_COPY_LOCK) {
+            File target = latencyCsvReportFile(context);
+            File directory = target.getParentFile();
+            if (!directory.isDirectory() && !directory.mkdirs()) {
+                throw new IOException("Cannot create report directory");
             }
+            File temp = new File(directory, LATENCY_CSV_REPORT_NAME + ".tmp");
+            try (FileInputStream input = new FileInputStream(source);
+                 FileOutputStream output = new FileOutputStream(temp)) {
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
+            } catch (IOException e) {
+                temp.delete();
+                throw e;
+            }
+            if (!temp.renameTo(target)) {
+                if (target.exists() && !target.delete()) {
+                    temp.delete();
+                    throw new IOException("Cannot replace previous latency CSV");
+                }
+                if (!temp.renameTo(target)) {
+                    temp.delete();
+                    throw new IOException("Cannot move latency CSV into place");
+                }
+            }
+            return latencyCsvUri();
         }
-        return latencyCsvUri();
     }
 
     /** The report's opening lines; the device line names exactly what device-specific fixes are gated on. */
