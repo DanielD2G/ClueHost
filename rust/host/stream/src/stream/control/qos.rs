@@ -31,6 +31,10 @@ pub(super) fn handle_qos_packet(
         }
         0x0301 => s.request_invalidation(0, 0),
         0x0302 => s.request_client_keyframe(),
+        // SS_LTR_FRAME_ACK: the client decoded a long-term reference frame.
+        butterpollo_media_policy::ltr::LTR_FRAME_ACK_MESSAGE_TYPE => {
+            s.acknowledge_reference(payload)
+        }
         // This dispatch receives only client-to-host packets;
         // 0x5502 in the other direction is controller feedback.
         0x5502 => s.record_fec_status(payload),

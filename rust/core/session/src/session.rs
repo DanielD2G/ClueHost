@@ -200,6 +200,9 @@ pub struct Session<P = (), A = ()> {
     pub source_checked: AtomicBool,
     pub idr: AtomicBool,
     pub invalidation: std::sync::Mutex<Option<(u64, u64)>>,
+    /// The client's long-term reference confirmations (0x0350) and recent loss; the encode
+    /// thread takes them when it plans a repair ([`butterpollo_media_policy::ltr::AckedRefs`]).
+    pub ltr_acks: std::sync::Mutex<butterpollo_media_policy::ltr::AckedRefs>,
     pub recovery_wake: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub bitrate: AtomicU32,
     /// Set once a client takes bitrate ownership (`take_client_bitrate_if`); host bitrate
@@ -373,6 +376,7 @@ impl<P, A> Session<P, A> {
             source_checked: AtomicBool::new(false),
             idr: AtomicBool::new(true),
             invalidation: Default::default(),
+            ltr_acks: Default::default(),
             recovery_wake: Default::default(),
             bitrate: AtomicU32::new(bitrate),
             client_bitrate_owned: AtomicBool::new(false),

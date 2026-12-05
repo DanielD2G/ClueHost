@@ -29,6 +29,7 @@ pub const CONTROL_IDS: &[(u16, &str)] = &[
     (0x0302, "IDR request"),
     (0x0305, "start A"),
     (0x0307, "start B"),
+    (0x0350, "LTR frame ack"),
     (0x3000, "Apollo host extension"),
     (0x5500, "trigger rumble"),
     (0x5501, "motion event request"),

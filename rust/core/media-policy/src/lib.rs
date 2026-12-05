@@ -121,6 +121,9 @@ impl RecordedWarnings {
 #[cfg(test)]
 pub(crate) type TestWarnings = RecordedWarnings;
 
+/// The deterministic ABR and pacing regression simulator; test-only.
+#[cfg(test)]
+mod abr_sim;
 pub mod adaptive_bitrate;
 pub mod adaptive_pacing;
 pub mod app_window;

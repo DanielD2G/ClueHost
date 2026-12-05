@@ -442,6 +442,13 @@ impl Encoder {
             Self::Pyrowave(_) => false,
         }
     }
+    /// Hands the client's long-term reference confirmations to an encoder that plans its own
+    /// repairs (AMF). NVENC's driver picks the reference itself and PyroWave has none.
+    pub fn acknowledge_references(&mut self, repair: &butterpollo_media_policy::ltr::Repair) {
+        if let Self::Amf(encoder) = self {
+            encoder.acknowledge_references(repair);
+        }
+    }
     pub fn needs_recovery_confirmation(&self) -> bool {
         matches!(self, Self::Amf(encoder) if encoder.invalidation_pending())
     }

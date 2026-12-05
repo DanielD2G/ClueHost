@@ -432,6 +432,12 @@ impl Encoder {
     pub fn invalidate_ref_frames(&mut self, first: u64, last: u64) -> bool {
         self.references.invalidate(first, last)
     }
+    /// The client's long-term reference confirmations (0x0350) since the last repair, and
+    /// whether the next repair prefers a confirmed anchor
+    /// ([`butterpollo_media_policy::ltr::AckedRefs`]).
+    pub fn acknowledge_references(&mut self, repair: &butterpollo_media_policy::ltr::Repair) {
+        self.references.acknowledge_all(repair);
+    }
 }
 /// The statistics pass behind the conversion a frame takes: the compute
 /// queue's, or the D3D11 conversion's.

@@ -195,6 +195,10 @@ ownership.
 
 By default (`bitrate_adaptation`, [configuration](configuration.md#lower-bitrate-when-the-link-cannot-carry-it)) the host also lowers the bitrate when the network cannot carry the stream. It reads the same validated `0x5502` reports (frames the client could not rebuild, and the share of packets reported missing), and the standard `0x0200` periodic pings (8-byte payload beginning with little-endian 4) for freshness. The keyframe request `0x0302` and reference invalidation count as network evidence only from a client that sends no `0x5502` at all, and only when the host or the client's decode queue did not cause them. A `/bitrate` request from the client turns it off for that session.
 
+## Long-term reference acknowledgements
+
+The host reads Sunshine's `SS_LTR_FRAME_ACK` (`0x0350`, a 4-byte little-endian wire frame index) from any client: it says the client decoded that long-term reference frame. For ten seconds after a reference invalidation, an AMF repair anchors on a reference the client confirmed when one is older than the loss, and otherwise on the newest reference, as without acknowledgements. A client sends `0x0350` only for frames whose video header carries `extra_flags` bit `0x1`, and the host does not set that bit yet, so today no client sends it to Rubylight.
+
 ## 3.0 extensions
 
 These are defined for 3.0, in the same crate. A host that takes some of them adds a second `a=x-rl-control` line to its `DESCRIBE` answer, after the first, the packed 4:4:4 lines and before the microphone's `m=audio`. With the default settings it is:

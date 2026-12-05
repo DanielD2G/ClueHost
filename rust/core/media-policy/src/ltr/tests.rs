@@ -439,3 +439,136 @@ fn hevc_non_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
     assert!(!references.needs_idr_rollover(10 + HEVC_POC_ROLLOVER_FRAMES - 1));
     assert!(references.needs_idr_rollover(10 + HEVC_POC_ROLLOVER_FRAMES));
 }
+
+/// Frames 1..=20 with marks every fourth frame: slots `[1, 16, 20, 12]`.
+fn twenty_frames() -> References {
+    let mut references = References::new(4, Counter::Explicit);
+    for frame in 1..=20 {
+        let plan = references.plan(frame, frame == 1);
+        references.accepted(frame, &plan);
+    }
+    assert_eq!(references.slots, [Some(1), Some(16), Some(20), Some(12)]);
+    references
+}
+
+fn engaged(confirmed: &[u64]) -> Repair {
+    Repair {
+        engaged: true,
+        confirmed: confirmed.to_vec(),
+    }
+}
+
+#[test]
+fn acked_refs_engage_on_loss_and_let_go_after_a_clean_hold() {
+    let t = Instant::now();
+    let mut acks = AckedRefs::default();
+    assert!(
+        !acks.engaged(t),
+        "a clean stream never prefers confirmed anchors"
+    );
+    acks.on_loss(t);
+    assert!(acks.engaged(t));
+    assert!(acks.engaged(t + ACKED_HOLD - Duration::from_millis(1)));
+    assert!(!acks.engaged(t + ACKED_HOLD), "ten clean seconds let go");
+    acks.on_loss(t + Duration::from_secs(5));
+    assert!(acks.engaged(t + ACKED_HOLD), "a later loss holds it again");
+}
+
+#[test]
+fn acked_refs_refuse_malformed_and_repeated_confirmations() {
+    let mut acks = AckedRefs::default();
+    assert!(!acks.on_ack_payload(&[1, 2]), "a short payload");
+    assert!(!acks.on_ack(0), "frame 0 is no wire frame");
+    assert!(acks.on_ack_payload(&12u32.to_le_bytes()));
+    assert!(!acks.on_ack(12), "a repeat");
+    assert!(acks.on_ack(16));
+    assert_eq!(acks.counts(), (2, 3));
+    let t = Instant::now();
+    assert_eq!(acks.for_repair(t).confirmed, [12, 16]);
+    assert!(acks.for_repair(t).confirmed.is_empty(), "taken once");
+    // A restarted wire counter forgets what named the old pictures.
+    assert!(acks.on_ack(20));
+    assert!(acks.on_ack(3));
+    assert_eq!(acks.for_repair(t).confirmed, [3]);
+}
+
+#[test]
+fn acked_refs_keep_only_the_newest_confirmations() {
+    let mut acks = AckedRefs::default();
+    for frame in 1..=40 {
+        acks.on_ack(frame);
+    }
+    let confirmed = acks.for_repair(Instant::now()).confirmed;
+    assert_eq!(confirmed.len(), CONFIRMED_CAP);
+    assert_eq!(confirmed.last(), Some(&40));
+}
+
+#[test]
+fn the_ltr_flag_asks_for_confirmation_only_while_engaged() {
+    let t = Instant::now();
+    let mut acks = AckedRefs::default();
+    assert_eq!(acks.extra_flags(true, t), 0, "a clean link asks nothing");
+    acks.on_loss(t);
+    assert_eq!(acks.extra_flags(true, t), EXTRA_FLAG_LTR_FRAME);
+    assert_eq!(acks.extra_flags(false, t), 0, "only long-term marks");
+    assert_eq!(acks.extra_flags(true, t + ACKED_HOLD), 0);
+}
+
+#[test]
+fn an_engaged_repair_anchors_on_a_confirmed_reference() {
+    let mut references = twenty_frames();
+    references.acknowledge_all(&engaged(&[12]));
+    assert!(references.acknowledged(12));
+    assert!(references.invalidate(17, 18));
+    let repair = references.plan(21, false);
+    assert_eq!(
+        repair.reference,
+        Some(3),
+        "frame 12, confirmed, not the newer unconfirmed 16"
+    );
+    assert_eq!(repair.skipped, 4, "the client still skipped only 17..=20");
+}
+
+#[test]
+fn a_clean_link_repairs_from_the_newest_reference_as_before() {
+    let mut references = twenty_frames();
+    references.acknowledge_all(&Repair {
+        engaged: false,
+        confirmed: vec![12],
+    });
+    assert!(references.invalidate(17, 18));
+    assert_eq!(references.plan(21, false).reference, Some(1), "frame 16");
+}
+
+#[test]
+fn an_engaged_repair_without_an_old_enough_confirmation_falls_back() {
+    let mut references = twenty_frames();
+    // Frame 20 is confirmed but is not older than the loss; 16 is the newest that is.
+    references.acknowledge_all(&engaged(&[20]));
+    assert!(references.invalidate(17, 18));
+    assert_eq!(references.plan(21, false).reference, Some(1));
+}
+
+#[test]
+fn a_confirmation_of_a_replaced_frame_is_dropped_and_a_new_mark_is_unconfirmed() {
+    let mut references = twenty_frames();
+    assert!(!references.acknowledge(8), "slot 2 now holds 20");
+    assert!(references.acknowledge(16));
+    for frame in 21..=24 {
+        let plan = references.plan(frame, false);
+        references.accepted(frame, &plan);
+    }
+    // Frame 24 took slot 3 (next after 20's slot 2); 16 keeps its confirmation.
+    assert!(references.acknowledged(16));
+    assert!(!references.acknowledged(24));
+    let mut references = twenty_frames();
+    references.acknowledge(12);
+    for frame in 21..=24 {
+        let plan = references.plan(frame, false);
+        references.accepted(frame, &plan);
+    }
+    assert!(
+        !references.acknowledged(12),
+        "frame 12's slot was reused by 24"
+    );
+}
