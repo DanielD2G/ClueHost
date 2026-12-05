@@ -1,4 +1,6 @@
-//! Moonlight audio RTP packetization with cached AES-128-CBC and 4+2 Reed-Solomon FEC.
+//! Moonlight audio RTP packetization with cached AES-128-CBC and 4+2 Reed-Solomon FEC, and the
+//! optional repeat of each data packet that loss-gated audio redundancy turns on
+//! ([`AudioPacketizer::set_redundant`], `crate::audio_passthrough::AudioRedundancy`).
 use anyhow::Result;
 use butterpollo_crypto::crypto;
 use rubylight_wire::crypto::CbcKey;
@@ -9,6 +11,8 @@ pub struct AudioPacketizer {
     pub key: [u8; 16],
     pub key_id: u32,
     pub encrypted: bool,
+    /// What the RTP timestamp steps by after each packet: milliseconds, or sample frames for
+    /// Hi-Res PCM (`crate::audio_passthrough::pcm_packeting`).
     pub packet_ms: u32,
     /// Pre-expanded AES-128 key schedule, refreshed only if `self.key` changes.
     cbc: Option<([u8; 16], CbcKey)>,
@@ -18,6 +22,10 @@ pub struct AudioPacketizer {
     /// The buffers earlier packets came in, reused for the next: a stream sends
     /// one packet after another, and none of them allocates its own buffer.
     spare: Vec<Vec<u8>>,
+    /// Each data packet is sent again after the next one ([`Self::set_redundant`]).
+    redundant: bool,
+    /// The last data packet as sent, for the repeat; empty while not redundant.
+    previous: Vec<u8>,
 }
 
 impl AudioPacketizer {
@@ -33,7 +41,44 @@ impl AudioPacketizer {
             pending: vec![],
             block_timestamp: 0,
             spare: vec![],
+            redundant: false,
+            previous: Vec::new(),
         }
+    }
+
+    /// Repeat each data packet once more, right after the next packet, so a single lost
+    /// datagram or a short burst is filled from its repeat. Only for a client that takes
+    /// repeats (`x-rl-audio.redundancy:1`): Moonlight's audio queue drops a packet it already
+    /// holds, so a repeat costs bandwidth and nothing else. Off sends each packet once, as
+    /// before.
+    pub fn set_redundant(&mut self, on: bool) {
+        self.redundant = on;
+        if !on {
+            self.previous.clear();
+        }
+    }
+
+    /// Whether data packets are repeated.
+    pub fn redundant(&self) -> bool {
+        self.redundant
+    }
+
+    /// With redundancy on, a copy of the data packet before `packet`, and `packet` kept for the
+    /// next call. Nothing while it is off.
+    fn repeat_previous(&mut self, packet: &[u8]) -> Option<Vec<u8>> {
+        if !self.redundant {
+            return None;
+        }
+        let repeat = if self.previous.is_empty() {
+            None
+        } else {
+            let mut copy = self.room(0);
+            copy.extend_from_slice(&self.previous);
+            Some(copy)
+        };
+        self.previous.clear();
+        self.previous.extend_from_slice(packet);
+        repeat
     }
 
     fn cbc_key(&mut self) -> &CbcKey {
@@ -125,8 +170,10 @@ impl AudioPacketizer {
                 super::axpy(&mut f[24..24 + fourth.len()], fourth, row[3]);
                 *slot = f;
             }
+            let repeat = self.repeat_previous(&p);
             output.push(p);
             output.extend(fec);
+            output.extend(repeat);
             // The block's payloads become the next packets' buffers too.
             self.spare.append(&mut self.pending);
         } else {
@@ -138,7 +185,9 @@ impl AudioPacketizer {
                 data.extend_from_slice(opus);
             }
             p.extend_from_slice(&data);
+            let repeat = self.repeat_previous(&p);
             output.push(p);
+            output.extend(repeat);
             self.pending.push(data);
             self.sequence = self.sequence.wrapping_add(1);
             if last {
@@ -154,5 +203,63 @@ impl AudioPacketizer {
         room.clear();
         room.resize(len, 0);
         room
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stream(redundant: bool, encrypted: bool) -> Vec<Vec<u8>> {
+        let mut packetizer = AudioPacketizer::new(*b"0123456789abcdef", 3, encrypted, 200);
+        packetizer.set_redundant(redundant);
+        let mut out = Vec::new();
+        for n in 0..9u8 {
+            out.extend(packetizer.encode(&[n; 1200]).unwrap());
+        }
+        out
+    }
+
+    #[test]
+    fn redundancy_repeats_each_data_packet_after_the_next_and_off_changes_nothing() {
+        for encrypted in [false, true] {
+            let plain = stream(false, encrypted);
+            let repeated = stream(true, encrypted);
+            // Nine packets and two blocks of parity; the repeats add eight copies.
+            assert_eq!(plain.len(), 9 + 4);
+            assert_eq!(repeated.len(), plain.len() + 8);
+            let data = |packets: &[Vec<u8>]| -> Vec<Vec<u8>> {
+                packets.iter().filter(|p| p[1] == 97).cloned().collect()
+            };
+            let mut seen: Vec<Vec<u8>> = Vec::new();
+            for packet in data(&repeated) {
+                if !seen.contains(&packet) {
+                    seen.push(packet);
+                } else {
+                    // A repeat is the packet before the one just sent, byte for byte.
+                    assert_eq!(seen[seen.len() - 2], packet);
+                }
+            }
+            assert_eq!(seen, data(&plain), "encrypted={encrypted}");
+            let parity = |packets: &[Vec<u8>]| -> Vec<Vec<u8>> {
+                packets.iter().filter(|p| p[1] == 127).cloned().collect()
+            };
+            assert_eq!(parity(&repeated), parity(&plain));
+        }
+    }
+
+    #[test]
+    fn hires_pcm_packets_step_the_timestamp_by_sample_frames() {
+        // 176.4 kHz 24-bit stereo: 200 frames, 1200 bytes, the timestamp steps by 200.
+        let timestamp = |packet: &[u8]| u32::from_be_bytes(packet[4..8].try_into().unwrap());
+        let packets = stream(false, false);
+        let data: Vec<_> = packets.iter().filter(|p| p[1] == 97).collect();
+        for (n, packet) in data.iter().enumerate() {
+            assert_eq!(timestamp(packet), 200 * n as u32);
+            assert_eq!(packet.len(), 12 + 1200);
+        }
+        let parity: Vec<_> = packets.iter().filter(|p| p[1] == 127).collect();
+        assert!(parity.iter().all(|p| p.len() == 24 + 1200));
+        assert_eq!(timestamp(parity[0]), 800);
     }
 }

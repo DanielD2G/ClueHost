@@ -10,6 +10,8 @@ anyhow.workspace = true
 butterpollo-config = { path = "../config" }
 butterpollo-crypto = { path = "../crypto" }
 hex = "0.4"
+# GF(2^16) Leopard-RS video FEC for clients that negotiate it (fec_gf16.rs).
+reed-solomon-simd = "3.1"
 rubylight-protocol = { path = "../../../client/protocol/core" }
 rubylight-wire = { path = "../../../client/protocol/wire" }
 serde.workspace = true

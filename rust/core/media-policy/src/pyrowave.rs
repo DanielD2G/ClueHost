@@ -7,6 +7,11 @@ use std::{
 mod fec;
 mod framing;
 mod pack;
+/// The bits-per-pixel rate and the 8 Gbit/s ceiling GF(2^16) framing allows.
+pub use crate::fec_gf16::{
+    BPP_FLOOR_X100, BPP_MAX_X100, FecScheme, PYROWAVE_GF16_MAX_KBPS, bpp_kbps, bpp_of_x100,
+    pyrowave_kbps, pyrowave_max_kbps,
+};
 pub use fec::{DetailFec, FecBlock, minimum_parity, parity, plan};
 pub(crate) use fec::{fec_parameters, plan_inline};
 #[cfg(test)]
@@ -87,6 +92,14 @@ fn bitrate_kbps(width: u32, height: u32, fps_millihz: u32, bpp_tenths: u32) -> u
 }
 pub fn max_frame_bytes(packet_size: usize, critical_fec: bool) -> usize {
     (packet_size.saturating_sub(16) * if critical_fec { 3000 } else { 4000 }).saturating_sub(8)
+}
+/// [`max_frame_bytes`] for the stream's FEC scheme. A GF(2^16) stream is held to its own
+/// frame limit instead of Moonlight's four blocks; it frames no critical block.
+pub fn max_frame_bytes_for(packet_size: usize, critical_fec: bool, scheme: FecScheme) -> usize {
+    match scheme {
+        FecScheme::Gf8 => max_frame_bytes(packet_size, critical_fec),
+        FecScheme::Gf16 => scheme.max_frame_bytes(packet_size),
+    }
 }
 /// Wire bytes a packet costs beyond its packet size: RTP, encryption, UDP,
 /// IPv6 and Ethernet preamble, gap and FCS.

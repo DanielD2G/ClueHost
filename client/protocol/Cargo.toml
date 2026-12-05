@@ -64,6 +64,9 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.regex-syntax]
 opt-level = 2
+# GF(2^16) video FEC (nightjar-core fec_gf16) decodes multi-megabyte frames in tests.
+[profile.dev.package.reed-solomon-simd]
+opt-level = 3
 
 # Pure-CPU UI rendering, font shaping, image codecs, and AEC3 DSP dependencies:
 # unoptimized, desktop UI and font_loader unit tests take 20-60 s each. Compiled once

@@ -148,6 +148,7 @@ pub mod encoder_focus;
 pub mod encoder_gpu;
 pub mod encoder_policy;
 pub mod extensions;
+pub mod fec_gf16;
 pub mod frame_warp;
 pub mod framegen;
 pub mod hdr;

@@ -7,6 +7,8 @@ use std::{borrow::Cow, cell::RefCell, sync::Arc};
 use crate::pyrowave::{Payload, PayloadCursor};
 use butterpollo_crypto::crypto;
 
+pub use crate::fec_gf16::FecScheme;
+
 mod audio;
 mod inline_blocks;
 pub use audio::AudioPacketizer;
@@ -227,6 +229,28 @@ impl VideoPacketizer {
             latency_us,
             None,
         )
+    }
+    /// One frame framed with the stream's negotiated [`FecScheme`]: Moonlight's GF(2^8) blocks,
+    /// exactly [`Self::encode_recovery`], unless the client asked for GF(2^16)
+    /// ([`Self::encode_gf16`] with this packetizer's `fec_percent` and `min_fec`).
+    pub fn encode_scheme(
+        &mut self,
+        scheme: FecScheme,
+        payload: &[u8],
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+    ) -> Result<Vec<Vec<u8>>> {
+        match scheme {
+            FecScheme::Gf8 => {
+                self.encode_recovery(payload, idr, after_invalidation, timestamp, latency_us)
+            }
+            FecScheme::Gf16 => {
+                let fec = crate::fec_gf16::Gf16Fec::of(self);
+                self.encode_gf16(payload, idr, after_invalidation, timestamp, latency_us, fec)
+            }
+        }
     }
     /// `payload` is the framed picture: contiguous bytes, or the pieces of the
     /// encoder's bitstream it was framed from ([`crate::pyrowave::Framing`]),
