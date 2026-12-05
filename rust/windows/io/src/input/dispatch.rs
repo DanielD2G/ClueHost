@@ -279,16 +279,15 @@ impl Injector {
                 flags,
                 modifiers,
             } => {
-                if self.policy.controller
-                    && (self.policy.guide_button_hotkey.is_some() || self.guide_hotkey.is_pressed())
-                {
+                let guide_binding = (self.policy.controller && self.client_controller_allowed)
+                    .then_some(self.policy.guide_button_hotkey)
+                    .flatten();
+                if guide_binding.is_some() || self.guide_hotkey.is_pressed() {
                     use butterpollo_input_policy::guide_hotkey::GuideAction;
-                    match self.guide_hotkey.on_key(
-                        self.policy.guide_button_hotkey,
-                        *key,
-                        *modifiers,
-                        *down,
-                    ) {
+                    match self
+                        .guide_hotkey
+                        .on_key(guide_binding, *key, *modifiers, *down)
+                    {
                         GuideAction::PressGuide => {
                             if let Ok(pads) = self.gamepads() {
                                 pads.set_guide_override(true);

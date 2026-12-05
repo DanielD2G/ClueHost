@@ -29,6 +29,19 @@ pub const fn consumer_from_vk(vk: u16) -> Option<HidKey> {
 /// to a USB HID Keyboard usage ID (`0x04..=0xE7`).
 pub const fn from_scancode(scancode: u16, extended: bool) -> Option<HidKey> {
     if extended {
+        // Extended Set 1 media / Consumer Control scancodes (`E0 20`, `E0 2E`, etc.).
+        if let Some(consumer) = match scancode {
+            0x20 => Some(0x00E2), // Volume Mute
+            0x30 => Some(0x00E9), // Volume Up
+            0x2E => Some(0x00EA), // Volume Down
+            0x22 => Some(0x00CD), // Play/Pause
+            0x19 => Some(0x00B5), // Next Track
+            0x10 => Some(0x00B6), // Previous Track
+            0x24 => Some(0x00B7), // Stop
+            _ => None,
+        } {
+            return Some(HidKey::Consumer(consumer));
+        }
         let usage = match scancode {
             0x1C => 0x58, // Numpad Enter
             0x1D => 0xE4, // Right Control
@@ -238,8 +251,71 @@ pub const fn from_vk(vk: u16, extended: bool) -> Option<HidKey> {
     Some(HidKey::Keyboard(usage))
 }
 
+/// Maps only layout-independent Windows Virtual-Key codes (`VK_*`) — modifiers,
+/// function keys, navigation, numpad, Win/Apps/Pause/Lock/Enter/Tab/Esc/Backspace/Space,
+/// and media/Consumer Control keys — to USB HID usages. Layout-dependent alphanumeric and
+/// OEM punctuation VKs (`A..Z`, `0..9`, `VK_OEM_*`) intentionally return `None` so non-US
+/// host layouts (e.g. QWERTZ/AZERTY) stay on `SendInput` when `KEYEVENTF_SCANCODE` is unset.
+pub const fn from_layout_independent_vk(vk: u16, extended: bool) -> Option<HidKey> {
+    if let Some(consumer) = consumer_from_vk(vk) {
+        return Some(consumer);
+    }
+    let usage = match vk {
+        0x08 => 0x2A, // VK_BACK
+        0x09 => 0x2B, // VK_TAB
+        0x0D => {
+            if extended {
+                0x58
+            } else {
+                0x28
+            }
+        }
+        0x10 | 0xA0 => 0xE1,
+        0xA1 => 0xE5,
+        0x11 | 0xA2 => 0xE0,
+        0xA3 => 0xE4,
+        0x12 | 0xA4 => 0xE2,
+        0xA5 => 0xE6,
+        0x13 => 0x48, // VK_PAUSE
+        0x14 => 0x39, // VK_CAPITAL
+        0x1B => 0x29, // VK_ESCAPE
+        0x20 => 0x2C, // VK_SPACE
+        0x21 => 0x4B,
+        0x22 => 0x4E,
+        0x23 => 0x4D,
+        0x24 => 0x4A,
+        0x25 => 0x50,
+        0x26 => 0x52,
+        0x27 => 0x4F,
+        0x28 => 0x51,
+        0x2C => 0x46, // VK_SNAPSHOT
+        0x2D => 0x49,
+        0x2E => 0x4C,
+        0x5B => 0xE3, // VK_LWIN
+        0x5C => 0xE7, // VK_RWIN
+        0x5D => 0x65, // VK_APPS
+        0x60 => 0x62, // VK_NUMPAD0
+        0x61..=0x69 => 0x59 + (vk as u8 - 0x61),
+        0x6A => 0x55,
+        0x6B => 0x57,
+        0x6D => 0x56,
+        0x6E => 0x63,
+        0x6F => 0x54,
+        0x70..=0x7B => 0x3A + (vk as u8 - 0x70),
+        0x7C..=0x87 => 0x68 + (vk as u8 - 0x7C),
+        0x90 => 0x53, // VK_NUMLOCK
+        0x91 => 0x47, // VK_SCROLL
+        _ => return None,
+    };
+    Some(HidKey::Keyboard(usage))
+}
+
 /// Resolves a Windows keyboard event (`vk`, optional Set 1 `scancode`, and
 /// `extended` flag) to a USB HID usage on Rubylight's virtual keyboard.
+///
+/// When `scancode == 0` (`KEYEVENTF_SCANCODE` unset), only layout-independent VKs map
+/// onto VHF so non-US layouts (`always_send_scancodes = false`) never get mangled through
+/// US QWERTY usages; layout-dependent keys fall back to `SendInput`.
 pub const fn resolve(vk: u16, scancode: u16, extended: bool) -> Option<HidKey> {
     if let Some(consumer) = consumer_from_vk(vk) {
         return Some(consumer);
@@ -250,7 +326,7 @@ pub const fn resolve(vk: u16, scancode: u16, extended: bool) -> Option<HidKey> {
         return Some(key);
     }
     if vk != 0 {
-        return from_vk(vk, extended);
+        return from_layout_independent_vk(vk, extended);
     }
     None
 }
@@ -274,9 +350,26 @@ mod tests {
         assert_eq!(resolve(0xAD, 0, false), Some(HidKey::Consumer(0x00E2))); // Mute
         assert_eq!(resolve(0xAF, 0, false), Some(HidKey::Consumer(0x00E9))); // Vol Up
         assert_eq!(resolve(0x5B, 0, true), Some(HidKey::Keyboard(0xE3))); // VK_LWIN
-        assert_eq!(resolve(0x41, 0, false), Some(HidKey::Keyboard(0x04))); // VK 'A'
         assert_eq!(resolve(0x7B, 0, false), Some(HidKey::Keyboard(0x45))); // VK_F12
         assert_eq!(resolve(0x87, 0, false), Some(HidKey::Keyboard(0x73))); // VK_F24
         assert_eq!(resolve(0, 0, false), None);
+
+        // Extended Set 1 media / Consumer Control scancodes (when normalized key zeroes wVk).
+        assert_eq!(resolve(0, 0x20, true), Some(HidKey::Consumer(0x00E2))); // Mute
+        assert_eq!(resolve(0, 0x30, true), Some(HidKey::Consumer(0x00E9))); // Vol Up
+        assert_eq!(resolve(0, 0x2E, true), Some(HidKey::Consumer(0x00EA))); // Vol Down
+        assert_eq!(resolve(0, 0x22, true), Some(HidKey::Consumer(0x00CD))); // Play/Pause
+        assert_eq!(resolve(0, 0x19, true), Some(HidKey::Consumer(0x00B5))); // Next Track
+        assert_eq!(resolve(0, 0x10, true), Some(HidKey::Consumer(0x00B6))); // Prev Track
+        assert_eq!(resolve(0, 0x24, true), Some(HidKey::Consumer(0x00B7))); // Stop
+
+        // Layout-dependent VKs without scancode (`KEYEVENTF_SCANCODE` unset) must stay on
+        // SendInput so non-US host layouts (e.g. German QWERTZ Z/Y) are never mangled.
+        assert_eq!(resolve(0x41, 0, false), None); // VK 'A'
+        assert_eq!(resolve(0x5A, 0, false), None); // VK 'Z'
+        assert_eq!(resolve(0x31, 0, false), None); // VK '1'
+        assert_eq!(resolve(0xBA, 0, false), None); // VK_OEM_1
+        // With a physical scancode, they route through VHF cleanly.
+        assert_eq!(resolve(0x41, 0x1E, false), Some(HidKey::Keyboard(0x04)));
     }
 }

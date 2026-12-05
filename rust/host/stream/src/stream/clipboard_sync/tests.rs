@@ -269,11 +269,14 @@ fn a_copy_is_not_sent_once_the_device_may_no_longer_read_it() {
 
 #[test]
 fn only_the_devices_newest_copy_waits_for_the_worker() {
-    let items = Mailbox(Arc::default());
-    let worker = items.0.clone();
+    let items = Mailbox {
+        inbox: Arc::default(),
+        device_uuid: "test-device".into(),
+    };
+    let worker = items.inbox.clone();
     assert_eq!(worker.take(Duration::from_millis(10)), Ok(None));
     for n in 0..100 {
-        items.0.put(Item::Text(format!("copy {n}")));
+        items.inbox.put(Item::Text(format!("copy {n}")));
     }
     assert_eq!(
         worker.take(Duration::ZERO),
@@ -286,10 +289,10 @@ fn only_the_devices_newest_copy_waits_for_the_worker() {
         move || worker.take(Duration::from_secs(10))
     });
     std::thread::sleep(Duration::from_millis(20));
-    items.0.put(Item::Text("late".into()));
+    items.inbox.put(Item::Text("late".into()));
     assert_eq!(waiting.join().unwrap(), Ok(Some(Item::Text("late".into()))));
     // The peer going ends the worker once the copy waiting is written.
-    items.0.put(Item::Text("last".into()));
+    items.inbox.put(Item::Text("last".into()));
     let waiting = std::thread::spawn({
         let worker = worker.clone();
         move || {
@@ -372,8 +375,11 @@ fn the_watch_sends_only_the_pcs_new_copies() {
 fn a_copy_kept_from_a_device_without_read_is_warned_on_the_stream_card_once() {
     let fake = Fake::default();
     let watch = Watch::new(fake.clone(), Allowed { read: false, ..ALL });
-    let items = Mailbox(Arc::default());
-    let worker = items.0.clone();
+    let items = Mailbox {
+        inbox: Arc::default(),
+        device_uuid: "test-device".into(),
+    };
+    let worker = items.inbox.clone();
     let outbox = Arc::new(Outbox::default());
     let wake = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
     let warnings = Arc::new(Warnings::default());

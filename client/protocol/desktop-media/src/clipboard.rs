@@ -231,8 +231,8 @@ pub fn write(image: Prepared) -> Result<(), String> {
 }
 
 /// What SDL holds as clipboard userdata: the value, and a flag its drop raises.
-struct Handed<T> {
-    value: T,
+pub(crate) struct Handed<T> {
+    pub(crate) value: T,
     dropped: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
@@ -242,7 +242,7 @@ impl<T> Drop for Handed<T> {
     }
 }
 
-unsafe extern "C" fn cleanup<T>(userdata: *mut std::ffi::c_void) {
+pub(crate) unsafe extern "C" fn cleanup<T>(userdata: *mut std::ffi::c_void) {
     // SAFETY: SDL calls this once, when the data is replaced or the clipboard cleared.
     drop(unsafe { Box::from_raw(userdata.cast::<Handed<T>>()) });
 }
@@ -251,7 +251,7 @@ unsafe extern "C" fn cleanup<T>(userdata: *mut std::ffi::c_void) {
 /// SDL may or may not have kept it (it keeps it when the platform refused, and returns before
 /// taking it on bad arguments or without video): `clear` makes SDL let go of what it kept,
 /// through `cleanup`, and what it never took is freed here. Whether `set` succeeded.
-fn hand_over<T>(
+pub(crate) fn hand_over<T>(
     value: T,
     set: impl FnOnce(*mut std::ffi::c_void) -> bool,
     clear: impl FnOnce(),

@@ -359,13 +359,30 @@ impl Gamepads {
                     return Ok(());
                 }
                 if let Some(deck) = self.decks.get(id) {
-                    deck.apply(event);
+                    if self.guide_override == Some(*id) {
+                        let mut with_guide = event.clone();
+                        if let Event::Controller { buttons, .. } = &mut with_guide {
+                            *buttons |= butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
+                        }
+                        deck.apply(&with_guide);
+                    } else {
+                        deck.apply(event);
+                    }
                     return Ok(());
                 }
                 // It has grip buttons of its own: no back grip mapping.
                 if self.ensure_switch2(*id)? {
                     if let Some(pad) = self.switch2s.get(id) {
-                        pad.apply(event);
+                        if self.guide_override == Some(*id) {
+                            let mut with_guide = event.clone();
+                            if let Event::Controller { buttons, .. } = &mut with_guide {
+                                *buttons |=
+                                    butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
+                            }
+                            pad.apply(&with_guide);
+                        } else {
+                            pad.apply(event);
+                        }
                     }
                     return Ok(());
                 }
@@ -631,6 +648,67 @@ impl Gamepads {
         }
         Ok(())
     }
+    fn has_any_pad(&self, id: u16) -> bool {
+        self.active.contains_key(&id)
+            || self.dualsenses.contains_key(&id)
+            || self.decks.contains_key(&id)
+            || self.switch2s.contains_key(&id)
+    }
+
+    fn first_active_pad(&self) -> Option<u16> {
+        self.active
+            .keys()
+            .chain(self.dualsenses.keys())
+            .chain(self.decks.keys())
+            .chain(self.switch2s.keys())
+            .copied()
+            .min()
+    }
+
+    fn submit_guide_target(&mut self, id: u16) -> Result<()> {
+        let (buttons, lt, rt, sticks) =
+            self.states
+                .get(&id)
+                .map_or((0, 0, 0, [0; 4]), |(e, _)| match *e {
+                    Event::Controller {
+                        buttons,
+                        left_trigger,
+                        right_trigger,
+                        sticks,
+                        ..
+                    } => (buttons, left_trigger, right_trigger, sticks),
+                    _ => (0, 0, 0, [0; 4]),
+                });
+        let effective_buttons = if self.guide_override == Some(id) {
+            buttons | butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT
+        } else {
+            buttons
+        };
+        if let Some(deck) = self.decks.get(&id) {
+            deck.apply(&Event::Controller {
+                id,
+                active: 1 << id,
+                buttons: effective_buttons,
+                left_trigger: lt,
+                right_trigger: rt,
+                sticks,
+            });
+            return Ok(());
+        }
+        if let Some(pad) = self.switch2s.get(&id) {
+            pad.apply(&Event::Controller {
+                id,
+                active: 1 << id,
+                buttons: effective_buttons,
+                left_trigger: lt,
+                right_trigger: rt,
+                sticks,
+            });
+            return Ok(());
+        }
+        self.submit_state(id, buttons, lt, rt, &sticks)
+    }
+
     /// Presses or releases the virtual controller Guide/Home button (`0x0400`) on behalf of
     /// `guide_button_hotkey`. If no controller is plugged in yet when `pressed` is true, plugs
     /// virtual controller slot 0 on demand so keyboard/HTPC users can open Steam Overlay.
@@ -638,48 +716,23 @@ impl Gamepads {
         if pressed {
             let id = self
                 .guide_override
-                .or_else(|| self.active.keys().next().copied())
+                .filter(|&id| self.has_any_pad(id))
+                .or_else(|| self.first_active_pad())
                 .unwrap_or(0);
-            if !self.active.contains_key(&id) {
+            if !self.has_any_pad(id) {
                 self.ensure(id)?;
             }
             self.guide_override = Some(id);
-            let (buttons, lt, rt, sticks) =
-                self.states
-                    .get(&id)
-                    .map_or((0, 0, 0, [0; 4]), |(e, _)| match *e {
-                        Event::Controller {
-                            buttons,
-                            left_trigger,
-                            right_trigger,
-                            sticks,
-                            ..
-                        } => (buttons, left_trigger, right_trigger, sticks),
-                        _ => (0, 0, 0, [0; 4]),
-                    });
-            self.submit_state(id, buttons, lt, rt, &sticks)?;
+            self.submit_guide_target(id)?;
         } else if let Some(id) = self.guide_override.take()
-            && self.active.contains_key(&id)
+            && self.has_any_pad(id)
         {
-            let (buttons, lt, rt, sticks) =
-                self.states
-                    .get(&id)
-                    .map_or((0, 0, 0, [0; 4]), |(e, _)| match *e {
-                        Event::Controller {
-                            buttons,
-                            left_trigger,
-                            right_trigger,
-                            sticks,
-                            ..
-                        } => (buttons, left_trigger, right_trigger, sticks),
-                        _ => (0, 0, 0, [0; 4]),
-                    });
-            self.submit_state(id, buttons, lt, rt, &sticks)?;
+            self.submit_guide_target(id)?;
         }
         Ok(())
     }
     pub(super) fn release_all(&mut self) -> Result<()> {
-        self.guide_override = None;
+        let guide_slot = self.guide_override.take();
         let ids: BTreeSet<_> = self
             .active
             .keys()
@@ -689,12 +742,14 @@ impl Gamepads {
             .copied()
             .collect();
         let active = ids.iter().fold(0, |mask, id| mask | (1 << id));
-        // A VHF pad that never got a state or a touch holds nothing. The
+        // A VHF pad that never got a state or a touch holds nothing (except a slot where
+        // `guide_button_hotkey` pressed Guide without a prior controller state). The
         // driver refused the neutral report to one a launch's controller
         // preparation had plugged a millisecond earlier (0x80070016). It
         // stays in `active`, which would otherwise unplug it.
         let untouched = |id: &u16| {
             self.active.contains_key(id)
+                && guide_slot != Some(*id)
                 && !self.states.contains_key(id)
                 && !self.pointers.keys().any(|(pad, _)| u16::from(*pad) == *id)
         };

@@ -183,6 +183,13 @@ pub(super) fn ensure_input_ready(
         ) {
             Ok(mut i) => {
                 i.set_feedback_waker(control_wake.clone());
+                i.set_client_controller_allowed(
+                    s.launch
+                        .client
+                        .allows(butterpollo_input_policy::input::CONTROLLER_PERMISSION)
+                        && h.device_guests
+                            .admits(s, butterpollo_input_policy::input::CONTROLLER_PERMISSION),
+                );
                 s.launch.warnings.clear("input_initialization");
                 i.set_stream_size(s.config.width, s.config.height);
                 p.injector = Some(i);
@@ -236,6 +243,13 @@ pub(super) fn follow_session(h: &Shared, p: &mut ControlPeer, s: &Session) {
         if let Some(layout) = p.keyboard_layout.take() {
             i.set_keyboard_layout(layout);
         }
+        i.set_client_controller_allowed(
+            s.launch
+                .client
+                .allows(butterpollo_input_policy::input::CONTROLLER_PERMISSION)
+                && h.device_guests
+                    .admits(s, butterpollo_input_policy::input::CONTROLLER_PERMISSION),
+        );
         i.follow_keyboard_layout();
     }
 }

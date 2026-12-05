@@ -76,6 +76,9 @@ impl ClipboardItem {
             (Self::TextAndPng { text: ta, png: pa }, Self::TextAndPng { text: tb, png: pb }) => {
                 pa == pb && content_hash_text(ta) == content_hash_text(tb)
             }
+            (Self::Files(a), Self::Files(b)) => {
+                content_hash_file_offer(a) == content_hash_file_offer(b)
+            }
             _ => self == other,
         }
     }
@@ -168,8 +171,10 @@ impl Refused {
 pub struct ClipboardSync {
     /// Whether PNG images go both ways, or only text.
     images: bool,
-    /// Whether OS clipboard file copy/paste (`KIND_FILES` / `KIND_FILE_CHUNK_REQ`) is enabled.
-    files: bool,
+    /// Whether client -> host OS clipboard file sync (`Feature::FileUpload`) is enabled.
+    files_upload: bool,
+    /// Whether host -> client OS clipboard file sync (`Feature::FileDownload`) is enabled.
+    files_download: bool,
     /// Tokens of the device's copies sent, with when.
     sent: VecDeque<(u32, Instant)>,
     /// Canonical content/pixel hashes recorded to suppress platform re-encode echoes.
@@ -186,9 +191,18 @@ impl ClipboardSync {
     }
 
     pub fn with_capabilities(images: bool, files: bool) -> Self {
+        Self::with_file_directions(images, files, files)
+    }
+
+    pub fn with_file_directions(
+        images: bool,
+        files_upload: bool,
+        files_download: bool,
+    ) -> Self {
         Self {
             images,
-            files,
+            files_upload,
+            files_download,
             sent: VecDeque::new(),
             recent_hashes: VecDeque::new(),
             pending_compound: None,
@@ -201,7 +215,15 @@ impl ClipboardSync {
     }
 
     pub fn files(&self) -> bool {
-        self.files
+        self.files_upload || self.files_download
+    }
+
+    pub fn files_upload(&self) -> bool {
+        self.files_upload
+    }
+
+    pub fn files_download(&self) -> bool {
+        self.files_download
     }
 
     /// Records a canonical content/pixel hash (e.g. `content_hash_rgba` of an inbound image
@@ -304,9 +326,9 @@ impl ClipboardSync {
             ClipboardItem::BlobRef { reference, .. } => {
                 !reference.is_valid()
                     || (reference.mime == MIME_PNG && !self.images)
-                    || (reference.mime == MIME_FILE_OFFER && !self.files)
+                    || (reference.mime == MIME_FILE_OFFER && !self.files_upload)
             }
-            ClipboardItem::Files(offer) => !self.files || !offer.validate(),
+            ClipboardItem::Files(offer) => !self.files_upload || !offer.validate(),
             ClipboardItem::TextAndPng { .. } | ClipboardItem::FileChunkRequest(_) => true,
         };
         if empty || item.is_last(&self.last) {
@@ -385,7 +407,7 @@ impl ClipboardSync {
     pub fn received(&mut self, frame: Frame, now: Instant) -> Received {
         self.prune(now);
         if frame.kind == KIND_FILE_CHUNK_REQ {
-            if !self.files {
+            if !self.files_upload {
                 return Received::Refused(Refused::Files);
             }
             return match FileChunkRequest::decode_json(&frame.payload) {
@@ -465,7 +487,7 @@ impl ClipboardSync {
                     }
                 } else if reference.mime == MIME_FILE_OFFER {
                     self.pending_compound = None;
-                    if !self.files {
+                    if !self.files_download {
                         return Received::Refused(Refused::Files);
                     }
                     ClipboardItem::BlobRef {
@@ -478,7 +500,7 @@ impl ClipboardSync {
             }
             KIND_FILES => {
                 self.pending_compound = None;
-                if !self.files {
+                if !self.files_download {
                     return Received::Refused(Refused::Files);
                 }
                 match FileOffer::decode_json(&frame.payload) {

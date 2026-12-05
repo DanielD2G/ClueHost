@@ -205,8 +205,8 @@ impl VhfKeyboardSlot {
             return false;
         }
         let mut inner = self.inner.lock().unwrap();
-        inner.users += 1;
         if inner.handle.is_some() {
+            inner.users += 1;
             self.ready.store(true, Ordering::Release);
             return true;
         }
@@ -223,6 +223,7 @@ impl VhfKeyboardSlot {
                     return false;
                 }
                 tracing::info!("first-party VHF virtual keyboard ready");
+                inner.users += 1;
                 inner.handle = Some(handle);
                 inner.failed_at = None;
                 self.ready.store(true, Ordering::Release);
@@ -326,8 +327,8 @@ impl VhfMouseSlot {
             return Availability::NoDriver;
         }
         let mut inner = self.inner.lock().unwrap();
-        inner.users += 1;
         if inner.handle.is_some() {
+            inner.users += 1;
             self.ready.store(true, Ordering::Release);
             return Availability::Ready;
         }
@@ -345,6 +346,7 @@ impl VhfMouseSlot {
                     return Availability::Failed(msg);
                 }
                 tracing::info!("first-party VHF virtual mouse ready");
+                inner.users += 1;
                 inner.handle = Some(handle);
                 inner.failed_at = None;
                 self.ready.store(true, Ordering::Release);
@@ -563,12 +565,16 @@ impl VhfTouchpadSlot {
         }
         let submit_bytes = req.to_bytes();
         if let Err(err) = ioctl(raw_handle, IOCTL_VHID_SUBMIT_TOUCHPAD, &submit_bytes, 0) {
-            if is_handle_lost(&err) {
+            let lost = is_handle_lost(&err);
+            if lost {
                 invalidate_probe_cache();
             }
-            tracing::warn!(%err, "VHF Precision Touchpad submit failed");
+            tracing::warn!(%err, lost, "VHF Precision Touchpad submit failed");
             inner.handle = None;
-            inner.failed_at = Some(Instant::now());
+            // On sleep/resume (`ERROR_DEVICE_REMOVED` / lost handle), allow immediate re-open
+            // without poisoning `failed_at` so `touchpad_packet()` recreates VHF instead of
+            // permanently falling back to usbip-win2.
+            inner.failed_at = (!lost).then(Instant::now);
             self.ready.store(false, Ordering::Release);
             return None;
         }

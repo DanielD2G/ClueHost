@@ -491,6 +491,13 @@ pub(super) async fn file_transfer_download(
         .map(str::to_owned);
     let read_res = tokio::task::spawn_blocking(
         move || -> std::result::Result<(StatusCode, Vec<u8>, Option<String>), StatusCode> {
+            // Re-validate immediately before opening to close any TOCTOU symlink swap window.
+            let link_meta = std::fs::symlink_metadata(&path).map_err(|_| StatusCode::NOT_FOUND)?;
+            if crate::stream::clipboard_blobs::is_reparse_or_symlink(&link_meta)
+                || !link_meta.is_file()
+            {
+                return Err(StatusCode::FORBIDDEN);
+            }
             let mut file = std::fs::File::open(&path).map_err(|_| StatusCode::NOT_FOUND)?;
             let actual_len = file
                 .metadata()

@@ -179,14 +179,17 @@ impl ClipboardBlobs {
             .map(|b| (b.mime.clone(), b.data.clone()))
     }
 
-    /// Walks local host `roots` (from `CF_HDROP`) safely, registers a bounded offer for
-    /// `device`, and returns the wire [`FileOffer`].
-    pub fn register_host_offer(&self, device: &str, roots: &[PathBuf]) -> Result<FileOffer> {
+    /// Collects and validates a host file offer from `roots` without storing it yet so callers
+    /// can check echo-suppression caches before mutating `CLIPBOARD_BLOBS`.
+    pub fn collect_host_offer(
+        &self,
+        roots: &[PathBuf],
+    ) -> Result<(FileOffer, Vec<Option<PathBuf>>)> {
         let (entries, paths, total_size) = collect_safe_entries(roots)?;
         let id = random_hex_64();
         let offer = FileOffer {
             version: FileOffer::VERSION,
-            id: id.clone(),
+            id,
             source: "clipboard".into(),
             total_size,
             expires_in: OFFER_TTL.as_secs() as u32,
@@ -195,6 +198,11 @@ impl ClipboardBlobs {
         if !offer.validate() {
             bail!("generated clipboard file offer failed validation");
         }
+        Ok((offer, paths))
+    }
+
+    /// Registers an already-collected host file offer for `device`.
+    pub fn store_host_offer(&self, device: &str, offer: &FileOffer, paths: Vec<Option<PathBuf>>) {
         let now = Instant::now();
         let mut inner = self.inner.lock().unwrap();
         Self::prune_locked(&mut inner, now);
@@ -215,7 +223,7 @@ impl ClipboardBlobs {
             }
         }
         inner.offers.insert(
-            id,
+            offer.id.clone(),
             StoredHostOffer {
                 device: device.to_owned(),
                 offer: offer.clone(),
@@ -223,6 +231,13 @@ impl ClipboardBlobs {
                 created_at: now,
             },
         );
+    }
+
+    /// Walks local host `roots` (from `CF_HDROP`) safely, registers a bounded offer for
+    /// `device`, and returns the wire [`FileOffer`].
+    pub fn register_host_offer(&self, device: &str, roots: &[PathBuf]) -> Result<FileOffer> {
+        let (offer, paths) = self.collect_host_offer(roots)?;
+        self.store_host_offer(device, &offer, paths);
         Ok(offer)
     }
 
@@ -305,6 +320,23 @@ impl ClipboardBlobs {
         Ok(())
     }
 
+    /// Cancels any pending chunk pull tickets for `device` immediately so disconnecting
+    /// or closing a stream wakes `materialize_client_offer` without waiting for timeout.
+    pub fn cancel_device_tickets(&self, device: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        let doomed: Vec<String> = inner
+            .tickets
+            .iter()
+            .filter(|(_, t)| t.device == device)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in doomed {
+            if let Some(entry) = inner.tickets.remove(&key) {
+                let _ = entry.tx.try_send(Err("session closed".into()));
+            }
+        }
+    }
+
     /// Drops all blobs, offers, and pending chunk tickets belonging to `device`.
     pub fn release_device(&self, device: &str) {
         let mut inner = self.inner.lock().unwrap();
@@ -319,7 +351,17 @@ impl ClipboardBlobs {
         inner.blobs = retained;
         inner.total_blob_bytes = total;
         inner.offers.retain(|_, o| o.device != device);
-        inner.tickets.retain(|_, t| t.device != device);
+        let doomed: Vec<String> = inner
+            .tickets
+            .iter()
+            .filter(|(_, t)| t.device == device)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in doomed {
+            if let Some(entry) = inner.tickets.remove(&key) {
+                let _ = entry.tx.try_send(Err("device released".into()));
+            }
+        }
     }
 
     /// Drops all blobs, offers, and tickets across all devices.
@@ -328,7 +370,9 @@ impl ClipboardBlobs {
         inner.blobs.clear();
         inner.total_blob_bytes = 0;
         inner.offers.clear();
-        inner.tickets.clear();
+        for (_, entry) in std::mem::take(&mut inner.tickets) {
+            let _ = entry.tx.try_send(Err("host stopping".into()));
+        }
     }
 }
 
@@ -404,7 +448,7 @@ impl Drop for StagingGuard {
     }
 }
 
-fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+pub(crate) fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
     }
@@ -564,6 +608,15 @@ mod tests {
 
         store.release_device("dev-a");
         assert!(store.get_blob("dev-a", &b1.id).is_none());
+
+        // Cancelling device tickets immediately wakes blocked chunk waiters.
+        let (_ticket, rx) = store.register_chunk_ticket("dev-a", 1024);
+        store.cancel_device_tickets("dev-a");
+        assert!(
+            rx.recv_timeout(Duration::from_millis(50))
+                .expect("waiter must wake immediately on cancel")
+                .is_err()
+        );
     }
 
     struct TempDir(PathBuf);

@@ -172,36 +172,88 @@ pub fn write_os_files(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 #[cfg(windows)]
+struct WinClipboardOpen(windows::Win32::Foundation::HWND);
+
+#[cfg(windows)]
+impl WinClipboardOpen {
+    fn open() -> Result<Self, String> {
+        use windows::core::w;
+        use windows::Win32::System::DataExchange::OpenClipboard;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+        };
+        // SAFETY: `STATIC` message-only window owns the clipboard while this guard lives.
+        unsafe {
+            let owner = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+            for _ in 0..10 {
+                if OpenClipboard(Some(owner)).is_ok() {
+                    return Ok(Self(owner));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let _ = DestroyWindow(owner);
+            Err("Windows clipboard is busy".into())
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WinClipboardOpen {
+    fn drop(&mut self) {
+        use windows::Win32::System::DataExchange::CloseClipboard;
+        use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        // SAFETY: closes the clipboard and destroys the message-only owner created in `open`.
+        unsafe {
+            let _ = CloseClipboard();
+            let _ = DestroyWindow(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
 fn read_win32_hdrop() -> Result<Vec<PathBuf>, String> {
+    use windows::core::w;
     use windows::Win32::Foundation::HGLOBAL;
     use windows::Win32::System::DataExchange::*;
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     const CF_HDROP: u32 = 15;
-    // SAFETY: Standard Win32 OpenClipboard -> GetClipboardData -> GlobalLock -> CloseClipboard.
+    // SAFETY: Standard Win32 OpenClipboard(HWND_MESSAGE) -> GetClipboardData -> GlobalLock.
     unsafe {
         if IsClipboardFormatAvailable(CF_HDROP).is_err() {
             return Ok(Vec::new());
         }
-        if OpenClipboard(None).is_err() {
-            return Err("could not open Windows clipboard for CF_HDROP".into());
+        let _open = WinClipboardOpen::open()?;
+        let excluded = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+        if excluded != 0 && IsClipboardFormatAvailable(excluded).is_ok() {
+            return Ok(Vec::new());
         }
-        let result = (|| -> Result<Vec<PathBuf>, String> {
-            let handle = GetClipboardData(CF_HDROP).map_err(|e| e.to_string())?;
-            let global = HGLOBAL(handle.0);
-            let size = GlobalSize(global);
-            if size < 20 || size > 1024 * 1024 {
-                return Err("CF_HDROP size out of bounds".into());
-            }
-            let ptr = GlobalLock(global).cast::<u8>();
-            if ptr.is_null() {
-                return Err("could not lock CF_HDROP".into());
-            }
-            let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
-            let _ = GlobalUnlock(global);
-            decode_dropfiles(&bytes)
-        })();
-        let _ = CloseClipboard();
-        result
+        let handle = GetClipboardData(CF_HDROP).map_err(|e| e.to_string())?;
+        let global = HGLOBAL(handle.0);
+        let size = GlobalSize(global);
+        if size < 20 || size > 1024 * 1024 {
+            return Err("CF_HDROP size out of bounds".into());
+        }
+        let ptr = GlobalLock(global).cast::<u8>();
+        if ptr.is_null() {
+            return Err("could not lock CF_HDROP".into());
+        }
+        let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
+        let _ = GlobalUnlock(global);
+        decode_dropfiles(&bytes)
     }
 }
 
@@ -212,30 +264,24 @@ fn write_win32_hdrop(paths: &[PathBuf]) -> Result<(), String> {
     use windows::Win32::System::Memory::*;
     const CF_HDROP: u32 = 15;
     let dropfiles = encode_dropfiles(paths)?;
-    // SAFETY: Standard Win32 OpenClipboard -> EmptyClipboard -> SetClipboardData(CF_HDROP).
+    let _open = WinClipboardOpen::open()?;
+    // SAFETY: Clipboard is open with a valid HWND_MESSAGE owner window.
     unsafe {
-        if OpenClipboard(None).is_err() {
-            return Err("could not open Windows clipboard for CF_HDROP write".into());
+        EmptyClipboard().map_err(|e| e.to_string())?;
+        let global =
+            GlobalAlloc(GMEM_MOVEABLE, dropfiles.len().max(1)).map_err(|e| e.to_string())?;
+        let ptr = GlobalLock(global).cast::<u8>();
+        if ptr.is_null() {
+            let _ = GlobalFree(Some(global));
+            return Err("GlobalLock failed".into());
         }
-        let res = (|| -> Result<(), String> {
-            EmptyClipboard().map_err(|e| e.to_string())?;
-            let global =
-                GlobalAlloc(GMEM_MOVEABLE, dropfiles.len().max(1)).map_err(|e| e.to_string())?;
-            let ptr = GlobalLock(global).cast::<u8>();
-            if ptr.is_null() {
-                let _ = GlobalFree(Some(global));
-                return Err("GlobalLock failed".into());
-            }
-            std::ptr::copy_nonoverlapping(dropfiles.as_ptr(), ptr, dropfiles.len());
-            let _ = GlobalUnlock(global);
-            if let Err(e) = SetClipboardData(CF_HDROP, Some(HANDLE(global.0))) {
-                let _ = GlobalFree(Some(global));
-                return Err(e.to_string());
-            }
-            Ok(())
-        })();
-        let _ = CloseClipboard();
-        res
+        std::ptr::copy_nonoverlapping(dropfiles.as_ptr(), ptr, dropfiles.len());
+        let _ = GlobalUnlock(global);
+        if let Err(e) = SetClipboardData(CF_HDROP, Some(HANDLE(global.0))) {
+            let _ = GlobalFree(Some(global));
+            return Err(e.to_string());
+        }
+        Ok(())
     }
 }
 
@@ -364,8 +410,8 @@ fn write_linux_files(paths: &[PathBuf]) -> Result<(), String> {
         mime: *const std::ffi::c_char,
         size: *mut usize,
     ) -> *const std::ffi::c_void {
-        // SAFETY: `userdata` is boxed `LinuxFiles`, alive until `cleanup`.
-        let data = unsafe { &*userdata.cast::<LinuxFiles>() };
+        // SAFETY: `userdata` is `Handed<LinuxFiles>` boxed by `hand_over`, alive until `cleanup`.
+        let data = unsafe { &(*userdata.cast::<crate::clipboard::Handed<LinuxFiles>>()).value };
         if mime.is_null() {
             unsafe { *size = 0 };
             return std::ptr::null();
@@ -382,40 +428,80 @@ fn write_linux_files(paths: &[PathBuf]) -> Result<(), String> {
         unsafe { *size = bytes.len() };
         bytes.as_ptr().cast()
     }
-    unsafe extern "C" fn cleanup(userdata: *mut std::ffi::c_void) {
-        // SAFETY: `userdata` was allocated with `Box::into_raw`.
-        drop(unsafe { Box::from_raw(userdata.cast::<LinuxFiles>()) });
-    }
-    let payload = Box::into_raw(Box::new(LinuxFiles {
-        uri: uri_list.into_bytes(),
-        gnome: gnome.into_bytes(),
-    }));
     let types = [
         c"text/uri-list".as_ptr(),
         c"x-special/gnome-copied-files".as_ptr(),
     ];
-    // SAFETY: valid callbacks and NUL-terminated MIME types; SDL owns `payload` on success.
-    let ok = unsafe {
-        SDL_SetClipboardData(
-            Some(provide),
-            Some(cleanup),
-            payload.cast(),
-            types.as_ptr(),
-            types.len(),
-        )
-    };
-    if !ok {
-        // SAFETY: SDL did not adopt `payload` or cleared it; clear clipboard first.
-        unsafe {
+    let mut error = String::new();
+    let ok = crate::clipboard::hand_over(
+        LinuxFiles {
+            uri: uri_list.into_bytes(),
+            gnome: gnome.into_bytes(),
+        },
+        |userdata| {
+            // SAFETY: valid callbacks and NUL-terminated MIME types; SDL frees via `cleanup`.
+            let set = unsafe {
+                SDL_SetClipboardData(
+                    Some(provide),
+                    Some(crate::clipboard::cleanup::<LinuxFiles>),
+                    userdata,
+                    types.as_ptr(),
+                    types.len(),
+                )
+            };
+            if !set {
+                error = crate::sdl::error();
+            }
+            set
+        },
+        // SAFETY: main thread, like the set.
+        || unsafe {
             SDL_ClearClipboardData();
-        }
-        return Err(crate::sdl::error());
+        },
+    );
+    if !ok {
+        return Err(if error.is_empty() {
+            "could not set Linux file clipboard".into()
+        } else {
+            error
+        });
     }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
 fn read_macos_files() -> Result<Vec<PathBuf>, String> {
+    // Finder populates `NSPasteboard` with `NSURL` file objects (not `text/uri-list`), so
+    // query `NSPasteboard` directly via `osascript` and fall back to SDL `text/uri-list`.
+    const READ_SCRIPT: &str = r#"use framework "AppKit"
+set pb to current application's NSPasteboard's generalPasteboard()
+set classes to current application's NSArray's arrayWithObject:(current application's NSURL's |class|())
+set opts to current application's NSDictionary's dictionaryWithObject:(true) forKey:(current application's NSPasteboardURLReadingFileURLsOnlyKey)
+set urls to pb's readObjectsForClasses:classes options:opts
+if urls is missing value then return ""
+set outLines to {}
+repeat with u in urls
+    set p to (u's |path|()) as text
+    if p is not "" then set end of outLines to p
+end repeat
+set AppleScript's text item delimiters to linefeed
+return outLines as text"#;
+    if let Ok(output) = std::process::Command::new("osascript")
+        .args(["-e", READ_SCRIPT])
+        .output()
+        && output.status.success()
+    {
+        let text = String::from_utf8_lossy(&output.stdout);
+        let paths: Vec<PathBuf> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.contains('\0'))
+            .map(PathBuf::from)
+            .collect();
+        if !paths.is_empty() {
+            return Ok(paths);
+        }
+    }
     use sdl3_sys::everything::*;
     // SAFETY: NUL-terminated MIME type; SDL buffer freed with `SDL_free`.
     unsafe {
@@ -436,33 +522,29 @@ fn read_macos_files() -> Result<Vec<PathBuf>, String> {
 
 #[cfg(target_os = "macos")]
 fn write_macos_files(paths: &[PathBuf]) -> Result<(), String> {
-    // Use AppleScript NSPasteboard file URLs so Finder Cmd+V pastes natively.
-    let uri_list = format_file_uri_list(paths);
-    let mut script = String::from(
-        "use framework \"AppKit\"\nset pb to current application's NSPasteboard's generalPasteboard()\npb's clearContents()\nset urls to {",
-    );
-    for (i, path) in paths.iter().enumerate() {
-        if i > 0 {
-            script.push_str(", ");
-        }
-        let escaped = path
-            .to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"");
-        script.push_str(&format!(
-            "current application's NSURL's fileURLWithPath:\"{escaped}\""
-        ));
+    // Pass paths strictly via `argv` (`on run argv`) so arbitrary filenames (quotes, newlines,
+    // backslashes) can never inject into AppleScript source text.
+    const WRITE_SCRIPT: &str = r#"use framework "AppKit"
+on run argv
+    set pb to current application's NSPasteboard's generalPasteboard()
+    pb's clearContents()
+    set urls to current application's NSMutableArray's array()
+    repeat with p in argv
+        set u to current application's NSURL's fileURLWithPath:(p as text)
+        urls's addObject:u
+    end repeat
+    pb's writeObjects:urls
+end run"#;
+    let mut cmd = std::process::Command::new("osascript");
+    cmd.args(["-e", WRITE_SCRIPT, "--"]);
+    for path in paths {
+        cmd.arg(path);
     }
-    script.push_str("}\npb's writeObjects:urls\n");
-    if let Ok(status) = std::process::Command::new("osascript")
-        .args(["-e", &script])
-        .status()
+    if let Ok(status) = cmd.status()
         && status.success()
     {
         return Ok(());
     }
-    // Fallback to SDL `text/uri-list`.
-    let _ = uri_list;
     Err("could not write file URLs to NSPasteboard".into())
 }
 

@@ -360,12 +360,16 @@ impl Inbox {
         }
     }
 }
-/// The control loop's end of an [`Inbox`]: closes it when the peer goes,
-/// which ends the worker.
-struct Mailbox(Arc<Inbox>);
+/// The control loop's end of an [`Inbox`]: closes it and cancels pending chunk pull tickets
+/// when the peer goes, so the worker exits immediately instead of waiting on a chunk timeout.
+struct Mailbox {
+    inbox: Arc<Inbox>,
+    device_uuid: String,
+}
 impl Drop for Mailbox {
     fn drop(&mut self) {
-        self.0.close();
+        self.inbox.close();
+        CLIPBOARD_BLOBS.cancel_device_tickets(&self.device_uuid);
     }
 }
 
@@ -441,8 +445,12 @@ impl PeerSync {
                 files_write = allowed.files_write,
                 "clipboard sync"
             );
-            let items = Mailbox(Arc::default());
-            let worker = items.0.clone();
+            let inbox = Arc::new(Inbox::default());
+            let items = Mailbox {
+                inbox: inbox.clone(),
+                device_uuid: s.launch.client.uuid.clone(),
+            };
+            let worker = inbox;
             let watch = Watch::for_device(
                 system(),
                 allowed,
@@ -478,7 +486,7 @@ impl PeerSync {
             }
             Accepted::Write(item) => {
                 if let Some(worker) = &self.worker {
-                    worker.0.put(item);
+                    worker.inbox.put(item);
                 }
             }
             Accepted::Refused(refused) => {
@@ -650,8 +658,6 @@ struct Watch<C> {
     last: Option<Item>,
     /// Canonical content/pixel hashes written recently (survives DIBV5 re-encoding).
     recent_hashes: HashEchoCache,
-    /// Pending compound text for `KIND_REF` image resolution sharing the same non-zero token.
-    pending_ref_text: Option<(u32, String, Instant)>,
     /// Active temp-staging directory for client-copied files materialized on this PC.
     staging: Option<StagingGuard>,
     /// Whether an item too large to send was warned about.
@@ -689,7 +695,6 @@ impl<C: Clipboard> Watch<C> {
             token_salt,
             last: None,
             recent_hashes: HashEchoCache::default(),
-            pending_ref_text: None,
             staging: None,
             warned_large: false,
             warned_unread: false,
@@ -709,11 +714,6 @@ impl<C: Clipboard> Watch<C> {
         wake: Option<&UdpSocket>,
     ) -> Result<()> {
         let now = Instant::now();
-        if let Some((_, _, at)) = &self.pending_ref_text
-            && now.saturating_duration_since(*at) >= COMPOUND_WINDOW
-        {
-            self.pending_ref_text = None;
-        }
         let resolved = match item {
             Item::BlobRef {
                 reference,
@@ -723,6 +723,13 @@ impl<C: Clipboard> Watch<C> {
                 else {
                     bail!("clipboard blob {} not found for device", reference.id);
                 };
+                if mime != reference.mime {
+                    bail!(
+                        "clipboard blob {} mime mismatch: stored {mime:?}, reference {:?}",
+                        reference.id,
+                        reference.mime
+                    );
+                }
                 if mime == MIME_PNG {
                     if let Some(text) = compound_text {
                         Item::TextAndPng { text, png: data }
@@ -807,13 +814,16 @@ impl<C: Clipboard> Watch<C> {
             let files = self.clipboard.read_files()?;
             if !files.is_empty() {
                 self.seen = sequence;
-                let offer = CLIPBOARD_BLOBS.register_host_offer(&self.device_uuid, &files)?;
+                let (offer, offer_paths) = CLIPBOARD_BLOBS.collect_host_offer(&files)?;
                 let hash = content_hash_file_offer(&offer);
-                if self.recent_hashes.contains(hash, now)
-                    || self.last.as_ref() == Some(&Item::Files(offer.clone()))
-                {
+                let same_last = matches!(
+                    self.last.as_ref(),
+                    Some(Item::Files(prev)) if content_hash_file_offer(prev) == hash
+                );
+                if self.recent_hashes.contains(hash, now) || same_last {
                     return Ok(Vec::new());
                 }
+                CLIPBOARD_BLOBS.store_host_offer(&self.device_uuid, &offer, offer_paths);
                 self.last = Some(Item::Files(offer.clone()));
                 let json = offer.encode_json().unwrap_or_default().into_bytes();
                 let frame = if json.len() <= INLINE_THRESHOLD_BYTES {
@@ -849,6 +859,16 @@ impl<C: Clipboard> Watch<C> {
                         self.seen = sequence;
                         self.last = None;
                         bail!(Large(max));
+                    }
+                    None
+                }
+                Err(e) if e.downcast_ref::<ImageError>().is_some() => {
+                    // Deterministic unsupported/malformed clipboard bitmap: advance `seen`
+                    // so the 250 ms poll loop does not spin re-decoding the same broken image.
+                    if text.is_empty() {
+                        self.seen = sequence;
+                        self.last = None;
+                        return Err(e);
                     }
                     None
                 }

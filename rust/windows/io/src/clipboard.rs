@@ -200,6 +200,13 @@ type Take<'a> = &'a dyn Fn(&[u8]) -> Result<Vec<u8>>;
 fn copied(format: u32, take: Take<'_>) -> Result<Option<Vec<u8>>> {
     let _lock = lock(&LOCK);
     let _open = Open::new()?;
+    // SAFETY: clipboard is open for `_open`; format name is static NUL-terminated.
+    unsafe {
+        let excluded = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+        if excluded != 0 && IsClipboardFormatAvailable(excluded).is_ok() {
+            return Ok(None);
+        }
+    }
     with_data(format, take)
 }
 

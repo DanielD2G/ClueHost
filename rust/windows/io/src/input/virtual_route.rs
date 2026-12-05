@@ -634,6 +634,18 @@ mod tests {
     #[test]
     fn vhf_keyboard_routes_physical_keys_in_order_and_falls_back_for_unicode() {
         use butterpollo_input_policy::hid_keymap::HidKey;
+        let scan_key = |scan: u16| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: scan,
+                    dwFlags: KEYEVENTF_SCANCODE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
         let unicode_key = INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
@@ -647,10 +659,11 @@ mod tests {
             },
         };
         let inputs = [
-            key_input(0x41), // 'A' down -> VHF
+            scan_key(0x1E), // physical 'A' scancode -> VHF
             mouse_input(MOUSEEVENTF_MOVE, 5, 5),
             unicode_key,     // Unicode -> SendInput fallback
-            key_input(0x42), // 'B' down -> VHF
+            key_input(0x5A), // layout-dependent VK 'Z' without scancode -> SendInput fallback
+            scan_key(0x30),  // physical 'B' scancode -> VHF
         ];
         let order = std::cell::RefCell::new(Vec::new());
         let sent = deliver_virtual(
@@ -674,13 +687,13 @@ mod tests {
                 true
             },
         );
-        assert_eq!(sent, 4);
+        assert_eq!(sent, 5);
         assert_eq!(
             order.into_inner(),
             vec![
                 format!("vhf:{:?}:true", HidKey::Keyboard(0x04)),
                 "mouse:1".to_owned(),
-                "sendinput:1".to_owned(),
+                "sendinput:2".to_owned(),
                 format!("vhf:{:?}:true", HidKey::Keyboard(0x05)),
             ]
         );
@@ -688,7 +701,19 @@ mod tests {
 
     #[test]
     fn vhf_keyboard_failure_falls_back_cleanly_to_sendinput() {
-        let inputs = [key_input(0x41)];
+        let scan_a = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: 0x1E,
+                    dwFlags: KEYEVENTF_SCANCODE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let inputs = [scan_a];
         let mut injected = 0usize;
         let sent = deliver_virtual(
             &inputs,

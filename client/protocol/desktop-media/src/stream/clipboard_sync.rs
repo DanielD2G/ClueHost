@@ -199,6 +199,10 @@ pub enum AsyncAction {
         req: FileChunkRequest,
         path: PathBuf,
     },
+    RejectFileChunk {
+        ticket: String,
+        reason: String,
+    },
 }
 
 /// Result posted back to the SDL main thread via `Notice::ClipboardSyncAsync`.
@@ -238,8 +242,9 @@ pub struct Sync<C> {
     rules: ClipboardSync,
     /// Kinds of trouble already toasted.
     told: u8,
-    /// Baseline image pixel hash present before the stream started (never sent).
-    baseline_pixel_hash: Option<u64>,
+    /// Last synced image pixel hash (baseline, received, or sent) so late OS clipboard
+    /// notifications beyond the 5 s echo window never bounce an already-synced image.
+    last_pixel_hash: Option<u64>,
     /// Hash of an in-flight out-of-band upload so duplicate OS notifications do not double-upload.
     in_flight_upload_hash: Option<u64>,
     /// Active local OS file offer served on demand when the host sends `KIND_FILE_CHUNK_REQ`.
@@ -257,17 +262,22 @@ const TOLD_REFUSED: u8 = 16;
 impl<C: Clipboard> Sync<C> {
     /// Starts text-only clipboard sync (preserves existing default for hosts without image/file caps).
     pub fn start(clipboard: C) -> (Self, ClientMessage) {
-        Self::start_with_caps(clipboard, false, false)
+        Self::start_with_caps(clipboard, false, false, false)
     }
 
-    /// Starts clipboard sync with negotiated image and OS file copy/paste capabilities.
-    pub fn start_with_caps(clipboard: C, images: bool, files: bool) -> (Self, ClientMessage) {
+    /// Starts clipboard sync with negotiated image and directional OS file copy/paste capabilities.
+    pub fn start_with_caps(
+        clipboard: C,
+        images: bool,
+        files_upload: bool,
+        files_download: bool,
+    ) -> (Self, ClientMessage) {
         #[cfg(target_os = "linux")]
         crate::clipboard_files::configure_wayland_data_control();
 
-        let mut rules = ClipboardSync::with_capabilities(images, files);
-        let mut baseline_pixel_hash = None;
-        if files && clipboard.holds_files() {
+        let mut rules = ClipboardSync::with_file_directions(images, files_upload, files_download);
+        let mut last_pixel_hash = None;
+        if files_upload && clipboard.holds_files() {
             if let Ok(paths) = clipboard.read_files()
                 && let Ok(offer) = LocalFileOffer::collect(&paths)
             {
@@ -281,7 +291,7 @@ impl<C: Clipboard> Sync<C> {
                 ),
             }
             if images && let Ok(Some(png)) = clipboard.read_png() {
-                baseline_pixel_hash = crate::clipboard::png_pixel_hash(&png);
+                last_pixel_hash = crate::clipboard::png_pixel_hash(&png);
             }
         }
         let hello = rules.hello();
@@ -290,13 +300,18 @@ impl<C: Clipboard> Sync<C> {
                 clipboard,
                 rules,
                 told: 0,
-                baseline_pixel_hash,
+                last_pixel_hash,
                 in_flight_upload_hash: None,
                 active_local_offer: None,
                 staging: None,
             },
             hello,
         )
+    }
+
+    /// Clears any tracked in-flight upload hash (e.g., if the async worker could not dispatch).
+    pub fn clear_in_flight_upload(&mut self) {
+        self.in_flight_upload_hash = None;
     }
 
     fn tell(&mut self, kind: u8, toast: &'static str) -> Option<&'static str> {
@@ -309,7 +324,8 @@ impl<C: Clipboard> Sync<C> {
     pub fn changed(&mut self, now: Instant) -> Step {
         // 1. OS clipboard files.
         if self.clipboard.holds_files() {
-            if !self.rules.files() {
+            self.last_pixel_hash = None;
+            if !self.rules.files_upload() {
                 eprintln!("nightjar: clipboard sync: copied files stay here; not synced");
                 return Step::default();
             }
@@ -396,14 +412,15 @@ impl<C: Clipboard> Sync<C> {
 
         if let Some(png) = png {
             let pixel_hash = crate::clipboard::png_pixel_hash(&png);
-            if pixel_hash.is_some() && pixel_hash == self.baseline_pixel_hash {
+            if pixel_hash.is_some() && pixel_hash == self.last_pixel_hash {
                 return Step::default();
             }
-            self.baseline_pixel_hash = None;
             if pixel_hash.is_some_and(|h| self.rules.is_recent_hash(h, now)) {
+                self.last_pixel_hash = pixel_hash;
                 return Step::default();
             }
             if png.len() > MAX_BLOB_BYTES {
+                self.last_pixel_hash = None;
                 eprintln!(
                     "nightjar: clipboard sync: image of {} bytes exceeds limit",
                     png.len()
@@ -426,6 +443,7 @@ impl<C: Clipboard> Sync<C> {
                         now,
                     )
                 {
+                    self.last_pixel_hash = pixel_hash;
                     let sends = vec![tp.message().clone(), ip.message().clone()];
                     return Step {
                         sends,
@@ -435,6 +453,7 @@ impl<C: Clipboard> Sync<C> {
                 }
                 return match self.rules.prepare_local(ClipboardItem::Png(png), now) {
                     PreparedLocal::Send(pending) => {
+                        self.last_pixel_hash = pixel_hash;
                         let msg = pending.message().clone();
                         Step {
                             sends: vec![msg],
@@ -462,7 +481,7 @@ impl<C: Clipboard> Sync<C> {
             };
         }
 
-        self.baseline_pixel_hash = None;
+        self.last_pixel_hash = None;
         match self.rules.prepare_local(ClipboardItem::Text(text), now) {
             PreparedLocal::Send(pending) => {
                 let msg = pending.message().clone();
@@ -506,6 +525,7 @@ impl<C: Clipboard> Sync<C> {
                 }
                 self.rules
                     .record_content_hash(content_hash_text(&text), now);
+                self.last_pixel_hash = None;
                 self.staging = None;
                 return match self.clipboard.set_text(&text) {
                     Ok(()) => Step::default(),
@@ -527,6 +547,7 @@ impl<C: Clipboard> Sync<C> {
             Received::Apply(ClipboardItem::Png(png)) => {
                 if let Some(h) = crate::clipboard::png_pixel_hash(&png) {
                     self.rules.record_content_hash(h, now);
+                    self.last_pixel_hash = Some(h);
                 }
                 self.staging = None;
                 return match self.clipboard.write_png(&png) {
@@ -551,6 +572,7 @@ impl<C: Clipboard> Sync<C> {
                     .record_content_hash(content_hash_text(&text), now);
                 if let Some(h) = crate::clipboard::png_pixel_hash(&png) {
                     self.rules.record_content_hash(h, now);
+                    self.last_pixel_hash = Some(h);
                 }
                 self.staging = None;
                 return match self.clipboard.write_text_and_png(&text, &png) {
@@ -604,9 +626,15 @@ impl<C: Clipboard> Sync<C> {
                     };
                 }
                 eprintln!(
-                    "nightjar: clipboard sync: ignored file chunk request for unknown offer/index"
+                    "nightjar: clipboard sync: rejecting file chunk request for unknown/superseded offer"
                 );
-                return Step::default();
+                return Step {
+                    actions: vec![AsyncAction::RejectFileChunk {
+                        ticket: req.ticket,
+                        reason: "offer_not_found".into(),
+                    }],
+                    ..Step::default()
+                };
             }
             Received::Nothing => return Step::default(),
             Received::Refused(refused) => refused,
@@ -641,6 +669,7 @@ impl<C: Clipboard> Sync<C> {
                 content_hash,
             } => {
                 self.in_flight_upload_hash = None;
+                let is_png_blob = blob_ref.mime == MIME_PNG;
                 let item = ClipboardItem::BlobRef {
                     reference: blob_ref,
                     compound_text: None,
@@ -651,6 +680,7 @@ impl<C: Clipboard> Sync<C> {
                 {
                     if let Some(h) = content_hash {
                         self.rules.record_content_hash(h, now);
+                        self.last_pixel_hash = Some(h);
                     }
                     let sends = vec![tp.message().clone(), ip.message().clone()];
                     return Step {
@@ -663,6 +693,9 @@ impl<C: Clipboard> Sync<C> {
                     PreparedLocal::Send(pending) => {
                         if let Some(h) = content_hash {
                             self.rules.record_content_hash(h, now);
+                            if is_png_blob {
+                                self.last_pixel_hash = Some(h);
+                            }
                         }
                         let msg = pending.message().clone();
                         Step {
@@ -681,7 +714,7 @@ impl<C: Clipboard> Sync<C> {
             } => {
                 if mime == MIME_FILE_OFFER {
                     if let Some(offer) = FileOffer::decode_json(&data)
-                        && self.rules.files()
+                        && self.rules.files_download()
                     {
                         return Step {
                             actions: vec![AsyncAction::DownloadFiles { offer }],
@@ -695,6 +728,7 @@ impl<C: Clipboard> Sync<C> {
                 }
                 if let Some(h) = crate::clipboard::png_pixel_hash(&data) {
                     self.rules.record_content_hash(h, now);
+                    self.last_pixel_hash = Some(h);
                 }
                 self.staging = None;
                 let res = if let Some(text) = companion_text {
@@ -768,18 +802,16 @@ pub fn download_offer_to_staging(
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            let bytes = client
-                .download_clipboard_file(&offer.id, index)
+            let mut file = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+            let written = client
+                .download_clipboard_file_to_writer(&offer.id, index, entry.size, &mut file)
                 .map_err(|e| e.to_string())?;
-            if bytes.len() as u64 != entry.size {
+            if written != entry.size {
                 return Err(format!(
                     "downloaded size mismatch for {}: got {}, expected {}",
-                    entry.path,
-                    bytes.len(),
-                    entry.size
+                    entry.path, written, entry.size
                 ));
             }
-            std::fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
         }
     }
     let top_paths = staging.top_level_paths(offer)?;
@@ -1058,7 +1090,7 @@ mod tests {
     #[test]
     fn live_png_compound_burst_kind_ref_and_pixel_hash_echo_suppression() {
         let mut fake = Fake::default();
-        let (mut sync, _) = Sync::start_with_caps(&mut fake, true, true);
+        let (mut sync, _) = Sync::start_with_caps(&mut fake, true, true, true);
         let now = Instant::now();
         let png = tiny_png([10, 20, 30, 255]);
 
@@ -1118,6 +1150,12 @@ mod tests {
         sync.clipboard.text.clear();
         sync.clipboard.png = Some(reencoded);
         assert_eq!(sync.changed(now), Step::default());
+        // Even well past the 5 s ECHO window, late OS notifications of the same received image
+        // must not bounce back (`last_pixel_hash` persists until the clipboard actually changes).
+        assert_eq!(
+            sync.changed(now + std::time::Duration::from_secs(30)),
+            Step::default()
+        );
 
         // 3. Large PNG (> 60 KiB) triggers AsyncAction::UploadBlob -> AsyncDone::BlobUploaded -> KIND_REF.
         let mut large_png = png.clone();
@@ -1157,11 +1195,20 @@ mod tests {
         let fpath = dir.join("doc.txt");
         std::fs::write(&fpath, b"hello world").unwrap();
 
-        let mut fake = Fake::default();
-        let (mut sync, _) = Sync::start_with_caps(&mut fake, true, true);
+        let mut fake = Fake {
+            file_paths: vec![fpath.clone()],
+            ..Fake::default()
+        };
+        // Pre-existing baseline files must NOT be sent on an unchanged update even though
+        // `LocalFileOffer::collect` generates a fresh random offer id each time.
+        let (mut sync, _) = Sync::start_with_caps(&mut fake, true, true, true);
         let now = Instant::now();
+        assert_eq!(sync.changed(now), Step::default());
 
-        sync.clipboard.file_paths = vec![fpath.clone()];
+        // Switching to a new file sends KIND_FILES.
+        let fpath2 = dir.join("doc2.txt");
+        std::fs::write(&fpath2, b"second file").unwrap();
+        sync.clipboard.file_paths = vec![fpath2.clone()];
         let mut step = sync.changed(now);
         sync.confirm_sent(&mut step);
         assert_eq!(step.sends.len(), 1);
@@ -1174,7 +1221,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(offer.files.len(), 1);
-        assert_eq!(offer.files[0].path, "doc.txt");
+        assert_eq!(offer.files[0].path, "doc2.txt");
 
         // Host requests a chunk of index 0 -> AsyncAction::ServeFileChunk.
         let req = FileChunkRequest {
@@ -1194,7 +1241,31 @@ mod tests {
         );
         assert_eq!(
             chunk_step.actions,
-            vec![AsyncAction::ServeFileChunk { req, path: fpath }]
+            vec![AsyncAction::ServeFileChunk { req, path: fpath2 }]
+        );
+
+        // Request for an unknown/superseded offer must emit RejectFileChunk (not drop silently).
+        let stale_req = FileChunkRequest {
+            id: "00000000000000000000000000000000".into(),
+            index: 0,
+            offset: 0,
+            length: 11,
+            ticket: "fedcba9876543210fedcba9876543210".into(),
+        };
+        let reject_step = sync.received(
+            Frame {
+                kind: KIND_FILE_CHUNK_REQ,
+                token: 100,
+                payload: stale_req.encode_json().unwrap().into_bytes(),
+            },
+            now,
+        );
+        assert_eq!(
+            reject_step.actions,
+            vec![AsyncAction::RejectFileChunk {
+                ticket: "fedcba9876543210fedcba9876543210".into(),
+                reason: "offer_not_found".into(),
+            }]
         );
 
         let _ = std::fs::remove_dir_all(&dir);

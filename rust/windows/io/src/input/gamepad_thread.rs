@@ -560,8 +560,12 @@ impl GamepadThread {
         *self.shared.feedback_waker.lock().unwrap() = Some(waker);
     }
     pub(super) fn set_guide_override(&self, pressed: bool) {
+        const MAX_GUIDE_QUEUE: usize = 32;
         let mut queue = self.shared.queue.lock().unwrap();
-        queue.guide_override = Some(pressed);
+        if queue.guide_overrides.len() >= MAX_GUIDE_QUEUE {
+            queue.guide_overrides.pop_front();
+        }
+        queue.guide_overrides.push_back(pressed);
         drop(queue);
         self.shared.wake();
     }
@@ -570,7 +574,7 @@ impl GamepadThread {
         queue.events.clear();
         queue.oldest = None;
         queue.release = true;
-        queue.guide_override = None;
+        queue.guide_overrides.clear();
         self.shared.release_pending.store(true, Ordering::Release);
         self.shared.haptics.lock().unwrap().retain_controllers(0);
         self.shared.speaker.lock().unwrap().retain_controllers(0);

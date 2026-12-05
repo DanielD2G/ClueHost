@@ -13,16 +13,17 @@ mod refusal_tests;
 fn drained_batches_reuse_both_buffers_and_discard_interrupted_input() {
     let mut queue = Queue::default();
     let mut batch = VecDeque::new();
+    let mut guides = VecDeque::new();
     // The producer may fill the other buffer while a batch is in the driver.
     for round in 0..8 {
         let expected = [state(0, 1, 1, round), state(0, 1, 0, round)];
         queue.events.extend(expected.clone());
         queue.release = round == 3;
         queue.full = true;
-        let (release, policy, guide) = queue.take_into(&mut batch);
+        let (release, policy) = queue.take_into(&mut batch, &mut guides);
         assert_eq!(release, round == 3);
         assert!(policy.is_none());
-        assert!(guide.is_none());
+        assert!(guides.is_empty());
         assert!(!queue.full);
         assert!(!queue.release);
         assert_eq!(batch.iter().cloned().collect::<Vec<_>>(), expected);
@@ -589,10 +590,12 @@ fn guide_override_opens_driver_on_demand_and_releases_cleanly() {
         }
     }
     let calls = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(Gate::default());
     let pads = GamepadThread::spawn_reported(
         {
-            let calls = Arc::clone(&calls);
+            let (calls, gate) = (Arc::clone(&calls), Arc::clone(&gate));
             move || {
+                gate.pass();
                 Ok(GuideFake {
                     calls: calls.clone(),
                 })
@@ -601,13 +604,11 @@ fn guide_override_opens_driver_on_demand_and_releases_cleanly() {
         Default::default(),
     )
     .unwrap();
+    // Queue a quick press+release tap before the driver finishes opening: both transitions
+    // must be delivered in order without coalescing away the press.
     pads.set_guide_override(true);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while calls.lock().unwrap().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(*calls.lock().unwrap(), vec![true]);
     pads.set_guide_override(false);
+    gate.open();
     let deadline = Instant::now() + Duration::from_secs(2);
     while calls.lock().unwrap().len() < 2 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));

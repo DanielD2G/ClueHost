@@ -6,11 +6,11 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::{GuardedList, lock};
-use crate::hosts::Waker;
-use crate::media::Picture;
 use nightjar_core::control::ControlEvent;
 use nightjar_core::session::{Listener, Stage, VideoSetup};
+use crate::hosts::Waker;
+use crate::media::Picture;
+use super::{lock, GuardedList};
 
 /// A decoded picture waiting to be shown.
 pub struct Decoded {
@@ -75,10 +75,7 @@ pub enum Notice {
     PartyAudio(Result<nightjar_core::http::native_api::party_audio::PartyAudioState, String>),
     /// The guests of this device's game, read or changed.
     Guests(super::super::guests::GuestsAnswer),
-    Bitrate {
-        requested: u32,
-        result: Result<u32, String>,
-    },
+    Bitrate { requested: u32, result: Result<u32, String> },
     AdaptiveBitrate(Result<(u32, u32), String>),
     /// A Foundation PC turned its own bitrate controller on; None when it has none.
     HostAbr(Result<Option<nightjar_core::http::foundation::AbrConfigured>, String>),
@@ -94,10 +91,7 @@ pub enum Notice {
     /// The network watcher lost the route toward the PC.
     NetworkLost,
     /// The host's hardware readings for the overlay, answering poll `generation`.
-    HardwareMetrics {
-        generation: u32,
-        result: Result<nightjar_core::http::HardwareMetrics, nightjar_core::http::HostApiError>,
-    },
+    HardwareMetrics { generation: u32, result: Result<nightjar_core::http::HardwareMetrics, nightjar_core::http::HostApiError> },
 }
 
 #[derive(Default)]
@@ -141,8 +135,7 @@ impl Counters {
     /// Counts one received frame's header processing time; frames without one are not counted.
     pub fn count_host_latency(&self, units: u16) {
         if units != 0 {
-            self.host_latency_total
-                .fetch_add(u64::from(units), Ordering::Relaxed);
+            self.host_latency_total.fetch_add(u64::from(units), Ordering::Relaxed);
             self.host_latency_frames.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -247,11 +240,8 @@ impl Shared {
     /// frame being decoded is not queued yet, so it is never the one dropped. True if a picture
     /// was dropped.
     pub fn evict_oldest(&self) -> bool {
-        let dropped = lock(&self.pacer_backlog).pop_front().is_some()
-            || lock(&self.frames).pop_front().is_some();
-        if dropped {
-            self.counters.replaced.fetch_add(1, Ordering::Relaxed);
-        }
+        let dropped = lock(&self.pacer_backlog).pop_front().is_some() || lock(&self.frames).pop_front().is_some();
+        if dropped { self.counters.replaced.fetch_add(1, Ordering::Relaxed); }
         dropped
     }
 
@@ -259,20 +249,10 @@ impl Shared {
     pub(super) fn count_source(&self, source: super::super::pyrowave::Source) -> u8 {
         match source {
             super::super::pyrowave::Source::Frame => 0,
-            super::super::pyrowave::Source::Early => {
-                self.counters.early_frames.fetch_add(1, Ordering::Relaxed);
-                1
-            }
+            super::super::pyrowave::Source::Early => { self.counters.early_frames.fetch_add(1, Ordering::Relaxed); 1 }
             super::super::pyrowave::Source::Fallback => {
-                if self
-                    .counters
-                    .early_fallbacks
-                    .fetch_add(1, Ordering::Relaxed)
-                    == 0
-                {
-                    eprintln!(
-                        "nightjar: PyroWave: early chunks did not match the frame, decoding it whole (counted, not repeated)"
-                    );
+                if self.counters.early_fallbacks.fetch_add(1, Ordering::Relaxed) == 0 {
+                    eprintln!("nightjar: PyroWave: early chunks did not match the frame, decoding it whole (counted, not repeated)");
                 }
                 2
             }
@@ -323,9 +303,7 @@ impl Shared {
                 if pacer.is_empty() {
                     frames.pop_front();
                     self.counters.replaced.fetch_add(1, Ordering::Relaxed);
-                } else if let Some(held) =
-                    pacer.iter_mut().find(|p| p.present_us > p.decoded.ready_us)
-                {
+                } else if let Some(held) = pacer.iter_mut().find(|p| p.present_us > p.decoded.ready_us) {
                     held.present_us = held.decoded.ready_us;
                     held.hold_us = 0;
                 } else {
@@ -401,10 +379,7 @@ impl Listener for Events {
     }
 
     fn connection_terminated(&self, error: i32) {
-        if !self
-            .shared
-            .notify_from(self.attempt, Notice::Terminated(error))
-        {
+        if !self.shared.notify_from(self.attempt, Notice::Terminated(error)) {
             eprintln!("nightjar: dropped the end ({error}) of an earlier connection attempt");
         }
     }

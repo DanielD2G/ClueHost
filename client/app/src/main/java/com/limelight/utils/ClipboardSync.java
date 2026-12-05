@@ -19,6 +19,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 /**
@@ -64,6 +66,12 @@ public final class ClipboardSync {
         default ClipData readClip() { return null; }
         /** false when the write failed. */
         boolean write(String text);
+        /** Places an incoming PNG file on the clipboard via FileProvider; invokes {@code beforeSet} with the shared URI right before {@code setPrimaryClip} so synchronous listeners see it, returning the URI or null on failure. */
+        default Uri writeImage(File pngFile, Consumer<Uri> beforeSet) {
+            Uri uri = writeImage(pngFile);
+            if (uri != null && beforeSet != null) beforeSet.accept(uri);
+            return uri;
+        }
         /** Places an incoming PNG file on the clipboard via FileProvider; returns the shared URI or null on failure. */
         default Uri writeImage(File pngFile) { return null; }
         void listen(Runnable changed);
@@ -84,6 +92,7 @@ public final class ClipboardSync {
     private final boolean imagesEnabled;
     private final ImageTransport imageTransport;
     private final Executor worker;
+    private final ExecutorService ownedWorker;
     private final Executor uiExecutor;
     private boolean focused;
     private boolean waiting;
@@ -112,6 +121,7 @@ public final class ClipboardSync {
         this.imagesEnabled = imagesEnabled;
         this.imageTransport = imageTransport;
         this.worker = worker;
+        this.ownedWorker = (worker instanceof ExecutorService) ? (ExecutorService) worker : null;
         this.uiExecutor = uiExecutor;
     }
 
@@ -140,7 +150,11 @@ public final class ClipboardSync {
             @Override public boolean isRecentHash(long hash) { return MoonBridge.clipboardSyncIsRecentHash(hash); }
         };
         Handler mainHandler = new Handler(Looper.getMainLooper());
-        Executor bg = r -> new Thread(r, "ClipboardSync-IO").start();
+        ExecutorService bg = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "ClipboardSync-IO");
+            t.setDaemon(true);
+            return t;
+        });
         return new ClipboardSync(
                 context,
                 bridge,
@@ -362,12 +376,20 @@ public final class ClipboardSync {
             ClipboardImages.discard(file);
             return;
         }
-        Uri uri = clipboard.writeImage(file);
+        Uri previousWritten = lastWrittenImageUri;
+        Uri previousSeen = lastSeenImageUri;
+        Uri uri = clipboard.writeImage(file, sharedUri -> {
+            // Set before setPrimaryClip so synchronous OnPrimaryClipChangedListener never echoes.
+            lastWrittenImageUri = sharedUri;
+            lastSeenImageUri = sharedUri;
+        });
         if (uri != null) {
             lastWrittenImageUri = uri;
             lastSeenImageUri = uri;
             ClipboardImages.keepOnly(context, file);
         } else {
+            lastWrittenImageUri = previousWritten;
+            lastSeenImageUri = previousSeen;
             ClipboardImages.discard(file);
             tell(TOLD_WRITE, context.getString(R.string.clipboard_sync_write_failed));
         }
@@ -388,6 +410,9 @@ public final class ClipboardSync {
         if (running) clipboard.stopListening();
         running = false;
         waiting = false;
+        if (ownedWorker != null) {
+            ownedWorker.shutdownNow();
+        }
     }
 
     private void tell(int kind, String text) {
@@ -474,12 +499,18 @@ public final class ClipboardSync {
 
         @Override
         public Uri writeImage(File pngFile) {
+            return writeImage(pngFile, null);
+        }
+
+        @Override
+        public Uri writeImage(File pngFile, Consumer<Uri> beforeSet) {
             try {
                 Uri uri = ClipboardImages.share(context, pngFile);
                 ClipData clip = ClipData.newUri(context.getContentResolver(), BuildConfig.BRAND_NAME, uri);
                 PersistableBundle extras = new PersistableBundle();
                 extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
                 clip.getDescription().setExtras(extras);
+                if (beforeSet != null) beforeSet.accept(uri);
                 manager.setPrimaryClip(clip);
                 return uri;
             } catch (RuntimeException e) {

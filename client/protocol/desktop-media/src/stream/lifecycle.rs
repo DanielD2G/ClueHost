@@ -381,6 +381,7 @@ impl Streaming {
             keyboard_layout: None,
             clipboard_busy: false,
             clipboard_sync: None,
+            clipboard_async_tx: None,
             command_busy: false,
             last_command: None,
             audio_status: ([0; 16], Instant::now() - Duration::from_secs(1)),

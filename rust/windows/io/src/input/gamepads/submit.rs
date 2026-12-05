@@ -12,6 +12,11 @@ impl Gamepads {
         right: u8,
         sticks: &[i16; 4],
     ) -> Result<()> {
+        let buttons = if self.guide_override == Some(id) {
+            buttons | butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT
+        } else {
+            buttons
+        };
         if let Some(pad) = self.dualsenses.get(&id) {
             pad.apply(&Event::Controller {
                 id,
@@ -23,11 +28,6 @@ impl Gamepads {
             });
             return Ok(());
         }
-        let buttons = if self.guide_override == Some(id) {
-            buttons | butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT
-        } else {
-            buttons
-        };
         let buttons = profile_button_word(self.profiles.get(&id).copied(), buttons);
         let buttons = self.profile_buttons(id, buttons);
         self.backend

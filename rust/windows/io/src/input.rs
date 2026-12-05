@@ -195,6 +195,8 @@ pub struct Injector {
     touchpad_warned: Option<&'static str>,
     /// Keyboard-to-Guide-button hotkey state (`guide_button_hotkey`).
     guide_hotkey: butterpollo_input_policy::guide_hotkey::GuideHotkeyState,
+    /// Whether the connected paired client/guest has Controllers permission (`1 << 8`).
+    client_controller_allowed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -325,10 +327,22 @@ impl Injector {
             touchpad_reported: false,
             touchpad_warned: None,
             guide_hotkey: Default::default(),
+            client_controller_allowed: true,
         };
         injector.look_up(output);
         injector.start_virtual_devices();
         Ok(injector)
+    }
+    /// Updates whether the paired client/guest holds Controllers permission (`1 << 8`).
+    /// If permission is revoked while `guide_button_hotkey` is held, releases Guide cleanly.
+    pub fn set_client_controller_allowed(&mut self, allowed: bool) {
+        self.client_controller_allowed = allowed;
+        if !allowed
+            && self.guide_hotkey.release()
+            && let Some(gamepads) = &self.gamepads
+        {
+            gamepads.set_guide_override(false);
+        }
     }
     /// The keyboard layout keys the client did not normalize go with (None: the host's),
     /// read by the control loop from the device's report (0x553E) and `keyboard_layout`.
@@ -610,7 +624,10 @@ impl Injector {
         keep("touch contacts", self.cancel_touches());
         keep("pen", self.cancel_pen());
         if self.vhf_keyboard && !self.keys.is_empty() {
-            let _ = vhf_input::VHF_KEYBOARD.release_all();
+            let any_keyboard_held = HELD.lock().unwrap().keys().any(|(kbd, _)| *kbd);
+            if !any_keyboard_held {
+                let _ = vhf_input::VHF_KEYBOARD.release_all();
+            }
         }
         if self.touchpad {
             if self.vhf_touchpad {
