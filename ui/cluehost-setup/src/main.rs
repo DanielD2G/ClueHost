@@ -176,7 +176,8 @@ fn silent(job: &Job, args: &Args) -> i32 {
             for n in &outcome.notes {
                 logln!("note: {n}");
             }
-            if args.launch && args.mode() == Mode::Install {
+            // `--launch`, or an update that closed the open app: it opens again, as the user.
+            if (args.launch || outcome.reopen_app) && args.mode() == Mode::Install {
                 system::open_as_user(&job.dir.join("cluehost-app.exe"));
             }
             if outcome.restart_required {
