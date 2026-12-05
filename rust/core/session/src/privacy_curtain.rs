@@ -47,13 +47,19 @@ impl std::fmt::Display for ImagePathError {
                 )
             }
             Self::RelativePathRejected => {
-                write!(f, "privacy poster path must be an absolute local drive path")
+                write!(
+                    f,
+                    "privacy poster path must be an absolute local drive path"
+                )
             }
             Self::TraversalRejected => {
                 write!(f, "privacy poster path must not contain '..' segments")
             }
             Self::SymlinkRejected => {
-                write!(f, "privacy poster path must not traverse symbolic links or junctions")
+                write!(
+                    f,
+                    "privacy poster path must not traverse symbolic links or junctions"
+                )
             }
             Self::UnsupportedExtension => {
                 write!(f, "privacy poster must be a PNG, JPEG, or BMP image")
@@ -497,7 +503,9 @@ mod tests {
         ));
         // Canonical local drive check rejects UNC targets.
         assert!(is_absolute_local_drive_path(r"\\?\C:\Users\me\poster.png"));
-        assert!(!is_absolute_local_drive_path(r"\\?\UNC\nas\share\poster.png"));
+        assert!(!is_absolute_local_drive_path(
+            r"\\?\UNC\nas\share\poster.png"
+        ));
     }
 
     #[test]
