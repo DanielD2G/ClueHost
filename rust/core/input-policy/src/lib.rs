@@ -12,6 +12,7 @@ pub mod couch_menu;
 pub mod dsu;
 pub mod dualsense;
 pub mod haptics;
+pub mod hid_keymap;
 pub mod hotkey;
 pub mod input;
 pub mod input_latency;

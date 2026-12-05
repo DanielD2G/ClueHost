@@ -193,7 +193,7 @@ impl Injector {
                     }
                 }
                 if *button == 3 && *down && self.left_release.is_some() {
-                    let route = if self.virtual_mouse && virtual_hid::MOUSE.ready() {
+                    let route = if self.virtual_mouse_ready() {
                         MouseRoute::Virtual
                     } else {
                         MouseRoute::Injection
@@ -204,7 +204,7 @@ impl Injector {
                 }
                 let owned = self.buttons.contains(button);
                 let virtual_route = if *down {
-                    !owned && self.virtual_mouse && virtual_hid::MOUSE.ready()
+                    !owned && self.virtual_mouse_ready()
                 } else {
                     owned && self.virtual_buttons.remove(button)
                 };
@@ -350,14 +350,19 @@ impl Injector {
                 }
                 // A press Windows refuses is not held; a release is recorded
                 // even when Windows refuses it, or the key keeps repeating.
+                // Keys routed through the VHF virtual keyboard get OS-native
+                // typematic repeat from kbdhid.sys, so software repeat stays off.
                 if *down {
+                    // SAFETY: `input` was built by `self.key_scan` as `INPUT_KEYBOARD`.
+                    let vhf_key = self.virtual_keyboard_ready()
+                        && virtual_route::is_vhf_keyboard_input(unsafe { &input.Anonymous.ki });
                     return Ok(Some(Press {
                         keyboard: true,
                         id: key,
                         source,
                         flags,
                         counted: !owned,
-                        repeat: (!owned && !is_modifier(key)).then_some(modifiers),
+                        repeat: (!owned && !is_modifier(key) && !vhf_key).then_some(modifiers),
                     }));
                 }
                 self.keys.remove(&key);

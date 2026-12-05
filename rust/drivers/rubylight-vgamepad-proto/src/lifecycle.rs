@@ -28,6 +28,11 @@ mod input;
 #[cfg(test)]
 mod tests;
 mod vhf;
+pub mod vhid_input;
+#[cfg(test)]
+mod vhid_tests;
+
+pub use vhid_input::{VhidCreatePlan, VhidEndpoints, VhidKind, VhidPendingSubmit};
 
 /// Windows NTSTATUS codes returned by the driver's IOCTL and VHF handlers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +220,7 @@ pub struct DeviceState {
     pub sc26_timer_running: bool,
     pub sc26_timer_parked: bool,
     pub slots: [ControllerSlot; MAX_CONTROLLERS as usize],
+    pub vhid: VhidEndpoints,
 }
 
 impl Default for DeviceState {
@@ -231,6 +237,7 @@ impl DeviceState {
             sc26_timer_running: false,
             sc26_timer_parked: false,
             slots: core::array::from_fn(|i| ControllerSlot::new(i as u32)),
+            vhid: VhidEndpoints::new(),
         }
     }
 

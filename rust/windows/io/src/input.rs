@@ -36,6 +36,7 @@ mod steam_deck_pad;
 mod switch2_pad;
 mod touch_pen;
 mod usbip_pad;
+mod vhf_input;
 mod vigem;
 mod virtual_hid;
 mod virtual_route;
@@ -98,12 +99,12 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
     }
     if config.boolean("mouse", true)
         && config.boolean("native_touchpad", true)
-        && usbip_pad::usbip_available_cached()
+        && (vhf_input::touchpad_available() || usbip_pad::usbip_available_cached())
     {
         // A tablet's physical touchpad, as Moonlight V+'s and Foundation Sunshine's packets
         // carry it: one contact (LI_FF_TOUCHPAD_EVENTS) or a whole frame
-        // (LI_FF_TOUCHPAD_FRAME_EVENTS) each. It replays on the virtual Precision Touchpad,
-        // which needs usbip-win2; without it the client keeps its touchpad a mouse.
+        // (LI_FF_TOUCHPAD_FRAME_EVENTS) each. Replays on the first-party VHF Precision
+        // Touchpad (or usbip-win2 fallback); without either, the client keeps its touchpad a mouse.
         flags |= 0x10 | 0x20;
     }
     flags
@@ -176,6 +177,12 @@ pub struct Injector {
     /// This stream holds a share of the virtual mouse (`mouse_mode` auto or virtual_mouse):
     /// mouse input goes to it while it is plugged in.
     virtual_mouse: bool,
+    /// True when the virtual mouse is backed by the first-party VHF driver instead of usbip-win2.
+    vhf_mouse: bool,
+    /// True when physical keyboard input is routed through the first-party VHF keyboard child.
+    vhf_keyboard: bool,
+    /// True when the virtual Precision Touchpad is backed by the first-party VHF driver.
+    vhf_touchpad: bool,
     /// Whether mouse input last went to the virtual mouse, to log when that changes.
     virtual_mouse_routed: std::sync::atomic::AtomicBool,
     /// This stream holds a cursor-suppression wake reference (`virtual_hid::acquire_cursor_wake`).
@@ -307,6 +314,9 @@ impl Injector {
             inject_touch: inject_pointer,
             warnings,
             virtual_mouse: false,
+            vhf_mouse: false,
+            vhf_keyboard: false,
+            vhf_touchpad: false,
             virtual_mouse_routed: std::sync::atomic::AtomicBool::new(false),
             cursor_wake: false,
             touchpad: false,
@@ -591,8 +601,15 @@ impl Injector {
         // attempting every release even if an earlier device refused it.
         keep("touch contacts", self.cancel_touches());
         keep("pen", self.cancel_pen());
+        if self.vhf_keyboard && !self.keys.is_empty() {
+            let _ = vhf_input::VHF_KEYBOARD.release_all();
+        }
         if self.touchpad {
-            virtual_hid::TOUCHPAD.with(|pad| pad.release_all(Instant::now()));
+            if self.vhf_touchpad {
+                vhf_input::VHF_TOUCHPAD.release_all(Instant::now());
+            } else {
+                virtual_hid::TOUCHPAD.with(|pad| pad.release_all(Instant::now()));
+            }
         }
         self.keys.clear();
         self.key_sources.clear();
@@ -620,15 +637,26 @@ impl Drop for Injector {
                 DestroySyntheticPointerDevice(device);
             }
         }
-        // After the buttons above were released through it.
+        // After the buttons and keys above were released through them.
+        if self.vhf_keyboard {
+            vhf_input::VHF_KEYBOARD.release();
+        }
         if self.virtual_mouse {
-            virtual_hid::MOUSE.release();
+            if self.vhf_mouse {
+                vhf_input::VHF_MOUSE.release();
+            } else {
+                virtual_hid::MOUSE.release();
+            }
         }
         if self.cursor_wake {
             virtual_hid::release_cursor_wake();
         }
         if self.touchpad {
-            virtual_hid::TOUCHPAD.release();
+            if self.vhf_touchpad {
+                vhf_input::VHF_TOUCHPAD.release();
+            } else {
+                virtual_hid::TOUCHPAD.release();
+            }
         }
     }
 }

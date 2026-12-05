@@ -13,6 +13,7 @@ pub mod generic;
 pub mod pid_ff;
 pub mod steam_controller;
 pub mod switch_pro;
+pub mod vhid_input;
 pub mod xbox_one;
 pub mod xbox_series;
 

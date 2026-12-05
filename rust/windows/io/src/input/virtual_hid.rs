@@ -619,7 +619,9 @@ pub(super) fn wake_suppressed_cursor_if_needed() {
         restore_mouse_keys_if_saved();
         return;
     }
-    if !MOUSE.ready() || MOUSE.with(HidMouse::wake_cursor).is_none() {
+    if !super::vhf_input::VHF_MOUSE.wake_cursor()
+        && (!MOUSE.ready() || MOUSE.with(HidMouse::wake_cursor).is_none())
+    {
         enable_mouse_keys_fallback();
     }
 }

@@ -9,12 +9,15 @@
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 use rubylight_vgamepad_proto::lifecycle::{
-    DeviceState, DriverStatus, OwnerToken, PendingSubmit, matches_cm_child_instance_list,
+    DeviceState, DriverStatus, OwnerToken, PendingSubmit, VhidKind, VhidPendingSubmit,
+    matches_cm_child_instance_list,
 };
 use rubylight_vgamepad_proto::protocol::{
     self, BatteryStateRequest, ControllerIdRequest, CreateControllerRequest, FeedbackEvent,
     InputStateRequest, MAX_CONTROLLERS, MotionStateRequest, QueryInfoRequest, QueryInfoResponse,
-    SteamControllerAttributesRequest, TouchStateRequest,
+    SteamControllerAttributesRequest, TouchStateRequest, VhidKeyboardSubmitRequest,
+    VhidMouseSubmitRequest, VhidOpenTouchpadRequest, VhidSimpleRequest, VhidTouchpadStatusResponse,
+    VhidTouchpadSubmitRequest,
 };
 use wdk_sys::{
     HANDLE, HID_XFER_PACKET, NTSTATUS, ULONG, VHFHANDLE, WDF_IO_TARGET_OPEN_PARAMS, WDFDEVICE,
@@ -75,6 +78,7 @@ pub struct DeviceContext {
     vhf_target: Mutex<VhfTargetState>,
     submits_cv: Condvar,
     transfer_slots: [Mutex<Box<SlotTransfer>>; MAX_CONTROLLERS as usize],
+    vhid_transfers: [Mutex<Box<SlotTransfer>>; 3],
     pub pid_timer: PidTimer,
     pub sc26_keepalive: Sc26Keepalive,
 }
@@ -92,6 +96,7 @@ impl DeviceContext {
             }),
             submits_cv: Condvar::new(),
             transfer_slots: core::array::from_fn(|_| Mutex::new(SlotTransfer::new())),
+            vhid_transfers: core::array::from_fn(|_| Mutex::new(SlotTransfer::new())),
             pid_timer: PidTimer::new(),
             sc26_keepalive: Sc26Keepalive::new(),
         })
@@ -221,6 +226,47 @@ impl DeviceContext {
             .publish_vhf(controller_id, vhf as usize);
     }
 
+    pub fn publish_vhid(&self, kind: VhidKind, vhf: VHFHANDLE) {
+        self.state_lock
+            .lock()
+            .unwrap()
+            .vhid_publish(kind, vhf as usize);
+    }
+
+    fn vhid_prepare_transfer_locked(
+        &self,
+        state: &DeviceState,
+        pending: &VhidPendingSubmit,
+    ) -> *mut HID_XFER_PACKET {
+        let hdr = state.vhid.header(pending.kind);
+        let mut xfer = self.vhid_transfers[pending.kind.index()].lock().unwrap();
+        xfer.prepare(
+            &hdr.queue.in_flight.data,
+            pending.length as usize,
+            pending.report_id,
+        )
+    }
+
+    fn vhid_finish_submit(&self, pending: VhidPendingSubmit, pkt_ptr: *mut HID_XFER_PACKET) {
+        // SAFETY: `pending.vhf` stays live until `submits_in_flight` drops to zero; `pkt_ptr` stays valid while ready == false.
+        let st = unsafe { vhf::submit_read_report(pending.vhf as VHFHANDLE, pkt_ptr) };
+        let mut state = self.state_lock.lock().unwrap();
+        state.vhid_submit_finish(pending.kind, nt_success(st));
+        if state.vhid.header(pending.kind).submits_in_flight == 0 {
+            self.submits_cv.notify_all();
+        }
+    }
+
+    fn drain_and_delete_vhid(&self, kind: VhidKind, vhf: VHFHANDLE) {
+        {
+            let mut state = self.state_lock.lock().unwrap();
+            while state.vhid.header(kind).submits_in_flight > 0 {
+                state = self.submits_cv.wait(state).unwrap();
+            }
+        }
+        vhf::delete_sync(vhf);
+    }
+
     fn drain_and_delete_vhf(&self, controller_id: u32, vhf: VHFHANDLE) {
         {
             let mut state = self.state_lock.lock().unwrap();
@@ -246,13 +292,23 @@ impl DeviceContext {
         self.pid_timer.stop(true);
         self.sc26_keepalive.stop_and_join();
 
-        let retired = self.state_lock.lock().unwrap().begin_power_down();
+        let (retired, vhid_retired) = {
+            let mut state = self.state_lock.lock().unwrap();
+            (state.begin_power_down(), state.vhid_begin_power_down())
+        };
         for (i, token) in retired.iter().enumerate() {
             if let Some(vhf) = *token {
                 self.drain_and_delete_vhf(i as u32, vhf as VHFHANDLE);
             }
         }
-        self.state_lock.lock().unwrap().finish_power_down(&retired);
+        for kind in VhidKind::ALL {
+            if let Some(vhf) = vhid_retired[kind.index()] {
+                self.drain_and_delete_vhid(kind, vhf as VHFHANDLE);
+            }
+        }
+        let mut state = self.state_lock.lock().unwrap();
+        state.finish_power_down(&retired);
+        state.vhid_finish_power_down(&vhid_retired);
     }
 
     pub fn on_release_or_cleanup(&self, label: &str, forget_target: bool) {
@@ -266,15 +322,22 @@ impl DeviceContext {
         self.pid_timer.stop(true);
         self.sc26_keepalive.stop_and_join();
 
-        let handles = {
+        let (handles, vhid_handles) = {
             let mut state = self.state_lock.lock().unwrap();
-            state.begin_stop_all()
+            (state.begin_stop_all(), state.vhid_begin_stop_all())
         };
         for (i, token) in handles.iter().enumerate() {
             if let Some(vhf) = *token {
                 self.drain_and_delete_vhf(i as u32, vhf as VHFHANDLE);
                 let mut state = self.state_lock.lock().unwrap();
                 state.finish_stop_slot(i as u32);
+            }
+        }
+        for kind in VhidKind::ALL {
+            if let Some(vhf) = vhid_handles[kind.index()] {
+                self.drain_and_delete_vhid(kind, vhf as VHFHANDLE);
+                let mut state = self.state_lock.lock().unwrap();
+                state.vhid_finish_stop(kind);
             }
         }
         let close_target = {
@@ -304,10 +367,14 @@ impl DeviceContext {
         let _gate = self.lifetime_gate.read().unwrap();
         let _control = self.control_lock.lock().unwrap();
         let mut tokens = [None; MAX_CONTROLLERS as usize];
+        let mut vhid_tokens = [None; 3];
         {
             let mut state = self.state_lock.lock().unwrap();
             for (i, slot) in tokens.iter_mut().enumerate() {
                 *slot = state.begin_destroy_owned(owner, i as u32);
+            }
+            for kind in VhidKind::ALL {
+                vhid_tokens[kind.index()] = state.vhid_begin_close_owned(owner, kind);
             }
         }
         for (i, token) in tokens.iter().enumerate() {
@@ -315,6 +382,13 @@ impl DeviceContext {
                 self.drain_and_delete_vhf(i as u32, vhf as VHFHANDLE);
                 let mut state = self.state_lock.lock().unwrap();
                 state.finish_destroy_owned(i as u32, owner);
+            }
+        }
+        for kind in VhidKind::ALL {
+            if let Some(vhf) = vhid_tokens[kind.index()] {
+                self.drain_and_delete_vhid(kind, vhf as VHFHANDLE);
+                let mut state = self.state_lock.lock().unwrap();
+                state.vhid_finish_close_owned(kind, owner);
             }
         }
     }
@@ -327,6 +401,53 @@ impl DeviceContext {
             self.prepare_submit_locked(&state, pending, now, unpark)
         };
         self.finish_and_arm(prepared, arm_delay);
+    }
+
+    pub fn handle_vhid_ready(&self, kind: VhidKind) {
+        let prepared = {
+            let mut state = self.state_lock.lock().unwrap();
+            state.vhid_on_ready(kind).map(|p| {
+                let pkt = self.vhid_prepare_transfer_locked(&state, &p);
+                (p, pkt)
+            })
+        };
+        if let Some((p, pkt)) = prepared {
+            self.vhid_finish_submit(p, pkt);
+        }
+    }
+
+    pub fn handle_vhid_get_input_report(
+        &self,
+        kind: VhidKind,
+        report_id: u8,
+        out: &mut [u8],
+    ) -> Result<usize, NTSTATUS> {
+        let state = self.state_lock.lock().unwrap();
+        state
+            .vhid_on_get_input_report(kind, report_id, out)
+            .map_err(DriverStatus::ntstatus)
+    }
+
+    pub fn handle_vhid_get_feature(
+        &self,
+        kind: VhidKind,
+        report_id: u8,
+        out: &mut [u8],
+    ) -> Result<usize, NTSTATUS> {
+        let state = self.state_lock.lock().unwrap();
+        state
+            .vhid_on_get_feature(kind, report_id, out)
+            .map_err(DriverStatus::ntstatus)
+    }
+
+    pub fn handle_vhid_set_feature(&self, kind: VhidKind, report_id: u8, data: &[u8]) -> NTSTATUS {
+        let mut state = self.state_lock.lock().unwrap();
+        state.vhid_on_set_feature(kind, report_id, data).ntstatus()
+    }
+
+    pub fn handle_vhid_write_report(&self, kind: VhidKind, report_id: u8, data: &[u8]) -> NTSTATUS {
+        let mut state = self.state_lock.lock().unwrap();
+        state.vhid_on_write_report(kind, report_id, data).ntstatus()
     }
 
     pub fn handle_vhf_get_input_report(
@@ -438,6 +559,28 @@ impl DeviceContext {
             protocol::IOCTL_SET_STEAM_CONTROLLER_ATTRIBUTES => {
                 self.ioctl_set_sc_attributes(request, owner)
             }
+            protocol::IOCTL_VHID_OPEN_KEYBOARD => {
+                self.ioctl_vhid_open(request, owner, VhidKind::Keyboard)
+            }
+            protocol::IOCTL_VHID_CLOSE_KEYBOARD => {
+                self.ioctl_vhid_close(request, owner, VhidKind::Keyboard)
+            }
+            protocol::IOCTL_VHID_SUBMIT_KEYBOARD => self.ioctl_vhid_submit_keyboard(request, owner),
+            protocol::IOCTL_VHID_OPEN_MOUSE => {
+                self.ioctl_vhid_open(request, owner, VhidKind::Mouse)
+            }
+            protocol::IOCTL_VHID_CLOSE_MOUSE => {
+                self.ioctl_vhid_close(request, owner, VhidKind::Mouse)
+            }
+            protocol::IOCTL_VHID_SUBMIT_MOUSE => self.ioctl_vhid_submit_mouse(request, owner),
+            protocol::IOCTL_VHID_OPEN_TOUCHPAD => {
+                self.ioctl_vhid_open(request, owner, VhidKind::Touchpad)
+            }
+            protocol::IOCTL_VHID_CLOSE_TOUCHPAD => {
+                self.ioctl_vhid_close(request, owner, VhidKind::Touchpad)
+            }
+            protocol::IOCTL_VHID_SUBMIT_TOUCHPAD => self.ioctl_vhid_submit_touchpad(request, owner),
+            protocol::IOCTL_VHID_QUERY_TOUCHPAD => self.ioctl_vhid_query_touchpad(request, owner),
             _ => request.complete(STATUS_INVALID_DEVICE_REQUEST),
         }
     }
@@ -752,6 +895,242 @@ impl DeviceContext {
             Err(st) => st,
         };
         request.complete(status);
+    }
+
+    fn ioctl_vhid_open(self: &Arc<Self>, request: Request, owner: OwnerToken, kind: VhidKind) {
+        let touchpad_dims = if kind == VhidKind::Touchpad {
+            match read_exact(
+                &request,
+                VhidOpenTouchpadRequest::WIRE_SIZE,
+                VhidOpenTouchpadRequest::from_bytes,
+            ) {
+                Ok(req) => Some(req),
+                Err(st) => {
+                    request.complete(st);
+                    return;
+                }
+            }
+        } else {
+            if let Err(st) = read_exact(
+                &request,
+                VhidSimpleRequest::WIRE_SIZE,
+                VhidSimpleRequest::from_bytes,
+            ) {
+                request.complete(st);
+                return;
+            }
+            None
+        };
+
+        let _gate = self.lifetime_gate.read().unwrap();
+        let _control = self.control_lock.lock().unwrap();
+        let file_handle = match self.ensure_vhf_target_open() {
+            Ok(h) => h,
+            Err(st) => {
+                request.complete(st);
+                return;
+            }
+        };
+        let (plan, descriptor) = {
+            let mut state = self.state_lock.lock().unwrap();
+            match state.vhid_begin_open(owner, kind, touchpad_dims) {
+                Ok(plan) => {
+                    let desc = state.vhid.descriptor_bytes(kind).to_vec();
+                    (plan, desc)
+                }
+                Err(ds) => {
+                    request.complete(ds.ntstatus());
+                    return;
+                }
+            }
+        };
+
+        match vhf::create_and_start_vhid(file_handle, self, &plan, &descriptor) {
+            Ok((vhf, start_st)) => {
+                let committed = {
+                    let mut state = self.state_lock.lock().unwrap();
+                    state.vhid_commit_start(kind, owner, nt_success(start_st))
+                };
+                if committed {
+                    dbglog!("created VHF input child {:?}", kind);
+                    request.complete(STATUS_SUCCESS);
+                } else {
+                    self.drain_and_delete_vhid(kind, vhf);
+                    let mut state = self.state_lock.lock().unwrap();
+                    state.vhid_release_starting(kind, owner);
+                    request.complete(if nt_success(start_st) {
+                        DriverStatus::Cancelled.ntstatus()
+                    } else {
+                        start_st
+                    });
+                }
+            }
+            Err(st) => {
+                let mut state = self.state_lock.lock().unwrap();
+                state.vhid_release_starting(kind, owner);
+                dbglog!("create_and_start_vhid failed for {:?}: {st:#x}", kind);
+                request.complete(st);
+            }
+        }
+    }
+
+    fn ioctl_vhid_close(&self, request: Request, owner: OwnerToken, kind: VhidKind) {
+        if let Err(st) = read_exact(
+            &request,
+            VhidSimpleRequest::WIRE_SIZE,
+            VhidSimpleRequest::from_bytes,
+        ) {
+            request.complete(st);
+            return;
+        }
+        let _gate = self.lifetime_gate.read().unwrap();
+        let _control = self.control_lock.lock().unwrap();
+        let vhf = {
+            let mut state = self.state_lock.lock().unwrap();
+            match state.vhid_begin_close_checked(owner, kind) {
+                Ok(token) => token,
+                Err(ds) => {
+                    request.complete(ds.ntstatus());
+                    return;
+                }
+            }
+        };
+        if let Some(vhf) = vhf {
+            self.drain_and_delete_vhid(kind, vhf as VHFHANDLE);
+            let mut state = self.state_lock.lock().unwrap();
+            state.vhid_finish_close_owned(kind, owner);
+        }
+        request.complete(STATUS_SUCCESS);
+    }
+
+    fn ioctl_vhid_submit_keyboard(&self, request: Request, owner: OwnerToken) {
+        let req = match read_exact(
+            &request,
+            VhidKeyboardSubmitRequest::WIRE_SIZE,
+            VhidKeyboardSubmitRequest::from_bytes,
+        ) {
+            Ok(r) => r,
+            Err(st) => {
+                request.complete(st);
+                return;
+            }
+        };
+        let _gate = self.lifetime_gate.read().unwrap();
+        let prepared = {
+            let mut state = self.state_lock.lock().unwrap();
+            match state.vhid_submit_keyboard(owner, &req) {
+                Ok(pending) => Ok(pending.map(|p| {
+                    let pkt = self.vhid_prepare_transfer_locked(&state, &p);
+                    (p, pkt)
+                })),
+                Err(ds) => Err(ds.ntstatus()),
+            }
+        };
+        match prepared {
+            Ok(pkt) => {
+                if let Some((p, pkt_ptr)) = pkt {
+                    self.vhid_finish_submit(p, pkt_ptr);
+                }
+                request.complete(STATUS_SUCCESS);
+            }
+            Err(st) => request.complete(st),
+        }
+    }
+
+    fn ioctl_vhid_submit_mouse(&self, request: Request, owner: OwnerToken) {
+        let req = match read_exact(
+            &request,
+            VhidMouseSubmitRequest::WIRE_SIZE,
+            VhidMouseSubmitRequest::from_bytes,
+        ) {
+            Ok(r) => r,
+            Err(st) => {
+                request.complete(st);
+                return;
+            }
+        };
+        let _gate = self.lifetime_gate.read().unwrap();
+        let prepared = {
+            let mut state = self.state_lock.lock().unwrap();
+            match state.vhid_submit_mouse(owner, &req) {
+                Ok(pending) => Ok(pending.map(|p| {
+                    let pkt = self.vhid_prepare_transfer_locked(&state, &p);
+                    (p, pkt)
+                })),
+                Err(ds) => Err(ds.ntstatus()),
+            }
+        };
+        match prepared {
+            Ok(pkt) => {
+                if let Some((p, pkt_ptr)) = pkt {
+                    self.vhid_finish_submit(p, pkt_ptr);
+                }
+                request.complete(STATUS_SUCCESS);
+            }
+            Err(st) => request.complete(st),
+        }
+    }
+
+    fn ioctl_vhid_submit_touchpad(&self, request: Request, owner: OwnerToken) {
+        let req = match read_exact(
+            &request,
+            VhidTouchpadSubmitRequest::WIRE_SIZE,
+            VhidTouchpadSubmitRequest::from_bytes,
+        ) {
+            Ok(r) => r,
+            Err(st) => {
+                request.complete(st);
+                return;
+            }
+        };
+        let _gate = self.lifetime_gate.read().unwrap();
+        let prepared = {
+            let mut state = self.state_lock.lock().unwrap();
+            match state.vhid_submit_touchpad(owner, &req) {
+                Ok(pending) => Ok(pending.map(|p| {
+                    let pkt = self.vhid_prepare_transfer_locked(&state, &p);
+                    (p, pkt)
+                })),
+                Err(ds) => Err(ds.ntstatus()),
+            }
+        };
+        match prepared {
+            Ok(pkt) => {
+                if let Some((p, pkt_ptr)) = pkt {
+                    self.vhid_finish_submit(p, pkt_ptr);
+                }
+                request.complete(STATUS_SUCCESS);
+            }
+            Err(st) => request.complete(st),
+        }
+    }
+
+    fn ioctl_vhid_query_touchpad(&self, request: Request, owner: OwnerToken) {
+        if let Err(st) = request.check_output_len(VhidTouchpadStatusResponse::WIRE_SIZE) {
+            request.complete(st);
+            return;
+        }
+        if let Err(st) = read_exact(
+            &request,
+            VhidSimpleRequest::WIRE_SIZE,
+            VhidSimpleRequest::from_bytes,
+        ) {
+            request.complete(st);
+            return;
+        }
+        let res = self
+            .state_lock
+            .lock()
+            .unwrap()
+            .vhid_query_touchpad(owner)
+            .map_err(DriverStatus::ntstatus);
+        match res {
+            Ok(status) => match request.copy_to_output(&status.to_bytes()) {
+                Ok(written) => request.complete_with_info(STATUS_SUCCESS, written),
+                Err(st) => request.complete(st),
+            },
+            Err(st) => request.complete(st),
+        }
     }
 }
 
