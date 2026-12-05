@@ -182,6 +182,42 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Rubylight 7.4 transport, crypto and recovery ports from Punktfunk
+
+Rubylight 7.4's parity work ([design](../docs/designs/30-r71-parity.md)) ports or adapts parts of [Punktfunk](https://github.com/punktfunk/punktfunk) (upstream [git.unom.io/unom/punktfunk](https://git.unom.io/unom/punktfunk)) by Enrico Bühler (unom), version 0.48.0 at commit `f197660`. Punktfunk is licensed MIT OR Apache-2.0; Rubylight uses it under the MIT License below, and the ported code is distributed as part of Rubylight under GPL-3.0-only. Both upstream texts are kept in `third-party/licenses/punktfunk-LICENSE-MIT.txt` and `third-party/licenses/punktfunk-LICENSE-APACHE.txt`. `NOTICE` lists every part with its Punktfunk source files and the Rubylight files it lands in, and each ported file names Punktfunk in its header comment. In short:
+
+| Area | Punktfunk source | Rubylight |
+| --- | --- | --- |
+| GF(2^16) video FEC | `crates/core/punktfunk-core/src/fec/gf16.rs`, `fec/mod.rs` | `client/protocol/core/src/fec_gf16.rs`, `client/protocol/client/src/fec_gf16.rs`, `rust/core/media-policy/src/fec_gf16.rs` |
+| Lossless 16/24-bit PCM, loss-gated audio redundancy | `crates/core/punktfunk-core/src/audio/pcm.rs`, `audio/recovery.rs` | `client/protocol/core/src/audio_ext.rs`, `rust/core/media-policy/src/audio_passthrough.rs` |
+| Certificate-bound SPAKE2 PIN pairing, ChaCha20-Poly1305 session cipher | `crates/core/punktfunk-core/src/quic/pake.rs`, `quic/pairing.rs`, `crypto.rs` | `rust/core/crypto/src/spake2.rs`, `rust/core/crypto/src/aead_media.rs`, `client/protocol/wire/src/spake2.rs`, `client/protocol/wire/src/aead_media.rs` |
+| Deterministic bitrate and pacing simulator | `crates/core/punktfunk-core/src/abr/sim/` | `rust/core/media-policy/src/abr_sim/` |
+| Post-loss recovery gate, client-acknowledged long-term references | `crates/core/punktfunk-core/src/reanchor.rs`, `crates/client/punktfunk-ffi/src/reanchor.rs`, `crates/host/pf-encode-core` | `client/protocol/policy/src/reanchor_gate.rs`, `rust/core/media-policy/src/ltr.rs` |
+
+Dependencies these ports bring are recorded in `rust-dependencies.json` and `Cargo.lock`, not ported: `reed-solomon-simd` 3.1 (MIT, Anders Trier Olesen; a port of Christopher A. Taylor's Leopard-RS, BSD-3-Clause) for GF(2^16) in `butterpollo-media-policy` and `nightjar-core`, `spake2` (MIT OR Apache-2.0) and `chacha20poly1305` (Apache-2.0 OR MIT). Punktfunk's vendored `fec-rs` (BSD-2-Clause, Hans Gaiser) is not used; Rubylight keeps its own GF(2^8) Reed-Solomon. The MIT notice under which Rubylight uses Punktfunk:
+
+MIT License
+
+Copyright (c) 2026 unom - Enrico Bühler
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ## SADIE II HRTF data
 
 Headphone surround renders with head-related impulse responses derived from the SADIE II database (subject D1, the Neumann KU100 dummy head, 48 kHz), Copyright 2018, University of York, AudioLab, Department of Electronic Engineering, licensed under the Apache License, Version 2.0: [Zenodo record 10886409](https://zenodo.org/records/10886409), file `D1_HRIR_SOFA.zip`. Rubylight changed them: it picked nine horizontal directions, applied diffuse-field equalization, made each filter minimum phase with its measured arrival time, symmetrized the left and right halves, trimmed the common onset and shortened them to 256 taps. `rust/tools/hrir/generate.py` makes `rust/core/media-policy/src/audio_dsp/hrir_sadie2_ku100_48k.bin` from the original download and records each step in its `.json` manifest; the upstream license is also in `rust/core/media-policy/src/audio_dsp/LICENSE-SADIE-II.txt`.

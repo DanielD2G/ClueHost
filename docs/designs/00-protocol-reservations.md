@@ -121,3 +121,119 @@ Zero collision with `RUBYLIGHT_7_CONTROL_IDS = 0x5548..=0x554F`, `INPUT_DECK_VIR
 | `0x5540` request, v2 `flags` | bit 1 `CURSOR_REQUEST_FLAG_WANT_STATE` | Valid only with bit 0 (positions); a version 2 host ignores it. Bits 2..7 stay 0. |
 | `0x5542` version 2 | 20-byte cursor state (`cursor_shape::CursorState`): `0 version = 2`, `1 flags` (bit 0 `VISIBLE`, bit 1 `CLIPPED`, bit 2 `COMPOSITED`), `2 x_norm u16`, `4 y_norm u16`, `6 reserved u16`, `8 seq u32`, `12..20` clip left/top/right/bottom `u16` (inclusive, normalized like positions) | Sent only to a client that set bit 1. Position-only changes go unreliable; changes of a flag or the clip go both unreliable and reliable with the same `seq`. `0x5542` keeps its id (`ids.rs`: "cursor position and state"). |
 | `HostCapabilities::Feature` | `AutomaticMouse` / Java `AUTOMATIC_MOUSE` | Proven by `CursorShapeVersion >= 3`. |
+
+## 10. Rubylight 7.4 Parity Reservations ([`30-r71-parity.md`](30-r71-parity.md))
+
+Reserved originally 2026-11-29 and reconciled for Rubylight 7.4.0. Same invariants as §1: `PROTOCOL_VERSION` and `API_VERSION = 1` unchanged, every client extra gated by `HostCapabilities`, a client that asks for nothing new sees nothing new, and each entry lands with its client side. Names marked *(in code)* are implemented in Wave 1.
+
+### 10.1 Control-Stream Message IDs (`client/protocol/core/src/ids.rs`)
+
+Add `pub const RUBYLIGHT_71_CONTROL_IDS: RangeInclusive<u16> = 0x5550..=0x555F;` when the first `0x555x` message lands, extend `reserved_ids_stay_free` to accept the new range, and add a range test listing one id per line. Verified free: `CONTROL_IDS` and `RESERVED_CONTROL_IDS` hold nothing in `0x5550..=0x555F`; every id keeps bit 15 (`HAPTICS_CAPABILITY`) clear and stays out of `OTHER_CLIENTS_CONTROL_IDS = 0x5506..=0x5510`. Note: Automatic mouse mode shipped in 7.2.0 via `CursorShapeVersion` 3 (§9) without consuming `0x5554`.
+
+| ID | Constant & Module (`client/protocol/core/src/`) | Wave / Item | Direction | Delivery | Summary |
+| --- | --- | --- | --- | --- | --- |
+| `0x0350` | *(stock, Sunshine family)* `SS_LTR_FRAME_ACK`, already sent by `client/protocol/client/src/control/wire.rs::ptype::LTR_FRAME_ACK` | W1 acked long-term references | Client → Host | Reliable (urgent channel) | **No new id.** Register it in `CONTROL_IDS` as `"LTR frame ack"`; the host honours it and marks LTR frames via `extra_flags` bit `0x1` when the client opts in with `rlLtrAck=1`. |
+| `0x5550` | `stream_stats::STREAM_STATS_MESSAGE_TYPE` | W4 live statistics | Host → Client | Unreliable, 1 Hz | Host stage p50/p95 (capture, convert, encode, packetize, send), encoder bitrate, FEC scheme and percentage, bitrate controller verdict. Drives the HUD and the statistics file. |
+| `0x5551` | `recovery_anchor::RECOVERY_ANCHOR_MESSAGE_TYPE` | W1/W4 recovery gate | Host → Client | Reliable | `{frame_index: u32, kind: u8}`: IDR, acknowledged-LTR anchor, intra-refresh wave start, intra-refresh wave close. Lets the client's recovery gate lift only on a proven anchor. |
+| `0x5552` | `display_disturbance::DISPLAY_DISTURBANCE_MESSAGE_TYPE` | W2 display immunity | Host → Client | Reliable | `{phase: u8 (disturbed, recovering, recovered, failed), cause: u8, hold_ms: u16}`: the PC's display changed under the stream; the client holds the last picture and shows a quiet notice instead of a black frame. |
+| `0x5553` | `pad_audio::PAD_AUDIO_MESSAGE_TYPE` | W3 DualSense pad audio | Host → Client | Unreliable | `{slot: u8, seq: u16, opus}`: four-channel 48 kHz Opus (speaker pair, haptic voice-coil pair) for one controller slot. Beside, not replacing, `0x5601` haptics and `0x5602` speaker PCM. |
+| `0x5554` | *(Free — Automatic mouse mode shipped via §9 `CursorShapeVersion` 3)* | — | — | — | Kept free. |
+| `0x5555` | `copilot::COPILOT_MESSAGE_TYPE` | W3 co-pilot | Bidirectional | Reliable | Join, leave and state of a co-pilot: a second device's controller merged into an existing player slot. |
+| `0x5556` | `access::ACCESS_UPDATE_MESSAGE_TYPE` | W5 expiring access | Host → Client | Reliable | `{remaining_s: u32 (0 = permanent), grants: u32, warning: u8 (none, five_minutes, one_minute, ended)}`. |
+| `0x5557` | `glass_clock::GLASS_CLOCK_MESSAGE_TYPE` | W4 glass clock | Client → Host | Unreliable, 1 Hz | Client on-glass present samples (p50/p95 decode-to-glass, unshown count, estimate flag) so host statistics show the whole path. |
+| `0x5558..=0x555F` | *(Reserved in `RESERVED_CONTROL_IDS`)* | Headroom | — | — | Asserted unused in `ids.rs::tests::reserved_ids_stay_free`. |
+
+### 10.2 Video Header Bits & Input Magics
+
+| Surface | Value | Wave / Item | Summary |
+| --- | --- | --- | --- |
+| Video packet header byte 26, flag `0x20` *(in code)* | multi-FEC / GF(2^16) block | W1 GF(2^16) FEC | Set only on streams whose ANNOUNCE chose GF(2^16); stock streams keep the byte unchanged. |
+| Video packet header byte 27, flag `0x01` *(in code)* | `EXTRA_FLAG_LTR_FRAME` | W1 acked LTR | Set on AMF long-term reference frames when `rlLtrAck=1` is negotiated, prompting clients to send `0x0350` (`SS_LTR_FRAME_ACK`). |
+| Input magics | *(none)* | — | Reuses existing magics (`0x5500_0002` touch, `0x5500_0009`/`0x5500_000A` touchpad, `0x5500_0004`..`0x5500_0007` controller, `0x5500_0080` identity). Next free stays `0x5500_0082`. |
+
+### 10.3 `/serverinfo` Elements, RTSP `DESCRIBE` / `ANNOUNCE`, and Launch Parameters
+
+All fields are filled from `rust/core/media-policy/src/extensions.rs` (`Offered`) only when the host has the capability on and ready.
+
+| Item | `/serverinfo` Element | Value | `DESCRIBE` Line | `ANNOUNCE` / Launch Opt-In |
+| --- | --- | --- | --- | --- |
+| W1 GF(2^16) FEC | `FecGf16Version` *(in code)* | `1` | `a=x-rl-video.fecGf16:1` *(in code)* | ANNOUNCE `x-rl-video[0].fecGf16:1` *(in code)* |
+| W1 Hi-Res PCM | `AudioHiResPcmVersion` *(in code)* | `1` | `a=x-rl-audio.pcmFormats:<maxHz>,<maxBits>` *(in code)* | ANNOUNCE `x-rl-audio.pcmFormat:<Hz>,<bits>` *(in code)* |
+| W1/W3 loss-gated audio redundancy | *(rides `AudioHiResPcmVersion`)* | — | *(none)* | ANNOUNCE `x-rl-audio.redundancy:1` *(in code)*; gating reads the existing loss statistics (`0x0201`) and transport feedback (`0x5547`) |
+| W1 SPAKE2 pairing | `PairingPakeVersion` *(in code)* | `1` | *(none)* | HTTPS routes in §10.5 |
+| W1 ChaCha20-Poly1305 / AEAD audio | `SessionCiphers` *(in code)* | mask: `1` AES-128-GCM (implied), `2` ChaCha20-Poly1305, `4` AEAD audio and microphone | `a=x-rl-cipher:<mask>` | ANNOUNCE `x-rl-cipher.choice:<one bit>`, `x-rl-audio.aead:1`. ChaCha key: HKDF-SHA256(ikm = `rikey`, salt = `rikeyid` big-endian, info = `"rubylight chacha20-poly1305 v1"`), 32 bytes |
+| W1 acked long-term references | `LtrAckVersion` *(in code)* | `1` | *(stock `0x0350`)* | Launch `rlLtrAck=1` |
+| W1/W4 recovery anchors | `RecoveryAnchorVersion` | `1` | `a=x-rl-control:0x5551` | Launch `rlRecoveryAnchor=1` |
+| W2 display immunity notice | `DisplayNoticeVersion` | `1` | `a=x-rl-control:0x5552` | Launch `rlDisplayNotice=1` |
+| W2 physical display size (EDID DPI) | `DisplayPhysicalSizeVersion` | `1` | *(none)* | Launch `rlDisplayMm=<w>x<h>` (millimetres, each `50..=3000`; anything else is refused at launch) |
+| W3 DualSense pad audio | `PadAudioVersion` | `1` | `a=x-rl-control:0x5553` | Launch `rlPadAudio=1` |
+| W3 co-pilot | `CopilotVersion` | `1` | `a=x-rl-control:0x5555` | Launch `rlCopilot=1` |
+| W4 live statistics & glass clock | `StreamStatsVersion` | `1` | `a=x-rl-control:0x5550,0x5557` | Launch `rlStreamStats=1` |
+| W4 all monitors | `AllMonitorsVersion` | `1` | *(none)* | Launch `rlCaptureAll=1` (desktop streams only; refused with an app) |
+| W4 match window | *(reuses `0x5532` reconfigure + `DisplayScaleVersion`)* | — | — | None |
+| W5 expiring access | *(via native `session.access`)* | — | `a=x-rl-control:0x5556` | Launch `rlAccessNotice=1` |
+| W5 Request Access | `RequestAccessVersion` | `1` | *(none)* | HTTPS routes in §10.5 |
+
+### 10.4 Native API v1 Features & Routes (`client/protocol/native-api/src/`, `rust/host/web/src/native_api/`)
+
+All under `/api/native/v1`, same authentication, permission and error rules as §5.
+
+| Item | `feature::*` Constant & Wire String | Routes | Required Permission |
+| --- | --- | --- | --- |
+| W5 host events | `HOST_EVENTS = "host.events"` | `GET /events` (SSE, `text/event-stream`, `?since=<seq>`, `Last-Event-ID`) | `view` (events of the caller's own sessions), `host_control` (all) |
+| W5 expiring access | `SESSION_ACCESS = "session.access"` | `GET /session/access` | any paired device (its own grant) |
+| W5 Request Access approval | `ACCESS_REQUESTS = "access.requests"` | `GET /access/requests`, `POST /access/requests/{id}/approve`, `POST /access/requests/{id}/deny` | `host_control` |
+| W5 take turns | `TAKE_TURNS = "session.take_turns"` | `GET /session/accounts`, `POST /session/accounts/switch` | `launch` |
+| W5 shared stream overrides | `SHARED_OVERRIDES = "stream.shared_overrides"` | `GET /stream/overrides`, `PUT /stream/overrides/shared` *(64 KiB body limit, §1.6)*, `DELETE /stream/overrides/shared` | `list` (read), `launch` (write the caller's own), `host_control` (write for every device) |
+| W4 live statistics | `STREAM_STATS = "stream.stats"` | `GET /stream/stats` | `view` or `launch` |
+| W2/W4 display map | `DISPLAY_MAP = "display.map"` | `GET /display/map` | `view` |
+
+### 10.5 Other HTTP Routes
+
+| Route | Port / Auth | Item | Summary |
+| --- | --- | --- | --- |
+| `POST /access/v1/pake/start`, `POST /access/v1/pake/finish` | HTTPS stream port; unpaired TLS client certificate | W1 SPAKE2 pairing | Certificate-fingerprint-bound SPAKE2 PIN exchange; 5 attempts per PIN, then the PIN is void. |
+| `POST /access/v1/request`, `GET /access/v1/request/{id}` | HTTPS stream port; unpaired TLS client certificate | W5 Request Access | A device asks to pair without a PIN; the answer carries a six-digit device code shown on both screens; the admin approves in the console or from a device with `host_control`. |
+| `GET /api/v1/events` | Console: sign-in or API token scope `events` | W5 host events | SSE stream of host lifecycle events. The first versioned console route: its JSON is additive-only within `schema_version`. |
+| `GET /api/hooks`, `POST /api/hooks`, `POST /api/hooks/delete`, `POST /api/hooks/test` | Console: sign-in or token scope `hooks` | W5 command hooks | Command hooks beside `/api/webhooks`; an `elevated` hook needs the CLI opt-in (`butterpollo.exe hooks allow-elevated on`), never the console or the API. |
+| `POST /api/holds/{token}/release` | Console: sign-in or token scope `hooks` | W5 launch holds | A hook or automation releases a launch it holds. |
+| `GET /api/displays/map`, `POST /api/displays/map` | Console | W5 display map | Interactive arrangement of physical and virtual displays, journaled like every display change. |
+| `POST /api/perf/record`, `GET /api/perf/records`, `GET /api/perf/records/{id}`, `DELETE /api/perf/records/{id}` | Console | W5 performance recorder | Start and stop a timing record of a live stream; list, read and delete records. |
+| `GET /api/controllers/live` | Console | W5 controller view | SSE stream of the live controller state for the console's controller view. |
+| `GET /api/access/requests`, `POST /api/access/requests/{id}/approve`, `POST /api/access/requests/{id}/deny`, `POST /api/clients/access` | Console | W5 Request Access, expiring access | Approve or deny waiting devices; set a device's access expiry. |
+| `GET /play/ws`, `GET /guest/ws` | Browser play | W4 WebSocket fallback | WebSocket transport for browser play where WebRTC's UDP is blocked. |
+
+### 10.6 Host Event Names (`GET /api/v1/events`, `GET /api/native/v1/events`, hooks)
+
+Existing webhook names stay as they are (`pairing.paired`, `pairing.unpaired`, `app.started`, `app.stopped`, `power.restart`, `power.shutdown`, `webhook.test`, … in `rust/core/session/src/webhook.rs`). New names: `stream.started`, `stream.ended`, `game.launching` (holdable), `access.requested`, `access.expiring`, `access.ended`, `host.sleeping`, `host.waking`, `display.disturbed`, `display.recovered`, `console.switching` (take turns).
+
+### 10.7 Nightjar `HostCapabilities::Feature` Mapping
+
+Added in lockstep to `client/protocol/policy/src/http/capabilities/types.rs` (`Feature`, `Feature::ALL`, `Evidence`), `capabilities.rs` (`with_native`) and `HostCapabilities.java`, with recorded fixtures in `client/app/src/test/resources/protocol/capabilities/`.
+
+| Item | Rust `Feature` / Java `HostCapabilities.Feature` | Proven By |
+| --- | --- | --- |
+| W1 | `Gf16Fec` / `GF16_FEC` | `FecGf16Version >= 1` |
+| W1 | `HiResPcm` / `HI_RES_PCM` | `AudioHiResPcmVersion >= 1` |
+| W1 | `AudioRedundancy` / `AUDIO_REDUNDANCY` | `AudioHiResPcmVersion >= 1` |
+| W1 | `PakePairing` / `PAKE_PAIRING` | `PairingPakeVersion >= 1` |
+| W1 | `ChaChaCipher` / `CHACHA_CIPHER` | `SessionCiphers & 2` |
+| W1 | `AeadAudio` / `AEAD_AUDIO` | `SessionCiphers & 4` |
+| W1 | `AckedLtr` / `ACKED_LTR` | `LtrAckVersion >= 1` |
+| W1/W4 | `RecoveryAnchor` / `RECOVERY_ANCHOR` | `RecoveryAnchorVersion >= 1` |
+| W2 | `DisplayNotice` / `DISPLAY_NOTICE` | `DisplayNoticeVersion >= 1` |
+| W2 | `DisplayPhysicalSize` / `DISPLAY_PHYSICAL_SIZE` | `DisplayPhysicalSizeVersion >= 1` |
+| W3 | `PadAudio` / `PAD_AUDIO` | `PadAudioVersion >= 1` |
+| W3 | `Copilot` / `COPILOT` | `CopilotVersion >= 1` |
+| W4 | `StreamStats` / `STREAM_STATS` | `StreamStatsVersion >= 1` (native `stream.stats` adds the snapshot route) |
+| W4 | `AllMonitors` / `ALL_MONITORS` | `AllMonitorsVersion >= 1` |
+| W2/W4 | `DisplayMap` / `DISPLAY_MAP` | native `display.map` |
+| W5 | `HostEvents` / `HOST_EVENTS` | native `host.events` |
+| W5 | `ExpiringAccess` / `EXPIRING_ACCESS` | native `session.access` |
+| W5 | `RequestAccess` / `REQUEST_ACCESS` | `RequestAccessVersion >= 1` (approving from a device also needs native `access.requests` and `host_control`) |
+| W5 | `TakeTurns` / `TAKE_TURNS` | native `session.take_turns` and `launch` |
+| W5 | `SharedStreamOverrides` / `SHARED_STREAM_OVERRIDES` | native `stream.shared_overrides` |
+
+### 10.8 Items Requiring Zero Wire Changes
+
+Deterministic bitrate simulator (W1), direct encoding in the virtual display driver and its fallback (landed in 7.1.0), 24H2 wide colour gamut, AMF colour range probe, NVIDIA Instant Replay pause and the HDR Vulkan layer (W2), UMDF2 virtual peripherals, Linux pro audio and voice chat routing (W3), native decoders, the recovery gate's local decisions, present-mode and present-timing choices, the foldable split and companion panel and WebGPU HDR (W4), the three-mode controller mouse, tiered Hold-Select, and the user CLI and shortcuts (W5) change no wire format. The AMF range probe changes only what the stream's own bitstream signals (VUI `video_full_range_flag`), which every client already reads.
