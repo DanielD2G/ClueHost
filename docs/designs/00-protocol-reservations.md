@@ -148,7 +148,7 @@ Add `pub const RUBYLIGHT_71_CONTROL_IDS: RangeInclusive<u16> = 0x5550..=0x555F;`
 | Surface | Value | Wave / Item | Summary |
 | --- | --- | --- | --- |
 | Video packet header byte 26, flag `0x20` *(in code)* | multi-FEC / GF(2^16) block | W1 GF(2^16) FEC | Set only on streams whose ANNOUNCE chose GF(2^16); stock streams keep the byte unchanged. |
-| Video packet header byte 27, flag `0x01` *(in code)* | `EXTRA_FLAG_LTR_FRAME` | W1 acked LTR | Set on AMF long-term reference frames when `rlLtrAck=1` is negotiated, prompting clients to send `0x0350` (`SS_LTR_FRAME_ACK`). |
+| Video packet header byte 25, flag `0x01` *(in code)* | `EXTRA_FLAG_LTR_FRAME` | W1 acked LTR | Set on AMF long-term reference frames when `rlLtrAck=1` is negotiated, prompting clients to send `0x0350` (`SS_LTR_FRAME_ACK`). |
 | Input magics | *(none)* | — | Reuses existing magics (`0x5500_0002` touch, `0x5500_0009`/`0x5500_000A` touchpad, `0x5500_0004`..`0x5500_0007` controller, `0x5500_0080` identity). Next free stays `0x5500_0082`. |
 
 ### 10.3 `/serverinfo` Elements, RTSP `DESCRIBE` / `ANNOUNCE`, and Launch Parameters

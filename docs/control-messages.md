@@ -197,7 +197,7 @@ By default (`bitrate_adaptation`, [configuration](configuration.md#lower-bitrate
 
 ## Long-term reference acknowledgements
 
-The host reads Sunshine's `SS_LTR_FRAME_ACK` (`0x0350`, a 4-byte little-endian wire frame index) from any client: it says the client decoded that long-term reference frame. For ten seconds after a reference invalidation, an AMF repair anchors on a reference the client confirmed when one is older than the loss, and otherwise on the newest reference, as without acknowledgements. A client sends `0x0350` only for frames whose video header carries `extra_flags` bit `0x1`, and the host does not set that bit yet, so today no client sends it to Rubylight.
+The host reads Sunshine's `SS_LTR_FRAME_ACK` (`0x0350`, a 4-byte little-endian wire frame index) from any client: it says the client decoded that long-term reference frame. For ten seconds after a reference invalidation, an AMF repair anchors on a reference the client confirmed when one is older than the loss, and otherwise on the newest reference, as without acknowledgements. When a client opts into `rlLtrAck=1` on `/launch` (advertised by `LtrAckVersion=1` in `/serverinfo`), the host sets `extra_flags` bit `0x1` (video header byte 25) on marked LTR frames while `AckedRefs` is engaged after loss, prompting the client to send `0x0350`. Stock clients that do not opt in see byte 25 unchanged (`0`).
 
 ## 3.0 extensions
 
