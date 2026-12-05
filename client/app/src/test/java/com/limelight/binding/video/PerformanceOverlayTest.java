@@ -674,23 +674,21 @@ public class PerformanceOverlayTest {
 
     @Test
     public void captureLatencyLineShowsConservativeUncertaintyAndAttachesToOverlay() {
-        double[] display = new double[] {14.24, 18.61, 1.32, 1.0, 24.0};
         assertEquals("Latency: 14.2 ms (±1.4 ms) capture to display",
-                PerformanceOverlay.captureLatencyLine(Locale.US, display, false));
+                PerformanceOverlay.captureLatencyLine(true, 14_240L, 18_610L, 1_320L, false));
         assertEquals("Latency: 14.2 ms (±1.4 ms) · p95 18.6 ms capture to display",
-                PerformanceOverlay.captureLatencyLine(Locale.US, display, true));
+                PerformanceOverlay.captureLatencyLine(true, 14_240L, 18_610L, 1_320L, true));
 
-        double[] submit = new double[] {9.05, 11.4, 0.41, 0.0, 12.0};
         assertEquals("Latency: 9.1 ms (±0.5 ms) capture to submit",
-                PerformanceOverlay.captureLatencyLine(Locale.US, submit, false));
+                PerformanceOverlay.captureLatencyLine(false, 9_050L, 11_400L, 410L, false));
 
-        assertNull(PerformanceOverlay.captureLatencyLine(Locale.US, null, false));
-        assertNull(PerformanceOverlay.captureLatencyLine(Locale.US, new double[] {10.0, 12.0, 1.0, 1.0, 0.0}, false));
-        assertNull(PerformanceOverlay.captureLatencyLine(Locale.US, new double[] {Double.NaN, 12.0, 1.0, 1.0, 5.0}, false));
+        assertNull(PerformanceOverlay.captureLatencyLine(true, -1L, 12_000L, 1_000L, false));
+        assertNull(PerformanceOverlay.captureLatencyLine(true, 10_000L, 12_000L, -1L, false));
 
         String base = "Rendered: 60.0 FPS";
+        String line = PerformanceOverlay.captureLatencyLine(true, 14_240L, 18_610L, 1_320L, false);
         assertEquals("Rendered: 60.0 FPS\nLatency: 14.2 ms (±1.4 ms) capture to display",
-                PerformanceOverlay.withCaptureLatency(base, Locale.US, display, false).toString());
-        assertEquals(base, PerformanceOverlay.withCaptureLatency(base, Locale.US, null, false).toString());
+                PerformanceOverlay.withCaptureLatency(base, line).toString());
+        assertEquals(base, PerformanceOverlay.withCaptureLatency(base, null).toString());
     }
 }
