@@ -86,6 +86,53 @@ fn validate_words(samples: u64, words: &[u32]) -> Result<(f32, f32, &[u32])> {
     Ok((min_pq, max_pq, bins))
 }
 
+/// Zero-allocation parsed statistics from one finished GPU histogram pass,
+/// used on the per-frame dynamic HDR hot path instead of copying the 4 KiB
+/// histogram into a heap `Vec<u32>`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HdrStatsSample {
+    pub(crate) conversion: u64,
+    pub(crate) min_pq: f32,
+    pub(crate) max_pq: f32,
+    pub(crate) stats: Option<FrameStats>,
+}
+
+impl HdrStatsSample {
+    pub(crate) fn parse(conversion: u64, samples: u64, words: &[u32]) -> Result<Self> {
+        let (min_pq, max_pq, bins) = validate_words(samples, words)?;
+        Ok(Self {
+            conversion,
+            min_pq,
+            max_pq,
+            stats: FrameStats::from_histogram(bins, min_pq, max_pq),
+        })
+    }
+}
+
+/// Non-cursor desktop signature used to skip redundant HDR scene-luminance
+/// compute passes when only the software cursor moved over a static desktop.
+pub(crate) type DesktopStatsKey = (u64, [u32; 20]);
+
+fn desktop_stats_constants(mut values: [u32; 20]) -> [u32; 20] {
+    // Words 12..17 carry the composited pointer position/size/mode; all other
+    // words (0..12 and 17..20) affect source geometry, colour space, and tone/luminance.
+    values[12..17].fill(0);
+    values
+}
+
+pub(crate) fn desktop_stats_key(origin: u64, values: [u32; 20]) -> Option<DesktopStatsKey> {
+    (origin != 0).then(|| (origin, desktop_stats_constants(values)))
+}
+
+pub(crate) fn should_skip_cursor_only_stats(
+    last: Option<DesktopStatsKey>,
+    desktop_updated: bool,
+    origin: u64,
+    values: [u32; 20],
+) -> bool {
+    !desktop_updated && origin != 0 && last == Some((origin, desktop_stats_constants(values)))
+}
+
 impl HdrStatsReadout {
     /// The pass's `words` for `samples` cells. A readout that disagrees with
     /// itself is an error rather than a frame without statistics.
@@ -127,6 +174,9 @@ pub(super) struct HdrStats {
     slots: Vec<StatsSlot>,
     /// [`Converter::stop_hdr_stats`]: no more passes are queued.
     stopped: bool,
+    /// Desktop signature of the last queued HDR statistics pass, used to skip
+    /// redundant GPU histogram passes on cursor-only static-desktop frames.
+    last_desktop: Option<DesktopStatsKey>,
 }
 /// Parameters 2 and 3 of the statistics root signature, after the
 /// conversion's constants (b0) and source views (t0, t1): the words (u7) and
@@ -294,6 +344,7 @@ impl Converter {
             words,
             slots,
             stopped: false,
+            last_desktop: None,
         }));
         Ok(())
     }
@@ -306,6 +357,7 @@ impl Converter {
             return;
         };
         stats.stopped = true;
+        stats.last_desktop = None;
         for (slot, pass) in self.slots.iter_mut().zip(&mut stats.slots) {
             if pass.queued.take().is_some() {
                 slot.stats = 0;
@@ -339,7 +391,21 @@ impl Converter {
             });
         // cbuffer Config: hdr=5.
         if self.values[5] == 0 || foreign || stats.stopped {
+            if self.values[5] == 0 {
+                stats.last_desktop = None;
+            }
             return;
+        }
+        if let Some(capture) = self.slots[slot].capture.as_ref() {
+            if should_skip_cursor_only_stats(
+                stats.last_desktop,
+                capture.desktop_updated,
+                capture.origin,
+                self.values,
+            ) {
+                return;
+            }
+            stats.last_desktop = desktop_stats_key(capture.origin, self.values);
         }
         stats.slots[slot].queued = Some((conversion, grid(self.values[0], self.values[1])));
         self.slots[slot].stats = QUEUED;
@@ -397,6 +463,18 @@ impl Converter {
     /// The newest finished statistics whose conversion is above `newer_than`.
     /// Only asks the fence: never waits.
     pub fn latest_hdr_stats(&self, newer_than: u64) -> Result<Option<HdrStatsReadout>> {
+        self.latest_hdr_stats_with(newer_than, HdrStatsReadout::parse)
+    }
+    /// Zero-allocation variant of [`Self::latest_hdr_stats`] for the per-frame
+    /// dynamic HDR metadata hot path.
+    pub(crate) fn latest_hdr_stats_sample(&self, newer_than: u64) -> Result<Option<HdrStatsSample>> {
+        self.latest_hdr_stats_with(newer_than, HdrStatsSample::parse)
+    }
+    fn latest_hdr_stats_with<T>(
+        &self,
+        newer_than: u64,
+        parse: fn(u64, u64, &[u32]) -> Result<T>,
+    ) -> Result<Option<T>> {
         let Some(stats) = self.hdr_stats.as_deref() else {
             return Ok(None);
         };
@@ -412,7 +490,7 @@ impl Converter {
         // SAFETY: The slot's copy has completed and the next one needs `&mut self` (`convert`),
         // so the mapped words stay unchanged while they are read.
         let words = unsafe { std::slice::from_raw_parts(stats.slots[slot].mapped, WORDS) };
-        HdrStatsReadout::parse(conversion, samples, words).map(Some)
+        parse(conversion, samples, words).map(Some)
     }
 }
 #[cfg(test)]

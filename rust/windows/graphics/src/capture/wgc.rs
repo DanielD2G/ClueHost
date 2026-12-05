@@ -724,6 +724,9 @@ impl Wgc {
         if let Some((frame, _, _, _)) = self.held.take() {
             let _ = frame.Close();
         }
+        // Release old-size pooled capture textures immediately instead of holding
+        // stale VRAM until a resized window renders its next frame.
+        self.owned.clear_textures();
         let (pool, session) = open_session(
             &self.gpu,
             &self.item,
@@ -852,6 +855,8 @@ impl Wgc {
         if let Some((frame, _, _, _)) = self.held.take() {
             let _ = frame.Close();
         }
+        self.owned.clear_textures();
+        self.staging = None;
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }

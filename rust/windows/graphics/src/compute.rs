@@ -41,7 +41,7 @@ pub use handoff::*;
 use retained::RETAINED;
 pub(crate) use retained::RetainedWork;
 use retained::allow_compute_generation;
-pub(crate) use retained::drain_retained;
+pub use retained::drain_retained;
 mod convert;
 mod device;
 mod focus;

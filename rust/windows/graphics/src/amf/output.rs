@@ -552,6 +552,13 @@ impl Encoder {
             ),
             &self.warnings,
         );
+        if !self
+            .dynamic
+            .as_deref()
+            .is_some_and(dynamic::Dynamic::is_measuring)
+        {
+            self.graphics_stats = None;
+        }
     }
     /// The `OutputBufferType` of a buffer QueryOutput returned: 0 frame, 1 slice
     /// or tile, 2 last slice or tile. None when the driver does not say.

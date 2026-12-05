@@ -384,6 +384,23 @@ impl GpuPool {
         self.acquire_texture_on(&gpu.device, width, height, format)
     }
 
+    /// Forget every pooled texture from shared D3D12 compute/signal caches and
+    /// drop the pool's COM texture references immediately.
+    pub(super) fn clear_textures(&mut self) {
+        if let Some(handoff) = &mut self.compute {
+            for texture in &self.textures {
+                handoff.forget(texture);
+            }
+        }
+        if let Some(Some(signal)) = &self.d3d11_signal {
+            for texture in &self.textures {
+                signal.forget(texture);
+            }
+        }
+        self.textures.clear();
+        self.shape = None;
+    }
+
     fn acquire_texture_on(
         &mut self,
         device: &ID3D11Device,
@@ -393,17 +410,7 @@ impl GpuPool {
     ) -> Result<Option<std::sync::Arc<ID3D11Texture2D>>> {
         let shape = Some((width, height, format));
         if self.shape != shape {
-            if let Some(handoff) = &mut self.compute {
-                for texture in &self.textures {
-                    handoff.forget(texture);
-                }
-            }
-            if let Some(Some(signal)) = &self.d3d11_signal {
-                for texture in &self.textures {
-                    signal.forget(texture);
-                }
-            }
-            self.textures.clear();
+            self.clear_textures();
             self.shape = shape;
         }
         if let Some(texture) = self
@@ -526,8 +533,8 @@ impl GpuPool {
                     // a static desktop. Consumers see an unshared texture unless
                     // `self.shared` keeps D3D12 conversion active.
                     self.warnings.set("capture_compute", &format!("Compute capture copy failed ({error:#}); copying on the graphics queue. A busy game can delay capture; lower GPU load or update the graphics driver."));
+                    self.clear_textures();
                     self.compute = None;
-                    self.textures.clear();
                     return self.copy(gpu, source, crop);
                 }
                 None => {
@@ -600,8 +607,8 @@ impl GpuPool {
             "Shared D3D11 fence unavailable; copying on the graphics queue. A busy game can delay capture; lower GPU load or update the graphics driver.",
         );
         self.shared = false;
+        self.clear_textures();
         self.d3d11_signal = None;
-        self.textures.clear();
     }
 
     /// Signal the shared D3D11->D3D12 fence after a D3D11 copy into a shared
@@ -622,6 +629,15 @@ impl GpuPool {
         );
         self.d3d11_signal = Some(current);
         ready
+    }
+}
+
+impl Drop for GpuPool {
+    fn drop(&mut self) {
+        // Evict pooled textures from shared D3D12 compute/signal caches before
+        // releasing them so capture reopens, resizes, or multi-client teardown
+        // never leave dead 4K textures pinned in `Compute::opened`.
+        self.clear_textures();
     }
 }
 

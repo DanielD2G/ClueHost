@@ -118,6 +118,7 @@ impl SessionThread<'_> {
         // The encoders' reused frame buffers go with the last stream that used them; this
         // session's streaming scope ended above, after the encoder, capture and display leases.
         butterpollo_win_graphics::frame_pool::clear_after_stream();
+        butterpollo_win_graphics::compute::drain_retained();
         if s.launch.role == Role::RemoteMonitor {
             if h.config
                 .read()

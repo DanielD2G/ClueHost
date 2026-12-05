@@ -248,8 +248,10 @@ fn a_failed_statistics_pass_turns_dynamic_metadata_off_loudly() {
         ..Default::default()
     };
     let mut slot = Some(Box::new(Dynamic::new(Codec::Hevc)));
+    assert!(slot.as_deref().is_some_and(Dynamic::is_measuring));
     sample(&mut slot, Some(&mut stats), &warnings);
     assert_eq!(slot.as_deref().map(Dynamic::sampled), Some(5));
+    assert!(slot.as_deref().is_some_and(Dynamic::is_measuring));
     assert!(warnings.snapshot().is_empty());
     // The second pass fails: no error reaches the encode, which keeps
     // its frames; the stream says why it lost its dynamic metadata.

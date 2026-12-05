@@ -472,7 +472,7 @@ impl Encoder {
         if self.compute.is_none() && !packed {
             self.graphics_stats = Some(Box::new(crate::gpu_color::HdrStats::new(&self._device)));
         }
-        dynamic::start(
+        let dynamic = dynamic::start(
             wanted,
             packed,
             stats(
@@ -480,7 +480,11 @@ impl Encoder {
                 self.graphics_stats.as_deref_mut(),
             ),
             &self.warnings,
-        )
+        );
+        if !dynamic.as_deref().is_some_and(dynamic::Dynamic::is_measuring) {
+            self.graphics_stats = None;
+        }
+        dynamic
     }
     /// The receiver's display peak
     /// (`butterpollo_media_policy::display_caps::HdrSource::target_nits`). HDR10+

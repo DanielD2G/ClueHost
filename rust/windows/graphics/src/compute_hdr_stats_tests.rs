@@ -35,6 +35,51 @@ fn readout_parses_consistent_words() {
     assert!(HdrStatsReadout::parse(1, 2, &words(0.5, 0.5, &[(512, 2)])).is_ok());
     assert!(HdrStatsReadout::parse(1, 1, &words(1., 1., &[(1023, 1)])).is_ok());
     assert!(HdrStatsReadout::parse(1, 1, &words(0., 0., &[(0, 1)])).is_ok());
+
+    // Zero-allocation HdrStatsSample::parse matches HdrStatsReadout::parse().frame_stats().
+    let sample = HdrStatsSample::parse(7, 4, &words(0.25, 0.75, &[(256, 3), (768, 1)])).unwrap();
+    assert_eq!(sample.conversion, 7);
+    assert_eq!((sample.min_pq, sample.max_pq), (0.25, 0.75));
+    assert_eq!(sample.stats, Some(stats));
+}
+
+#[test]
+fn cursor_only_static_desktop_skips_redundant_hdr_stats_only_when_unchanged() {
+    let mut base = [0u32; 20];
+    base[0] = 3840;
+    base[1] = 2160;
+    base[5] = 1; // hdr
+    base[9] = 200f32.to_bits(); // sdrWhiteScale
+    base[10] = 1.0f32.to_bits(); // hdrScale
+    base[19] = 1000;
+
+    // First frame (no previous desktop key) always measures.
+    assert!(!should_skip_cursor_only_stats(None, false, 42, base));
+    let key = desktop_stats_key(42, base);
+    assert!(key.is_some());
+
+    // Same desktop origin + cursor-only update + cursor words moved -> skips pass.
+    let mut moved_cursor = base;
+    moved_cursor[12] = 500;
+    moved_cursor[13] = 300;
+    moved_cursor[14] = 32;
+    moved_cursor[15] = 32;
+    moved_cursor[16] = 1;
+    assert!(should_skip_cursor_only_stats(key, false, 42, moved_cursor));
+
+    // Fresh desktop update -> never skips.
+    assert!(!should_skip_cursor_only_stats(key, true, 42, moved_cursor));
+    // Origin 0 (synthetic/untracked frame) -> never skips.
+    assert!(!should_skip_cursor_only_stats(key, false, 0, moved_cursor));
+    // New desktop origin -> never skips.
+    assert!(!should_skip_cursor_only_stats(key, false, 43, moved_cursor));
+    // SDR white or tone-map constant changed -> never skips.
+    let mut brighter = moved_cursor;
+    brighter[9] = 300f32.to_bits();
+    assert!(!should_skip_cursor_only_stats(key, false, 42, brighter));
+    let mut new_peak = moved_cursor;
+    new_peak[19] = 400;
+    assert!(!should_skip_cursor_only_stats(key, false, 42, new_peak));
 }
 
 #[test]

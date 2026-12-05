@@ -141,5 +141,12 @@ fn gpu_pool_copy_does_not_retain_strong_com_ref_to_source_surface() -> Result<()
         baseline,
         "GpuPool must not pin capture source surfaces past copy()"
     );
+    // Clearing textures releases pooled textures and resets cached shape immediately.
+    drop(copied);
+    assert_eq!(pool.textures.len(), 1);
+    assert!(pool.shape.is_some());
+    pool.clear_textures();
+    assert!(pool.textures.is_empty());
+    assert!(pool.shape.is_none());
     Ok(())
 }

@@ -305,12 +305,19 @@ impl Encoder {
                 &self.gpu,
             ))));
         }
-        crate::amf::dynamic::start(
+        let dynamic = crate::amf::dynamic::start(
             wanted,
             packed,
             stats(self.compute.as_deref_mut(), self.stats.as_mut()),
             &self.warnings,
-        )
+        );
+        if !dynamic
+            .as_deref()
+            .is_some_and(crate::amf::dynamic::Dynamic::is_measuring)
+        {
+            self.stats = None;
+        }
+        dynamic
     }
     pub fn set_luminance(&mut self, luminance: [f32; 2]) {
         if self.luminance != luminance {
@@ -616,6 +623,13 @@ impl Encoder {
                 stats(self.compute.as_deref_mut(), self.stats.as_mut()),
                 &self.warnings,
             );
+            if !self
+                .dynamic
+                .as_deref()
+                .is_some_and(crate::amf::dynamic::Dynamic::is_measuring)
+            {
+                self.stats = None;
+            }
             if self.dynamic.is_none() {
                 self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
             }
@@ -687,6 +701,13 @@ impl Encoder {
                 stats(self.compute.as_deref_mut(), None),
                 &self.warnings,
             );
+            if !self
+                .dynamic
+                .as_deref()
+                .is_some_and(crate::amf::dynamic::Dynamic::is_measuring)
+            {
+                self.stats = None;
+            }
             if self.dynamic.is_none() {
                 self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
             }
@@ -740,6 +761,13 @@ impl Encoder {
             self.stats.as_mut().map(HdrStatsBox::as_dyn_mut),
             &self.warnings,
         );
+        if !self
+            .dynamic
+            .as_deref()
+            .is_some_and(crate::amf::dynamic::Dynamic::is_measuring)
+        {
+            self.stats = None;
+        }
         if self.dynamic.is_none() {
             self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
         }

@@ -9,7 +9,10 @@
 //! [`HdrStats::latest`] maps the newest copy the GPU has finished, so a late
 //! pass only keeps the previous one current.
 use super::*;
-use crate::compute::hdr_stats::{HdrStatsReadout, WORDS, grid};
+use crate::compute::hdr_stats::{
+    DesktopStatsKey, HdrStatsReadout, HdrStatsSample, WORDS, desktop_stats_key, grid,
+    should_skip_cursor_only_stats,
+};
 
 /// Staging copies in flight. Submitting reuses the oldest; one the GPU has
 /// not finished by then is dropped for the newer pass.
@@ -85,6 +88,9 @@ pub(crate) struct HdrStats {
     conversions: u64,
     /// [`HdrStats::stop`]: no more passes are queued.
     stopped: bool,
+    /// Desktop signature of the last queued HDR statistics pass, used to skip
+    /// redundant GPU histogram passes on cursor-only static-desktop frames.
+    last_desktop: Option<DesktopStatsKey>,
     sources: SourceViews,
 }
 impl HdrStats {
@@ -96,6 +102,7 @@ impl HdrStats {
             queued: None,
             conversions: 0,
             stopped: false,
+            last_desktop: None,
             sources: Default::default(),
         }
     }
@@ -213,10 +220,14 @@ impl HdrStats {
         Ok(())
     }
     /// No more statistics passes: dynamic metadata is off for the rest of
-    /// the stream. A pass left queued is dropped with its capture.
+    /// the stream. Drops all GPU shaders, UAV, staging buffers, and source views
+    /// immediately so stopped passes retain zero VRAM.
     pub(crate) fn stop(&mut self) {
         self.stopped = true;
         self.queued = None;
+        self.passes = None;
+        self.lock = None;
+        self.last_desktop = None;
         self.sources = Default::default();
     }
     /// Queue a statistics pass for `image` with explicit `cbuffer Config`
@@ -225,9 +236,21 @@ impl HdrStats {
     pub(crate) fn queue_values(&mut self, image: &GpuImage, values: [u32; 20]) {
         // cbuffer Config: sourceSize=0..2, hdr=5.
         if self.passes.is_none() || self.stopped || values[5] == 0 {
+            if values[5] == 0 {
+                self.last_desktop = None;
+            }
             self.queued = None;
             return;
         }
+        if should_skip_cursor_only_stats(
+            self.last_desktop,
+            image.desktop_updated,
+            image.origin,
+            values,
+        ) {
+            return;
+        }
+        self.last_desktop = desktop_stats_key(image.origin, values);
         let values = sanitize_stats_constants(values, image.cursor.is_some());
         self.conversions += 1;
         self.queued = Some(Queued {
@@ -315,7 +338,19 @@ impl HdrStats {
     }
     /// The newest finished statistics whose conversion is above `newer_than`.
     /// Maps without waiting: a copy the GPU has not finished is skipped.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn latest(&self, newer_than: u64) -> Result<Option<HdrStatsReadout>> {
+        self.latest_with(newer_than, HdrStatsReadout::parse)
+    }
+    /// Zero-allocation variant of [`Self::latest`] for the per-frame dynamic HDR hot path.
+    pub(crate) fn latest_sample(&self, newer_than: u64) -> Result<Option<HdrStatsSample>> {
+        self.latest_with(newer_than, HdrStatsSample::parse)
+    }
+    fn latest_with<T>(
+        &self,
+        newer_than: u64,
+        parse: fn(u64, u64, &[u32]) -> Result<T>,
+    ) -> Result<Option<T>> {
         let Some(passes) = self.passes.as_ref() else {
             return Ok(None);
         };
@@ -377,7 +412,7 @@ impl HdrStats {
         let Some((conversion, samples)) = ready else {
             return Ok(None);
         };
-        HdrStatsReadout::parse(conversion, samples, &words).map(Some)
+        parse(conversion, samples, &words).map(Some)
     }
 }
 

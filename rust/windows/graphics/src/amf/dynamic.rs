@@ -12,6 +12,7 @@
 //! previous one. Before the first sample, frames carry a stand-in from the
 //! static HDR10 levels.
 use crate::compute::HdrStatsReadout;
+use crate::compute::hdr_stats::HdrStatsSample;
 use crate::encoder::Unit;
 use butterpollo_media_policy::WarningSink as Warnings;
 use butterpollo_media_policy::dovi;
@@ -103,6 +104,16 @@ pub(crate) trait Stats {
     fn enable(&mut self) -> anyhow::Result<()>;
     fn submit(&mut self) -> anyhow::Result<()>;
     fn latest(&self, newer_than: u64) -> anyhow::Result<Option<HdrStatsReadout>>;
+    /// Zero-allocation parsed sample path for live GPU readback; test fakes use
+    /// the default adapter over [`Self::latest`].
+    fn latest_sample(&self, newer_than: u64) -> anyhow::Result<Option<HdrStatsSample>> {
+        Ok(self.latest(newer_than)?.map(|readout| HdrStatsSample {
+            conversion: readout.conversion,
+            min_pq: readout.min_pq,
+            max_pq: readout.max_pq,
+            stats: readout.frame_stats(),
+        }))
+    }
     /// No more passes: dynamic metadata is off for the rest of the stream.
     fn stop(&mut self);
 }
@@ -115,6 +126,9 @@ impl Stats for crate::compute::Converter {
     }
     fn latest(&self, newer_than: u64) -> anyhow::Result<Option<HdrStatsReadout>> {
         self.latest_hdr_stats(newer_than)
+    }
+    fn latest_sample(&self, newer_than: u64) -> anyhow::Result<Option<HdrStatsSample>> {
+        self.latest_hdr_stats_sample(newer_than)
     }
     fn stop(&mut self) {
         self.stop_hdr_stats();
@@ -131,6 +145,9 @@ impl Stats for crate::gpu_color::HdrStats {
     }
     fn latest(&self, newer_than: u64) -> anyhow::Result<Option<HdrStatsReadout>> {
         crate::gpu_color::HdrStats::latest(self, newer_than)
+    }
+    fn latest_sample(&self, newer_than: u64) -> anyhow::Result<Option<HdrStatsSample>> {
+        crate::gpu_color::HdrStats::latest_sample(self, newer_than)
     }
     fn stop(&mut self) {
         crate::gpu_color::HdrStats::stop(self);
@@ -274,7 +291,7 @@ pub(crate) fn sample(
     }
     dynamic.submitted(started);
     let started = Instant::now();
-    dynamic.take(stats.latest(dynamic.sampled()), started);
+    dynamic.take_sample(stats.latest_sample(dynamic.sampled()), started);
 }
 
 /// [`output`] from borrowed or owned bytes: a borrowed frame is copied linearly
@@ -554,21 +571,40 @@ impl Dynamic {
     pub(crate) fn submitted(&mut self, started: Instant) {
         self.report.submit.add(started);
     }
+    /// Whether GPU histogram measurements remain active for this stream.
+    pub(crate) fn is_measuring(&self) -> bool {
+        self.measuring
+    }
     /// Take what [`crate::compute::Converter::latest_hdr_stats`] found.
     /// Nothing new keeps the current units; a readout that disagrees with
     /// itself is logged and skipped.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn take(
         &mut self,
         readout: anyhow::Result<Option<HdrStatsReadout>>,
         started: Instant,
     ) {
-        match readout {
+        self.take_sample(
+            readout.map(|opt| {
+                opt.map(|r| HdrStatsSample {
+                    conversion: r.conversion,
+                    min_pq: r.min_pq,
+                    max_pq: r.max_pq,
+                    stats: r.frame_stats(),
+                })
+            }),
+            started,
+        );
+    }
+    pub(crate) fn take_sample(
+        &mut self,
+        sample: anyhow::Result<Option<HdrStatsSample>>,
+        started: Instant,
+    ) {
+        match sample {
             Ok(Some(readout)) => {
                 self.sampled = readout.conversion;
-                match readout
-                    .frame_stats()
-                    .and_then(|stats| self.writer.sample(&stats))
-                {
+                match readout.stats.and_then(|stats| self.writer.sample(&stats)) {
                     Some(smoothed) => {
                         self.report.samples += 1;
                         self.report.scene_cuts += u64::from(smoothed.scene_cut);

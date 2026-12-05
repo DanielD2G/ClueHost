@@ -8,7 +8,10 @@
 use super::{Compute, completed_value, wait_fence_until};
 use anyhow::Result;
 use std::{
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use windows::{
@@ -45,6 +48,9 @@ pub(crate) struct RetainedWork {
 unsafe impl Send for RetainedWork {}
 
 pub(super) static RETAINED: Mutex<Vec<RetainedWork>> = Mutex::new(Vec::new());
+/// Lock-free fast-path indicator for [`drain_retained`] so steady-state stream
+/// teardown skips acquiring [`RETAINED`] when nothing is pending.
+static RETAINED_NONEMPTY: AtomicBool = AtomicBool::new(false);
 
 /// Whether teardown should block on `tail` before retaining unfinished work:
 /// once an adapter already has retained work behind a retired queue, another
@@ -183,7 +189,9 @@ impl RetainedWork {
                 compute_retired = decision.retire_compute,
                 "retaining unfinished GPU resources; compute recovery waits for this adapter to drain"
             );
-            RETAINED.lock().unwrap().push(self);
+            let mut retained = RETAINED.lock().unwrap();
+            retained.push(self);
+            RETAINED_NONEMPTY.store(true, Ordering::Release);
         }
     }
 }
@@ -224,13 +232,21 @@ fn take_completed_locked(retained: &mut Vec<RetainedWork>) -> Vec<RetainedWork> 
 
 /// Release any retained GPU resources whose fences have completed or whose
 /// external driver process has exited since teardown.
-pub(crate) fn drain_retained() {
+pub fn drain_retained() {
+    if !RETAINED_NONEMPTY.load(Ordering::Acquire) {
+        return;
+    }
     let complete = {
         let mut retained = RETAINED.lock().unwrap();
         if retained.is_empty() {
+            RETAINED_NONEMPTY.store(false, Ordering::Release);
             return;
         }
-        take_completed_locked(&mut retained)
+        let complete = take_completed_locked(&mut retained);
+        if retained.is_empty() {
+            RETAINED_NONEMPTY.store(false, Ordering::Release);
+        }
+        complete
     };
     drop(complete);
 }
@@ -242,6 +258,9 @@ pub(super) fn allow_compute_generation(luid: LUID) -> Result<()> {
     let (complete, blocked) = {
         let mut retained = RETAINED.lock().unwrap();
         let complete = take_completed_locked(&mut retained);
+        if retained.is_empty() {
+            RETAINED_NONEMPTY.store(false, Ordering::Release);
+        }
         let blocked = retained
             .iter()
             .any(|work| work.adapter == (luid.LowPart, luid.HighPart));
@@ -319,5 +338,11 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn drain_retained_fast_path_clears_when_empty() {
+        super::drain_retained();
+        assert!(!super::RETAINED_NONEMPTY.load(super::Ordering::Acquire));
     }
 }
