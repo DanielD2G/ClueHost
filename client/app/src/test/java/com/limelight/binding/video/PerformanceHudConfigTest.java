@@ -302,11 +302,19 @@ public class PerformanceHudConfigTest {
         dragUp.recycle();
         detach.run();
 
-        // 3. RTL layout maps physical left offset to marginEnd so left edge stays at physical X
+        // 3. RTL layout maps physical left offset to marginEnd so physical X is preserved after layout
         parent.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        parent.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY));
+        parent.layout(0, 0, 1000, 600);
+        assertEquals(View.LAYOUT_DIRECTION_RTL, parent.getLayoutDirection());
         assertTrue(OverlayDragController.applyNormalizedPosition(overlay, parent, 0.5f, 0.5f, 10));
+        parent.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY));
+        parent.layout(0, 0, 1000, 600);
         FrameLayout.LayoutParams rtlParams = (FrameLayout.LayoutParams) overlay.getLayoutParams();
         assertEquals(0, rtlParams.getMarginStart());
         assertEquals(rtlParams.leftMargin, rtlParams.getMarginEnd());
+        assertEquals("Physical left X preserved in RTL layout", rtlParams.leftMargin, overlay.getLeft());
     }
 }
