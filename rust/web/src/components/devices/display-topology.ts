@@ -218,7 +218,7 @@ export function snapBox(
   // Each candidate stays clamped so it shares at least 1 px of edge with the anchor,
   // magnetically snapping corners & centers along the parallel axis.
   type Candidate = { x: number; y: number; dist: number };
-  let best: Candidate | null = null;
+  const picked: { best: Candidate | null } = { best: null };
   const xAnchors = others.map((o) => ({ start: o.x, size: o.width }));
   const yAnchors = others.map((o) => ({ start: o.y, size: o.height }));
 
@@ -229,7 +229,7 @@ export function snapBox(
     const all = [...others, candidate];
     if (!isContiguous(all)) return;
     const dist = Math.hypot(cx - rx, cy - ry);
-    if (!best || dist < best.dist) best = { x: cx, y: cy, dist };
+    if (!picked.best || dist < picked.best.dist) picked.best = { x: cx, y: cy, dist };
   };
 
   for (const anchor of others) {
@@ -269,8 +269,12 @@ export function snapBox(
     }
   }
 
-  if (best) {
-    return { x: best.x, y: best.y, snapped: best.x !== rx || best.y !== ry };
+  if (picked.best) {
+    return {
+      x: picked.best.x,
+      y: picked.best.y,
+      snapped: picked.best.x !== rx || picked.best.y !== ry,
+    };
   }
   return { x: moving.x, y: moving.y, snapped: true };
 }
