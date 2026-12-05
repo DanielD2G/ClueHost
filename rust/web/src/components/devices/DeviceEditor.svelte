@@ -12,7 +12,7 @@
   import DeviceFoldersSection from './DeviceFoldersSection.svelte';
   import DevicePermissions from './DevicePermissions.svelte';
   import { accessOf, coopJoinAfterAccess, coopJoinAfterSwitch, withAccess, type Access } from './access';
-  import { api, PERM, type Client, type DisplayDevice } from '../../lib/api';
+  import { api, PERM, type ArrangeDisplayItem, type Client, type DisplayDevice } from '../../lib/api';
   import { joinsCoop } from '../../lib/coop-view';
   import { failed, notify } from '../../lib/feedback.svelte';
   import {
@@ -143,6 +143,21 @@
         sharedFolders = [];
         foldersError = `Could not read the shared folders: ${reason(error)}`;
       });
+  }
+
+  async function applyDisplayArrangement(arranged: ArrangeDisplayItem[]) {
+    try {
+      const result = await api.displays.arrange(arranged);
+      if (Array.isArray(result.displays) && result.displays.length > 0) {
+        displays = result.displays;
+      } else {
+        displays = await api.displays.devices();
+      }
+      notify('Display arrangement applied.', 'ok');
+    } catch (error) {
+      failed('Applying the display arrangement failed', error);
+      throw error;
+    }
   }
 
   onMount(() => {
@@ -313,7 +328,7 @@
 
   <details class="override" bind:open={displayOpen}><summary>Display overrides</summary>
   <section>
-    <DeviceDisplayOverrides {uid} bind:draft {displays} {displaysError} {hostLayout} {modeInvalid} />
+    <DeviceDisplayOverrides {uid} bind:draft {displays} {displaysError} {hostLayout} {modeInvalid} onarrange={applyDisplayArrangement} />
   </section>
   </details>
 

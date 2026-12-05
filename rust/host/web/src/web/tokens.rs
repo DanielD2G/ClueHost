@@ -56,6 +56,7 @@ pub(super) fn catalog() -> Vec<auth::Scope> {
         ("/api/display/restore_golden", &["POST"][..]),
         ("/api/display/golden", &["DELETE"][..]),
         ("/api/display/terminate_virtual", &["POST"][..]),
+        ("/api/display/arrange", &["POST"][..]),
         ("/api/reset-display-device-persistence", &["POST"][..]),
         ("/api/updates", &["GET"][..]),
         ("/api/updates/check", &["POST"][..]),

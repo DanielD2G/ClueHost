@@ -3,15 +3,33 @@
    * The display map: each display the host lists, drawn where it sits on the Windows desktop,
    * with its mode, scale, HDR and role in the list beside it.
    *
-   * Read-only by design. Arranging displays is Windows' job, and the only layout Rubylight writes
-   * is the saved one it restores after a stream (Troubleshoot, Displays), which asks first.
+   * When `editable` is true and Windows reports spatial coordinates for multiple displays,
+   * tiles can be dragged with a pointer or nudged with arrow keys, with snapping, overlap
+   * prevention, Apply, and Reset.
    */
   import Badge from '../Badge.svelte';
+  import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
   import LoadState from '../LoadState.svelte';
   import Skeleton from '../Skeleton.svelte';
-  import type { DisplayDevice } from '../../lib/api';
-  import { describe, topology } from './display-topology';
+  import type { ArrangeDisplayItem, DisplayDevice } from '../../lib/api';
+  import {
+    applyBoxesToDisplays,
+    arrangementChanged,
+    boxesFromDisplays,
+    describe,
+    normalizeOrigin,
+    NUDGE_COARSE_PX,
+    NUDGE_STEP_PX,
+    nudgeBox,
+    setPrimaryBox,
+    snapBox,
+    toArrangePayload,
+    topology,
+    validateBoxes,
+    type LayoutBox,
+    type Tile,
+  } from './display-topology';
 
   let {
     displays,
@@ -19,6 +37,8 @@
     onretry,
     target,
     targetLabel = 'Streams here',
+    editable = false,
+    onapply,
   }: {
     /** `null` while the list loads. */
     displays: readonly DisplayDevice[] | null;
@@ -27,11 +47,168 @@
     /** The display a stream is set to use: its id or its Windows name. */
     target?: string;
     targetLabel?: string;
+    /** Enable interactive drag-and-drop and keyboard arrangement. */
+    editable?: boolean;
+    /** Persist the arranged display coordinates via the host API. */
+    onapply?: (displays: ArrangeDisplayItem[]) => Promise<void>;
   } = $props();
 
-  const map = $derived(displays ? topology(displays, target) : null);
-  /** The display the pointer or the keyboard is on, lit on the map and in the list. */
+  const initialBoxes = $derived(displays ? boxesFromDisplays(displays) : null);
+  let draftBoxes = $state<LayoutBox[] | null>(null);
+  let selected = $state('');
   let lit = $state('');
+  let applying = $state(false);
+  let announcement = $state('');
+  let mapEl = $state<HTMLDivElement>();
+
+  interface DragSession {
+    id: string;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startBoxX: number;
+    startBoxY: number;
+    pxPerCssX: number;
+    pxPerCssY: number;
+    baseBoxes: LayoutBox[];
+  }
+  let drag = $state<DragSession | null>(null);
+
+  // Drop stale local draft when the host display list changes (connect/disconnect/refresh).
+  const initialSignature = $derived(
+    initialBoxes ? initialBoxes.map((b) => `${b.id}:${b.x},${b.y},${b.width}x${b.height},${b.primary ? 1 : 0}`).join('|') : '',
+  );
+  let lastSignature = '';
+  $effect(() => {
+    if (initialSignature !== lastSignature) {
+      lastSignature = initialSignature;
+      draftBoxes = null;
+      drag = null;
+      announcement = '';
+    }
+  });
+
+  const activeBoxes = $derived(draftBoxes ?? initialBoxes);
+  const canArrange = $derived(Boolean(editable && onapply && initialBoxes && initialBoxes.length > 1));
+  const previewDisplays = $derived(
+    displays && draftBoxes ? applyBoxesToDisplays(displays, draftBoxes) : displays,
+  );
+  const map = $derived(previewDisplays ? topology(previewDisplays, target) : null);
+  const dirty = $derived(Boolean(initialBoxes && draftBoxes && arrangementChanged(initialBoxes, draftBoxes)));
+  const validationError = $derived(activeBoxes && dirty ? validateBoxes(activeBoxes) : null);
+  const selectedTile = $derived(map?.tiles.find((t) => t.id === selected) ?? null);
+
+  function ensureDraft(): LayoutBox[] | null {
+    if (!activeBoxes) return null;
+    return activeBoxes.map((b) => ({ ...b }));
+  }
+
+  function startDrag(event: PointerEvent, tile: Tile) {
+    if (!canArrange || applying || event.button !== 0 || !mapEl || !map) return;
+    const boxes = ensureDraft();
+    if (!boxes) return;
+    const box = boxes.find((b) => b.id === tile.id);
+    if (!box) return;
+    const rect = mapEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    event.preventDefault();
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    selected = tile.id;
+    lit = tile.id;
+    drag = {
+      id: tile.id,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startBoxX: box.x,
+      startBoxY: box.y,
+      pxPerCssX: map.bounds.spanX / rect.width,
+      pxPerCssY: map.bounds.spanY / rect.height,
+      baseBoxes: boxes,
+    };
+  }
+
+  function moveDrag(event: PointerEvent) {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const dx = (event.clientX - drag.startClientX) * drag.pxPerCssX;
+    const dy = (event.clientY - drag.startClientY) * drag.pxPerCssY;
+    const snapped = snapBox(drag.id, drag.startBoxX + dx, drag.startBoxY + dy, drag.baseBoxes);
+    draftBoxes = drag.baseBoxes.map((b) => (b.id === drag!.id ? { ...b, x: snapped.x, y: snapped.y } : { ...b }));
+  }
+
+  function endDrag(event: PointerEvent) {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const movedId = drag.id;
+    drag = null;
+    if (draftBoxes) {
+      draftBoxes = normalizeOrigin(draftBoxes);
+      const box = draftBoxes.find((b) => b.id === movedId);
+      const tile = map?.tiles.find((t) => t.id === movedId);
+      if (box && tile) {
+        announcement = `${tile.name} moved to ${box.x}, ${box.y}.`;
+      }
+    }
+  }
+
+  function handleTileKeydown(event: KeyboardEvent, tile: Tile) {
+    if (!canArrange || applying) return;
+    const step = event.shiftKey ? NUDGE_COARSE_PX : NUDGE_STEP_PX;
+    let dx = 0;
+    let dy = 0;
+    if (event.key === 'ArrowLeft') dx = -step;
+    else if (event.key === 'ArrowRight') dx = step;
+    else if (event.key === 'ArrowUp') dy = -step;
+    else if (event.key === 'ArrowDown') dy = step;
+    else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      selected = tile.id;
+      return;
+    } else if (event.key === 'Escape') {
+      if (dirty) reset();
+      return;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const boxes = ensureDraft();
+    if (!boxes) return;
+    selected = tile.id;
+    lit = tile.id;
+    const next = nudgeBox(tile.id, dx, dy, boxes);
+    draftBoxes = next;
+    const moved = next.find((b) => b.id === tile.id);
+    if (moved) {
+      announcement = `${tile.name} nudged to ${moved.x}, ${moved.y}.`;
+    }
+  }
+
+  function makePrimary(id: string) {
+    if (!canArrange || applying) return;
+    const boxes = ensureDraft();
+    if (!boxes) return;
+    draftBoxes = setPrimaryBox(boxes, id);
+    const tile = map?.tiles.find((t) => t.id === id);
+    if (tile) announcement = `${tile.name} set as primary display at 0, 0.`;
+  }
+
+  function reset() {
+    draftBoxes = null;
+    drag = null;
+    announcement = 'Display arrangement reset.';
+  }
+
+  async function apply() {
+    if (!canArrange || !onapply || !activeBoxes || !dirty || validationError || applying) return;
+    applying = true;
+    try {
+      await onapply(toArrangePayload(activeBoxes));
+      draftBoxes = null;
+      announcement = 'Display arrangement applied.';
+    } finally {
+      applying = false;
+    }
+  }
 </script>
 
 <div class="topology">
@@ -51,45 +228,117 @@
     {#if error}
       <p class="note" role="status">This may be out of date; the displays could not be read again: {error}</p>
     {/if}
-    <div class="stage">
-      <div class="map" class:row={!map.spatial} style:--ratio={map.ratio} aria-hidden="true">
+    <div class="stage" class:editable={canArrange}>
+      <div
+        bind:this={mapEl}
+        class="map"
+        class:row={!map.spatial}
+        style:--ratio={map.ratio}
+        role={canArrange ? 'group' : undefined}
+        aria-label={canArrange ? 'Interactive display arrangement' : undefined}
+        aria-hidden={canArrange ? undefined : 'true'}
+      >
         {#each map.tiles as tile (tile.id)}
-          <div
-            class="tile"
-            class:primary={tile.primary}
-            class:virtual={tile.virtual}
-            class:target={tile.target}
-            class:lit={lit === tile.id}
-            style:left="{tile.left}%"
-            style:top="{tile.top}%"
-            style:width="{tile.width}%"
-            style:height="{tile.height}%"
-          >
-            <span class="screen">
-              <span class="number">{tile.index}</span>
-              {#if tile.primary}<span class="star">★</span>{/if}
-            </span>
-          </div>
+          {#if canArrange}
+            <div
+              class="tile interactive"
+              class:primary={tile.primary}
+              class:virtual={tile.virtual}
+              class:target={tile.target}
+              class:lit={lit === tile.id || selected === tile.id}
+              class:selected={selected === tile.id}
+              class:dragging={drag?.id === tile.id}
+              role="button"
+              tabindex="0"
+              aria-roledescription="movable display"
+              aria-pressed={selected === tile.id}
+              aria-label={`${tile.name}, position ${tile.x}, ${tile.y}${tile.primary ? ', primary' : ''}. Drag or use arrow keys to move.`}
+              style:left="{tile.left}%"
+              style:top="{tile.top}%"
+              style:width="{tile.width}%"
+              style:height="{tile.height}%"
+              onpointerdown={(event) => startDrag(event, tile)}
+              onpointermove={moveDrag}
+              onpointerup={endDrag}
+              onpointercancel={endDrag}
+              onpointerenter={() => (lit = tile.id)}
+              onpointerleave={() => { if (!drag) lit = ''; }}
+              onfocus={() => { selected = tile.id; lit = tile.id; }}
+              onblur={() => { if (lit === tile.id && !drag) lit = ''; }}
+              onkeydown={(event) => handleTileKeydown(event, tile)}
+            >
+              <span class="screen">
+                <span class="number">{tile.index}</span>
+                {#if tile.primary}<span class="star">★</span>{/if}
+              </span>
+            </div>
+          {:else}
+            <div
+              class="tile"
+              class:primary={tile.primary}
+              class:virtual={tile.virtual}
+              class:target={tile.target}
+              class:lit={lit === tile.id}
+              style:left="{tile.left}%"
+              style:top="{tile.top}%"
+              style:width="{tile.width}%"
+              style:height="{tile.height}%"
+            >
+              <span class="screen">
+                <span class="number">{tile.index}</span>
+                {#if tile.primary}<span class="star">★</span>{/if}
+              </span>
+            </div>
+          {/if}
         {/each}
       </div>
     </div>
+    {#if canArrange}
+      <div class="toolbar">
+        <div class="toolbar-actions">
+          <Button
+            size="sm"
+            variant="primary"
+            busy={applying}
+            disabled={!dirty || applying || Boolean(validationError)}
+            onclick={apply}
+          >
+            Apply arrangement
+          </Button>
+          <Button size="sm" disabled={!dirty || applying} onclick={reset}>Reset</Button>
+          {#if selectedTile && !selectedTile.primary}
+            <Button size="sm" variant="ghost" disabled={applying} onclick={() => makePrimary(selectedTile.id)}>
+              Make {selectedTile.name} primary
+            </Button>
+          {/if}
+        </div>
+        {#if validationError}
+          <p class="note error" role="alert">{validationError}</p>
+        {:else if announcement}
+          <p class="note" role="status" aria-live="polite">{announcement}</p>
+        {/if}
+      </div>
+    {/if}
     <ul class="list" aria-label="Displays">
       {#each map.tiles as tile (tile.id)}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <li
           tabindex="0"
-          class:lit={lit === tile.id}
+          class:lit={lit === tile.id || selected === tile.id}
           class:target={tile.target}
           onpointerenter={() => (lit = tile.id)}
           onpointerleave={() => (lit = '')}
           onfocus={() => (lit = tile.id)}
           onblur={() => { if (lit === tile.id) lit = ''; }}
+          onclick={() => { if (canArrange) selected = tile.id; }}
+          onkeydown={(event) => { if (canArrange) handleTileKeydown(event, tile); }}
         >
           <span class="number" aria-hidden="true">{tile.index}</span>
           <span class="who">
             <span class="name" title={tile.name}>{tile.name}</span>
             <span class="facts">
               {#if tile.mode}<span class="mode">{tile.mode}</span>{/if}
+              {#if map.spatial}<span class="coords">({tile.x}, {tile.y})</span>{/if}
               {#if tile.place && !tile.primary}<span>{tile.place}</span>{/if}
             </span>
             <span class="visually-hidden">{describe(tile)}</span>
@@ -105,7 +354,9 @@
       {/each}
     </ul>
     <p class="note">
-      {#if map.spatial}
+      {#if canArrange}
+        Drag displays or focus one and press arrow keys (Shift for larger steps) to arrange them, then click Apply arrangement.
+      {:else if map.spatial}
         Drawn as Windows arranges the displays. To move one, use Windows’ display settings.
       {:else}
         Windows did not report where these displays sit, so they are listed in order.
@@ -130,6 +381,10 @@
     box-shadow: var(--edge);
     min-width: 0;
   }
+  .stage.editable {
+    touch-action: none;
+    user-select: none;
+  }
   /* As wide as the panel allows, never taller than 200 px: the ratio is the desktop's own. */
   .map {
     position: relative;
@@ -144,6 +399,25 @@
     display: grid;
     padding: 2px;
     min-width: 0;
+  }
+  .tile.interactive {
+    cursor: grab;
+    touch-action: none;
+  }
+  .tile.interactive:focus-visible {
+    outline: none;
+  }
+  .tile.interactive:focus-visible .screen {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: 1px;
+  }
+  .tile.dragging {
+    cursor: grabbing;
+    z-index: var(--z-sticky);
+  }
+  .tile.dragging .screen {
+    border-color: var(--accent);
+    box-shadow: var(--shadow-raised);
   }
   .screen {
     display: flex;
@@ -175,12 +449,26 @@
     background: var(--accent-soft);
     color: var(--accent-text);
   }
-  .tile.lit .screen {
+  .tile.lit .screen,
+  .tile.selected .screen {
     border-color: var(--accent);
   }
   .star {
     font-size: var(--text-xs);
     color: var(--accent-text);
+  }
+  .toolbar {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .note.error {
+    color: var(--danger);
   }
   .list {
     display: grid;
@@ -251,7 +539,8 @@
     font-size: var(--text-xs);
     line-height: 1.45;
   }
-  .mode {
+  .mode,
+  .coords {
     font-variant-numeric: tabular-nums;
   }
   .pills {

@@ -2,7 +2,7 @@
   import Field from '../Field.svelte';
   import Toggle from '../Toggle.svelte';
   import DisplayTopologyCanvas from './DisplayTopologyCanvas.svelte';
-  import type { DisplayDevice } from '../../lib/api';
+  import type { ArrangeDisplayItem, DisplayDevice } from '../../lib/api';
   import {
     DISPLAY_OVERRIDE_OPTIONS,
     learnedLayoutLabel,
@@ -19,6 +19,7 @@
     displaysError,
     hostLayout,
     modeInvalid,
+    onarrange,
   }: {
     uid: string;
     draft: Draft;
@@ -26,6 +27,7 @@
     displaysError: string;
     hostLayout: string;
     modeInvalid: boolean;
+    onarrange?: (displays: ArrangeDisplayItem[]) => Promise<void>;
   } = $props();
 
   const displayOptions = $derived.by(() => {
@@ -64,7 +66,13 @@
 
 <p class="note">“Use the host setting” follows the value in Settings.</p>
 {#if displays?.length}
-  <DisplayTopologyCanvas {displays} target={draft.output_name_override} targetLabel="This device streams here" />
+  <DisplayTopologyCanvas
+    {displays}
+    target={draft.output_name_override}
+    targetLabel="This device streams here"
+    editable={Boolean(onarrange)}
+    onapply={onarrange}
+  />
 {/if}
 <div class="form-grid">
   <Field

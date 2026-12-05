@@ -490,6 +490,7 @@ pub(crate) async fn api(
             | ("POST", "/api/reset-display-device-persistence")
             | ("DELETE", "/api/display/golden")
             | ("POST", "/api/display/terminate_virtual")
+            | ("POST", "/api/display/arrange")
             | ("GET", "/api/clients/display-layout")
             | ("PUT", "/api/clients/display-layout") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?

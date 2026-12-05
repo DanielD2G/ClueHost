@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
-// Rubylight 7.0's display map: display-topology.ts lays it out, DisplayTopologyCanvas draws it, read-only.
+// Rubylight display map: display-topology.ts lays it out and provides snapping/nudge/validation math,
+// DisplayTopologyCanvas renders both read-only and interactive drag/keyboard arrangement modes.
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
 let server, render, lib, Canvas;
@@ -76,19 +77,81 @@ test('an older host that reports no places still lists every display, in a row a
   assert.equal(map.tiles[1].place, '');
   // One display without a place makes the whole map a row: a half-placed map would lie.
   assert.equal(lib.topology([desk[0], display(2, 'Side')]).spatial, false);
-  assert.deepEqual(lib.topology([]), { spatial: false, ratio: 1, tiles: [] });
+  assert.deepEqual(lib.topology([]), { spatial: false, ratio: 1, bounds: { minX: 0, minY: 0, spanX: 1, spanY: 1 }, tiles: [] });
 });
 
-test('the canvas draws the map for the eye and the list for everyone, in each of its states', () => {
-  const out = render(Canvas, { props: { displays: desk, target: '{1}', targetLabel: 'This device streams here' } }).body;
-  assert.match(out, /<div class="map[^"]*"[^>]*aria-hidden="true"/);
-  assert.equal((out.match(/class="tile[^"]*"/g) ?? []).length, 3);
-  assert.match(out, /<ul class="list[^"]*" aria-label="Displays">/);
-  assert.match(out, /3840 × 2160 · 144 Hz/);
-  assert.match(out, /This device streams here/);
-  for (const pill of ['Primary ★', '150%', 'HDR on', 'HDR off', 'Virtual', 'Physical']) assert.match(out, new RegExp(pill.replace('★', '\\u2605')));
-  assert.match(out, /Studio, 3840 × 2160 at 144 Hz, 150% scale, HDR on, primary display, streams to this device/);
-  assert.match(out, /To move one, use Windows’ display settings\./);
+test('snapping prevents overlaps, preserves contiguity, and magnetically aligns edges', () => {
+  const boxes = lib.boxesFromDisplays(desk);
+  assert.equal(lib.validateBoxes(boxes), null);
+
+  // Dragging virtual display onto the center of Studio snaps it cleanly outside without overlapping.
+  const snappedOverlap = lib.snapBox('{3}', 1000, 400, boxes);
+  const movedOverlap = boxes.map(b => (b.id === '{3}' ? { ...b, x: snappedOverlap.x, y: snappedOverlap.y } : b));
+  assert.equal(lib.validateBoxes(lib.normalizeOrigin(movedOverlap)), null);
+
+  // Dragging virtual display far away snaps it back onto a touching edge (no gap).
+  const snappedFar = lib.snapBox('{3}', 9500, 50, boxes);
+  assert.equal(snappedFar.x, 3840);
+  assert.equal(snappedFar.y, 0, 'snaps top edge magnetically to y=0 within threshold');
+
+  // Dragging virtual display below Studio snaps cleanly to y=2160.
+  const snappedBelow = lib.snapBox('{3}', 640, 2300, boxes);
+  assert.equal(snappedBelow.y, 2160);
+  assert.equal(lib.isContiguous(boxes.map(b => (b.id === '{3}' ? { ...b, x: snappedBelow.x, y: snappedBelow.y } : b))), true);
+});
+
+test('keyboard nudging and primary switching keep primary at (0, 0) and produce valid payloads', () => {
+  const boxes = lib.boxesFromDisplays(desk);
+  // Nudge virtual display downward along Studio's right edge.
+  const nudged = lib.nudgeBox('{3}', 0, lib.NUDGE_STEP_PX, boxes);
+  const v = nudged.find(b => b.id === '{3}');
+  assert.equal(v.x, 3840);
+  assert.equal(v.y, lib.NUDGE_STEP_PX);
+  assert.equal(lib.validateBoxes(nudged), null);
+  assert.equal(lib.arrangementChanged(boxes, nudged), true);
+
+  // Switch primary to Side: Side moves to (0, 0), Studio shifts right by 1200 and down by 220.
+  const swapped = lib.setPrimaryBox(boxes, '{2}');
+  assert.equal(swapped.find(b => b.id === '{2}').primary, true);
+  assert.deepEqual({ x: swapped.find(b => b.id === '{2}').x, y: swapped.find(b => b.id === '{2}').y }, { x: 0, y: 0 });
+  assert.deepEqual({ x: swapped.find(b => b.id === '{1}').x, y: swapped.find(b => b.id === '{1}').y }, { x: 1200, y: 220 });
+  assert.equal(lib.validateBoxes(swapped), null);
+
+  const payload = lib.toArrangePayload(swapped);
+  assert.deepEqual(payload.map(p => [p.device_id, p.x, p.y, p.primary]), [
+    ['{1}', 1200, 220, false],
+    ['{2}', 0, 0, true],
+    ['{3}', 5040, 220, false],
+  ]);
+
+  // Validation catches overlaps, gaps, and non-(0,0) primary.
+  assert.match(lib.validateBoxes([{ ...boxes[0], x: 10 }, boxes[1]]), /\(0, 0\)/);
+  assert.match(lib.validateBoxes([boxes[0], { ...boxes[1], x: 100, y: 0 }]), /overlap/i);
+  assert.match(lib.validateBoxes([boxes[0], { ...boxes[1], x: -2000, y: 0 }]), /gap|edge/i);
+});
+
+test('the canvas draws both read-only and interactive arrangement modes cleanly', () => {
+  const readOnly = render(Canvas, { props: { displays: desk, target: '{1}', targetLabel: 'This device streams here' } }).body;
+  assert.match(readOnly, /<div class="map[^"]*"[^>]*aria-hidden="true"/);
+  assert.equal((readOnly.match(/class="tile[^"]*"/g) ?? []).length, 3);
+  assert.match(readOnly, /<ul class="list[^"]*" aria-label="Displays">/);
+  assert.match(readOnly, /3840 × 2160 · 144 Hz/);
+  assert.match(readOnly, /This device streams here/);
+  for (const pill of ['Primary ★', '150%', 'HDR on', 'HDR off', 'Virtual', 'Physical']) assert.match(readOnly, new RegExp(pill.replace('★', '\\u2605')));
+  assert.match(readOnly, /Studio, 3840 × 2160 at 144 Hz, 150% scale, HDR on, primary display, streams to this device/);
+  assert.match(readOnly, /To move one, use Windows’ display settings\./);
+  assert.doesNotMatch(readOnly, /Apply arrangement/);
+
+  // Interactive mode adds accessible movable tiles, Apply, Reset, and keyboard hint.
+  const editable = render(Canvas, {
+    props: { displays: desk, editable: true, onapply: async () => {} },
+  }).body;
+  assert.match(editable, /aria-label="Interactive display arrangement"/);
+  assert.match(editable, /aria-roledescription="movable display"/);
+  assert.match(editable, /Apply arrangement/);
+  assert.match(editable, /Reset/);
+  assert.match(editable, /arrow keys/);
+
   // Loading, empty, an error with and without stale data, and no places.
   assert.match(render(Canvas, { props: { displays: null } }).body, /Loading the displays/);
   assert.match(render(Canvas, { props: { displays: [] } }).body, /No display is connected/);
@@ -97,13 +160,11 @@ test('the canvas draws the map for the eye and the list for everyone, in each of
   assert.match(render(Canvas, { props: { displays: [display(1, 'Studio')] } }).body, /Windows did not report where these displays sit/);
 });
 
-test('the map is read-only: it has no control, and the pages that show it keep their own reviewed writes', () => {
-  const canvas = source('devices/DisplayTopologyCanvas.svelte');
-  assert.doesNotMatch(canvas, /<button|<input|<select|draggable|onclick|api\./);
+test('DisplaysPanel and DeviceDisplayOverrides wire interactive arrangement and keep reviewed confirmations', () => {
   const panel = source('maintenance/DisplaysPanel.svelte');
-  assert.match(panel, /<DisplayTopologyCanvas \{displays\} error=\{displaysError\} onretry=\{loadDisplays\} \/>/);
+  assert.match(panel, /<DisplayTopologyCanvas \{displays\} error=\{displaysError\} onretry=\{loadDisplays\} editable onapply=\{applyArrangement\} \/>/);
   // Restoring and resetting still ask first, as before.
   assert.match(panel, /title: 'Reset display settings memory\?'/);
   const device = source('devices/DeviceDisplayOverrides.svelte');
-  assert.match(device, /<DisplayTopologyCanvas \{displays\} target=\{draft\.output_name_override\} targetLabel="This device streams here" \/>/);
+  assert.match(device, /<DisplayTopologyCanvas[\s\S]*target=\{draft\.output_name_override\}[\s\S]*editable=\{Boolean\(onarrange\)\}[\s\S]*onapply=\{onarrange\}/);
 });

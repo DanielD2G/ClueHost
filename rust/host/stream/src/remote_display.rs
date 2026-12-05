@@ -353,6 +353,58 @@ pub fn remember_placement(h: &Shared, client: &str) {
     remember_placements(h, &[client.to_owned()]);
 }
 
+/// Persist inferred relative placements for any active client virtual displays present
+/// in `arranged` (keyed by Windows `device_id` on the arranged nodes). Returns how many
+/// client placements were updated.
+pub fn remember_placements_from_arranged(h: &Shared, arranged: &[Node]) -> Result<usize> {
+    let retained: Vec<(String, String)> = {
+        let monitors = h.monitors.lock().unwrap_or_else(PoisonError::into_inner);
+        monitors
+            .iter()
+            .map(|(id, lease)| (id.clone(), lease.current_output()))
+            .collect()
+    };
+    if retained.is_empty() {
+        return Ok(0);
+    }
+    let monitors = display::monitors()?;
+    let mut tagged = arranged.to_vec();
+    let mut active_clients = Vec::new();
+    for (client_id, output) in retained {
+        let Some(mon) = monitors.iter().find(|m| m.display_name == output) else {
+            continue;
+        };
+        if let Some(node) = tagged.iter_mut().find(|n| n.device_id == mon.device_id) {
+            node.kind = Kind::Client;
+            node.id = client_id.clone();
+            active_clients.push(client_id);
+        }
+    }
+    if active_clients.is_empty() {
+        return Ok(0);
+    }
+    let mut next = layout(h)?;
+    let mut updated = 0usize;
+    for client in &active_clients {
+        if let Some(inferred) = Layout::infer_placement(&tagged, client)
+            && next.placements.get(client) != Some(&inferred)
+        {
+            next.placements.insert(client.clone(), inferred);
+            updated += 1;
+        }
+    }
+    if updated > 0 {
+        let serialized = serde_json::to_string(&next)?;
+        let snapshot = {
+            let mut paired = h.paired.write().unwrap_or_else(PoisonError::into_inner);
+            paired.document["root"]["remote_display_layout"] = json!(serialized);
+            paired.snapshot()
+        };
+        snapshot.save(&h.paired_path)?;
+    }
+    Ok(updated)
+}
+
 fn remember_placements(h: &Shared, clients: &[String]) {
     if clients.is_empty() {
         return;
