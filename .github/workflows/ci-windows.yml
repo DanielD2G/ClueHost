@@ -3,6 +3,10 @@
 # (Rust workspace in ui/), and the installer. Called by ci.yml (every pull request and push to
 # master) and release.yml (tags). The installer and SHA256SUMS.txt are uploaded as the
 # `cluehost-installer` artifact. docs/clue/releasing.md describes the whole pipeline.
+#
+# Caches (docs/clue/ci-speed-study.md): ccache for the host and ui/target for Rust. Every run
+# restores them; only runs on master save them, so pull requests (forks included) never write a
+# cache another branch or a release reads. The `cold` input skips every restore.
 name: Windows build
 permissions: {}
 
@@ -23,6 +27,10 @@ on:
         default: 7
       upload_for_signing:
         description: Also upload the installer on its own (not zipped) for SignPath.
+        type: boolean
+        default: false
+      cold:
+        description: Build from scratch, without restoring the compiler and Rust caches.
         type: boolean
         default: false
     outputs:
@@ -92,6 +100,40 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # PowerShell and CMake script tests of the driver packaging and install policy. They read only
+  # the repository, so they run beside the build instead of inside it.
+  driver_tests:
+    name: Driver packaging and install safety
+    if: inputs.build_tests
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Test VHF driver packaging policy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\packaging\windows\virtual_gamepad_driver\tests\test_publisher_trust.ps1
+          .\packaging\windows\virtual_gamepad_driver\tests\test_manifest_channel_contract.ps1
+          cmake -P .\packaging\windows\virtual_gamepad_driver\tests\test_release_contract.cmake
+          if ($LASTEXITCODE -ne 0) { throw 'VHF CMake release contract failed.' }
+
+      - name: Test driver install safety and rollback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\packaging\windows\test_driver_install_safety.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Driver safety tests failed.' }
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\packaging\windows\test_driver_interop_environment.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Driver interop environment regression failed.' }
+
   build:
     name: Build host, app and installer
     needs: fetch_vhf_gamepad_release
@@ -110,6 +152,13 @@ jobs:
       WEBRTC_ROOT: ${{ github.workspace }}\.vibepollo-deps\libwebrtc\out
       # The installer ClueHost ships (docs/clue/installer.md).
       CLUE_SETUP_SCRIPT: packaging/windows/clue-setup/build.ps1
+      # ccache for the host build. Same path on every runner, so cached entries match.
+      CCACHE_DIR: ${{ runner.temp }}\ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
+      # Caches are saved only by runs on master: pull requests and forks never write one.
+      SAVE_CACHES: ${{ github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
     defaults:
       run:
         shell: msys2 {0}
@@ -119,7 +168,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-          submodules: recursive
+
+      # Only the submodules the Windows build reads. Left out: third-party/build-deps (1.5 GB of
+      # FFmpeg sources; FFmpeg comes from a pinned release download), the Linux-only ones, the
+      # docs theme, depot_tools and the libwebrtc sources (WebRTC comes prebuilt).
+      - name: Checkout the submodules the build needs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git submodule update --init --depth 1 --recursive --jobs 8 -- `
+            third-party/glad third-party/googletest third-party/libdisplaydevice third-party/nanors `
+            third-party/nv-codec-headers third-party/nvapi-open-source-sdk third-party/nvapi `
+            third-party/Simple-Web-Server third-party/TPCircularBuffer third-party/ViGEmClient `
+            third-party/moonlight-common-c third-party/tray third-party/libvirtualdisplay `
+            third-party/libvirtualgamepad
+          if ($LASTEXITCODE -ne 0) { throw "git submodule update failed ($LASTEXITCODE)" }
 
       - name: Check the version
         shell: pwsh
@@ -129,16 +192,6 @@ jobs:
           if ($env:BUILD_VERSION -cnotmatch '^(\d+\.\d+\.\d+)(-[0-9A-Za-z.]+)?$') { throw "Bad version '$($env:BUILD_VERSION)'." }
           if ($Matches[1] -ne $base) { throw "Version $($env:BUILD_VERSION) does not match VERSION.txt ($base)." }
           Write-Host "Building ClueHost $($env:BUILD_VERSION)"
-
-      - name: Test VHF driver packaging policy
-        if: inputs.build_tests
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          .\packaging\windows\virtual_gamepad_driver\tests\test_publisher_trust.ps1
-          .\packaging\windows\virtual_gamepad_driver\tests\test_manifest_channel_contract.ps1
-          cmake -P .\packaging\windows\virtual_gamepad_driver\tests\test_release_contract.cmake
-          if ($LASTEXITCODE -ne 0) { throw 'VHF CMake release contract failed.' }
 
       - name: Download verified VHF producer package
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
@@ -191,6 +244,7 @@ jobs:
           install: >-
             git
             mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-ccache
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-cppwinrt
             mingw-w64-ucrt-x86_64-curl-winssl
@@ -239,16 +293,6 @@ jobs:
           "WEBRTC_WINSDK_DIR=$kitsRoot" >> $env:GITHUB_ENV
           "WEBRTC_MSYS2_BIN=$(Join-Path $env:MSYS2_LOCATION 'ucrt64\bin')" >> $env:GITHUB_ENV
 
-      - name: Test driver install safety and rollback
-        if: inputs.build_tests
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\packaging\windows\test_driver_install_safety.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Driver safety tests failed.' }
-          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\packaging\windows\test_driver_interop_environment.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Driver interop environment regression failed.' }
-
       - name: Download virtual display driver package
         shell: pwsh
         env:
@@ -282,6 +326,15 @@ jobs:
             -OutDir $env:WEBRTC_ROOT `
             -GitHubToken $env:GH_TOKEN
 
+      # Restore-keys pick the newest cache master saved; the key itself never matches.
+      - name: Restore the compiler cache
+        if: ${{ !inputs.cold }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}\ccache
+          key: ccache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: ccache-${{ runner.os }}-
+
       - name: Build the host
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
@@ -289,6 +342,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "Using BUILD_VERSION=${BUILD_VERSION}"
+          ccache --zero-stats > /dev/null
           NODEJS_PATH=$(cygpath -u "$NODEJS_PATH")
           DOTNET_PATH=$(cygpath -m "$DOTNET_PATH")
           export PATH="${NODEJS_PATH}:$PATH"
@@ -306,6 +360,8 @@ jobs:
             -B build \
             -G Ninja \
             -S . \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DBUILD_WERROR=ON \
             -DBUILD_TESTS=${{ inputs.build_tests && 'ON' || 'OFF' }} \
             -DBUILD_SUNSHINE_VIRTUAL_DISPLAY_DRIVER=OFF \
@@ -339,6 +395,7 @@ jobs:
           echo "::add-matcher::.github/matchers/gcc.json"
           cmake --build build --target all --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
           echo "::remove-matcher owner=gcc::"
+          ccache --show-stats
 
       - name: Check the host reports this version
         run: |
@@ -359,7 +416,21 @@ jobs:
         if: inputs.build_tests
         run: |
           set -euo pipefail
-          ctest --test-dir build --output-on-failure --no-tests=error
+          ctest --test-dir build --output-on-failure --no-tests=error --parallel 4
+
+      - name: Trim the compiler cache
+        if: env.SAVE_CACHES == 'true'
+        run: |
+          set -euo pipefail
+          # Drop what no recent build used, so the saved cache holds one build's worth.
+          ccache --evict-older-than 7d
+          ccache --show-stats
+      - name: Save the compiler cache
+        if: env.SAVE_CACHES == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}\ccache
+          key: ccache-${{ runner.os }}-${{ github.run_id }}
 
       - name: Install the Rust toolchain
         shell: pwsh
@@ -369,16 +440,21 @@ jobs:
           rustup toolchain install $channel --profile minimal --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw "rustup failed ($LASTEXITCODE)" }
 
-      - name: Cache Rust builds
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      # All of ui/target, workspace crates included: a run that changes no Rust then builds in
+      # seconds. Restore-keys pick the newest cache master saved for this toolchain and lock file.
+      - name: Restore the Rust cache
+        if: ${{ !inputs.cold }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ui/target
-          key: rust-${{ runner.os }}-${{ hashFiles('ui/rust-toolchain.toml', 'ui/Cargo.lock') }}
-          restore-keys: rust-${{ runner.os }}-
+          key: rust-${{ runner.os }}-${{ hashFiles('ui/rust-toolchain.toml', 'ui/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ hashFiles('ui/rust-toolchain.toml', 'ui/Cargo.lock') }}-
+            rust-${{ runner.os }}-
 
       - name: Build the desktop app and its tools
         shell: pwsh
@@ -396,6 +472,17 @@ jobs:
         run: |
           cargo test --release --locked --workspace
           if ($LASTEXITCODE -ne 0) { throw "cargo test failed ($LASTEXITCODE)" }
+
+      - name: Save the Rust cache
+        if: env.SAVE_CACHES == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ui/target
+          key: rust-${{ runner.os }}-${{ hashFiles('ui/rust-toolchain.toml', 'ui/Cargo.lock') }}-${{ github.run_id }}
 
       - name: Strip the host binaries
         run: |

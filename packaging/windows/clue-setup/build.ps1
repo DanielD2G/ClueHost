@@ -98,8 +98,11 @@ if (-not $SkipRustBuild) {
     Invoke-Cargo @('--workspace')
 }
 # Always: a previous run left the setup with its payload in target\release, and uninstall.exe
-# must not carry one (a few seconds when nothing changed).
-Invoke-Cargo @('-p', 'cluehost-setup')
+# must not carry one (a few seconds when nothing changed). --workspace, not -p cluehost-setup:
+# built alone, the setup resolves smaller feature sets for shared crates (windows-sys and more)
+# and recompiles them and everything above them, minutes of work. Only cluehost-setup watches
+# CLUEHOST_SETUP_PAYLOAD, so the rest of the workspace stays up to date.
+Invoke-Cargo @('--workspace')
 
 # 2. Stage.
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
@@ -221,7 +224,7 @@ if ($proc.ExitCode -ne 0) { throw "packing the payload failed ($($proc.ExitCode)
 Remove-Item $packer
 $env:CLUEHOST_SETUP_PAYLOAD = $payload
 try {
-    Invoke-Cargo @('-p', 'cluehost-setup')
+    Invoke-Cargo @('--workspace')
 } finally {
     Remove-Item Env:CLUEHOST_SETUP_PAYLOAD -ErrorAction SilentlyContinue
 }

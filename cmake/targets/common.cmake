@@ -14,6 +14,7 @@ include(${CMAKE_MODULE_PATH}/targets/windows.cmake)
 
 target_link_libraries(sunshine ${SUNSHINE_EXTERNAL_LIBRARIES} ${EXTRA_LIBS})
 target_compile_definitions(sunshine PUBLIC ${SUNSHINE_DEFINITIONS})
+include(${CMAKE_MODULE_PATH}/targets/build_info.cmake)
 
 # Logging integration flags are provided via SUNSHINE_DEFINITIONS to avoid duplicates
 set_target_properties(sunshine PROPERTIES CXX_STANDARD 23)
