@@ -56,7 +56,12 @@ pub const CAPTURE_TIMING_BYTES: usize = 8;
 /// Size in bytes of the video short frame header on the wire (`8` normally, `16` when
 /// negotiated capture timing appends the 64-bit host capture-start timestamp).
 pub const fn frame_header_bytes(capture_timing: bool) -> usize {
-    BASE_FRAME_HEADER_BYTES + if capture_timing { CAPTURE_TIMING_BYTES } else { 0 }
+    BASE_FRAME_HEADER_BYTES
+        + if capture_timing {
+            CAPTURE_TIMING_BYTES
+        } else {
+            0
+        }
 }
 
 pub fn aligned_payload(packet_size: usize) -> usize {

@@ -139,14 +139,15 @@ pub(super) fn send_clock_syncs(
         };
         let epoch = *s.media_epoch.read().unwrap();
         if kind == butterpollo_media_policy::clock_sync::CAPTURE_CLOCK_REQUEST_MESSAGE_TYPE {
-            if let Some(reply) =
-                butterpollo_media_policy::clock_sync::capture_clock_reply(epoch, received_at, &payload)
-                && let Ok(message) = p.encrypt(
-                    &s,
-                    butterpollo_media_policy::clock_sync::CAPTURE_CLOCK_REPLY_MESSAGE_TYPE,
-                    &reply,
-                )
-            {
+            if let Some(reply) = butterpollo_media_policy::clock_sync::capture_clock_reply(
+                epoch,
+                received_at,
+                &payload,
+            ) && let Ok(message) = p.encrypt(
+                &s,
+                butterpollo_media_policy::clock_sync::CAPTURE_CLOCK_REPLY_MESSAGE_TYPE,
+                &reply,
+            ) {
                 let _ = host.peer_mut(peer_id).send(
                     0,
                     &Packet::new(message, PacketKind::AlwaysUnreliable { sequenced: false }),

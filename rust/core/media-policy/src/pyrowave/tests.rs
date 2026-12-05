@@ -144,7 +144,13 @@ fn feasible_critical_parity_reservation_matches_wire_roundtrip() {
                 let image = data * shard - BASE_FRAME_HEADER_BYTES;
                 let wire = (data + worst_parity) * (packet_size + WIRE_OVERHEAD);
                 assert_eq!(
-                    wire_bytes_for_image(image, packet_size, rate, minimum, BASE_FRAME_HEADER_BYTES),
+                    wire_bytes_for_image(
+                        image,
+                        packet_size,
+                        rate,
+                        minimum,
+                        BASE_FRAME_HEADER_BYTES
+                    ),
                     wire,
                     "rate={rate} min={minimum} data={data}"
                 );

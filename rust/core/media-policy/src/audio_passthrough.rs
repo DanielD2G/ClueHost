@@ -343,21 +343,54 @@ mod tests {
         assert!(!audio_packet_fits(2561));
 
         // Stereo AC3 / E-AC3: 192k HQ / 128k std.
-        assert_eq!(Codec::Ac3.bitrate_for_quality(2, true, false), Some(192_000));
-        assert_eq!(Codec::Ac3.bitrate_for_quality(2, false, false), Some(128_000));
-        assert_eq!(Codec::Eac3.bitrate_for_quality(2, true, true), Some(192_000));
-        assert_eq!(Codec::Eac3.bitrate_for_quality(2, false, true), Some(128_000));
+        assert_eq!(
+            Codec::Ac3.bitrate_for_quality(2, true, false),
+            Some(192_000)
+        );
+        assert_eq!(
+            Codec::Ac3.bitrate_for_quality(2, false, false),
+            Some(128_000)
+        );
+        assert_eq!(
+            Codec::Eac3.bitrate_for_quality(2, true, true),
+            Some(192_000)
+        );
+        assert_eq!(
+            Codec::Eac3.bitrate_for_quality(2, false, true),
+            Some(128_000)
+        );
         // 5.1 AC3: 640k HQ / 384k std.
         assert_eq!(Codec::Ac3.bitrate_for_quality(6, true, true), Some(640_000));
-        assert_eq!(Codec::Ac3.bitrate_for_quality(6, false, true), Some(384_000));
+        assert_eq!(
+            Codec::Ac3.bitrate_for_quality(6, false, true),
+            Some(384_000)
+        );
         // 5.1 E-AC3: 384k/192k unchunked (Vibeshine PR #430), 768k/384k chunked (Rubylight).
-        assert_eq!(Codec::Eac3.bitrate_for_quality(6, true, true), Some(384_000));
-        assert_eq!(Codec::Eac3.bitrate_for_quality(6, false, true), Some(192_000));
-        assert_eq!(Codec::Eac3.bitrate_for_quality(6, true, false), Some(768_000));
-        assert_eq!(Codec::Eac3.bitrate_for_quality(6, false, false), Some(384_000));
+        assert_eq!(
+            Codec::Eac3.bitrate_for_quality(6, true, true),
+            Some(384_000)
+        );
+        assert_eq!(
+            Codec::Eac3.bitrate_for_quality(6, false, true),
+            Some(192_000)
+        );
+        assert_eq!(
+            Codec::Eac3.bitrate_for_quality(6, true, false),
+            Some(768_000)
+        );
+        assert_eq!(
+            Codec::Eac3.bitrate_for_quality(6, false, false),
+            Some(384_000)
+        );
         // 7.1 E-AC3 only over Rubylight chunked transport.
-        assert_eq!(Codec::Eac3.bitrate_for_quality(8, true, false), Some(1_024_000));
-        assert_eq!(Codec::Eac3.bitrate_for_quality(8, false, false), Some(512_000));
+        assert_eq!(
+            Codec::Eac3.bitrate_for_quality(8, true, false),
+            Some(1_024_000)
+        );
+        assert_eq!(
+            Codec::Eac3.bitrate_for_quality(8, false, false),
+            Some(512_000)
+        );
         assert_eq!(Codec::Eac3.bitrate_for_quality(8, true, true), None);
     }
 
@@ -367,8 +400,14 @@ mod tests {
         assert_eq!(ss_audio_codec_offer(both, 6), Some("EAC3|AC3"));
         assert_eq!(ss_audio_codec_offer(audio_ext::CODEC_AC3, 2), Some("AC3"));
         assert_eq!(ss_audio_codec_offer(both, 8), None);
-        assert_eq!(pick_ss_accept("ac3|eac3", both, 6), Some(audio_ext::CODEC_EAC3));
-        assert_eq!(pick_ss_accept("AC3", audio_ext::CODEC_AC3, 2), Some(audio_ext::CODEC_AC3));
+        assert_eq!(
+            pick_ss_accept("ac3|eac3", both, 6),
+            Some(audio_ext::CODEC_EAC3)
+        );
+        assert_eq!(
+            pick_ss_accept("AC3", audio_ext::CODEC_AC3, 2),
+            Some(audio_ext::CODEC_AC3)
+        );
         assert_eq!(pick_ss_accept("EAC3", audio_ext::CODEC_AC3, 6), None);
 
         // Stereo Dolby with Host: 0.0.0.0 must preserve explicit AudioQuality:1.

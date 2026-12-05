@@ -102,13 +102,13 @@ mod tests {
 
     #[test]
     fn capture_clock_reply_encodes_vibepollo_0x5511_on_media_epoch() {
-        let req = CaptureClockRequest {
-            client_us: 987_654,
-        }
-        .encode();
+        let req = CaptureClockRequest { client_us: 987_654 }.encode();
         let received = Instant::now();
         assert_eq!(capture_clock_reply(None, received, &req), None);
-        assert_eq!(capture_clock_reply(Some(received), received, &req[..7]), None);
+        assert_eq!(
+            capture_clock_reply(Some(received), received, &req[..7]),
+            None
+        );
         let epoch = received - Duration::from_millis(250);
         let raw = capture_clock_reply(Some(epoch), received, &req).unwrap();
         let decoded = CaptureClockReply::decode(&raw).unwrap();

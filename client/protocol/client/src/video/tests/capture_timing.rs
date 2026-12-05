@@ -27,7 +27,11 @@ fn capture_timing_extracts_host_timestamp_from_h264_and_av1_16_byte_headers() {
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].capture_start_host_us, capture_us);
     assert_eq!(&decoded[0].data.as_slice()[..idr.len()], idr.as_slice());
-    assert!(decoded[0].data.as_slice()[idr.len()..].iter().all(|&b| b == 0));
+    assert!(
+        decoded[0].data.as_slice()[idr.len()..]
+            .iter()
+            .all(|&b| b == 0)
+    );
 
     // AV1 single-packet and multi-packet frames trim trailing padding using last_packet_payload_length.
     for size in [64usize, 2500] {

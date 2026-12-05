@@ -361,8 +361,10 @@ impl InlineSender {
         // abandoned frame reports as well as a finished one.
         let header_bytes =
             butterpollo_media_policy::pyrowave::frame_header_bytes(ctx.s.config.capture_timing);
-        let fec_limited =
-            streamed.fec_limited() || self.packetizer.fec_limited_for_header(payload_bytes, header_bytes);
+        let fec_limited = streamed.fec_limited()
+            || self
+                .packetizer
+                .fec_limited_for_header(payload_bytes, header_bytes);
         if fec_limited
             && self
                 .fec_reported

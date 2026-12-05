@@ -606,7 +606,11 @@ impl CaptureLatencyTracker {
     }
 
     /// Computes rolling 5-second statistics at `now_us` if the clock estimate is currently valid.
-    pub fn stats(&self, now_us: u64, active_generation: Option<u64>) -> Option<CaptureLatencyStats> {
+    pub fn stats(
+        &self,
+        now_us: u64,
+        active_generation: Option<u64>,
+    ) -> Option<CaptureLatencyStats> {
         let generation = active_generation?;
         if self.last_clock_at_us != 0 && self.clock_generation != generation {
             return None;
@@ -643,11 +647,13 @@ impl CaptureLatencyTracker {
                 sample.submission_us
             };
             durations.push(end_us.saturating_sub(sample.capture_client_us));
-            let sample_unc = sample.clock_uncertainty_us.saturating_add(if display_confirmed {
-                sample.display_uncertainty_us
-            } else {
-                0
-            });
+            let sample_unc = sample
+                .clock_uncertainty_us
+                .saturating_add(if display_confirmed {
+                    sample.display_uncertainty_us
+                } else {
+                    0
+                });
             max_uncertainty_us = max_uncertainty_us.max(sample_unc);
         }
 
@@ -710,24 +716,21 @@ mod tests {
     #[test]
     fn tracker_cadence_asymmetry_steps_and_drift_stay_conservative() {
         let mut tracker = CaptureClockTracker::new();
-        let deliver = |t: &mut CaptureClockTracker,
-                       tx: u64,
-                       up_us: u64,
-                       down_us: u64,
-                       true_offset: i64| {
-            assert!(t.begin_probe(tx));
-            let host_rx = (tx as i64 - true_offset + up_us as i64) as u64;
-            let host_tx = host_rx + 100;
-            let client_rx = tx + up_us + 100 + down_us;
-            assert!(t.accept_capture_reply(
-                &CaptureClockReply {
-                    client_us: tx,
-                    host_receive_us: host_rx,
-                    host_send_us: host_tx,
-                },
-                client_rx
-            ));
-        };
+        let deliver =
+            |t: &mut CaptureClockTracker, tx: u64, up_us: u64, down_us: u64, true_offset: i64| {
+                assert!(t.begin_probe(tx));
+                let host_rx = (tx as i64 - true_offset + up_us as i64) as u64;
+                let host_tx = host_rx + 100;
+                let client_rx = tx + up_us + 100 + down_us;
+                assert!(t.accept_capture_reply(
+                    &CaptureClockReply {
+                        client_us: tx,
+                        host_receive_us: host_rx,
+                        host_send_us: host_tx,
+                    },
+                    client_rx
+                ));
+            };
 
         // Cold cadence: 5 probes at 200 ms, then 2 s steady cadence.
         let mut tx = 100_000_000u64;
@@ -788,7 +791,10 @@ mod tests {
         assert_eq!(sub_stats.median_us, 11_000);
         assert_eq!(sub_stats.p95_us, 12_000);
         assert_eq!(sub_stats.bound_tenths_ms(), 4);
-        assert_eq!(sub_stats.format_hud(false), "11.0 ms (±0.4 ms) capture to submit");
+        assert_eq!(
+            sub_stats.format_hud(false),
+            "11.0 ms (±0.4 ms) capture to submit"
+        );
 
         // Confirm display for frame 1 and 2 (+4 ms display wait, +50 us display uncertainty).
         latency.record_display(1, 1_064_000, 50);

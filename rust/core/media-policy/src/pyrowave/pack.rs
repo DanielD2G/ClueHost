@@ -190,14 +190,8 @@ pub(super) fn first_fit(
     header_bytes: usize,
 ) {
     SCRATCH.with(|cell| {
-        cell.borrow_mut().first_fit_inner(
-            out,
-            bitstream,
-            ordinary,
-            false,
-            payload,
-            header_bytes,
-        );
+        cell.borrow_mut()
+            .first_fit_inner(out, bitstream, ordinary, false, payload, header_bytes);
     });
 }
 
