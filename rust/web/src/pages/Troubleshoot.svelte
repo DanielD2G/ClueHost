@@ -7,6 +7,7 @@
   import DisplaysPanel from '../components/maintenance/DisplaysPanel.svelte';
   import HostPanel from '../components/maintenance/HostPanel.svelte';
   import Section from '../components/maintenance/Section.svelte';
+  import UsbipDoctorPanel from '../components/maintenance/UsbipDoctorPanel.svelte';
   import WindowsSessionPanel from '../components/maintenance/WindowsSessionPanel.svelte';
 </script>
 
@@ -23,6 +24,9 @@
   <Section title="Displays and Windows session" anchor="displays" quiet>
     <DisplaysPanel />
     <WindowsSessionPanel />
+  </Section>
+  <Section title="USB and controllers" anchor="usb" quiet>
+    <UsbipDoctorPanel />
   </Section>
   <Section title="Co-op" anchor="coop" quiet>
     <CoopHelpPanel />

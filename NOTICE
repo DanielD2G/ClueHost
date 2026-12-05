@@ -98,6 +98,13 @@ rust/windows/graphics/src/amf/vpe.rs) and its scene-linear HLG prepass (hlg_scen
 rust/windows/abi/src/shaders/color.hlsl, rust/windows/graphics/src/gpu_color/hlg_scene.rs) are
 ported from Foundation Sunshine's amd_vpe (src/amf/amf_vpe_d3d11.cpp and
 prepare_hlg_scene_cs.hlsl, AlkaidLab/foundation-sunshine PR #1216, commit 1add1ed).
+The physical monitor privacy curtain (`WDA_EXCLUDEFROMCAPTURE` blank screen / poster overlay,
+rust/core/session/src/privacy_curtain.rs and rust/windows/display/src/privacy_curtain.rs) and
+one-click USB/IP Repair Doctor (rust/core/session/src/usbip_doctor.rs and
+rust/windows/io/src/usbip_doctor.rs) are independent Rust implementations inspired by
+AlkaidLab/foundation-sunshine (#1580, v2026.1125); stream-scoped Steam Big Picture
+(rust/core/session/src/steam_big_picture.rs) is inspired by Nonary/Vibepollo 2.23.1 and
+Nonary/vibeshine 2.22.0.
 AMD Direct Capture (capture = amd, rust/windows/graphics/src/capture/amd_direct.rs) follows
 its src/platform/windows/display_amd.cpp and the AFMF capture fixes in commits
 02d41dc (#151) and 804ad30 (#175): waiting for each present, the frame rate and the

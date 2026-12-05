@@ -54,6 +54,8 @@ use display_rect::{RECT_INTERVAL, WINDOW_RECT_INTERVAL, confines, cursor_in_stre
 pub(crate) use gamepad_thread::tests::fake as fake_pads;
 pub use gamepad_thread::{GamepadThread, PadReport};
 pub use gamepads::{Gamepads, open_interface};
+pub(crate) use usbip_pad::usbip_exe;
+pub use usbip_pad::invalidate_usbip_cache;
 use keyboard_mouse::{
     EXPLICIT_EXTENDED_KEY, inject, is_modifier, keyboard_identity, mapped_keyboard_identity,
 };

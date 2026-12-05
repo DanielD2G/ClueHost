@@ -23,6 +23,7 @@ pub mod neural;
 pub mod pairing;
 pub mod party_audio;
 pub mod power;
+pub mod privacy_curtain;
 pub mod quick_suspend;
 pub mod radeon;
 pub mod session;
@@ -129,4 +130,7 @@ pub mod feature {
     /// [`crate::party_audio`]: `GET` and `POST /audio/party` read and adjust per-device Couch
     /// Party Audio mix, voice ducking, per-slot pan/mute, and host speaker mirroring.
     pub const AUDIO_PARTY: &str = "audio.party";
+    /// [`crate::privacy_curtain`]: `GET` and `POST /session/privacy-curtain` read and toggle
+    /// the host's physical monitor privacy curtain (`off` / `blank` / `poster`).
+    pub const PRIVACY_CURTAIN: &str = "session.privacy_curtain";
 }

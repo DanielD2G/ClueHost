@@ -40,6 +40,7 @@ pub mod steam;
 mod text;
 pub mod text_focus;
 pub mod tray;
+pub mod usbip_doctor;
 pub mod user_folder;
 pub mod wake;
 pub mod wifi_scan;

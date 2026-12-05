@@ -8,6 +8,7 @@ pub mod display;
 pub mod display_arrangement;
 pub mod display_recovery;
 pub mod hdr_profile;
+pub mod privacy_curtain;
 pub(crate) mod text;
 
 /// Acquire a global display mutex, recovering its inner guard if a previous holder panicked

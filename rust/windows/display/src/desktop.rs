@@ -77,7 +77,7 @@ fn desktop_name(desktop: HDESK) -> Option<String> {
     Some(crate::text::from_wide(&name))
 }
 
-fn input_desktop_name() -> Option<String> {
+pub(crate) fn input_desktop_name() -> Option<String> {
     // SAFETY: The opened desktop handle is closed once after reading its name.
     unsafe {
         let desktop =

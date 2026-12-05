@@ -63,6 +63,8 @@ mod pairing;
 mod party_audio;
 #[path = "native_tests/power.rs"]
 mod power;
+#[path = "native_tests/privacy_curtain.rs"]
+mod privacy_curtain;
 #[path = "native_tests/radeon.rs"]
 mod radeon;
 #[path = "native_tests/reply.rs"]

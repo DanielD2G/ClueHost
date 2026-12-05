@@ -22,6 +22,8 @@ import type {
   SteamStatus,
   TokenScope,
   UsbAttachment,
+  UsbipDiagnosis,
+  UsbipRepairOutcome,
   WebSession,
 } from './api/types-core';
 import type {
@@ -572,6 +574,13 @@ export const api = {
     list: () => get<{ status: true; devices: UsbAttachment[] }>('/api/usb'),
     // The host runs usbip.exe for a device the driver kept, so this can take a while.
     detach: (id: number) => post<Ok>('/api/usb/detach', { id }, ACTION_TIMEOUT_MS),
+    doctor: () => get<{ status: true; diagnosis: UsbipDiagnosis }>('/api/usb/doctor', ACTION_TIMEOUT_MS),
+    repairDoctor: () =>
+      post<{ status: true; outcome: UsbipRepairOutcome; diagnosis: UsbipDiagnosis }>(
+        '/api/usb/doctor/repair',
+        {},
+        SLOW_TIMEOUT_MS,
+      ),
   },
   tokens: {
     list: () => get<{ status: true; tokens: ApiToken[] }>('/api/tokens'),

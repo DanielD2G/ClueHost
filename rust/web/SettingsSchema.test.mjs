@@ -997,7 +997,27 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 221);
+  assert.equal(parts.length, 224);
+});
+
+test('stream-scoped Steam Big Picture and physical monitor privacy curtain default off and are overridable', () => {
+  const sbp = shipped.get('steam_big_picture');
+  assert.ok(sbp);
+  assert.equal(sbp.default, false);
+  assert.equal(sbp.control.kind, 'toggle');
+  assert.deepEqual([sbp.category, sbp.group], ['library', 'App behavior']);
+
+  const curtain = shipped.get('privacy_curtain_mode');
+  assert.ok(curtain);
+  assert.equal(curtain.default, 'off');
+  assert.deepEqual(curtain.control.options.map(option => option.value), ['off', 'blank', 'poster']);
+  assert.deepEqual([curtain.category, curtain.group], ['general', 'Privacy']);
+
+  const poster = shipped.get('privacy_curtain_image');
+  assert.ok(poster);
+  assert.equal(poster.visibleWhen({}), false);
+  assert.equal(poster.visibleWhen({ privacy_curtain_mode: 'blank' }), false);
+  assert.equal(poster.visibleWhen({ privacy_curtain_mode: 'poster' }), true);
 });
 
 test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and is overridable', () => {

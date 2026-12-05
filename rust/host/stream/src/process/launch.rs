@@ -29,6 +29,9 @@ fn runs_commands(h: &crate::state::Shared, app: &App) -> bool {
 /// The launch argument the host sets for a background stream's app; see
 /// [`butterpollo_session::background`].
 pub const BACKGROUND_ARG: &str = "rubylightBackgroundStream";
+/// The launch argument the host sets when stream-scoped Steam Big Picture is enabled for
+/// this launch's effective configuration (never accepted from client query parameters).
+pub const STEAM_BIG_PICTURE_ARG: &str = "rubylightSteamBigPicture";
 /// A failed preparation command as the device shows it: the app, which command (counted
 /// across the global ones and the app's own, in the order they run), what went wrong and
 /// where to look.
@@ -373,12 +376,17 @@ pub(super) fn launch_with_environment(
         return Err(error);
     }
     let exit_grace = std::time::Duration::from_secs(config.game_exit_grace_secs());
+    let steam_big_picture = !background
+        && args
+            .get(STEAM_BIG_PICTURE_ARG)
+            .map_or_else(|| app_bool(&app, "steam-big-picture", config.steam_big_picture()), |v| v == "1");
     let cancellation = h.launch_cancellation();
-    let mut running = match RunningApp::with_environment_cancellable_grace(
+    let mut running = match RunningApp::with_environment_cancellable_options(
         &app,
         environment,
         cancellation.as_deref(),
         exit_grace,
+        steam_big_picture.then(|| h.directory.clone()),
     ) {
         Ok(running) => running,
         Err(error) => {

@@ -14,7 +14,7 @@ impl SessionThread<'_> {
     #[rustfmt::skip]
     pub(super) fn teardown(&self, result: Result<()>, workers: Workers, leases: Leases) {
         let SessionThread { m, h, s } = *self;
-        let Leases { com, priority, display_power, streaming, stream_preparation, app_window, latest, encoder } = leases;
+        let Leases { com, priority, display_power, streaming, stream_preparation, privacy_curtain, app_window, latest, encoder } = leases;
         let Workers {
             client_commands,
             audio,
@@ -95,6 +95,7 @@ impl SessionThread<'_> {
         drop(encoder);
         drop(latest);
         drop(app_window);
+        drop(privacy_curtain);
         drop(stream_preparation);
         #[cfg(any(test, feature = "test-support"))]
         drop(fixture_preparation);

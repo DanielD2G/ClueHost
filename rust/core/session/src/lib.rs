@@ -43,6 +43,7 @@ pub mod nucleus;
 pub mod paths;
 pub mod playnite;
 pub mod power_action;
+pub mod privacy_curtain;
 pub mod quick_suspend;
 pub mod remote;
 pub mod roaming;
@@ -52,12 +53,14 @@ pub mod session_state;
 pub mod settings_backup;
 pub mod state;
 pub mod steam;
+pub mod steam_big_picture;
 pub mod steamgriddb;
 pub mod tray;
 #[path = "../../src/update_files.rs"]
 mod update_files;
 #[path = "../../src/update_recovery.rs"]
 pub mod update_recovery;
+pub mod usbip_doctor;
 pub mod version;
 pub mod wake;
 pub mod webhook;

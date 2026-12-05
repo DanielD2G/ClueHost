@@ -129,6 +129,9 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "client_cursor",
     "dd_rotation_option",
     "dd_manual_rotation",
+    "privacy_curtain_mode",
+    "privacy_curtain_image",
+    "steam_big_picture",
 ];
 
 /// Settings read only when the host starts (`restart_required`).
@@ -244,6 +247,9 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     if changed(MAX_STREAM_RESOLUTION) {
         parse_max_stream_resolution(&next.values[MAX_STREAM_RESOLUTION])?;
     }
+    if changed("steam_big_picture") && parse_boolean(&next.values["steam_big_picture"]).is_none() {
+        bail!("steam_big_picture must be true or false");
+    }
     Ok(())
 }
 
@@ -272,6 +278,19 @@ impl Config {
             _ => {
                 invalid("updates", value);
                 UpdatesMode::TellMe
+            }
+        }
+    }
+    /// Physical monitor privacy curtain mode: `off` (default), `blank`, or `poster`.
+    pub fn privacy_curtain_mode(&self) -> PrivacyCurtainMode {
+        let value = self.get("privacy_curtain_mode", "off");
+        match unquote(value.trim()).to_ascii_lowercase().as_str() {
+            "off" => PrivacyCurtainMode::Off,
+            "blank" => PrivacyCurtainMode::Blank,
+            "poster" => PrivacyCurtainMode::Poster,
+            _ => {
+                invalid("privacy_curtain_mode", value);
+                PrivacyCurtainMode::Off
             }
         }
     }
@@ -463,6 +482,10 @@ impl Config {
     /// Whether a device may ask for a launch curtain (`launch_curtain`, off by default).
     pub fn launch_curtain(&self) -> bool {
         self.boolean("launch_curtain", false)
+    }
+    /// Whether Steam-mediated library games automatically open and close Steam Big Picture (`steam_big_picture`, off by default).
+    pub fn steam_big_picture(&self) -> bool {
+        self.boolean("steam_big_picture", false)
     }
     /// Stylus barrel roll, 0x5500000B (on by default).
     pub fn pen_barrel_roll(&self) -> bool {

@@ -677,6 +677,7 @@ struct Leases {
     // It goes after the capture: its end shows the display again, which a capture still
     // open would switch to just before it closes.
     app_window: Option<app_window::AppWindow>,
+    privacy_curtain: Option<crate::privacy_curtain::StreamCurtainGuard>,
     stream_preparation: Option<crate::display_session::StreamPreparation>,
     // Keep GPU scheduling priority, MMCSS and process priority elevated until the
     // encoder, capture and display leases finish tearing down; dropping them earlier
@@ -775,6 +776,12 @@ impl Media {
                     };
                     let display =
                         session.prepare_display(&config.c, &mut leases.stream_preparation)?;
+                    leases.privacy_curtain = Some(h.privacy_curtain.begin_stream(
+                        s.launch.id.clone(),
+                        &config.c,
+                        Some(display.output.clone()),
+                        &h.directory,
+                    ));
                     leases.app_window = session.start_app_window(&config.c, &display.prepared);
                     let Some(capture) = session.start_capture(
                         &config.c,

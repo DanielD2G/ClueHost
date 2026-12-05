@@ -60,6 +60,16 @@ export const settings: Setting[] = [
     default: false,
   },
   {
+    key: 'steam_big_picture',
+    label: 'Stream-scoped Steam Big Picture',
+    description: 'Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam.',
+    details: 'Applies only to Steam-mediated library games. Disconnecting and resuming keeps Big Picture open, and exiting skips closing if Steam is no longer running so Steam is never started back up.',
+    category: 'library',
+    group: 'App behavior',
+    control: { kind: 'toggle' },
+    default: false,
+  },
+  {
     key: 'steam_enabled',
     label: 'Steam library',
     description: 'Sync installed Steam games and cover art into your library, and end the stream when the game exits.',
