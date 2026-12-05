@@ -452,7 +452,8 @@ fn expected(feature: Feature) -> Availability {
         | Feature::PakePairing
         | Feature::ChaChaCipher
         | Feature::AeadAudio
-        | Feature::AckedLtr => Supported,
+        | Feature::AckedLtr
+        | Feature::HdrCalibration => Supported,
     }
 }
 

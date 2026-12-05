@@ -282,9 +282,9 @@ mod tests {
         };
         let caps = vol.to_display_caps();
         assert!(caps.hdr);
-        assert_eq!(caps.max_nits(), Some(1800.0));
-        assert_eq!(caps.max_average_nits(), Some(650.0));
-        assert_eq!(caps.min_nits(), Some(0.005));
+        assert_eq!(caps.max_nits(), Some(1800));
+        assert_eq!(caps.max_average_nits(), Some(650));
+        assert_eq!(caps.min_decimillinits, 50);
         let encoded = caps.encode();
         assert_eq!(DisplayCaps::decode(&encoded), Some(caps));
     }

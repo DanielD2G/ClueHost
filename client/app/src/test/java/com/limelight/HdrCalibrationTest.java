@@ -93,8 +93,8 @@ public class HdrCalibrationTest {
 
         HdrBrightness brightness = tv.toHdrBrightness();
         assertNotNull(brightness);
-        assertEquals(3500, brightness.maxNits);
-        assertEquals(1200, brightness.maxFullFrameNits);
+        assertEquals(3500f, brightness.maxNits, 0.01f);
+        assertEquals(1200f, brightness.maxFullFrameNits, 0.01f);
 
         HdrCalibrationStore.clear(app(), StreamScreen.BUILT_IN);
         assertNull(HdrCalibrationStore.get(app(), StreamScreen.BUILT_IN));
@@ -107,8 +107,9 @@ public class HdrCalibrationTest {
                 HdrCalibrationStore.pattern(HdrCalibrationStore.STEP_MIN_LUMINANCE, HdrCalibrationStore.Volume.DEFAULT);
         assertNotNull(minStep);
         assertFalse(minStep.fullFrame);
-        assertTrue("min step inner target brighter than outer patch",
-                minStep.innerTarget.pq10 > minStep.outerPatch.pq10);
+        assertEquals("min step inner target is pure black", 0, minStep.innerTarget.pq10);
+        assertTrue("min step outer patch brighter than pure black inner target",
+                minStep.outerPatch.pq10 > minStep.innerTarget.pq10);
 
         HdrCalibrationStore.PatternState peakStep =
                 HdrCalibrationStore.pattern(HdrCalibrationStore.STEP_PEAK_LUMINANCE,
@@ -137,23 +138,23 @@ public class HdrCalibrationTest {
             assertEquals(5, activity.currentVolume().minMillinits);
             assertEquals(View.GONE, activity.findViewById(R.id.hdr_cal_clear).getVisibility());
 
-            // Fine and coarse stepping via D-pad / shoulder buttons.
+            // Fine (+1 millinit below 20) and coarse (+10 millinits below 50) stepping via D-pad / shoulder buttons.
             assertTrue(activity.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT,
                     new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)));
-            assertEquals(10, activity.currentVolume().minMillinits);
+            assertEquals(6, activity.currentVolume().minMillinits);
 
             assertTrue(activity.onKeyDown(KeyEvent.KEYCODE_BUTTON_R1,
                     new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_R1)));
-            assertEquals(60, activity.currentVolume().minMillinits);
+            assertEquals(16, activity.currentVolume().minMillinits);
 
             // Reset step restores default min_millinits = 5.
             assertTrue(activity.onKeyDown(KeyEvent.KEYCODE_BUTTON_X,
                     new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_X)));
             assertEquals(5, activity.currentVolume().minMillinits);
 
-            // Step down to true OLED 0.000 nits.
-            assertTrue(activity.onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT,
-                    new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT)));
+            // Coarse step down clamps to true OLED 0.000 nits.
+            assertTrue(activity.onKeyDown(KeyEvent.KEYCODE_BUTTON_L1,
+                    new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_L1)));
             assertEquals(0, activity.currentVolume().minMillinits);
 
             // Advance to Step 2 (Peak) via A / OK.

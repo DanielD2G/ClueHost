@@ -798,8 +798,7 @@ public class HostCapabilitiesTest {
 
         for (String version : new String[] {"", "<HdrCalibrationVersion>0</HdrCalibrationVersion>",
                 "<HdrCalibrationVersion>bad</HdrCalibrationVersion>"}) {
-            assertReason(caps("<RustHostVersion>7.3.0</RustHostVersion>" + version),
-                    HDR_CALIBRATION, Reason.UPDATE_HOST);
+            assertNever(caps("<RustHostVersion>7.3.0</RustHostVersion>" + version), HDR_CALIBRATION);
         }
         for (String fixture : new String[] {"sunshine-serverinfo.xml", "apollo-serverinfo.xml", "gamestream-serverinfo.xml"}) {
             assertNever(TestHosts.fixture(fixture), HDR_CALIBRATION);

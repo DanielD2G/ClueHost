@@ -71,6 +71,7 @@
     "pake_pairing": "unsupported",
     "chacha_cipher": "unsupported",
     "aead_audio": "unsupported",
-    "acked_ltr": "unsupported"
+    "acked_ltr": "unsupported",
+    "hdr_calibration": "unsupported"
   }
 }
