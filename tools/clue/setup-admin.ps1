@@ -38,3 +38,15 @@ if ($ManualApollo) {
   Set-Service -Name ApolloService -StartupType Manual
   Write-Host 'ApolloService set to Manual start.'
 }
+
+# The service runs these binaries as SYSTEM, so the folder must not inherit C:\'s "Authenticated
+# Users: Modify": SYSTEM and Administrators full control, Users read and run, the host's keys for
+# SYSTEM and Administrators only. Same as ClueHostSetup.exe. install.sh then needs an elevated shell.
+$icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+& $icacls $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls failed on $InstallDir ($LASTEXITCODE)" }
+$credentials = Join-Path $InstallDir 'config\credentials'
+if (Test-Path $credentials) {
+  & $icacls $credentials /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+}
+Write-Host "Permissions: $InstallDir writable by SYSTEM and Administrators only."

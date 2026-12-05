@@ -1,9 +1,10 @@
 # common packaging
 
 # common cpack options
-# Branding: show Vibepollo by Nonary in installer UI
+# Branding: the interim MSI is still named Vibepollo; its Manufacturer is ClueHost (the publisher
+# every ClueHost binary names in its version metadata).
 set(CPACK_PACKAGE_NAME "Vibepollo")
-set(CPACK_PACKAGE_VENDOR "Nonary")
+set(CPACK_PACKAGE_VENDOR "ClueHost")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION_NUMERIC})
 set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
 set(CPACK_PACKAGE_VERSION_MINOR ${PROJECT_VERSION_MINOR})
