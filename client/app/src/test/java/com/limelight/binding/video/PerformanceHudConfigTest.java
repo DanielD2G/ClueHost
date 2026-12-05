@@ -64,7 +64,7 @@ public class PerformanceHudConfigTest {
         gpuMetrics.put("gpu_temperature_c", 66.0);
         gpuMetrics.put("gpu_power_w", 215.0);
         HardwareMetrics.Gpu gpu = new HardwareMetrics.Gpu(0, "RX 7900 XTX", gpuMetrics);
-        return new HardwareMetrics(1_700_000_000_000L, 1000L, cpu, Collections.singletonList(gpu));
+        return new HardwareMetrics(1_700_000_000_000L, 1000, cpu, Collections.singletonList(gpu));
     }
 
     @Test
