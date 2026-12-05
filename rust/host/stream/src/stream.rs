@@ -399,7 +399,11 @@ pub struct Media {
     video: Arc<ReplySocket>,
     audio: Arc<ReplySocket>,
     control_wake: Arc<UdpSocket>,
-    control_wake_receiver: UdpSocket,
+    ping_wake: Option<UdpSocket>,
+    mic_wake: Option<UdpSocket>,
+    /// Signals detached media workers (`media-ping`, `microphone`) to exit when
+    /// `Media` is dropped or shutting down, even if `h.stop` was not poked yet.
+    workers_stop: Arc<AtomicBool>,
     /// The microphone receiver's counts; None when its port could not be bound.
     pub mic: Option<Arc<crate::mic::Counters>>,
     pub peers: Mutex<Peers>,
@@ -417,6 +421,31 @@ pub struct Media {
     /// Control-stream AES-GCM send sequence & receive replay window per launch id and key,
     /// kept across control worker restarts so no launch repeats a nonce or resets replay state.
     pub(crate) control_seqs: ControlSeqMemory,
+}
+
+impl Drop for Media {
+    fn drop(&mut self) {
+        self.workers_stop.store(true, Ordering::Release);
+        let _ = self.control_wake.send(&[1]);
+        if let Some(wake) = &self.ping_wake {
+            let _ = wake.send(&[1]);
+        }
+        if let Some(wake) = &self.mic_wake {
+            let _ = wake.send(&[1]);
+        }
+    }
+}
+
+/// Connected nonblocking loopback UDP pair `(sender, receiver)` used to wake a
+/// socket-polling worker immediately without periodic idle timers.
+fn wake_pair() -> Result<(UdpSocket, UdpSocket)> {
+    let receiver = UdpSocket::bind("127.0.0.1:0")?;
+    let sender = UdpSocket::bind("127.0.0.1:0")?;
+    sender.connect(receiver.local_addr()?)?;
+    receiver.connect(sender.local_addr()?)?;
+    sender.set_nonblocking(true)?;
+    receiver.set_nonblocking(true)?;
+    Ok((sender, receiver))
 }
 
 #[derive(Default)]
@@ -568,7 +597,14 @@ impl Media {
     /// telling them took, in milliseconds; `None` when the worker had not finished then.
     pub fn clients_told_of_shutdown(&self, wait: Duration) -> Option<(usize, u64)> {
         self.shutdown_requested.store(true, Ordering::Release);
+        self.workers_stop.store(true, Ordering::Release);
         let _ = self.control_wake.send(&[1]);
+        if let Some(wake) = &self.ping_wake {
+            let _ = wake.send(&[1]);
+        }
+        if let Some(wake) = &self.mic_wake {
+            let _ = wake.send(&[1]);
+        }
         let deadline = Instant::now() + wait;
         while !self.shutdown_done.load(Ordering::Acquire) {
             if Instant::now() >= deadline {
@@ -584,30 +620,45 @@ impl Media {
 
     pub fn new(h: Shared, bind: IpAddr) -> Result<Arc<Self>> {
         let ports = h.config.read().unwrap().ports()?;
-        let video = ReplySocket::new(crate::network::udp((bind, ports.video).into())?)?;
-        let audio = ReplySocket::new(crate::network::udp((bind, ports.audio).into())?)?;
+        let video = Arc::new(ReplySocket::new(crate::network::udp(
+            (bind, ports.video).into(),
+        )?)?);
+        let audio = Arc::new(ReplySocket::new(crate::network::udp(
+            (bind, ports.audio).into(),
+        )?)?);
         butterpollo_win_io::net::configure_udp(&video)?;
         butterpollo_win_io::net::configure_udp(&audio)?;
         video.set_nonblocking(true)?;
         audio.set_nonblocking(true)?;
-        let control_wake_receiver = UdpSocket::bind("127.0.0.1:0")?;
-        let control_wake = UdpSocket::bind("127.0.0.1:0")?;
-        control_wake.connect(control_wake_receiver.local_addr()?)?;
-        control_wake_receiver.connect(control_wake.local_addr()?)?;
-        control_wake.set_nonblocking(true)?;
-        control_wake_receiver.set_nonblocking(true)?;
+        let (control_wake, control_wake_receiver) = wake_pair()?;
+        let (ping_wake, ping_wake_receiver) = wake_pair()?;
+        let workers_stop = Arc::new(AtomicBool::new(false));
         // A microphone port taken by another program only costs the microphone.
+        let mut mic_wake = None;
         let mic = crate::network::udp((bind, ports.mic).into())
-            .and_then(|socket| crate::mic::spawn(h.clone(), socket))
+            .and_then(|socket| {
+                let (wake_tx, wake_rx) = wake_pair()?;
+                let counters = crate::mic::spawn_with_wake(
+                    h.clone(),
+                    socket,
+                    Some(wake_rx),
+                    Some(workers_stop.clone()),
+                )?;
+                mic_wake = Some(wake_tx);
+                Ok(counters)
+            })
             .inspect_err(|error| {
                 tracing::warn!(port = ports.mic, error = %format!("{error:#}"), "client microphones unavailable")
             })
             .ok();
+        let control_wake = Arc::new(control_wake);
         let m = Arc::new(Self {
-            video: Arc::new(video),
-            audio: Arc::new(audio),
-            control_wake: Arc::new(control_wake),
-            control_wake_receiver,
+            video: video.clone(),
+            audio: audio.clone(),
+            control_wake: control_wake.clone(),
+            ping_wake: Some(ping_wake),
+            mic_wake,
+            workers_stop: workers_stop.clone(),
             mic,
             peers: Mutex::default(),
             captures: Mutex::new(HashMap::new()),
@@ -620,61 +671,96 @@ impl Media {
             roam_seqs: Default::default(),
             control_seqs: Default::default(),
         });
-        for is_audio in [false, true] {
-            let socket = if is_audio {
-                m.audio.clone()
-            } else {
-                m.video.clone()
-            };
-            let m = m.clone();
-            let h = h.clone();
+        {
+            // One event-driven thread watches both video and audio ping sockets with
+            // zero idle wakeups, holding only a `Weak<Media>` while parked so dropping
+            // `Media` wakes and closes both sockets immediately.
+            let ping_media = Arc::downgrade(&m);
+            let ping_host = h.clone();
+            let ping_stop = workers_stop.clone();
             thread::Builder::new()
-                .name(if is_audio { "audio-ping" } else { "video-ping" }.into())
+                .name("media-ping".into())
                 .spawn(move || {
+                    use std::os::windows::io::AsRawSocket;
                     let mut b = [0; 2048];
-                    let raw_socket = std::os::windows::io::AsRawSocket::as_raw_socket(&*socket);
-                    while !h.stop.load(Ordering::Acquire) {
-                        match butterpollo_win_io::net::wait_readable(raw_socket, 250) {
-                            Ok(true) => {}
-                            Ok(false) => continue,
+                    let raws = [
+                        video.as_raw_socket(),
+                        audio.as_raw_socket(),
+                        ping_wake_receiver.as_raw_socket(),
+                    ];
+                    while !ping_host.stop.load(Ordering::Acquire)
+                        && !ping_stop.load(Ordering::Acquire)
+                        && ping_media.strong_count() > 0
+                    {
+                        let ready = match butterpollo_win_io::net::wait_readable_many(raws, -1) {
+                            Ok(ready) => ready,
                             Err(e) => {
-                                tracing::warn!(error=%e,"media ping wait failed");
+                                tracing::warn!(error = %e, "media ping wait failed");
                                 thread::sleep(Duration::from_millis(250));
                                 continue;
                             }
+                        };
+                        if ready[2] {
+                            while ping_wake_receiver.recv(&mut [0]).is_ok() {}
                         }
-                        match socket.receive(&mut b) {
-                            Ok((n, peer, local)) => {
-                                let roamed = take_media_ping(
-                                    &h,
-                                    &m,
-                                    &socket,
-                                    is_audio,
-                                    &b[..n],
-                                    peer,
-                                    local,
-                                );
-                                if let Some(s) = roamed {
-                                    restart_roamed_session(&h, &s);
-                                }
+                        if ping_host.stop.load(Ordering::Acquire)
+                            || ping_stop.load(Ordering::Acquire)
+                        {
+                            break;
+                        }
+                        let Some(m) = ping_media.upgrade() else {
+                            break;
+                        };
+                        for (idx, (is_audio, socket)) in
+                            [(false, &video), (true, &audio)].into_iter().enumerate()
+                        {
+                            if !ready[idx] {
+                                continue;
                             }
-                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                            Err(e) => {
-                                tracing::warn!(error=%e,"media ping receive failed");
-                                thread::sleep(Duration::from_millis(10));
+                            loop {
+                                match socket.receive(&mut b) {
+                                    Ok((n, peer, local)) => {
+                                        let roamed = take_media_ping(
+                                            &ping_host,
+                                            &m,
+                                            socket,
+                                            is_audio,
+                                            &b[..n],
+                                            peer,
+                                            local,
+                                        );
+                                        if let Some(s) = roamed {
+                                            restart_roamed_session(&ping_host, &s);
+                                        }
+                                    }
+                                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                                    Err(e) => {
+                                        tracing::warn!(error = %e, "media ping receive failed");
+                                        thread::sleep(Duration::from_millis(10));
+                                        break;
+                                    }
+                                }
                             }
                         }
                     }
                 })?;
         }
-        let control = m.clone();
+        let control_media = Arc::downgrade(&m);
+        let control_port = ports.control;
         thread::Builder::new()
             .name("control".into())
             .spawn(move || {
                 // Input and control for every session pass through this
                 // worker: restart it rather than leave later sessions without.
-                while !h.stop.load(Ordering::Acquire) {
-                    match control.control(h.clone()) {
+                while !h.stop.load(Ordering::Acquire) && control_media.strong_count() > 0 {
+                    match Media::run_control(
+                        &control_media,
+                        h.clone(),
+                        bind,
+                        control_port,
+                        control_wake.clone(),
+                        &control_wake_receiver,
+                    ) {
                         Ok(()) => break,
                         Err(e) => {
                             tracing::error!(error = %format!("{e:#}"), "control worker stopped; restarting");
@@ -686,6 +772,9 @@ impl Media {
         Ok(m)
     }
     pub fn start(self: &Arc<Self>, h: Shared, s: Arc<Session>) {
+        // Wake an idle control worker parked on infinite wait so unattended-session
+        // tracking starts immediately for this session.
+        let _ = self.control_wake.send(&[1]);
         // Raised first, so a session that ends at once can't end before it started.
         h.session_webhook("session.started", &s);
         let result = self.spawn_session(&h, &s);

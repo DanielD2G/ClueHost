@@ -599,9 +599,11 @@ pub async fn maintain(
         if Instant::now() >= steam_at && !crate::updater::streaming(&h) {
             steam_at = Instant::now() + Duration::from_secs(30);
             // SteamGridDB covers on a thread of their own: a slow answer never holds the library
-            // checks.
-            let covers = h.clone();
-            spawn_exclusive(&covers_fetching, move || crate::steamgriddb::watch(&covers));
+            // checks. Skip spawning blocking I/O when no SteamGridDB API key is configured.
+            if crate::steamgriddb::should_poll(&h) {
+                let covers = h.clone();
+                spawn_exclusive(&covers_fetching, move || crate::steamgriddb::watch(&covers));
+            }
             let started = spawn_library_tick(&h, &library_ticking);
             if let Some(running) = library_tick_watch.note(started, Instant::now()) {
                 tracing::warn!(

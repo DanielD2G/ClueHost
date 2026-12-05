@@ -13,7 +13,7 @@ pub use datagram::{
     AUDIO_ENOBUFS_WAIT, DatagramPass, DatagramSend, DatagramWait, SEND_BUFFER_DEFAULT,
     WRITABLE_WAIT, WritableWaits, configure_udp, datagram_lost, send_datagram, send_datagram_pass,
     send_datagram_pass_outcome, send_datagram_with_wait, set_dont_fragment, wait_readable,
-    wait_readable_or_wake,
+    wait_readable_many, wait_readable_or_wake,
 };
 pub use interfaces::{
     LanInterface, Link, default_gateways, host_name, hyper_v_adapter, lan_addresses,

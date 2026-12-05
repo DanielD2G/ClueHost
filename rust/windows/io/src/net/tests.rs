@@ -706,3 +706,37 @@ fn route_unavailable_is_separated_from_socket_backpressure() {
     assert_eq!(combined.route_unavailable, 10);
     assert_eq!(combined.refused, 4);
 }
+
+#[test]
+fn wait_readable_many_distinguishes_ready_sockets_and_supports_infinite_wake() -> Result<()> {
+    let a = UdpSocket::bind("127.0.0.1:0")?;
+    let b = UdpSocket::bind("127.0.0.1:0")?;
+    let wake_rx = UdpSocket::bind("127.0.0.1:0")?;
+    let wake_tx = UdpSocket::bind("127.0.0.1:0")?;
+    wake_tx.connect(wake_rx.local_addr()?)?;
+    for sock in [&a, &b, &wake_rx] {
+        sock.set_nonblocking(true)?;
+    }
+    let raws = [a.as_raw_socket(), b.as_raw_socket(), wake_rx.as_raw_socket()];
+
+    // Zero timeout reports all sockets idle.
+    assert_eq!(wait_readable_many(raws, 0)?, [false, false, false]);
+
+    // Packet on socket B marks only index 1 ready.
+    let sender = UdpSocket::bind("127.0.0.1:0")?;
+    sender.send_to(b"hi", b.local_addr()?)?;
+    assert_eq!(wait_readable_many(raws, 500)?, [false, true, false]);
+    let mut buf = [0u8; 8];
+    let _ = b.recv(&mut buf)?;
+
+    // Infinite wait (-1) wakes immediately when another thread pokes the wake socket.
+    let waker = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let _ = wake_tx.send(&[1]);
+    });
+    let ready = wait_readable_many(raws, -1)?;
+    waker.join().unwrap();
+    assert_eq!(ready, [false, false, true]);
+    let _ = wake_rx.recv(&mut buf)?;
+    Ok(())
+}

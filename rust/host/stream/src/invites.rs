@@ -34,11 +34,18 @@ pub(crate) fn unix_now() -> u64 {
 #[derive(Default)]
 pub struct HostInvites {
     state: Mutex<Invites>,
+    /// Wakes the background invite sweeper when a link is created or redeemed so
+    /// idle hosts with no invites or invited guests perform zero periodic sweeps.
+    wake: tokio::sync::Notify,
 }
 
 impl HostInvites {
     fn locked(&self) -> MutexGuard<'_, Invites> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn notify_sweeper(&self) {
+        self.wake.notify_one();
     }
 }
 
@@ -160,6 +167,7 @@ pub fn create(
             .map_err(CreateFailure::Policy)?;
         (invite.id, invite.expires)
     };
+    h.invites.notify_sweeper();
     // The rendezvous starts now, so the record the link points at is there when the friend looks.
     // Wait briefly for initial STUN endpoints when the rendezvous just started so the link itself
     // already carries them instead of forcing a cold DHT lookup.
@@ -328,7 +336,9 @@ pub(crate) fn spend(h: &Shared, id: u32, uuid: &str, name: &str) -> Result<()> {
         .locked()
         .redeem(id, uuid, name, unix_now())
         .map(|_| ())
-        .context("this invite was already used")
+        .context("this invite was already used")?;
+    h.invites.notify_sweeper();
+    Ok(())
 }
 
 /// A device paired again from a new invite while it already was an invited guest: its bits and
@@ -383,10 +393,32 @@ pub fn sweep(h: &Shared) {
     }
 }
 
-/// Runs [`sweep`] until the host stops.
+/// Whether any open invite or paired invited guest exists that needs periodic expiry sweeps.
+fn has_pending_work(h: &crate::state::Host) -> bool {
+    !h.invites.locked().list().is_empty()
+        || h.paired
+            .read()
+            .unwrap()
+            .clients
+            .iter()
+            .any(|c| invited(c).is_some())
+}
+
+/// Runs [`sweep`] until the host stops, parking with zero timer wakeups whenever
+/// no invites or invited guests exist.
 pub fn start(h: Shared) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
+            if h.stop.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
+            if !has_pending_work(&h) {
+                let notified = h.invites.wake.notified();
+                if !has_pending_work(&h) {
+                    notified.await;
+                    continue;
+                }
+            }
             tokio::time::sleep(SWEEP_EVERY).await;
             if h.stop.load(std::sync::atomic::Ordering::Acquire) {
                 return;
@@ -438,5 +470,48 @@ mod tests {
         drop(transition);
         assert!(removed.join().unwrap());
         assert!(session.stopping());
+    }
+
+    #[test]
+    fn has_pending_work_is_false_when_idle_and_true_with_invite_or_guest() {
+        let f = Fixture::new();
+        assert!(!has_pending_work(&f.host));
+
+        // Adding a paired invited guest marks work pending.
+        let mut guest = f.client(1 << 25);
+        guest.uuid = "invited-guest".into();
+        guest.extra.insert(
+            MARKER.into(),
+            InvitedGuest {
+                until: unix_now() + 3600,
+                permission: Permission::ControllerKeyboardMouse,
+            }
+            .marker(),
+        );
+        f.host.paired.write().unwrap().clients[0] = guest;
+        assert!(has_pending_work(&f.host));
+
+        // Clearing invited guests returns to idle.
+        f.host.paired.write().unwrap().clients.clear();
+        assert!(!has_pending_work(&f.host));
+
+        // Creating an in-memory invite marks work pending until revoked.
+        let id = f
+            .host
+            .invites
+            .locked()
+            .create(
+                [1u8; 32],
+                "1234".into(),
+                Permission::ControllerKeyboardMouse,
+                Duration::from_secs(60),
+                None,
+                unix_now(),
+            )
+            .unwrap()
+            .id;
+        assert!(has_pending_work(&f.host));
+        assert!(revoke(&f.host, id));
+        assert!(!has_pending_work(&f.host));
     }
 }

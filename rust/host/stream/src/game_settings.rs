@@ -646,6 +646,12 @@ pub fn start(h: &Shared) {
     }
 }
 
+/// Wakes the background game-settings thread on host shutdown so an idle
+/// parked retrier exits cleanly.
+pub fn wake_shutdown() {
+    nudge();
+}
+
 fn retrier(host: &Weak<Host>) {
     loop {
         let Some(h) = host.upgrade() else {
@@ -659,12 +665,27 @@ fn retrier(host: &Weak<Host>) {
         if journal.exists() && !nobody_signed_in() {
             retry(&h);
         }
+        let needs_retry = journal.exists() || !locked(&PENDING).is_empty();
+        let stopped = h.stop.load(std::sync::atomic::Ordering::Acquire);
         drop(h);
+        if stopped {
+            return;
+        }
         let nudged = locked(&NUDGE.0);
-        let (mut nudged, _) = NUDGE
-            .1
-            .wait_timeout_while(nudged, RETRY, |nudged| !*nudged)
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut nudged = if needs_retry {
+            NUDGE
+                .1
+                .wait_timeout_while(nudged, RETRY, |nudged| !*nudged)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0
+        } else {
+            // No unfinished journal or pending watch writes: park indefinitely
+            // with zero periodic disk stats until a swap writes or fails.
+            NUDGE
+                .1
+                .wait_while(nudged, |nudged| !*nudged)
+                .unwrap_or_else(PoisonError::into_inner)
+        };
         *nudged = false;
     }
 }

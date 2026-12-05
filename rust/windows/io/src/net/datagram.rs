@@ -322,10 +322,12 @@ pub fn wait_readable_or_wake(
     wait_readable_sockets([socket, wake], timeout_ms)
 }
 
-fn wait_readable_sockets<const N: usize>(
+/// Wait until any of `sockets` has a datagram to read, or `timeout_ms` passes
+/// (`-1` waits indefinitely with zero timer wakeups); returns per-socket readiness.
+pub fn wait_readable_many<const N: usize>(
     sockets: [std::os::windows::io::RawSocket; N],
     timeout_ms: i32,
-) -> std::io::Result<bool> {
+) -> std::io::Result<[bool; N]> {
     let mut poll = sockets.map(|socket| WSAPOLLFD {
         fd: SOCKET(socket as usize),
         events: POLLRDNORM,
@@ -334,12 +336,21 @@ fn wait_readable_sockets<const N: usize>(
     // SAFETY: `poll` holds N entries and outlives the call; a stale socket only makes
     // WSAPoll fail.
     match unsafe { WSAPoll(poll.as_mut_ptr(), N as u32, timeout_ms) } {
-        ready if ready >= 0 => Ok(ready > 0),
+        ready if ready >= 0 => Ok(poll.map(|entry| entry.revents.0 != 0)),
         _ => Err(std::io::Error::from_raw_os_error(
             // SAFETY: WSAGetLastError only reads this thread's last Winsock error.
             unsafe { WSAGetLastError() }.0,
         )),
     }
+}
+
+fn wait_readable_sockets<const N: usize>(
+    sockets: [std::os::windows::io::RawSocket; N],
+    timeout_ms: i32,
+) -> std::io::Result<bool> {
+    Ok(wait_readable_many(sockets, timeout_ms)?
+        .into_iter()
+        .any(|ready| ready))
 }
 
 #[derive(Clone, Copy, Default)]

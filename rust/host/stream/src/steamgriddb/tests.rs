@@ -795,3 +795,24 @@ fn empty_600x900_grids_fall_back_to_broader_portrait_and_square_dimensions() {
     );
     assert!(!should_trigger(&f.host), "no more uncovered apps");
 }
+
+#[test]
+fn should_poll_skips_idle_checks_without_api_key_until_key_or_config_changes() {
+    let f = Fixture::new();
+    assert!(should_poll(&f.host));
+    watch_with(&f.host, &Fake::new(|_| reply(404, "")));
+    assert!(
+        !should_poll(&f.host),
+        "cached absence skips repeated idle blocking polls"
+    );
+
+    // Config change invalidates the cached absence so a key typed into sunshine.conf is found.
+    f.host.config_version.fetch_add(1, Ordering::Release);
+    assert!(should_poll(&f.host));
+    watch_with(&f.host, &Fake::new(|_| reply(404, "")));
+    assert!(!should_poll(&f.host));
+
+    // Storing a key invalidates the cache immediately without waiting for a config bump.
+    store_key(&f.host, Some(KEY)).unwrap();
+    assert!(should_poll(&f.host));
+}

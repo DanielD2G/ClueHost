@@ -148,6 +148,9 @@ struct Pace {
     more: bool,
     /// True while a pass is in flight for this host, preventing overlapping passes.
     running: bool,
+    /// `config_version` at which no SteamGridDB API key was found, so the 30 s
+    /// housekeeping loop skips spawning blocking I/O until config or key changes.
+    no_key_version: Option<u64>,
 }
 /// By profile directory, so each host (and each test host) keeps its own.
 static PACES: LazyLock<Mutex<HashMap<PathBuf, Pace>>> = LazyLock::new(Default::default);
@@ -215,7 +218,15 @@ pub fn store_key(h: &Shared, key: Option<&str>) -> Result<()> {
             _ => {}
         },
     }
+    with_pace(h, |pace| pace.no_key_version = None);
     Ok(())
+}
+
+/// Fast non-blocking check for the housekeeping loop: returns `false` once a
+/// pass at the current `config_version` has already confirmed no API key is set.
+pub(crate) fn should_poll(h: &Shared) -> bool {
+    let version = h.config_version.load(Ordering::Acquire);
+    with_pace(h, |pace| pace.no_key_version != Some(version))
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -404,14 +415,21 @@ enum Lookup {
 /// One pass, if one is due: at once when the library or settings changed or a pause ended, else
 /// every [`PASS_EVERY`] while apps miss covers.
 pub(crate) fn watch_with(h: &Shared, http: &dyn Http) {
+    let version = h.config_version.load(Ordering::Acquire);
     let Some(key) = api_key(h) else {
-        // No key: nothing is refused any more.
-        if with_pace(h, |pace| pace.refused.take()).is_some() {
+        // No key: nothing is refused any more; remember at this config version
+        // so idle housekeeping skips spawning blocking I/O until config/key changes.
+        if with_pace(h, |pace| {
+            pace.no_key_version = Some(version);
+            pace.refused.take()
+        })
+        .is_some()
+        {
             withdraw_refusal(h);
         }
         return;
     };
-    let version = h.config_version.load(Ordering::Acquire);
+    with_pace(h, |pace| pace.no_key_version = None);
     let mut other_key = false;
     let go = with_pace(h, |pace| {
         if pace.running {

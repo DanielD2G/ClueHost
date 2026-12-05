@@ -19,9 +19,21 @@ use super::socket::{
 };
 
 impl Media {
-    pub(in crate::stream) fn control(&self, h: Shared) -> Result<()> {
+    pub(in crate::stream) fn run_control(
+        media: &Weak<Self>,
+        h: Shared,
+        bind: IpAddr,
+        control_port: u16,
+        control_wake: Arc<UdpSocket>,
+        control_wake_receiver: &UdpSocket,
+    ) -> Result<()> {
+        let Some(initial) = media.upgrade() else {
+            return Ok(());
+        };
+        let roam_seqs = initial.roam_seqs.clone();
+        drop(initial);
         let socket = Arc::new(ReplySocket::new(crate::network::udp(
-            (self.bind, self.control_port).into(),
+            (bind, control_port).into(),
         )?)?);
         butterpollo_win_io::net::configure_udp(&socket)?;
         // Input from every client arrives here; the Windows default buffer is small.
@@ -29,10 +41,9 @@ impl Media {
             tracing::warn!(%error, "control socket receive buffer unchanged");
         }
         let raw_socket = std::os::windows::io::AsRawSocket::as_raw_socket(&*socket);
-        let raw_wake =
-            std::os::windows::io::AsRawSocket::as_raw_socket(&self.control_wake_receiver);
+        let raw_wake = std::os::windows::io::AsRawSocket::as_raw_socket(control_wake_receiver);
         let mut control_socket = ControlSocket::new(socket.clone());
-        control_socket.roaming = roaming::Roaming::remembering(self.roam_seqs.clone());
+        control_socket.roaming = roaming::Roaming::remembering(roam_seqs);
         let mut host = Host::new(
             control_socket,
             HostSettings {
@@ -65,7 +76,7 @@ impl Media {
                     }
                 }
             })?;
-        let monitor_switches = super::monitor_switch::spawn_worker(&h, &self.control_wake)?;
+        let monitor_switches = super::monitor_switch::spawn_worker(&h, &control_wake)?;
         let mut peers: HashMap<PeerID, ControlPeer> = HashMap::new();
         // Active sessions without a control peer, since when.
         let mut unattended: HashMap<String, Instant> = HashMap::new();
@@ -85,11 +96,14 @@ impl Media {
             .set_enabled(loop_config.client_roaming);
         let mut injected_peers: Vec<PeerID> = Vec::new();
         while !h.stop.load(Ordering::Acquire) {
-            while self.control_wake_receiver.recv(&mut [0]).is_ok() {}
+            while control_wake_receiver.recv(&mut [0]).is_ok() {}
+            let Some(m) = media.upgrade() else {
+                break;
+            };
             // The host stops before `h.stop` is set (Ctrl+C): every client hears it, as it
             // would if the maintenance loop had set the flag.
-            if self.shutdown_requested.load(Ordering::Acquire) {
-                self.tell_clients_of_shutdown(&h, &mut host, &mut peers);
+            if m.shutdown_requested.load(Ordering::Acquire) {
+                m.tell_clients_of_shutdown(&h, &mut host, &mut peers);
                 // The clients told above have only `disconnect_later` queued, and a peer
                 // whose session had already stopped was told nothing: end every peer now,
                 // as the normal exit does, and send what telling them queued.
@@ -130,7 +144,7 @@ impl Media {
                             &h,
                             &socket,
                             ping_timeout,
-                            &self.control_seqs,
+                            &m.control_seqs,
                             &mut peers,
                             peer,
                             data,
@@ -149,7 +163,7 @@ impl Media {
                     Event::Receive { peer, packet, .. } => {
                         handle_receive(
                             &h,
-                            &self.control_wake,
+                            &control_wake,
                             &commands,
                             &mut peers,
                             peer,
@@ -164,7 +178,7 @@ impl Media {
             let received = host.socket().first_received;
             inject_pending_inputs(
                 &h,
-                &self.control_wake,
+                &control_wake,
                 &mut peers,
                 &mut menus,
                 &monitor_switches,
@@ -172,7 +186,7 @@ impl Media {
                 &mut injected_peers,
             );
             for commit in host.socket_mut().roaming.take_commits() {
-                follow_roam(&h, self, &mut host, &peers, &socket, commit);
+                follow_roam(&h, &m, &mut host, &peers, &socket, commit);
             }
             // Release held ENet ACKs right after input injection when no peer still waits
             // on lazy injector creation inside `poll_peer`, so ACKs do not sit behind QoS,
@@ -190,7 +204,7 @@ impl Media {
                 let already_injected = injected_peers.contains(peer_id);
                 if !poll_peer(
                     &h,
-                    &self.control_wake,
+                    &control_wake,
                     &commands,
                     &monitor_switches,
                     &mut host,
@@ -241,7 +255,7 @@ impl Media {
                     .retain_peers(&socket, |peer| live.contains(&peer));
             }
             if (peers_went || sweep_due)
-                && (!self.roam_seqs.is_empty() || !self.control_seqs.is_empty())
+                && (!m.roam_seqs.is_empty() || !m.control_seqs.is_empty())
             {
                 // An ended launch never returns; sweep both on peer exit and periodically after
                 // video teardown finishes so stopping launches do not stay pinned.
@@ -252,7 +266,7 @@ impl Media {
                     .map(|s| s.launch.key)
                     .chain(sessions.pending.values().map(|l| l.key))
                     .collect();
-                self.roam_seqs.retain_launches(roam_keys.iter());
+                m.roam_seqs.retain_launches(roam_keys.iter());
                 let control_live: Vec<(String, [u8; 16])> = sessions
                     .active
                     .values()
@@ -260,7 +274,7 @@ impl Media {
                     .map(|s| (s.launch.id.clone(), s.launch.key))
                     .chain(sessions.pending.values().map(|l| (l.id.clone(), l.key)))
                     .collect();
-                self.control_seqs
+                m.control_seqs
                     .retain_launches(control_live.iter().map(|(id, key)| (id.as_str(), key)));
             }
             menus.retain(|id| {
@@ -289,38 +303,54 @@ impl Media {
             } else if priority.is_none() {
                 priority = Some(Priority::input());
             }
+            let idle_park = peers.is_empty()
+                && unattended.is_empty()
+                && m.roam_seqs.is_empty()
+                && m.control_seqs.is_empty()
+                && !h.controller_sessions.in_use()
+                && h.sessions.lock().unwrap().active.is_empty();
             let now = Instant::now();
-            let due = if peers.is_empty() {
-                now + Duration::from_millis(250)
+            let timeout = if idle_park {
+                -1
             } else {
-                peers
-                    .values()
-                    .flat_map(|p| {
-                        [
-                            p.injector.as_ref().and_then(Injector::next_due),
-                            p.pads_wait.retry_at(),
-                            p.couch.next_due(),
-                            p.audio_haptics.arbiter.next_due(),
-                            p.session.as_ref().and_then(|s| s.client_cursor.next_due()),
-                        ]
-                    })
-                    .flatten()
-                    .fold(feedback_at, Instant::min)
+                let due = if peers.is_empty() {
+                    now + Duration::from_millis(250)
+                } else {
+                    peers
+                        .values()
+                        .flat_map(|p| {
+                            [
+                                p.injector.as_ref().and_then(Injector::next_due),
+                                p.pads_wait.retry_at(),
+                                p.couch.next_due(),
+                                p.audio_haptics.arbiter.next_due(),
+                                p.session.as_ref().and_then(|s| s.client_cursor.next_due()),
+                            ]
+                        })
+                        .flatten()
+                        .fold(feedback_at, Instant::min)
+                };
+                // And for the unattended sweep's timer.
+                let due = due.min(unattended_sweep.next());
+                control_wait_timeout(due.saturating_duration_since(now), serviced)
             };
-            // And for the unattended sweep's timer.
-            let due = due.min(unattended_sweep.next());
-            let timeout = control_wait_timeout(due.saturating_duration_since(now), serviced);
+            // Release strong `Arc<Media>` before blocking so dropping `Media` fires
+            // `Drop`, pokes `control_wake`, and stops this worker immediately.
+            drop(m);
             if butterpollo_win_io::net::wait_readable_or_wake(raw_socket, raw_wake, timeout)
                 .is_err()
             {
                 // A polling error must not spin the loop.
-                input_timer.until(now + Duration::from_millis(timeout.max(1) as u64));
+                let pause = if timeout < 0 { 250 } else { timeout.max(1) as u64 };
+                input_timer.until(now + Duration::from_millis(pause));
             }
         }
         // The host stops: every client hears its forwarded USB devices detach and the
         // 0x0109 termination through the path a normal stop uses, before the control
         // socket closes. `Media::clients_told_of_shutdown` waits a second for this.
-        self.tell_clients_of_shutdown(&h, &mut host, &mut peers);
+        if let Some(m) = media.upgrade() {
+            m.tell_clients_of_shutdown(&h, &mut host, &mut peers);
+        }
         for (peer, p) in peers {
             host.peer_mut(peer).disconnect_now(0);
             drop(p);

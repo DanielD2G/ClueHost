@@ -59,6 +59,18 @@ const FORMAT_WARNING: &str = "microphone_format";
 const GAIN_WARNING: &str = "microphone_gain";
 
 pub fn spawn(h: Shared, socket: UdpSocket) -> Result<Arc<Counters>> {
+    spawn_with_wake(h, socket, None, None)
+}
+
+/// Like [`spawn`], parking with zero idle wakeups on `wake` when neither a
+/// speaker nor a party voice talker is active; woken immediately by incoming
+/// microphone packets or host/media shutdown (`stop_flag` + `wake`).
+pub(crate) fn spawn_with_wake(
+    h: Shared,
+    socket: UdpSocket,
+    wake: Option<UdpSocket>,
+    stop_flag: Option<Arc<AtomicBool>>,
+) -> Result<Arc<Counters>> {
     // The shared UDP factory is nonblocking, which bypasses the receive timeout.
     socket.set_nonblocking(false)?;
     socket.set_read_timeout(Some(Duration::from_millis(250)))?;
@@ -67,7 +79,13 @@ pub fn spawn(h: Shared, socket: UdpSocket) -> Result<Arc<Counters>> {
     let receiver_counters = counters.clone();
     thread::Builder::new()
         .name("microphone".into())
-        .spawn(move || Receiver::new(h, receiver_counters, directory).run(&socket))?;
+        .spawn(move || {
+            Receiver::new(h, receiver_counters, directory).run(
+                &socket,
+                wake.as_ref(),
+                stop_flag.as_deref(),
+            )
+        })?;
     Ok(counters)
 }
 
@@ -163,29 +181,64 @@ impl Receiver {
             pcm: Vec::new(),
         }
     }
-    fn run(mut self, socket: &UdpSocket) {
+    fn run(mut self, socket: &UdpSocket, wake: Option<&UdpSocket>, stop_flag: Option<&AtomicBool>) {
+        use std::os::windows::io::AsRawSocket;
         let mut datagram = [0; 2048];
         let mut failures = 0u32;
-        while !self.h.stop.load(Ordering::Acquire) {
-            match socket.recv_from(&mut datagram) {
-                Ok((n, peer)) => {
-                    failures = 0;
-                    self.receive(&datagram[..n], peer.ip().to_canonical());
-                }
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) => {}
-                // Windows reports an ICMP port unreachable for an earlier
-                // datagram as a reset on the next receive; nothing is lost.
-                Err(e) if butterpollo_win_io::net::datagram_lost(&e) => {}
-                Err(e) => {
-                    failures += 1;
-                    if failures == 1 {
-                        tracing::warn!(error = %e, "microphone receive failed");
+        let raw_socket = socket.as_raw_socket();
+        let raw_wake = wake.map(AsRawSocket::as_raw_socket);
+        let stopped = |h: &Shared, flag: Option<&AtomicBool>| {
+            h.stop.load(Ordering::Acquire) || flag.is_some_and(|f| f.load(Ordering::Acquire))
+        };
+        while !stopped(&self.h, stop_flag) {
+            let should_recv = if let (Some(wake_rx), Some(raw_wake)) = (wake, raw_wake) {
+                let active = self.speaker.is_some()
+                    || self.party_tap.has_talkers()
+                    || self.h.party_audio.has_pending_vad_broadcast();
+                let timeout = if active { 250 } else { -1 };
+                match butterpollo_win_io::net::wait_readable_many([raw_socket, raw_wake], timeout) {
+                    Ok([sock_ready, wake_ready]) => {
+                        if wake_ready {
+                            while wake_rx.recv(&mut [0]).is_ok() {}
+                        }
+                        if stopped(&self.h, stop_flag) {
+                            break;
+                        }
+                        sock_ready
                     }
-                    thread::sleep(Duration::from_millis(10));
+                    Err(e) => {
+                        failures += 1;
+                        if failures == 1 {
+                            tracing::warn!(error = %e, "microphone wait failed");
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                        false
+                    }
+                }
+            } else {
+                true
+            };
+            if should_recv {
+                match socket.recv_from(&mut datagram) {
+                    Ok((n, peer)) => {
+                        failures = 0;
+                        self.receive(&datagram[..n], peer.ip().to_canonical());
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) => {}
+                    // Windows reports an ICMP port unreachable for an earlier
+                    // datagram as a reset on the next receive; nothing is lost.
+                    Err(e) if butterpollo_win_io::net::datagram_lost(&e) => {}
+                    Err(e) => {
+                        failures += 1;
+                        if failures == 1 {
+                            tracing::warn!(error = %e, "microphone receive failed");
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
                 }
             }
             if self

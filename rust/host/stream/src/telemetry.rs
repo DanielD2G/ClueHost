@@ -331,15 +331,91 @@ fn active_video_stream(h: &Host, client: &str) -> bool {
         })
 }
 
+/// Active subscriber lease tracking for the hardware-metrics worker: keeps
+/// ADLX/PDH handles open only while an external client or dynamic queue clamp
+/// is actively polling, and prevents internal GPU-busy checks from collecting
+/// unused CPU/thermal/power metrics when no external subscriber is active.
+#[derive(Default)]
+struct SubscriberLease {
+    external: Option<(String, Instant, Duration)>,
+    internal: Option<Instant>,
+}
+
+/// Liveness poll interval while a hardware-metrics collector is open.
+const COLLECTOR_IDLE_POLL: Duration = Duration::from_secs(1);
+/// Maximum silence before an inactive internal queue-clamp poller expires.
+const INTERNAL_SUBSCRIBER_TTL: Duration = Duration::from_secs(10);
+
+impl SubscriberLease {
+    fn external_ttl(interval: Duration) -> Duration {
+        interval.saturating_mul(3).max(Duration::from_secs(15))
+    }
+
+    fn note_external(&mut self, client: &str, interval: Duration, now: Instant) {
+        match &mut self.external {
+            Some((existing, at, prev_interval)) if existing == client => {
+                *at = now;
+                *prev_interval = interval;
+            }
+            slot => *slot = Some((client.to_owned(), now, interval)),
+        }
+    }
+
+    fn note_internal(&mut self, now: Instant) {
+        self.internal = Some(now);
+    }
+
+    fn external_active_for(&self, client: &str, now: Instant) -> bool {
+        self.external.as_ref().is_some_and(|(id, at, interval)| {
+            id == client && now.saturating_duration_since(*at) <= Self::external_ttl(*interval)
+        })
+    }
+
+    fn clear(&mut self) {
+        self.external = None;
+        self.internal = None;
+    }
+
+    /// Returns whether the collector should remain open at `now`; clears stale
+    /// external or internal leases once their subscribers stop polling.
+    fn retain_collector(
+        &mut self,
+        now: Instant,
+        external_allowed: impl FnOnce(&str) -> bool,
+        clamping_live: bool,
+    ) -> bool {
+        let external_live = match &self.external {
+            Some((client, at, interval))
+                if now.saturating_duration_since(*at) <= Self::external_ttl(*interval)
+                    && external_allowed(client) =>
+            {
+                true
+            }
+            _ => {
+                self.external = None;
+                false
+            }
+        };
+        let internal_live = clamping_live
+            && self
+                .internal
+                .is_some_and(|at| now.saturating_duration_since(at) <= INTERNAL_SUBSCRIBER_TTL);
+        if !internal_live {
+            self.internal = None;
+        }
+        external_live || internal_live
+    }
+}
+
 fn run(host: Weak<Host>, requests: mpsc::Receiver<Request>) {
     let mut collector = None;
     let mut selected = Vec::new();
     let mut cached: Option<(Instant, Value)> = None;
-    let mut requester = String::new();
+    let mut leases = SubscriberLease::default();
     let mut target_adapter = TargetAdapter::default();
     loop {
         let received = if collector.is_some() {
-            requests.recv_timeout(Duration::from_millis(250))
+            requests.recv_timeout(COLLECTOR_IDLE_POLL)
         } else {
             requests
                 .recv()
@@ -358,20 +434,19 @@ fn run(host: Weak<Host>, requests: mpsc::Receiver<Request>) {
         if !clamping {
             clear_gpu_busy();
         }
+        let now = Instant::now();
         let Some(request) = request else {
-            // Retain the collector while either the opted-in client API or dynamic queue clamp
-            // still needs samples for an active video stream.
+            // Retain the collector only while an external subscriber or dynamic queue clamp
+            // has actively polled within its TTL for a live video stream.
             let target_live = clamping
                 && target_adapter
                     .active(|client| active_video_stream(&h, client))
                     .is_some();
-            let still_valid = options(&h, &requester).is_ok()
-                || (active_video_stream(&h, &requester) && clamping)
-                || target_live;
-            if !still_valid {
+            if !leases.retain_collector(now, |client| options(&h, client).is_ok(), target_live) {
                 collector = None;
+                selected.clear();
                 cached = None;
-                requester.clear();
+                leases.clear();
                 target_adapter.clear();
                 clear_gpu_busy();
             } else if !target_live {
@@ -387,17 +462,27 @@ fn run(host: Weak<Host>, requests: mpsc::Receiver<Request>) {
             if !active_video_stream(&h, &request.client) {
                 continue;
             }
+            leases.note_internal(now);
             adapter_changed = target_adapter.set_internal(&request.client, &request.gpu_adapter);
             if adapter_changed {
                 clear_gpu_busy();
             }
-            match options(&h, &request.client) {
-                Ok((interval, metrics)) => (interval, metrics),
-                Err(_) => (INTERNAL_GPU_INTERVAL, vec!["gpu_usage_percent".into()]),
+            // Only collect full hardware metrics during internal queue-clamp polls when
+            // that client is ALSO actively subscribed to `/api/hardware-metrics`.
+            if leases.external_active_for(&request.client, now) {
+                match options(&h, &request.client) {
+                    Ok((interval, metrics)) => (interval, metrics),
+                    Err(_) => (INTERNAL_GPU_INTERVAL, vec!["gpu_usage_percent".into()]),
+                }
+            } else {
+                (INTERNAL_GPU_INTERVAL, vec!["gpu_usage_percent".into()])
             }
         } else {
             match options(&h, &request.client) {
-                Ok(options) => options,
+                Ok((interval, metrics)) => {
+                    leases.note_external(&request.client, interval, now);
+                    (interval, metrics)
+                }
                 Err(error) => {
                     if let Some(reply) = request.reply {
                         let _ = reply.send(Err(error));
@@ -418,7 +503,6 @@ fn run(host: Weak<Host>, requests: mpsc::Receiver<Request>) {
         } else {
             client_interval
         };
-        requester = request.client;
         if collector.is_none() || selected != collector_metrics {
             // ADLX has one process-wide lifetime; release it before reopening.
             drop(collector.take());
@@ -592,5 +676,33 @@ mod tests {
         assert!(target.set_internal("client-b", "AMD Radeon 780M Graphics"));
         target.clear();
         assert_eq!(target.active(|_| true), None);
+    }
+
+    #[test]
+    fn subscriber_lease_gates_full_metrics_and_releases_collector_after_idle_ttl() {
+        let mut lease = SubscriberLease::default();
+        let t0 = Instant::now();
+
+        // Without an active external subscriber, internal queue-clamp polling must NOT
+        // treat the client as externally subscribed.
+        lease.note_internal(t0);
+        assert!(!lease.external_active_for("client-a", t0));
+        assert!(lease.retain_collector(t0 + Duration::from_secs(5), |_| false, true));
+        // Once internal polling goes silent past INTERNAL_SUBSCRIBER_TTL, collector drops.
+        assert!(!lease.retain_collector(
+            t0 + INTERNAL_SUBSCRIBER_TTL + Duration::from_secs(1),
+            |_| false,
+            true
+        ));
+
+        // Active external subscriber keeps collector alive during its TTL (min 15s),
+        // then releases it automatically if the client stops polling while still streaming.
+        let t1 = t0 + Duration::from_secs(20);
+        lease.note_external("client-a", Duration::from_secs(1), t1);
+        assert!(lease.external_active_for("client-a", t1 + Duration::from_secs(10)));
+        assert!(!lease.external_active_for("client-b", t1 + Duration::from_secs(10)));
+        assert!(lease.retain_collector(t1 + Duration::from_secs(15), |_| true, false));
+        assert!(!lease.retain_collector(t1 + Duration::from_secs(16), |_| true, false));
+        assert!(!lease.external_active_for("client-a", t1 + Duration::from_secs(16)));
     }
 }

@@ -577,6 +577,7 @@ async fn run_logged(
     // peer still held; the clients told above detach theirs already.
     h.usb.disable();
     h.stop.store(true, Ordering::Release);
+    game_settings::wake_shutdown();
     // UPnP mappings and IPv6 pinholes come down while the rest shuts down.
     if let Some(port_forward) = &port_forward {
         port_forward.stop();

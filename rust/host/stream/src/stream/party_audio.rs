@@ -608,6 +608,11 @@ impl PartyHub {
         queue_broadcast(&mut inner, &self.voice_bus, &self.outgoing_pending);
     }
 
+    /// Whether a rate-limited VAD broadcast is waiting for its cooldown window to elapse.
+    pub fn has_pending_vad_broadcast(&self) -> bool {
+        self.vad_broadcast_dirty.load(Ordering::Acquire)
+    }
+
     /// Flushes any rate-limited `(mic_active, speaking)` edge transition once the cooldown window
     /// elapses so a brief speech burst never leaves a speaking LED stuck on. Fast-paths with a
     /// single atomic load when clean so steady-state 20 ms sweeps never take `self.inner`.

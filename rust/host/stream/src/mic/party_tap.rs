@@ -120,6 +120,11 @@ impl PartyTap {
         }
     }
 
+    /// Whether any party talker currently needs periodic silence/idle sweeps.
+    pub(super) fn has_talkers(&self) -> bool {
+        !self.talkers.is_empty()
+    }
+
     /// Marks silent talkers idle and evicts ended sessions.
     pub(super) fn sweep(&mut self, h: &Shared) {
         self.sweep_hub(&h.party_audio, Instant::now());

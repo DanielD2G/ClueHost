@@ -14,8 +14,6 @@ use std::sync::{
 /// thread's own output poll does, instead of spinning.
 const UNWAITED: Duration = Duration::from_micros(200);
 const PAUSE: Duration = Duration::from_micros(100);
-/// How long an idle thread sleeps between checks; a submission wakes it.
-const IDLE: Duration = Duration::from_millis(5);
 
 /// Bitstream bytes and metadata extracted on the `amf-output` thread after
 /// `AMFBuffer::Release` has already returned the driver's buffer to VCN.
@@ -187,9 +185,9 @@ impl OutputThread {
             .spawn(move || {
                 let _priority = crate::capture::Priority::new();
                 let timer = crate::timing::Timer::new().ok();
-                while !worker.stop.load(Ordering::Acquire) {
-                    if !worker.wanted.load(Ordering::Acquire) {
-                        std::thread::park_timeout(IDLE);
+                while !worker.stop.load(Ordering::SeqCst) {
+                    if !worker.wanted.load(Ordering::SeqCst) {
+                        std::thread::park();
                         continue;
                     }
                     let started = Instant::now();
@@ -256,7 +254,7 @@ impl OutputThread {
     /// Frames are (or are no longer) in flight. A submission wakes an idle
     /// thread at once.
     pub(super) fn want(&self, wanted: bool) {
-        let was = self.shared.wanted.swap(wanted, Ordering::AcqRel);
+        let was = self.shared.wanted.swap(wanted, Ordering::SeqCst);
         if wanted
             && !was
             && let Some(thread) = &self.thread
@@ -378,7 +376,7 @@ impl Drop for OutputThread {
     /// thread (its query returns within the query timeout), then release
     /// any buffers nobody took.
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Release);
+        self.shared.stop.store(true, Ordering::SeqCst);
         if let Some(thread) = self.thread.take() {
             thread.thread().unpark();
             if thread.join().is_err() {
@@ -535,6 +533,36 @@ mod tests {
         );
         assert!(!thread.event().is_set());
         drop(thread);
+        Ok(())
+    }
+
+    #[test]
+    fn parked_idle_output_thread_wakes_immediately_on_want_and_drop() -> Result<()> {
+        let queried = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = queried.clone();
+        let thread = OutputThread::start(move |data| {
+            count.fetch_add(1, Ordering::SeqCst);
+            // SAFETY: `data` is the thread's own out pointer.
+            unsafe { *data = FRAME as *mut AMFData };
+            AMF_RESULT_AMF_OK
+        })?;
+        // Thread parks indefinitely while idle without polling the driver.
+        std::thread::sleep(Duration::from_millis(25));
+        assert_eq!(queried.load(Ordering::SeqCst), 0);
+
+        // Rapid idle -> active -> idle toggles must never lose an unpark wakeup.
+        for _ in 0..5 {
+            thread.want(true);
+            thread.wait(Duration::from_secs(1));
+            let (code, ptr) = thread.take().expect("woken worker must produce output");
+            assert_eq!(code, AMF_RESULT_AMF_OK);
+            assert_eq!(ptr as usize, FRAME);
+            thread.want(false);
+        }
+        // Dropping while parked must unpark and join promptly.
+        let before_drop = Instant::now();
+        drop(thread);
+        assert!(before_drop.elapsed() < Duration::from_secs(1));
         Ok(())
     }
 }
