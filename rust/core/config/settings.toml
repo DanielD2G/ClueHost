@@ -1376,11 +1376,11 @@ visible_when = { ref = "systemAudio" }
 key = "hold_sink_while_paused"
 part = "basics_io"
 type = "bool"
-default = false
+default = true
 category = "audio"
 group = "Virtual speakers"
-label = "Keep PC silent while paused"
-description = "Keep virtual speakers active after a client disconnects while a game is still running, so sound does not burst out of your PC speakers."
+label = "Keep virtual speakers while paused"
+description = "Keep virtual speakers active after a client disconnects while a game is still running, so sound does not burst out of your PC speakers and games keep their audio when you reconnect."
 details = "Your original playback device is restored when the game closes or the session ends."
 inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
 control = { kind = "toggle" }

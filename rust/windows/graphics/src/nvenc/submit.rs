@@ -158,18 +158,24 @@ impl Session {
         if self.stream.hdr && self.api >= ApiVersion(13, 0) {
             *self.slots[slot].metadata.mastering = *self.metadata.mastering;
             *self.slots[slot].metadata.light = *self.metadata.light;
+            let mastering_ptr = if self.slots[slot].metadata.mastering.maxLuma != 0 {
+                self.slots[slot].metadata.mastering.as_mut()
+            } else {
+                ptr::null_mut()
+            };
+            let light_ptr = if self.slots[slot].metadata.light.maxContentLightLevel != 0
+                || self.slots[slot].metadata.light.maxPicAverageLightLevel != 0
             {
-                if self.stream.codec == 1 {
-                    self.picture.codecPicParams.hevcPicParams.pMasteringDisplay =
-                        self.slots[slot].metadata.mastering.as_mut();
-                    self.picture.codecPicParams.hevcPicParams.pMaxCll =
-                        self.slots[slot].metadata.light.as_mut();
-                } else if self.stream.codec == 2 {
-                    self.picture.codecPicParams.av1PicParams.pMasteringDisplay =
-                        self.slots[slot].metadata.mastering.as_mut();
-                    self.picture.codecPicParams.av1PicParams.pMaxCll =
-                        self.slots[slot].metadata.light.as_mut();
-                }
+                self.slots[slot].metadata.light.as_mut()
+            } else {
+                ptr::null_mut()
+            };
+            if self.stream.codec == 1 {
+                self.picture.codecPicParams.hevcPicParams.pMasteringDisplay = mastering_ptr;
+                self.picture.codecPicParams.hevcPicParams.pMaxCll = light_ptr;
+            } else if self.stream.codec == 2 {
+                self.picture.codecPicParams.av1PicParams.pMasteringDisplay = mastering_ptr;
+                self.picture.codecPicParams.av1PicParams.pMaxCll = light_ptr;
             }
         }
         // Encoder focus: the map the encoder set for this frame, never on a

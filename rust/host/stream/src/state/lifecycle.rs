@@ -231,12 +231,13 @@ impl Host {
     }
 
     fn reap_idle_audio(&self) {
-        // With `hold_sink_while_paused` a game left running keeps the virtual
-        // speakers as the default until a device returns, End session or the
-        // game stops, so the PC's own speakers stay silent meanwhile.
+        // With `hold_sink_while_paused` (on by default, nightjar#7) a game left
+        // running keeps the virtual speakers as the default until a device
+        // returns, End session or the game stops, avoiding Windows endpoint
+        // churn across reconnects and keeping PC speakers silent meanwhile.
         let hold_audio = {
             let config = self.config.read().unwrap();
-            config.boolean("hold_sink_while_paused", false)
+            config.boolean("hold_sink_while_paused", true)
         } && self.current_app.lock().unwrap().is_some();
         let audio = {
             let mut audio = self.app_audio.lock().unwrap();

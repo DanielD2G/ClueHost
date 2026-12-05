@@ -459,6 +459,12 @@ pub(super) fn app_file(
         );
     }
     if kind.starts_with("text/html") {
+        // Preserve no-store while forcing immediate revalidation so browser tabs
+        // pick up upgraded builds without requiring Ctrl+F5 (Rubylight#144).
+        headers.insert(
+            header::CACHE_CONTROL,
+            "no-cache, no-store, must-revalidate".parse().unwrap(),
+        );
         headers.insert(header::CONTENT_SECURITY_POLICY, policy.parse().unwrap());
     }
     response

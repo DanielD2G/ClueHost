@@ -202,6 +202,15 @@ public class FramePacingPolicyTest {
         }
     }
 
+    @Test public void balancedDisplayDebtRunsOnlyForUnscheduledBalancedOnDisplayWatchedDecoders() {
+        assertTrue(FramePacingPolicy.recoversBalancedDisplayDebt(false, FRAME_PACING_BALANCED, true));
+        assertFalse(FramePacingPolicy.recoversBalancedDisplayDebt(true, FRAME_PACING_BALANCED, true));
+        assertFalse(FramePacingPolicy.recoversBalancedDisplayDebt(false, FRAME_PACING_BALANCED, false));
+        assertFalse(FramePacingPolicy.recoversBalancedDisplayDebt(false, FRAME_PACING_MIN_LATENCY, true));
+        assertFalse(FramePacingPolicy.recoversBalancedDisplayDebt(false, FRAME_PACING_MAX_SMOOTHNESS, true));
+        assertFalse(FramePacingPolicy.recoversBalancedDisplayDebt(false, FRAME_PACING_CAP_FPS, true));
+    }
+
     @Test public void balancedPacesOnVsyncOnlyStreamsSlowerThanThePanel() {
         long hz120 = 1_000_000_000L / 120, hz60 = 1_000_000_000L / 60;
         // Issue 7: about as fast as the panel lost 6% (Retroid 120/120) and 10% (Shield 60/60).

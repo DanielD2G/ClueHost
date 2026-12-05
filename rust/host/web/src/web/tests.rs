@@ -219,7 +219,10 @@ fn web_app_files_stay_in_their_folder() {
             .unwrap()
             .starts_with("text/html")
     );
-    assert!(header(&page, header::CACHE_CONTROL).is_none());
+    assert_eq!(
+        header(&page, header::CACHE_CONTROL).as_deref(),
+        Some("no-cache, no-store, must-revalidate")
+    );
     assert_eq!(
         header(&page, header::CONTENT_SECURITY_POLICY).as_deref(),
         Some(APP_POLICY)

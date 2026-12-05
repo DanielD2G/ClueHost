@@ -152,6 +152,7 @@ pub mod frame_warp;
 pub mod framegen;
 pub mod hdr;
 pub mod hdr_dynamic;
+pub mod hdr_static_sei;
 pub mod host_timing;
 #[cfg(any(test, feature = "test-internals"))]
 pub mod image_quality;

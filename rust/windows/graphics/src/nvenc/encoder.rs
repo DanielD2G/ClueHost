@@ -75,6 +75,54 @@ pub(super) fn readback_size(stream: &Negotiated) -> u32 {
     let bytes = samples * if stream.ten_bit() { 2 } else { 1 } * 2;
     bytes.min(MAX_FRAME_BYTES as u64) as u32
 }
+/// Extra buffer headroom reserved for static HDR10 SEI/OBU fallback when
+/// dynamic HDR metadata is disabled (64 bytes comfortably covers Mastering
+/// Display + Content Light Level units).
+fn static_hdr_headroom(stream: &Negotiated) -> usize {
+    if stream.hdr && !stream.sdr_10bit && !stream.hlg() && stream.codec != 0 {
+        64
+    } else {
+        0
+    }
+}
+
+/// Inserts static HDR10 mastering-display and content-light-level units into the
+/// first unit of a PQ HDR IDR frame when NVENC omitted them (observed on D3D12
+/// NVENC 13.0 and older NVENC APIs, nightjar#7). Runs before dynamic HDR splicing.
+pub(super) fn ensure_static_hdr_frame(
+    stream: &Negotiated,
+    metadata: &butterpollo_media_policy::hdr::Metadata,
+    frame: &mut Encoded,
+) -> usize {
+    if !frame.idr || !stream.hdr || stream.sdr_10bit || stream.hlg() {
+        return 0;
+    }
+    let first = matches!(
+        frame.unit,
+        crate::encoder::Unit::Whole
+            | crate::encoder::Unit::Slice { index: 0 }
+            | crate::encoder::Unit::Last { index: 0 }
+    );
+    if !first {
+        return 0;
+    }
+    let Some(codec) = butterpollo_media_policy::hdr_dynamic::Codec::from_video_format(stream.codec)
+    else {
+        return 0;
+    };
+    let added = butterpollo_media_policy::hdr_static_sei::ensure_static_hdr_metadata(
+        codec,
+        &mut frame.bytes,
+        metadata,
+    );
+    if added > 0
+        && let Some(cap) = frame.frame_cap_bytes.as_mut()
+    {
+        *cap = cap.saturating_add(added as u64);
+    }
+    added
+}
+
 /// Dynamic HDR metadata spliced into each picture or unit
 /// ([`crate::amf::dynamic::output`]): before the first slice, the Dolby
 /// Vision RPU after the last.
@@ -200,6 +248,7 @@ impl Encoder {
             compute: converter,
             gpu,
             config: config.clone(),
+            hdr_metadata: metadata,
             converter: None,
             compute_fallback: false,
             source: None,
@@ -238,6 +287,8 @@ impl Encoder {
         encoder.dynamic = encoder.enable_dynamic(options);
         if encoder.dynamic.is_some() {
             encoder.session.dynamic_headroom = DYNAMIC_HEADROOM;
+        } else {
+            encoder.session.dynamic_headroom = static_hdr_headroom(&encoder.session.stream);
         }
         encoder.set_hdr_metadata(metadata);
         Ok(encoder)
@@ -273,6 +324,7 @@ impl Encoder {
     /// HDR10 static metadata for the bitstream (API 13 and newer) and as the
     /// stand-in of dynamic metadata.
     pub fn set_hdr_metadata(&mut self, metadata: butterpollo_media_policy::hdr::Metadata) {
+        self.hdr_metadata = metadata;
         if let Some(dynamic) = self.dynamic.as_deref_mut() {
             dynamic.set_metadata(metadata);
         }
@@ -433,6 +485,7 @@ impl Encoder {
             self.warnings.event("encoder_reencode", &format!("NVENC could not encode an oversize scene cut again as a keyframe ({error}); the frame goes without full FEC and may freeze the picture briefly. Report this with the host log."), butterpollo_media_policy::EVENT_PERIOD);
         }
         for frame in &mut frames {
+            ensure_static_hdr_frame(&self.session.stream, &self.hdr_metadata, frame);
             splice(self.dynamic.as_deref_mut(), frame);
         }
         Ok(frames)
@@ -564,7 +617,7 @@ impl Encoder {
                 &self.warnings,
             );
             if self.dynamic.is_none() {
-                self.session.dynamic_headroom = 0;
+                self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
             }
             return self.finish_poll(self.session.pending.len() > 1);
         }
@@ -635,7 +688,7 @@ impl Encoder {
                 &self.warnings,
             );
             if self.dynamic.is_none() {
-                self.session.dynamic_headroom = 0;
+                self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
             }
             return self.finish_poll(self.session.pending.len() > 1);
         }
@@ -688,7 +741,7 @@ impl Encoder {
             &self.warnings,
         );
         if self.dynamic.is_none() {
-            self.session.dynamic_headroom = 0;
+            self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
         }
         self.finish_poll(self.session.pending.len() > 1)
     }

@@ -400,3 +400,178 @@ fn hevc_forces_idr_rollover_before_16bit_poc_overflow_and_skips_other_codecs() -
     }
     Ok(())
 }
+
+#[test]
+fn zero_content_light_levels_submit_mastering_display_without_null_cll_struct() -> Result<()> {
+    for codec in [1u8, 2] {
+        reset();
+        let mut encoder = session(
+            &Negotiated {
+                codec,
+                hdr: true,
+                ..Default::default()
+            },
+            ApiVersion(13, 0),
+        )?;
+        encoder.set_hdr_metadata(butterpollo_media_policy::hdr::Metadata {
+            maximum_nits: 1000,
+            max_cll: 0,
+            max_fall: 0,
+            ..Default::default()
+        });
+        let slot = input(&mut encoder, 21)?;
+        encoder.submit(slot, None, true, Instant::now())?;
+        state(|d| {
+            let buffer = d
+                .outputs
+                .get(&(encoder.slots[slot].output as usize))
+                .unwrap();
+            assert!(
+                buffer.metadata.is_some(),
+                "codec {codec}: mastering display must stay attached when maxLuma > 0"
+            );
+            assert!(
+                buffer.light.is_none(),
+                "codec {codec}: pMaxCll must be null when max_cll == 0 && max_fall == 0"
+            );
+        });
+        assert!(encoder.poll()?[0].idr);
+        drop(encoder);
+        assert_clean();
+    }
+    Ok(())
+}
+
+#[test]
+fn static_hdr_frame_fallback_splices_missing_sei_and_obu_on_first_pq_idr_unit_only() {
+    use crate::encoder::{Encoded, Unit};
+    use butterpollo_media_policy::{hdr, hdr_static_sei};
+
+    let metadata = hdr::Metadata {
+        maximum_nits: 1000,
+        minimum: 50,
+        max_cll: 0,
+        max_fall: 0,
+        ..Default::default()
+    };
+    let make_frame = |idr: bool, unit: Unit, bytes: Vec<u8>| Encoded {
+        bytes,
+        framing: None,
+        unit,
+        idr,
+        after_invalidation: false,
+        frame_cap_bytes: Some(200_000),
+        reencoded: false,
+        frame_cap_target: None,
+        latency: None,
+        presentation: None,
+    };
+
+    // HEVC PQ HDR IDR missing SEI 137 -> splices mastering SEI before slice and grows cap.
+    let hevc_hdr = Negotiated {
+        codec: 1,
+        hdr: true,
+        ..Default::default()
+    };
+    let raw_hevc = vec![
+        0, 0, 0, 1, 0x40, 0x01, 0xaa, // VPS
+        0, 0, 0, 1, 0x42, 0x01, 0xbb, // SPS
+        0, 0, 0, 1, 0x44, 0x01, 0xcc, // PPS
+        0, 0, 0, 1, 0x26, 0x01, 0xdd, // IDR slice
+    ];
+    let mut frame = make_frame(true, Unit::Whole, raw_hevc.clone());
+    let added = encoder::ensure_static_hdr_frame(&hevc_hdr, &metadata, &mut frame);
+    assert!(added > 0);
+    assert_eq!(frame.frame_cap_bytes, Some(200_000 + added as u64));
+    assert!(hdr_static_sei::hevc_has_prefix_sei(
+        &frame.bytes,
+        hdr_static_sei::HEVC_SEI_MASTERING_DISPLAY
+    ));
+    // Idempotent when NVENC D3D11 already emitted SEI 137.
+    assert_eq!(
+        encoder::ensure_static_hdr_frame(&hevc_hdr, &metadata, &mut frame),
+        0
+    );
+
+    // Trailing subframe units (slice index > 0) must not get SEI spliced.
+    let mut trailing_slice = make_frame(true, Unit::Slice { index: 1 }, raw_hevc.clone());
+    assert_eq!(
+        encoder::ensure_static_hdr_frame(&hevc_hdr, &metadata, &mut trailing_slice),
+        0
+    );
+    let mut trailing_last = make_frame(true, Unit::Last { index: 1 }, raw_hevc.clone());
+    assert_eq!(
+        encoder::ensure_static_hdr_frame(&hevc_hdr, &metadata, &mut trailing_last),
+        0
+    );
+    // First subframe unit (index 0) DOES receive SEI 137 if omitted.
+    let mut first_slice = make_frame(true, Unit::Slice { index: 0 }, raw_hevc.clone());
+    assert!(encoder::ensure_static_hdr_frame(&hevc_hdr, &metadata, &mut first_slice) > 0);
+    assert!(hdr_static_sei::hevc_has_prefix_sei(
+        &first_slice.bytes,
+        hdr_static_sei::HEVC_SEI_MASTERING_DISPLAY
+    ));
+
+    // Non-IDR, SDR, 10-bit SDR, HLG, and H.264 frames are untouched.
+    let mut non_idr = make_frame(false, Unit::Whole, raw_hevc.clone());
+    assert_eq!(
+        encoder::ensure_static_hdr_frame(&hevc_hdr, &metadata, &mut non_idr),
+        0
+    );
+    for skip in [
+        Negotiated {
+            codec: 1,
+            hdr: false,
+            ..Default::default()
+        },
+        Negotiated {
+            codec: 1,
+            hdr: true,
+            sdr_10bit: true,
+            ..Default::default()
+        },
+        Negotiated {
+            codec: 1,
+            hdr: true,
+            hdr_format: rubylight_protocol::hdr::HLG,
+            ..Default::default()
+        },
+        Negotiated {
+            codec: 0,
+            hdr: true,
+            ..Default::default()
+        },
+    ] {
+        let mut skipped = make_frame(true, Unit::Whole, raw_hevc.clone());
+        assert_eq!(
+            encoder::ensure_static_hdr_frame(&skip, &metadata, &mut skipped),
+            0
+        );
+    }
+
+    // AV1 PQ HDR IDR missing MDCV OBU -> splices MDCV OBU after Sequence Header.
+    let av1_hdr = Negotiated {
+        codec: 2,
+        hdr: true,
+        ..Default::default()
+    };
+    let mut av1_frame = make_frame(
+        true,
+        Unit::Whole,
+        vec![
+            0x12, 0x00, // Temporal Delimiter
+            0x0a, 0x02, 0x11, 0x22, // Sequence Header
+            0x32, 0x02, 0x33, 0x44, // Frame OBU
+        ],
+    );
+    let added_av1 = encoder::ensure_static_hdr_frame(&av1_hdr, &metadata, &mut av1_frame);
+    assert!(added_av1 > 0);
+    assert!(hdr_static_sei::av1_has_metadata_obu(
+        &av1_frame.bytes,
+        hdr_static_sei::AV1_METADATA_HDR_MDCV
+    ));
+    assert_eq!(
+        encoder::ensure_static_hdr_frame(&av1_hdr, &metadata, &mut av1_frame),
+        0
+    );
+}

@@ -1,0 +1,5 @@
+# HDR10 metadata, pacing, audio reconnect, and web console reload
+- **NVENC HDR10 static metadata on D3D12.** PQ HDR keyframes now always include SMPTE ST 2086 mastering display metadata (and Content Light Level when non-zero) even when D3D12 NVENC omits it, preventing HDR decoder restarts and missing HDR metadata on receivers like the NVIDIA Shield TV (`nightjar#7`).
+- **Keep virtual speakers while paused on by default.** Virtual speakers now stay active while a paused game is still running, avoiding Windows default audio device switches that could silence games after a quick disconnect and reconnect; your original speakers still restore when the game closes or the session ends (`nightjar#7`).
+- **Wired 1 MiB receive buffer pacing.** Clients with a 1024 KiB UDP receive buffer (such as wired Shield TV Pro) now keep full wired burst pacing instead of being throttled to ~393 Mbps, while smaller constrained Android TV buffers (< 1024 KiB) keep burst shaping (`#144`).
+- **Fresh web console after host upgrades.** Web console HTML pages now forbid stale browser caching so open tabs pick up upgraded builds without needing a hard refresh (`#144`).

@@ -359,6 +359,10 @@ pub struct Encoder {
     gpu: Device,
     /// The stream as negotiated; the session codes [`coded`].
     config: Negotiated,
+    /// Latest static HDR10 metadata supplied to this encoder, used to guarantee
+    /// in-band mastering display / CLL SEI or metadata OBU presence on IDR frames
+    /// when a driver path (such as D3D12 or API < 13.0) omits them (`nightjar#7`).
+    hdr_metadata: butterpollo_media_policy::hdr::Metadata,
     converter: Option<crate::gpu_color::Converter>,
     /// The D3D12 session failed and the caller converted on the graphics
     /// queue; later rebuilds keep that choice.

@@ -250,3 +250,76 @@ fn ffprobe_reads_hdr10plus_from_av1() {
         "Vivid is HEVC-only"
     );
 }
+
+fn check_static_hdr10(codec: Codec, name: &str) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (plain, tagged) = (dir.join(format!("{name}.plain")), dir.join(name));
+    encode(codec, &plain, 1);
+    let mut stream = std::fs::read(&plain).unwrap();
+    let metadata = butterpollo_media_policy::hdr::Metadata {
+        minimum: 50,
+        maximum_nits: 1400,
+        max_cll: 1200,
+        max_fall: 450,
+        ..Default::default()
+    };
+    let added = butterpollo_media_policy::hdr_static_sei::ensure_static_hdr_metadata(
+        codec,
+        &mut stream,
+        &metadata,
+    );
+    assert!(added > 0, "expected static HDR10 metadata to be inserted");
+    assert_eq!(
+        butterpollo_media_policy::hdr_static_sei::ensure_static_hdr_metadata(
+            codec,
+            &mut stream,
+            &metadata,
+        ),
+        0,
+        "second pass must detect inserted metadata and stay idempotent"
+    );
+    std::fs::write(&tagged, &stream).unwrap();
+    let entries = side_data(&tagged);
+    let mastering = find(&entries, "Mastering display metadata");
+    let check_ratio = |key: &str, expected: f64, tol: f64| {
+        let raw = values(mastering, key);
+        assert_eq!(raw.len(), 1, "missing {key} in {mastering:?}");
+        let (n, d) = raw[0].split_once('/').unwrap();
+        let actual = n.parse::<f64>().unwrap() / d.parse::<f64>().unwrap();
+        assert!(
+            (actual - expected).abs() <= tol,
+            "{key}: expected {expected}, got {actual} ({})",
+            raw[0]
+        );
+    };
+    let chroma_tol = if matches!(codec, Codec::Av1) {
+        1. / 65536.
+    } else {
+        1. / 50000.
+    };
+    check_ratio("red_x", 35400. / 50000., chroma_tol);
+    check_ratio("red_y", 14600. / 50000., chroma_tol);
+    check_ratio("green_x", 8500. / 50000., chroma_tol);
+    check_ratio("green_y", 39850. / 50000., chroma_tol);
+    check_ratio("blue_x", 6550. / 50000., chroma_tol);
+    check_ratio("blue_y", 2300. / 50000., chroma_tol);
+    check_ratio("white_point_x", 15635. / 50000., chroma_tol);
+    check_ratio("white_point_y", 16450. / 50000., chroma_tol);
+    check_ratio("max_luminance", 1400., 1. / 256.);
+    check_ratio("min_luminance", 50. / 10000., 1. / 16384.);
+    let light = find(&entries, "Content light level metadata");
+    assert_eq!(values(light, "max_content"), ["1200"]);
+    assert_eq!(values(light, "max_average"), ["450"]);
+}
+
+#[test]
+#[ignore = "needs ffmpeg and ffprobe"]
+fn ffprobe_reads_static_hdr10_sei_from_hevc() {
+    check_static_hdr10(Codec::Hevc, "hdr-static.hevc");
+}
+
+#[test]
+#[ignore = "needs ffmpeg and ffprobe"]
+fn ffprobe_reads_static_hdr10_obu_from_av1() {
+    check_static_hdr10(Codec::Av1, "hdr-static.obu");
+}

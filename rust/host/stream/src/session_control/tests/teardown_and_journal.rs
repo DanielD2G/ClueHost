@@ -162,33 +162,41 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
         *setup.host().app_audio.lock().unwrap() = Some(Arc::new(route));
     };
     let held = |setup: &Setup| setup.host().app_audio.lock().unwrap().is_some();
+    const OFF: &str = "hold_sink_while_paused=false";
     const ON: &str = "hold_sink_while_paused=true";
 
-    // Off: the next reap drops it and Windows gets its device back.
-    let setup = Setup::new("");
+    // Explicitly off: the next reap drops it and Windows gets its device back.
+    let setup = Setup::new(OFF);
     let _session = setup.suspended();
     route(&setup);
     setup.host().reap_paused_display();
     assert!(!held(&setup));
     assert!(setup.game_running());
 
-    // On: it stays while the game runs, also after the grace period
-    // released the display.
-    let setup = Setup::new(&format!("{ON}\ndd_config_revert_delay=0"));
-    let _session = setup.suspended();
-    route(&setup);
-    setup.host().reap_paused_display();
-    setup.host().reap_paused_display();
-    assert!(held(&setup));
-    assert_eq!(setup.state(), State::Idle);
-    assert_eq!(setup.displays(), 0);
-    // Turning the setting off releases it at the next reap.
-    *setup.host().config.write().unwrap() = Config::parse("dd_config_revert_delay=0").unwrap();
-    setup.host().reap_paused_display();
-    assert!(!held(&setup));
+    // Default (on) and explicit on: stays while the game runs, also after the
+    // grace period released the display, preventing audio endpoint churn across
+    // reconnects (nightjar#7).
+    for cfg in [
+        "dd_config_revert_delay=0",
+        &format!("{ON}\ndd_config_revert_delay=0"),
+    ] {
+        let setup = Setup::new(cfg);
+        let _session = setup.suspended();
+        route(&setup);
+        setup.host().reap_paused_display();
+        setup.host().reap_paused_display();
+        assert!(held(&setup), "{cfg}");
+        assert_eq!(setup.state(), State::Idle);
+        assert_eq!(setup.displays(), 0);
+        // Turning the setting off releases it at the next reap.
+        *setup.host().config.write().unwrap() =
+            Config::parse(&format!("{OFF}\ndd_config_revert_delay=0")).unwrap();
+        setup.host().reap_paused_display();
+        assert!(!held(&setup));
+    }
 
     // A stream sharing the route keeps it either way.
-    for settings in ["", ON] {
+    for settings in [OFF, "", ON] {
         let setup = Setup::new(settings);
         let _session = setup.streaming();
         route(&setup);

@@ -214,4 +214,24 @@ public class DisplayQueueWatchTest {
         display.watch.configure(false, REFRESH_NS);
         assertFalse(display.watch.takeDrop(display.renderNs));
     }
+
+    @Test
+    public void midStreamOverFloorRecoveryKeepsKnownFloorWithoutSpuriousFollowUpProbe() {
+        // Nightjar #7 (Shield C1/C2/R2): startup probe confirms the 41 ms floor, a later
+        // over-floor recovery (58 -> 42 ms) frees the extra buffer, and steady playback at
+        // 42 ms must not trigger a spurious blind probe 12 s later.
+        Display display = new Display();
+        assertTrue(display.showUntilDrop(20, 43 * MS));
+        display.show(5, 43 * MS);
+        assertTrue(display.events.toString(), display.said("no buffer too many"));
+        assertEquals(1, display.drops);
+
+        assertTrue(display.showUntilDrop(12, 61 * MS));
+        assertTrue(display.events.toString(), display.said("over its lowest level"));
+        assertEquals(2, display.drops);
+
+        display.show(95, 44 * MS);
+        assertTrue(display.events.toString(), display.said("held a buffer too many"));
+        assertEquals("must not run a blind probe after recovering to known floor", 2, display.drops);
+    }
 }

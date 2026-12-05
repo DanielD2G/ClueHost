@@ -220,8 +220,12 @@ impl DisplayQueueWatch {
                     self.check_from_ns as f64 / 1e6,
                     level as f64 / 1e6
                 ));
-                self.floor_ns = level;
-                self.floor_known = false;
+                if self.checking_probe {
+                    self.floor_ns = level;
+                    self.floor_known = false;
+                } else {
+                    self.floor_ns = self.floor_ns.min(level);
+                }
             } else {
                 self.floor_ns = level;
                 self.floor_known = true;
