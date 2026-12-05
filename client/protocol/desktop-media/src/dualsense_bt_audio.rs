@@ -1,4 +1,4 @@
-//! A DualSense's speaker and haptics over Bluetooth (Windows and Linux): Sony's 398-byte
+//! A DualSense's speaker and haptics over Bluetooth (Windows, Linux and macOS): Sony's 398-byte
 //! output report 0x36, one per 10.67 ms, carrying 512 host frames of speaker audio as a
 //! 480-frame stereo Opus packet and, while a haptics stream plays, 32 signed stereo frames of
 //! actuator samples at 3 kHz. The microphone stays off.
@@ -8,12 +8,16 @@
 //! `app/streaming/input/dualsensebtaudio.h` at commit b72d0c2, whose protocol research is
 //! mrFunkill's decky-dualsense-wired (`research/FINDINGS.md`). The checksum is the standard
 //! CRC-32 over the Bluetooth output seed byte 0xA2 and the report, written here independently.
+//! macOS transport handling (non-exclusive IOKit HID access via SDL3 hidapi, Bluetooth DualSense
+//! enumeration fallback when GameController/MFI owns the pad, feature report 0x05 enhanced-mode
+//! warm-up, and bounded input-queue draining) builds on the DualSense Bluetooth HID research in
+//! Moonlight V+ PC (https://github.com/qiin2333/moonlight-qt, GPL-3.0, PRs #250/#316/#334).
 //!
-//! [`BtAudio::open`] probes the controller with a silent report and then runs a worker thread
-//! on its own HID handle, so SDL keeps the controller's input, rumble, lights and triggers.
-//! Reports go only while speaker or haptics samples arrive; a silent controller gets none.
-//! Writes failing for about a second in a row stop the worker, which [`BtAudio::alive`] then
-//! tells; dropping a [`BtAudio`] never waits for a write in progress.
+//! [`BtAudio::open`] opens a HID handle of its own on the controller, warms it up on the worker
+//! thread, probes with a silent report and then sends reports while speaker or haptics samples
+//! arrive, so SDL keeps the controller's input, rumble, lights and triggers. A silent controller
+//! gets no reports. Writes failing for about a second in a row stop the worker, which
+//! [`BtAudio::alive`] then tells; dropping a [`BtAudio`] never waits for a write in progress.
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -30,8 +34,118 @@ use crate::stream::pipeline::lock;
 
 /// One report: the bytes the controller takes.
 pub const REPORT_BYTES: usize = 398;
+/// Sony Interactive Entertainment USB/Bluetooth HID vendor ID.
+pub const SONY_VENDOR_ID: u16 = 0x054C;
+/// DualSense wireless controller product ID.
+pub const DUALSENSE_PRODUCT_ID: u16 = 0x0CE6;
+/// DualSense Edge wireless controller product ID.
+pub const DUALSENSE_EDGE_PRODUCT_ID: u16 = 0x0DF2;
+/// DualSense Bluetooth calibration feature report ID; reading it switches a Bluetooth DualSense
+/// from basic report 0x01 into enhanced report mode (0x31..0x39).
+pub const FEATURE_REPORT_CALIBRATION: u8 = 0x05;
+/// Full size of DualSense Bluetooth feature report 0x05 (ID + 36-byte calibration + CRC-32).
+pub const FEATURE_REPORT_CALIBRATION_BYTES: usize = 41;
+/// HID Usage Page: Generic Desktop Controls.
+pub const HID_USAGE_PAGE_GENERIC_DESKTOP: u16 = 0x01;
+/// HID Usage: Gamepad (0x05) and Joystick (0x04).
+pub const HID_USAGE_GAMEPAD: u16 = 0x05;
+pub const HID_USAGE_JOYSTICK: u16 = 0x04;
 /// Host frames (48 kHz stereo) per report.
 pub const REPORT_FRAMES: usize = 512;
+
+/// Whether `os` (`std::env::consts::OS`) supports DualSense speaker and haptics over Bluetooth.
+pub fn supports_bt_audio_os(os: &str) -> bool {
+    matches!(os, "windows" | "linux" | "macos")
+}
+
+/// Whether `pid` is a known Sony DualSense or DualSense Edge product ID.
+pub fn is_dualsense_pid(pid: u16) -> bool {
+    matches!(pid, DUALSENSE_PRODUCT_ID | DUALSENSE_EDGE_PRODUCT_ID)
+}
+
+/// Normalizes a controller serial/MAC string for cross-driver matching (strips `:`, `-`, and
+/// whitespace; lowercases ASCII characters).
+pub fn normalize_serial(serial: &str) -> String {
+    serial
+        .chars()
+        .filter(|c| !matches!(c, ':' | '-' | ' ' | '\t'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Snapshot of a HID device discovered via `SDL_hid_enumerate` for pure Bluetooth DualSense
+/// matching (primarily used on macOS when `SDL_GetGamepadPath` is null under MFI/GameController).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HidCandidate {
+    pub path: String,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub serial: Option<String>,
+    pub usage_page: u16,
+    pub usage: u16,
+    pub is_bluetooth: bool,
+}
+
+/// Selects the best matching Bluetooth DualSense HID path from `candidates`.
+///
+/// Filters to Sony Bluetooth DualSense devices (never matching wired USB endpoints), prefers
+/// Generic Desktop Gamepad/Joystick collections, and matches `target_serial` after normalization
+/// when present. Without a serial, selects only when a single unambiguous Bluetooth DualSense is
+/// connected so multi-controller setups never route audio to the wrong pad.
+pub fn select_bt_hid_path(
+    candidates: &[HidCandidate],
+    target_vid: u16,
+    target_pid: u16,
+    target_serial: Option<&str>,
+) -> Option<String> {
+    let require_pid = (target_vid == SONY_VENDOR_ID && target_pid != 0).then_some(target_pid);
+    let bt_dualsense: Vec<&HidCandidate> = candidates
+        .iter()
+        .filter(|c| {
+            c.is_bluetooth
+                && !c.path.is_empty()
+                && c.vendor_id == SONY_VENDOR_ID
+                && match require_pid {
+                    Some(pid) => c.product_id == pid,
+                    None => is_dualsense_pid(c.product_id),
+                }
+        })
+        .collect();
+    if bt_dualsense.is_empty() {
+        return None;
+    }
+
+    let gamepad_collections: Vec<&HidCandidate> = bt_dualsense
+        .iter()
+        .copied()
+        .filter(|c| {
+            c.usage_page == HID_USAGE_PAGE_GENERIC_DESKTOP
+                && matches!(c.usage, HID_USAGE_GAMEPAD | HID_USAGE_JOYSTICK)
+        })
+        .collect();
+    let pool = if gamepad_collections.is_empty() {
+        bt_dualsense
+    } else {
+        gamepad_collections
+    };
+
+    let wanted_serial = target_serial
+        .map(normalize_serial)
+        .filter(|s| !s.is_empty());
+    if let Some(wanted) = wanted_serial {
+        return pool
+            .iter()
+            .find(|c| {
+                c.serial
+                    .as_deref()
+                    .map(normalize_serial)
+                    .is_some_and(|s| s == wanted)
+            })
+            .map(|c| c.path.clone());
+    }
+
+    (pool.len() == 1).then(|| pool[0].path.clone())
+}
 /// How often a report goes: 512 frames at 48 kHz.
 pub const PERIOD: Duration = Duration::from_nanos(10_666_667);
 const OPUS_FRAMES: usize = 480;
@@ -353,17 +467,77 @@ impl Player {
 
 /// Where reports go: the controller's HID device, or a test's recorder.
 pub trait Output: Send + 'static {
+    /// Optional one-time transport warm-up on the worker thread before probing (e.g. reading
+    /// feature report 0x05 on macOS to ensure Bluetooth enhanced report mode). Returning `false`
+    /// stops startup cleanly without sending the probe.
+    fn prepare(&mut self) -> bool {
+        true
+    }
+
     /// Whether the controller took the whole report.
     fn write(&mut self, report: &[u8]) -> bool;
+
+    /// Optional periodic worker-thread maintenance (e.g. draining queued input reports on macOS
+    /// hidapi's internal read thread so memory stays bounded while streaming or idle).
+    fn drain(&mut self) {}
 }
 
 /// A HID handle of its own on the controller, closed with it.
 struct Hid(*mut SDL_hid_device);
 
 // SAFETY: the handle is used by one thread at a time: opened on the UI thread, then only the
-// worker probes, writes and closes it.
+// worker warms up, probes, writes, drains and closes it.
 unsafe impl Send for Hid {}
 
+#[cfg(target_os = "macos")]
+impl Output for Hid {
+    fn prepare(&mut self) -> bool {
+        // Ensure the DualSense is in Bluetooth enhanced report mode (0x31..0x39) before sending
+        // output report 0x36. If SDL HIDAPI already read calibration, re-reading feature report
+        // 0x05 is harmless; if MFI/GameController owned the pad, this wakes enhanced mode.
+        let mut calibration = [0u8; FEATURE_REPORT_CALIBRATION_BYTES];
+        calibration[0] = FEATURE_REPORT_CALIBRATION;
+        // SAFETY: `self.0` is an open non-exclusive IOKit `SDL_hid_device`; buffer has 41 bytes.
+        let read = unsafe {
+            SDL_hid_get_feature_report(self.0, calibration.as_mut_ptr(), calibration.len())
+        };
+        if read < 0 {
+            eprintln!(
+                "nightjar: controller speaker over Bluetooth (macOS): feature report 0x05 warm-up skipped: {}",
+                crate::sdl::error()
+            );
+        }
+        self.drain();
+        true
+    }
+
+    fn write(&mut self, report: &[u8]) -> bool {
+        // SAFETY: an open `SDL_hid_device`; SDL3's macOS hidapi sends numbered output reports via
+        // `IOHIDDeviceSetReport(dev, kIOHIDReportTypeOutput, report[0], report, report.len())`
+        // and immediately returns -1 if the device removal callback marked it disconnected.
+        let written = unsafe { SDL_hid_write(self.0, report.as_ptr(), report.len()) };
+        usize::try_from(written).is_ok_and(|written| written >= report.len())
+    }
+
+    fn drain(&mut self) {
+        // SDL3's macOS hidapi (`src/hidapi/mac/hid.c`) spawns an input-report CFRunLoop thread
+        // that appends every incoming DualSense BT packet (up to 1000 Hz) to an unbounded linked
+        // list until read. Drain non-blockingly with a tight cap so memory stays bounded.
+        const MAX_DRAIN: usize = 64;
+        let mut scratch = [0u8; 128];
+        for _ in 0..MAX_DRAIN {
+            // SAFETY: an open `SDL_hid_device`; `timeout_ms = 0` is strictly non-blocking.
+            let n = unsafe {
+                SDL_hid_read_timeout(self.0, scratch.as_mut_ptr(), scratch.len(), 0)
+            };
+            if n <= 0 {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 impl Output for Hid {
     fn write(&mut self, report: &[u8]) -> bool {
         // SAFETY: an open device; `report` is valid for its length. Windows pads the write to
@@ -375,9 +549,82 @@ impl Output for Hid {
 
 impl Drop for Hid {
     fn drop(&mut self) {
-        // SAFETY: opened by `SDL_hid_open_path`, closed once.
+        // SAFETY: opened by `SDL_hid_open_path`, closed once on the worker thread.
         unsafe { SDL_hid_close(self.0) };
     }
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn wide_cstr_to_string(
+    ptr: *const sdl3_sys::ffi::c_wchar_t,
+    max_units: usize,
+) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    let mut out = String::new();
+    for i in 0..max_units {
+        // SAFETY: `ptr` is a NUL-terminated `wchar_t` string owned by `SDL_hid_enumerate`.
+        #[allow(clippy::unnecessary_cast)]
+        let unit = unsafe { *ptr.add(i) } as u32;
+        if unit == 0 {
+            break;
+        }
+        if let Some(ch) = char::from_u32(unit) {
+            out.push(ch);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn open_macos_bt_fallback(pad: *mut SDL_Gamepad) -> *mut SDL_hid_device {
+    use std::ffi::{CStr, CString};
+
+    // SAFETY: `pad` is an open `SDL_Gamepad` on the UI thread.
+    let (target_vid, target_pid, target_serial) = unsafe {
+        let vid = SDL_GetGamepadVendor(pad);
+        let pid = SDL_GetGamepadProduct(pad);
+        let serial_ptr = SDL_GetGamepadSerial(pad);
+        let serial = (!serial_ptr.is_null())
+            .then(|| CStr::from_ptr(serial_ptr).to_string_lossy().into_owned());
+        (vid, pid, serial)
+    };
+
+    let mut candidates = Vec::new();
+    // SAFETY: `SDL_hid_enumerate` returns a linked list freed below by `SDL_hid_free_enumeration`.
+    unsafe {
+        let head = SDL_hid_enumerate(SONY_VENDOR_ID, 0);
+        let mut cur = head;
+        while !cur.is_null() {
+            let info = &*cur;
+            if !info.path.is_null() {
+                candidates.push(HidCandidate {
+                    path: CStr::from_ptr(info.path).to_string_lossy().into_owned(),
+                    vendor_id: info.vendor_id,
+                    product_id: info.product_id,
+                    serial: wide_cstr_to_string(info.serial_number, 128),
+                    usage_page: info.usage_page,
+                    usage: info.usage,
+                    is_bluetooth: info.bus_type == SDL_HID_API_BUS_BLUETOOTH,
+                });
+            }
+            cur = info.next;
+        }
+        if !head.is_null() {
+            SDL_hid_free_enumeration(head);
+        }
+    }
+
+    let Some(path) = select_bt_hid_path(&candidates, target_vid, target_pid, target_serial.as_deref())
+    else {
+        return std::ptr::null_mut();
+    };
+    let Ok(c_path) = CString::new(path) else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: `c_path` is a valid NUL-terminated IORegistry path returned by `SDL_hid_enumerate`.
+    unsafe { SDL_hid_open_path(c_path.as_ptr()) }
 }
 
 /// A DualSense on Bluetooth playing the stream's speaker and haptics PCM.
@@ -391,7 +638,7 @@ impl BtAudio {
     /// Opens `pad`'s HID device and starts the reports, if a silent one goes through.
     pub fn open(pad: *mut SDL_Gamepad) -> Result<Self, String> {
         // SAFETY: an open gamepad on the UI thread; SDL owns the returned path.
-        let hid = unsafe {
+        let mut hid = unsafe {
             let path = SDL_GetGamepadPath(pad);
             if path.is_null() {
                 std::ptr::null_mut()
@@ -399,6 +646,12 @@ impl BtAudio {
                 SDL_hid_open_path(path)
             }
         };
+        #[cfg(target_os = "macos")]
+        if hid.is_null() {
+            // SAFETY: `pad` is an open gamepad on the UI thread; fallback enumerates Sony BT HID
+            // devices when macOS GameController/MFI owns the gamepad and exposes no path.
+            hid = unsafe { open_macos_bt_fallback(pad) };
+        }
         if hid.is_null() {
             return Err(format!("no HID device: {}", crate::sdl::error()));
         }
@@ -468,9 +721,16 @@ impl Drop for BtAudio {
     }
 }
 
-/// Probes `output` with a silent report, then sends one report per [`PERIOD`] while there is
-/// sound, until `stop` or writes failing for [`GIVE_UP`].
+/// Warms up and probes `output` with a silent report, then sends one report per [`PERIOD`] while
+/// there is sound, until `stop` or writes failing for [`GIVE_UP`].
 fn run(mut output: impl Output, mut player: Player, probe: [u8; REPORT_BYTES], stop: &AtomicBool) {
+    if stop.load(Ordering::Acquire) {
+        return;
+    }
+    if !output.prepare() {
+        eprintln!("nightjar: controller speaker over Bluetooth: transport warm-up failed");
+        return;
+    }
     if stop.load(Ordering::Acquire) {
         return;
     }
@@ -478,6 +738,7 @@ fn run(mut output: impl Output, mut player: Player, probe: [u8; REPORT_BYTES], s
         eprintln!("nightjar: controller speaker over Bluetooth: the controller took no audio report");
         return;
     }
+    output.drain();
     let mut next = Instant::now();
     // Since when, and how many, writes failed in a row.
     let mut failing: Option<(Instant, u32)> = None;
@@ -499,6 +760,7 @@ fn run(mut output: impl Output, mut player: Player, probe: [u8; REPORT_BYTES], s
             // Silence sends nothing, so it tells nothing of the link.
             None => failing = None,
         }
+        output.drain();
         next += PERIOD;
         if next + PERIOD * 4 < now {
             // Far behind (a stalled write): pick up from now rather than burst.

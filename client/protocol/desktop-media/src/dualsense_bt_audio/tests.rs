@@ -227,3 +227,177 @@ fn dropping_it_never_waits_for_a_write_in_progress() {
     assert!(at.elapsed() < Duration::from_millis(100), "dropped in {:?}", at.elapsed());
     settle(Duration::from_secs(2));
 }
+
+#[test]
+fn desktop_platforms_including_macos_enable_bluetooth_dualsense_audio() {
+    assert!(supports_bt_audio_os("windows"));
+    assert!(supports_bt_audio_os("linux"));
+    assert!(supports_bt_audio_os("macos"));
+    assert!(!supports_bt_audio_os("android"));
+    assert!(!supports_bt_audio_os("ios"));
+}
+
+#[test]
+fn report_and_audio_sequence_counters_wrap_cleanly() {
+    let r0 = report(0x0F, 0xFF, &[0x55; OPUS_BYTES], None);
+    assert_eq!((r0[0], r0[1], r0[10]), (0x36, 0xF0, 0xFF));
+    let mut check = r0;
+    seal(&mut check);
+    assert_eq!(check, r0);
+
+    let r1 = report(0x10, 0x00, &[0x55; OPUS_BYTES], None);
+    assert_eq!((r1[0], r1[1], r1[10]), (0x36, 0x00, 0x00));
+    let mut check1 = r1;
+    seal(&mut check1);
+    assert_eq!(check1, r1);
+}
+
+#[test]
+fn macos_bt_hid_selection_filters_bus_serial_pid_and_collection() {
+    let usb_ds = HidCandidate {
+        path: "IOService:/usb/dualsense".into(),
+        vendor_id: SONY_VENDOR_ID,
+        product_id: DUALSENSE_PRODUCT_ID,
+        serial: Some("AA:BB:CC:DD:EE:FF".into()),
+        usage_page: HID_USAGE_PAGE_GENERIC_DESKTOP,
+        usage: HID_USAGE_GAMEPAD,
+        is_bluetooth: false,
+    };
+    let bt_ds_vendor = HidCandidate {
+        path: "IOService:/bt/dualsense-aux".into(),
+        vendor_id: SONY_VENDOR_ID,
+        product_id: DUALSENSE_PRODUCT_ID,
+        serial: Some("aa-bb-cc-dd-ee-ff".into()),
+        usage_page: 0xFF00,
+        usage: 0x01,
+        is_bluetooth: true,
+    };
+    let bt_ds_pad = HidCandidate {
+        path: "IOService:/bt/dualsense-pad".into(),
+        vendor_id: SONY_VENDOR_ID,
+        product_id: DUALSENSE_PRODUCT_ID,
+        serial: Some("aa-bb-cc-dd-ee-ff".into()),
+        usage_page: HID_USAGE_PAGE_GENERIC_DESKTOP,
+        usage: HID_USAGE_GAMEPAD,
+        is_bluetooth: true,
+    };
+    let bt_edge = HidCandidate {
+        path: "IOService:/bt/edge-pad".into(),
+        vendor_id: SONY_VENDOR_ID,
+        product_id: DUALSENSE_EDGE_PRODUCT_ID,
+        serial: Some("112233445566".into()),
+        usage_page: HID_USAGE_PAGE_GENERIC_DESKTOP,
+        usage: HID_USAGE_GAMEPAD,
+        is_bluetooth: true,
+    };
+
+    // Never selects USB endpoints.
+    assert_eq!(
+        select_bt_hid_path(&[usb_ds.clone()], SONY_VENDOR_ID, DUALSENSE_PRODUCT_ID, Some("AA:BB:CC:DD:EE:FF")),
+        None
+    );
+
+    // Prefers Generic Desktop Gamepad collection and matches normalized serial across punctuation/case.
+    assert_eq!(
+        select_bt_hid_path(
+            &[usb_ds.clone(), bt_ds_vendor.clone(), bt_ds_pad.clone(), bt_edge.clone()],
+            SONY_VENDOR_ID,
+            DUALSENSE_PRODUCT_ID,
+            Some("AA:BB:CC:DD:EE:FF"),
+        ),
+        Some("IOService:/bt/dualsense-pad".into())
+    );
+
+    // Matches DualSense Edge by PID and normalized serial.
+    assert_eq!(
+        select_bt_hid_path(
+            &[bt_ds_pad.clone(), bt_edge.clone()],
+            SONY_VENDOR_ID,
+            DUALSENSE_EDGE_PRODUCT_ID,
+            Some("11-22-33-44-55-66"),
+        ),
+        Some("IOService:/bt/edge-pad".into())
+    );
+
+    // Refuses to guess when two Bluetooth DualSense controllers are connected without a serial.
+    assert_eq!(
+        select_bt_hid_path(&[bt_ds_pad.clone(), bt_edge.clone()], 0, 0, None),
+        None
+    );
+
+    // Picks the sole Bluetooth DualSense unambiguously when serial is unavailable.
+    assert_eq!(
+        select_bt_hid_path(&[usb_ds, bt_ds_pad], 0, 0, None),
+        Some("IOService:/bt/dualsense-pad".into())
+    );
+}
+
+struct LifecycleOutput {
+    prepare_ok: bool,
+    prepare_delay: Duration,
+    events: Sender<&'static str>,
+    drains: Arc<AtomicUsize>,
+}
+
+impl Output for LifecycleOutput {
+    fn prepare(&mut self) -> bool {
+        if !self.prepare_delay.is_zero() {
+            std::thread::sleep(self.prepare_delay);
+        }
+        let _ = self.events.send("prepare");
+        self.prepare_ok
+    }
+
+    fn write(&mut self, _: &[u8]) -> bool {
+        let _ = self.events.send("write");
+        true
+    }
+
+    fn drain(&mut self) {
+        self.drains.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn prepare_runs_before_probe_on_worker_and_failure_aborts_without_probing() {
+    let (tx, rx) = channel();
+    let drains = Arc::new(AtomicUsize::new(0));
+    let at = Instant::now();
+    let failed = BtAudio::start(LifecycleOutput {
+        prepare_ok: false,
+        prepare_delay: Duration::from_millis(80),
+        events: tx.clone(),
+        drains: drains.clone(),
+    })
+    .unwrap();
+    assert!(
+        at.elapsed() < Duration::from_millis(50),
+        "prepare must run on worker thread, not block start()"
+    );
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "prepare");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while failed.alive() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!failed.alive(), "failed prepare stops the worker cleanly");
+    assert!(rx.try_recv().is_err(), "failed prepare must not send probe write");
+    assert_eq!(drains.load(Ordering::Relaxed), 0);
+
+    // Successful prepare runs before probe and drains even while idle.
+    let ok = BtAudio::start(LifecycleOutput {
+        prepare_ok: true,
+        prepare_delay: Duration::ZERO,
+        events: tx,
+        drains: drains.clone(),
+    })
+    .unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "prepare");
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "write");
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(
+        drains.load(Ordering::Relaxed) >= 3,
+        "worker drains input queue while idle too"
+    );
+    drop(ok);
+    settle(Duration::from_secs(2));
+}
