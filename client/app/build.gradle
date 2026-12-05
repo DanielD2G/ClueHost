@@ -76,8 +76,8 @@ android {
         minSdk 25
         targetSdk 36
 
-        versionName "7.3.1"
-        versionCode = 431
+        versionName "7.3.2"
+        versionCode = 432
 
         resValue "string", "app_name", brandName
         buildConfigField "String", "BRAND_NAME", "\"${brandName}\""
