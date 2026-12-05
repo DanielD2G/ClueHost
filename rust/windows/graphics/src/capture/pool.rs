@@ -356,10 +356,18 @@ pub(super) fn snapshot_publication_deadline(
 
 impl GpuPool {
     /// A pool that forwards downgrade warnings to `warnings`.
-    pub(crate) fn with_warnings(warnings: Arc<dyn WarningSink>) -> Self {
-        let mut pool = Self::default();
-        pool.warnings = warnings;
-        pool
+    pub(crate) fn with_warnings(
+        warnings: std::sync::Arc<dyn butterpollo_media_policy::WarningSink>,
+    ) -> Self {
+        Self {
+            warnings,
+            textures: Vec::new(),
+            shape: None,
+            compute: None,
+            shared: false,
+            render_target: false,
+            d3d11_signal: None,
+        }
     }
     /// A pool whose textures carry `SHARED_NTHANDLE | SHARED` even without a
     /// D3D12 copy handoff, so downstream encoders keep D3D12 compute conversion.
