@@ -211,7 +211,7 @@ pub fn budget_with_minimum_for(
             let max_packets = allowance / wire_per_pkt.max(1);
             let data_packets = (max_packets * 100 / (100 + pct))
                 .saturating_sub(minimum)
-                .min(rubylight_protocol::fec_gf16::MAX_DATA_SHARDS);
+                .min(rubylight_protocol::fec_gf16::MAX_FRAME_SHARDS);
             (data_packets * slice)
                 .saturating_sub(8)
                 .min(limit * 95 / 100)

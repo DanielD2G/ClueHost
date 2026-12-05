@@ -74,7 +74,7 @@ impl VideoConfig {
         v[0] > major || (v[0] == major && (v[1] > minor || (v[1] == minor && v[2] >= patch)))
     }
 
-    fn sunshine(&self) -> bool {
+    pub(crate) fn sunshine(&self) -> bool {
         self.app_version[3] < 0
     }
 
