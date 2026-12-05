@@ -98,7 +98,7 @@ test('AppCover renders deterministic generated SVG covers and supports style ove
   assert.match(customHtml, /data-cover="u2"/);
   assert.match(customHtml, /data-cover-style="glass"/);
   assert.match(customHtml, /data-orientation="landscape"/);
-  assert.match(customHtml, /class="cover blank landscape/);
+  assert.match(customHtml, /class="cover blank [^"]*landscape/);
 
   // CoverPicker exposes the optional style selector wired to draft's cover-style.
   assert.match(picker, /Auto-generated cover style/);

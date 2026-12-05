@@ -222,13 +222,14 @@ export function snapBox(
   const xAnchors = others.map((o) => ({ start: o.x, size: o.width }));
   const yAnchors = others.map((o) => ({ start: o.y, size: o.height }));
 
-  const tryCandidate = (cx: number, cy: number) => {
+  const tryCandidate = (cx: number, cy: number, magnetic = false) => {
     const candidate: Box = { x: cx, y: cy, width: w, height: h };
     if (others.some((o) => boxesOverlap(candidate, o))) return;
     if (!others.some((o) => boxesTouch(candidate, o))) return;
     const all = [...others, candidate];
     if (!isContiguous(all)) return;
-    const dist = Math.hypot(cx - rx, cy - ry);
+    // Reward magnetically aligned edges so a snapped stop beats an unaligned clamped coordinate within threshold.
+    const dist = Math.hypot(cx - rx, cy - ry) - (magnetic ? threshold : 0);
     if (!picked.best || dist < picked.best.dist) picked.best = { x: cx, y: cy, dist };
   };
 
@@ -248,15 +249,15 @@ export function snapBox(
     );
 
     // Left & right of anchor
-    tryCandidate(anchor.x - w, snappedY);
-    tryCandidate(anchor.x - w, clampedY);
-    tryCandidate(anchor.x + anchor.width, snappedY);
-    tryCandidate(anchor.x + anchor.width, clampedY);
+    tryCandidate(anchor.x - w, snappedY, snappedY !== clampedY);
+    tryCandidate(anchor.x - w, clampedY, false);
+    tryCandidate(anchor.x + anchor.width, snappedY, snappedY !== clampedY);
+    tryCandidate(anchor.x + anchor.width, clampedY, false);
     // Above & below anchor
-    tryCandidate(snappedX, anchor.y - h);
-    tryCandidate(clampedX, anchor.y - h);
-    tryCandidate(snappedX, anchor.y + anchor.height);
-    tryCandidate(clampedX, anchor.y + anchor.height);
+    tryCandidate(snappedX, anchor.y - h, snappedX !== clampedX);
+    tryCandidate(clampedX, anchor.y - h, false);
+    tryCandidate(snappedX, anchor.y + anchor.height, snappedX !== clampedX);
+    tryCandidate(clampedX, anchor.y + anchor.height, false);
 
     // Also try exact corner-aligned touches on all 4 sides in case clamped point overlapped a 3rd monitor
     for (const cy of [anchor.y, anchor.y + anchor.height - h, anchor.y + Math.round((anchor.height - h) / 2)]) {
