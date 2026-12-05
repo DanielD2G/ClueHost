@@ -40,7 +40,7 @@ public class AudioHapticsAndMicSheetsTest {
         List<StreamMenu.Entry> entries = StreamMenuCatalog.mainPage(options);
         List<StreamMenuModel.Offer> offers = StreamMenuCatalog.offers(entries);
         ControlCenterModel.Dock dock = ControlCenterModel.dock(
-                offers, Collections.emptyMap(), Collections.emptySet());
+                offers, null, Collections.emptyMap(), Collections.emptySet());
 
         assertEquals(ControlCenterModel.AUDIO, dock.moduleOf("audio_haptics"));
         assertEquals(ControlCenterModel.AUDIO, dock.tabOf("audio_haptics"));
