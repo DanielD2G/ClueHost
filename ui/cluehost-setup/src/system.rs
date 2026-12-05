@@ -285,16 +285,18 @@ pub fn remove_firewall(rule: &str) {
 // ---------- Processes ----------
 
 /// Stops every process whose executable lives under `dir` (the host's helpers, the app),
-/// except this one.
-pub fn stop_processes_under(dir: &Path) {
+/// except this one. Returns what it printed: a `stopped <name> <pid>` line per process.
+pub fn stop_processes_under(dir: &Path) -> String {
     let pid = std::process::id().to_string();
-    let _ = powershell(
+    powershell(
         "$d = $env:CLUE_DIR.TrimEnd('\\') + '\\'
          Get-CimInstance Win32_Process |
            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) -and $_.ProcessId -ne [int]$env:CLUE_PID } |
            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; \"stopped $($_.Name) $($_.ProcessId)\" }",
         &[("CLUE_DIR", dir.as_os_str()), ("CLUE_PID", OsStr::new(&pid))],
-    );
+    )
+    .map(|out| out.text)
+    .unwrap_or_default()
 }
 
 // ---------- Shortcuts ----------

@@ -34,6 +34,21 @@ pub fn format_version(v: &Version) -> String {
     v.map(|p| p.to_string()).join(".")
 }
 
+/// An INF's text. INFs are UTF-16 LE with a byte-order mark as often as not (the VHF one is),
+/// otherwise UTF-8 or ANSI; a BOM decides, and without one the bytes are read as UTF-8.
+pub fn decode_text(bytes: &[u8]) -> Option<String> {
+    let utf16 = |rest: &[u8], word: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| word(*c)).collect();
+        String::from_utf16(&units).ok()
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
+        _ => Some(String::from_utf8_lossy(bytes).into_owned()),
+    }
+}
+
 /// The component version in an INF's `[Version]` section (`DriverVer = <date>,<version>`).
 pub fn inf_version(inf: &str) -> Option<Version> {
     let mut in_version = false;
@@ -100,9 +115,10 @@ impl Plan {
     /// a gamepad package. When Windows can't be asked, it's `Install`: the script decides then,
     /// and the window says what installing would trust.
     pub fn for_payload(payload: Option<&Source>) -> Option<Plan> {
-        let inf = String::from_utf8(payload?.read(INF)?).ok()?;
-        let Some(bundled) = inf_version(&inf) else {
-            logln!("gamepad: no DriverVer in the bundled INF");
+        let bytes = payload?.read(INF)?;
+        // Anything unreadable is `Install`, the plan that shows and records the certificate.
+        let Some(bundled) = decode_text(&bytes).as_deref().and_then(inf_version) else {
+            logln!("gamepad: no readable DriverVer in the bundled INF; installing it");
             return Some(Plan::Install);
         };
         let plan = match active_drivers() {
@@ -196,6 +212,25 @@ mod tests {
         assert_eq!(inf_version("[Strings]\nDriverVer=1/1/2000,1.2.3.4\n"), None);
         assert_eq!(parse_version("1.2.3.70000"), None);
         assert_eq!(format_version(&[0, 1, 0, 92]), "0.1.0.92");
+    }
+
+    #[test]
+    fn reads_an_inf_in_any_encoding_it_ships_in() {
+        let inf = "; Copyright\r\n[Version]\r\nDriverVer = 10/29/2026,0.1.0.92\r\n";
+        // UTF-16 LE with a BOM: the VHF package's own INF (FF FE ';' 00 ...).
+        let mut le = vec![0xFF, 0xFE];
+        le.extend(inf.encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(le[..4], [0xFF, 0xFE, b';', 0]);
+        let mut be = vec![0xFE, 0xFF];
+        be.extend(inf.encode_utf16().flat_map(u16::to_be_bytes));
+        let mut utf8_bom = vec![0xEF, 0xBB, 0xBF];
+        utf8_bom.extend(inf.as_bytes());
+        for bytes in [le, be, utf8_bom, inf.as_bytes().to_vec()] {
+            let text = decode_text(&bytes).expect("decodes");
+            assert_eq!(inf_version(&text), Some([0, 1, 0, 92]));
+        }
+        // A lone surrogate isn't text: the plan falls back to Install.
+        assert_eq!(decode_text(&[0xFF, 0xFE, 0x00, 0xD8]), None);
     }
 
     #[test]

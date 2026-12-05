@@ -111,6 +111,8 @@ pub struct Outcome {
     /// What the person should know that isn't a problem: a driver that was already here and
     /// stays, say.
     pub notes: Vec<String>,
+    /// Install: the desktop app was open and the install closed it; it opens again when done.
+    pub reopen_app: bool,
 }
 
 /// Everything an install or uninstall needs to know.
@@ -261,6 +263,15 @@ fn read_driver_output(text: &str, action: DriverAction, outcome: &mut Outcome) {
     }
 }
 
+/// Whether `stop_processes_under` closed the desktop app (a `stopped cluehost-app.exe <pid>`
+/// line): an update reopens what it closed, with or without `--launch`.
+fn closed_the_app(stopped: &str) -> bool {
+    stopped.lines().any(|l| {
+        let mut words = l.split_whitespace();
+        words.next() == Some("stopped") && words.next().is_some_and(|n| n.eq_ignore_ascii_case("cluehost-app.exe"))
+    })
+}
+
 /// The note for a virtual gamepad driver that was here before ClueHost and stays.
 fn gamepad_kept_note(driver: Option<&gamepad::ActiveDriver>, removing: bool) -> String {
     let which = driver
@@ -286,7 +297,7 @@ pub fn install(job: &Job, report: &mut dyn FnMut(Report)) -> Result<Outcome, Str
             .map_err(|e| format!("Couldn't stop {}: {e}", job.names.service))?;
     }
     if job.dir.is_dir() {
-        system::stop_processes_under(&job.dir);
+        outcome.reopen_app = closed_the_app(&system::stop_processes_under(&job.dir));
     }
 
     // 2. Files
@@ -663,6 +674,14 @@ mod tests {
         let mut o = Outcome::default();
         read_driver_output("VIRTUAL_GAMEPAD_DRIVER_KEPT: an equal or newer driver is active", DriverAction::Install, &mut o);
         assert!(o.warnings.is_empty() && !o.restart_required);
+    }
+
+    #[test]
+    fn an_update_reopens_the_app_only_if_it_closed_it() {
+        assert!(closed_the_app("stopped Sunshine.exe 26420\r\nstopped cluehost-app.exe 49164\r\n"));
+        assert!(closed_the_app("stopped CLUEHOST-APP.EXE 1"));
+        assert!(!closed_the_app("stopped Sunshine.exe 26420\nstopped cluehost-xbox-mode.exe 2\n"));
+        assert!(!closed_the_app(""));
     }
 
     #[test]

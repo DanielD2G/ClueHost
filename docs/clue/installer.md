@@ -96,7 +96,7 @@ ClueHostSetup.exe --help           the switches, and the certificates installing
 | `--silent` (also `/S`, `/silent`, `/quiet`, `/qn`) | No window. Progress goes to the log. |
 | `--dir <folder>` | Install folder. Default: `C:\ClueHost`, or the folder of the existing install. |
 | `--no-autostart` | Don't start the app with Windows; the service starts manually. |
-| `--launch` | Open the app when it finishes, as the signed-in user (not elevated). |
+| `--launch` | Open the app when it finishes, as the signed-in user (not elevated). Without it, an update that closed the open app opens it again anyway. |
 | `--allow-downgrade` (also `/allow-downgrade`) | Install over a newer version (rolling back). |
 | `--gamepad-only` | Install only the virtual gamepad driver again, from the install folder (works from `uninstall.exe` too). |
 | `--help` (also `/?`) | The switches, and the certificates installing trusts, with their thumbprints. |
@@ -130,7 +130,7 @@ This is the contract for the update flow in the desktop app (the host update stu
 3. The installer replaces the files, keeps `config\`, starts the service and, with `--launch`, opens the new app.
 4. 3010 means the update is done but a restart is pending; 1603 leaves the log in `%TEMP%\ClueHostSetup.log` (or the `--log` path). With `--launch` the new app opens in both 0 and 3010.
 
-It updates in place: the folder, autostart and service stay as they were. It is self-contained: it downloads nothing. A roll back runs the older setup with `--allow-downgrade`. If an updater (`cluehost-updater.exe`) relaunches the app in the user's session, leave out `--launch`. `build.ps1` ships `cluehost-updater.exe` once the workspace has it.
+It updates in place: the folder, autostart and service stay as they were. It is self-contained: it downloads nothing. A roll back runs the older setup with `--allow-downgrade`. If an updater (`cluehost-updater.exe`) relaunches the app in the user's session, leave out `--launch`; the installer still reopens an app it closed, and the app runs one copy, so the two don't clash. `build.ps1` ships `cluehost-updater.exe` once the workspace has it.
 
 Not done yet from the study's list: keeping a copy of the setup for roll back, a `%ProgramData%\ClueHost\update\` folder for SYSTEM and Administrators only, and installing only the drivers that changed (the driver scripts decide what to update).
 

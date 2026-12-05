@@ -251,8 +251,9 @@ impl Setup {
             Msg::Finished(Ok(outcome)) => {
                 EXIT.store(if outcome.restart_required { crate::code::RESTART } else { crate::code::OK }, Ordering::SeqCst);
                 self.report.progress = 1.;
-                // `--launch` with the window: open the app as soon as it's ready.
-                if self.launch && self.mode == Mode::Install && !outcome.restart_required {
+                // `--launch` with the window, or an update that closed the open app: open it as
+                // soon as it's ready (it runs one copy, so the Done button opening it is harmless).
+                if (self.launch || outcome.reopen_app) && self.mode == Mode::Install && !outcome.restart_required {
                     system::open_as_user(&self.job.dir.join("cluehost-app.exe"));
                 }
                 self.outcome = outcome;
