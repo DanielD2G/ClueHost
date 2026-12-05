@@ -118,6 +118,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "rtx_hdr_middle_gray",
     "rtx_video",
     "rtx_video_intensity",
+    "rtx_video_scale",
     "hdr_dynamic_metadata",
     "hdr_sdr_tone_map",
     "keyboard_follows_focus",

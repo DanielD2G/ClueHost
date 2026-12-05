@@ -199,6 +199,8 @@ struct Parsed {
     /// RTX Video's quality level, cached once per revision so `convert` and
     /// repeat-cache invalidation avoid reparsing config strings every frame.
     quality: Option<u32>,
+    /// RTX Video's processing scale (50..=100 in 5% steps), cached per revision.
+    scale: u32,
     /// The encoder's SDR white and linear scale while RTX HDR converts.
     luminance: (f32, f32),
 }
@@ -237,8 +239,22 @@ fn parse(
         warning: nvidia_enhance::unavailable(config, offered, stream_hdr, source, elsewhere),
         parameters: nvidia_enhance::rtx_parameters(config),
         quality: nvidia_enhance::rtx_video_quality(config),
+        scale: nvidia_enhance::rtx_video_scale(config),
         luminance: nvidia_enhance::rtx_luminance(config),
     }
+}
+
+/// Outcome of applying pre-encode enhancement to one captured picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ApplyOutcome {
+    /// Active enhancement kind changed (`None` / `RtxVideo` / `RtxHdr`).
+    pub(crate) changed: bool,
+    /// The encoder must be rebuilt (for example `Bgra8 <-> RgbaF16` format
+    /// transition when entering or leaving RTX HDR).
+    pub(crate) requires_rebuild: bool,
+    /// Filter output changed (enhancement toggled or tuning/scale/strength
+    /// updated), so static-desktop repeats must encode the fresh texture.
+    pub(crate) refreshed: bool,
 }
 
 /// A stream's enhancement: chooses it for each picture, keeps its NGX
@@ -266,13 +282,13 @@ impl Enhancer {
         config: &Config,
         revision: u64,
         image: Arc<GpuImage>,
-    ) -> (Arc<GpuImage>, bool) {
+    ) -> (Arc<GpuImage>, ApplyOutcome) {
         let wanted = self.resolve_choice(s, config, revision, &image);
         self.inner.apply(s, config, wanted, image)
     }
 
-    /// Whether the chosen enhancement differs from the one the encoder was
-    /// built for, checked without running GPU inference on deferred frames.
+    /// Whether the chosen enhancement differs from the one currently active,
+    /// checked without running GPU inference on deferred frames.
     pub(crate) fn will_change(
         &mut self,
         s: &Session,
@@ -281,6 +297,20 @@ impl Enhancer {
         image: &GpuImage,
     ) -> bool {
         self.resolve_choice(s, config, revision, image) != self.inner.selected
+    }
+
+    /// Whether the chosen enhancement transition changes pixel format or HDR
+    /// metadata (RTX HDR entered or left), requiring an encoder rebuild rather
+    /// than a zero-rebuild GPU-fence texture swap.
+    pub(crate) fn will_change_format(
+        &mut self,
+        s: &Session,
+        config: &Config,
+        revision: u64,
+        image: &GpuImage,
+    ) -> bool {
+        let wanted = self.resolve_choice(s, config, revision, image);
+        nvidia_enhance::enhancement_transition_changes_format(self.inner.selected, wanted)
     }
 
     fn resolve_choice(
@@ -447,7 +477,7 @@ mod active {
             config: &Config,
             wanted: Enhancement,
             image: Arc<GpuImage>,
-        ) -> (Arc<GpuImage>, bool) {
+        ) -> (Arc<GpuImage>, ApplyOutcome) {
             let device = image.gpu.key();
             if device != self.device {
                 *self = Self {
@@ -464,9 +494,27 @@ mod active {
             } else {
                 wanted
             };
-            let changed = wanted != self.selected;
+            let previous = self.selected;
+            let changed = wanted != previous;
+            let mut requires_rebuild =
+                nvidia_enhance::enhancement_transition_changes_format(previous, wanted);
+            let mut refreshed = changed;
             if changed {
-                tracing::info!(client = %s.launch.client.name, from = ?self.selected, to = ?wanted, "image enhancement changed; rebuilding the encoder");
+                if requires_rebuild {
+                    tracing::info!(
+                        client = %s.launch.client.name,
+                        from = ?previous,
+                        to = ?wanted,
+                        "image enhancement changed; rebuilding the encoder"
+                    );
+                } else {
+                    tracing::info!(
+                        client = %s.launch.client.name,
+                        from = ?previous,
+                        to = ?wanted,
+                        "image enhancement changed; swapping surface via GPU fence"
+                    );
+                }
                 self.selected = wanted;
                 self.last = None;
                 if wanted != Enhancement::RtxHdr {
@@ -477,7 +525,14 @@ mod active {
                 }
             }
             if wanted == Enhancement::None {
-                return (image, changed);
+                return (
+                    image,
+                    ApplyOutcome {
+                        changed,
+                        requires_rebuild,
+                        refreshed,
+                    },
+                );
             }
             // RTX HDR's contrast, saturation, middle gray or peak changed while a still picture
             // repeats: the cached copy was made with the old values, so it is made again rather
@@ -491,30 +546,47 @@ mod active {
                 })
             {
                 self.last = None;
+                refreshed = true;
             }
             if wanted == Enhancement::RtxVideo
                 && self.parsed.as_ref().is_some_and(|parsed| {
-                    self.rtx_video
-                        .as_ref()
-                        .is_some_and(|filter| Some(filter.quality()) != parsed.quality)
+                    self.rtx_video.as_ref().is_some_and(|filter| {
+                        Some(filter.quality()) != parsed.quality
+                            || filter.scale_percent() != parsed.scale
+                    })
                 })
             {
                 self.last = None;
+                refreshed = true;
             }
             if let Some((source, origin, enhanced)) = &self.last {
                 let same_source = std::ptr::eq(source.as_ptr(), Arc::as_ptr(&image));
                 if can_reuse_cached(same_source, *origin, image.origin, image.desktop_updated) {
                     return (
                         reuse_cached_enhanced(enhanced, &image, wanted, same_source),
-                        changed,
+                        ApplyOutcome {
+                            changed,
+                            requires_rebuild,
+                            refreshed,
+                        },
                     );
                 }
             }
             match self.convert(config, wanted, &image) {
                 Ok(enhanced) => {
+                    if enhanced.pixel != image.pixel {
+                        requires_rebuild |= changed;
+                    }
                     let enhanced = Arc::new(enhanced);
                     self.last = Some((Arc::downgrade(&image), image.origin, enhanced.clone()));
-                    (enhanced, changed)
+                    (
+                        enhanced,
+                        ApplyOutcome {
+                            changed,
+                            requires_rebuild,
+                            refreshed,
+                        },
+                    )
                 }
                 Err(error) => {
                     let name = match wanted {
@@ -531,8 +603,18 @@ mod active {
                     self.rtx_hdr = None;
                     self.rtx_video = None;
                     self.last = None;
-                    // The encoder was made for the enhanced picture.
-                    (image, true)
+                    let fallback_rebuild = nvidia_enhance::enhancement_transition_changes_format(
+                        previous,
+                        Enhancement::None,
+                    ) || wanted == Enhancement::RtxHdr;
+                    (
+                        image,
+                        ApplyOutcome {
+                            changed: previous != Enhancement::None,
+                            requires_rebuild: fallback_rebuild,
+                            refreshed: true,
+                        },
+                    )
                 }
             }
         }
@@ -562,11 +644,18 @@ mod active {
                         .as_ref()
                         .map_or_else(|| nvidia_enhance::rtx_video_quality(config), |p| p.quality)
                         .context("RTX Video enhancement has no strength")?;
+                    let scale = self
+                        .parsed
+                        .as_ref()
+                        .map_or_else(|| nvidia_enhance::rtx_video_scale(config), |p| p.scale);
                     let filter = match &mut self.rtx_video {
                         Some(filter) => filter,
-                        none => none.insert(rtx_video::Filter::new_gpu(image, quality)?),
+                        none => none.insert(rtx_video::Filter::new_gpu_with_scale(
+                            image, quality, scale,
+                        )?),
                     };
                     filter.set_quality(quality);
+                    filter.set_scale_percent(scale);
                     filter.apply_gpu(image)
                 }
                 Enhancement::None => anyhow::bail!("no enhancement"),
@@ -647,22 +736,19 @@ mod opt_tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn parsed_caches_rtx_video_quality() {
-        let low = Config::parse("rtx_video_intensity = 25\n").unwrap();
-        let ultra = Config::parse("rtx_video_intensity = 100\n").unwrap();
+    fn parsed_caches_rtx_video_quality_and_scale() {
+        let low = Config::parse("rtx_video_intensity = 25\nrtx_video_scale = 75\n").unwrap();
+        let ultra = Config::parse("rtx_video_intensity = 100\nrtx_video_scale = 50\n").unwrap();
         let off = Config::parse("rtx_video_intensity = 0\n").unwrap();
-        assert_eq!(
-            parse(1, 0, 0x10de, "RTX", Pixel::Bgra8, false, &low).quality,
-            Some(1)
-        );
-        assert_eq!(
-            parse(2, 0, 0x10de, "RTX", Pixel::Bgra8, false, &ultra).quality,
-            Some(4)
-        );
-        assert_eq!(
-            parse(3, 0, 0x10de, "RTX", Pixel::Bgra8, false, &off).quality,
-            None
-        );
+        let parsed_low = parse(1, 0, 0x10de, "RTX", Pixel::Bgra8, false, &low);
+        assert_eq!(parsed_low.quality, Some(1));
+        assert_eq!(parsed_low.scale, 75);
+        let parsed_ultra = parse(2, 0, 0x10de, "RTX", Pixel::Bgra8, false, &ultra);
+        assert_eq!(parsed_ultra.quality, Some(4));
+        assert_eq!(parsed_ultra.scale, 50);
+        let parsed_off = parse(3, 0, 0x10de, "RTX", Pixel::Bgra8, false, &off);
+        assert_eq!(parsed_off.quality, None);
+        assert_eq!(parsed_off.scale, 100);
     }
 
     #[test]

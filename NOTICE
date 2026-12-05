@@ -117,11 +117,12 @@ suppression, and Linux Wayland data-control) follows AlkaidLab/foundation-sunshi
 #1385) and qiin2333/moonlight-qt (#75, #211, #214, #306, #317, #335), both GPLv3.
 
 The per-application design of the NVIDIA image enhancements, the single pre-encode
-slot that RTX HDR takes first, and the HDR proxy through which RTX Video enhancement
-treats an HDR picture (rust/core/media-policy/src/nvidia_enhance.rs, rust/host/stream/src/nvidia_enhance.rs,
-rust/windows/graphics/src/rtx_video.rs and rust/windows/abi/src/shaders/rtx_video.hlsl) follow
-Foundation Sunshine's src/platform/windows/image_enhancement/, including
-dlss_nr/hdr_filter.cpp. The NVIDIA component's design (rust/core/media-policy/src/nvidia_component.rs,
+slot that RTX HDR takes first, and the scaled bilinear downsample proxy and
+matched-sample residual resolve pass through which RTX Video enhancement treats
+FP16 HDR and scaled SDR pictures (rust/core/media-policy/src/nvidia_enhance.rs,
+rust/host/stream/src/nvidia_enhance.rs, rust/windows/graphics/src/rtx_video.rs and
+rust/windows/abi/src/shaders/rtx_video.hlsl) follow Foundation Sunshine's
+src/platform/windows/image_enhancement/, including dlss_nr/hdr_filter.cpp. The NVIDIA component's design (rust/core/media-policy/src/nvidia_component.rs,
 rust/host/stream/src/nvidia_component.rs and rust/windows/graphics/src/nvidia_enhance.rs: NVIDIA's files
 trusted by digests in the host and kept apart from the adapter's build, fixed file roles
 in a fixed folder, a check before each load, installed only at the user's request)

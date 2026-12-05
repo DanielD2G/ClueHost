@@ -461,9 +461,9 @@ pub(super) fn rebuild_encoder_now(
     // replaces the image, and a capture that only extends
     // the focus window's picture teaches no phase.
     let extends_capture = latest.extends_capture(&raw_image);
-    let (current, enhancement_changed) =
+    let (current, enhancement) =
         enhancer.apply(s, runtime_config, runtime_revision, raw_image.clone());
-    if enhancement_changed || !encoder.as_ref().unwrap().accepts_gpu_device(&current) {
+    if enhancement.requires_rebuild || !encoder.as_ref().unwrap().accepts_gpu_device(&current) {
         return Ok(RebuildOutcome::Continue);
     }
     if arrival_pacing && extends_capture == Some(false) {

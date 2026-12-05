@@ -1,13 +1,17 @@
 //! RTX Video enhancement through the NVIDIA component's NGX adapter: NVIDIA's
-//! video super resolution (VSR) at the capture's own size, which sharpens and
-//! deblocks the picture before encoding. SDR pictures go to the model as
-//! they are; an FP16 HDR picture stays HDR, its SDR proxy is enhanced and
-//! only the bounded change is added back (`shaders/rtx_video.hlsl`, after
-//! Foundation Sunshine's DLSS NR HDR filter). Creation, enhancement and
-//! teardown stay on one thread.
+//! video super resolution (VSR) running at 50-100% processing scale, which
+//! sharpens and deblocks the picture before encoding. At 100% scale, SDR
+//! pictures go directly to the model; scaled SDR (<100%) and native FP16 HDR
+//! pictures (50-100%) run through a 4-tap bilinear proxy and matched-sample
+//! residual resolve (`shaders/rtx_video.hlsl`, ported from Foundation
+//! Sunshine's `hdr_filter.cpp`, GPL-3.0). Creation, enhancement and teardown
+//! stay on one thread.
 use crate::capture::{Device, GpuImage, GpuPool, Pixel};
 use crate::nvidia_enhance::describe;
 use anyhow::{Context, Result, bail};
+use butterpollo_media_policy::nvidia_enhance::{
+    RTX_VIDEO_SCALE_DEFAULT, normalize_rtx_video_scale, scaled_dimension,
+};
 use std::{ffi::c_void, ptr};
 use windows::{
     Win32::Graphics::{
@@ -35,15 +39,22 @@ pub struct Filter {
     device: Device,
     lock: ID3D11Multithread,
     quality: u32,
+    scale_percent: u32,
     pool: GpuPool,
     signal: Option<crate::compute::D3d11Signal>,
-    hdr: Option<HdrPasses>,
+    proxy: Option<ProxyPasses>,
     _dll: libloading::Library,
 }
 impl Filter {
     /// An enhancer on the capture's device at VSR quality level `quality`
-    /// (`butterpollo_media_policy::nvidia_enhance::rtx_video_quality`).
+    /// (`butterpollo_media_policy::nvidia_enhance::rtx_video_quality`) and
+    /// 100% processing scale.
     pub fn new_gpu(image: &GpuImage, quality: u32) -> Result<Self> {
+        Self::new_gpu_with_scale(image, quality, RTX_VIDEO_SCALE_DEFAULT)
+    }
+    /// An enhancer on the capture's device at VSR quality level `quality` and
+    /// processing scale `scale_percent` (50 to 100 in 5% steps).
+    pub fn new_gpu_with_scale(image: &GpuImage, quality: u32, scale_percent: u32) -> Result<Self> {
         let device = image.gpu.clone();
         if device.vendor != 0x10de {
             bail!("RTX Video enhancement needs an NVIDIA GPU");
@@ -74,9 +85,10 @@ impl Filter {
                 device,
                 lock,
                 quality: quality.clamp(1, 4),
+                scale_percent: normalize_rtx_video_scale(i64::from(scale_percent)),
                 pool,
                 signal,
-                hdr: None,
+                proxy: None,
                 _dll: dll,
             })
         }
@@ -87,6 +99,13 @@ impl Filter {
     /// The VSR quality level this filter uses.
     pub fn quality(&self) -> u32 {
         self.quality
+    }
+    pub fn set_scale_percent(&mut self, scale_percent: u32) {
+        self.scale_percent = normalize_rtx_video_scale(i64::from(scale_percent));
+    }
+    /// The processing scale percentage (50..=100 in 5% steps) this filter uses.
+    pub fn scale_percent(&self) -> u32 {
+        self.scale_percent
     }
     /// The enhanced picture, in the capture's format. SDR output is copied into
     /// a bounded shared pool; HDR output resolves directly into a pooled shared
@@ -143,7 +162,7 @@ impl Filter {
     fn downgrade_pool(&mut self) {
         self.pool = GpuPool::default();
         self.signal = None;
-        if let Some(passes) = self.hdr.as_mut() {
+        if let Some(passes) = self.proxy.as_mut() {
             passes.pooled_targets.clear();
         }
     }
@@ -153,11 +172,11 @@ impl Filter {
         // SAFETY: VSR runs outside `self.lock` (matching adapter lock order);
         // our passes, pool operations, and fence/flush run under `self.lock`.
         unsafe {
-            if image.pixel == Pixel::Bgra8 {
+            if image.pixel == Pixel::Bgra8 && self.scale_percent == RTX_VIDEO_SCALE_DEFAULT {
                 let texture = self.vsr(image.texture.as_raw())?;
                 self.lock.Enter();
-                if let Some(passes) = self.hdr.as_mut() {
-                    // Format switched to SDR: release any cached FP16 pooled RTVs immediately.
+                if let Some(passes) = self.proxy.as_mut() {
+                    // Direct 1:1 SDR path: release any cached pooled RTVs immediately.
                     passes.pooled_targets.clear();
                 }
                 let result = self.copy_pooled(&texture);
@@ -166,64 +185,82 @@ impl Filter {
                 enhanced.inherit(image);
                 return Ok(enhanced);
             }
+            let is_hdr = image.pixel == Pixel::RgbaF16;
+            let model_size = (
+                scaled_dimension(image.width, self.scale_percent),
+                scaled_dimension(image.height, self.scale_percent),
+            );
             self.lock.Enter();
             let prepared = (|| -> Result<(ID3D11ShaderResourceView, *mut c_void)> {
-                if self.hdr.is_none() {
-                    self.hdr = Some(HdrPasses::new(&self.device)?);
+                if self.proxy.is_none() {
+                    self.proxy = Some(ProxyPasses::new(&self.device)?);
                 }
-                let passes = self.hdr.as_mut().unwrap();
-                passes.size(&self.device, image.width, image.height)?;
+                let passes = self.proxy.as_mut().unwrap();
+                passes.size(&self.device, (image.width, image.height), model_size, image.pixel)?;
                 let copy = passes.original(&self.device, image)?;
-                passes.prepare(&self.device, &copy, image.width, image.height);
+                passes.prepare(
+                    &self.device,
+                    &copy,
+                    (image.width, image.height),
+                    model_size,
+                    is_hdr,
+                );
                 Ok((copy, passes.proxy.as_raw()))
             })();
             self.lock.Leave();
             let (original, proxy) = prepared?;
             let vsr_out = self.vsr(proxy)?;
             self.lock.Enter();
-            let result = self.resolve_hdr(image, &original, &vsr_out);
+            let result = self.resolve_output(image, &original, &vsr_out, model_size, is_hdr);
             self.lock.Leave();
             let mut enhanced = result?;
             enhanced.inherit(image);
             Ok(enhanced)
         }
     }
-    /// Resolve the HDR enhancement pass directly into a pooled shared RTV
-    /// texture (eliminating an extra 4K FP16 copy) when D3D11->D3D12 fencing
+    /// Resolve the scaled-proxy or HDR enhancement pass directly into a pooled
+    /// shared RTV texture (eliminating an extra copy) when D3D11->D3D12 fencing
     /// is available, or fall back to an internal target + pool copy.
     ///
     /// # Safety
     /// Caller holds `self.lock`.
-    unsafe fn resolve_hdr(
+    unsafe fn resolve_output(
         &mut self,
         image: &GpuImage,
         original: &ID3D11ShaderResourceView,
         vsr_out: &ID3D11Texture2D,
+        model_size: (u32, u32),
+        is_hdr: bool,
     ) -> Result<GpuImage> {
+        let dxgi_format = if is_hdr {
+            DXGI_FORMAT_R16G16B16A16_FLOAT
+        } else {
+            DXGI_FORMAT_B8G8R8A8_UNORM
+        };
         // SAFETY: Caller holds `self.lock`; all resources live on `self.device`.
         unsafe {
             if self.signal.is_some() {
-                match self.pool.acquire_texture(
-                    &self.device,
-                    image.width,
-                    image.height,
-                    DXGI_FORMAT_R16G16B16A16_FLOAT,
-                ) {
+                match self
+                    .pool
+                    .acquire_texture(&self.device, image.width, image.height, dxgi_format)
+                {
                     Ok(Some(texture)) => {
-                        let passes = self.hdr.as_mut().unwrap();
+                        let passes = self.proxy.as_mut().unwrap();
                         let rtv = passes.pooled_target(
                             &self.device,
                             texture.as_ref(),
                             image.width,
                             image.height,
+                            image.pixel,
                         )?;
                         passes.resolve_into(
                             &self.device,
                             original,
                             vsr_out,
                             &rtv,
-                            image.width,
-                            image.height,
+                            (image.width, image.height),
+                            model_size,
+                            is_hdr,
                         )?;
                         match self.signal.as_mut().unwrap().signal() {
                             Ok(ready) => {
@@ -232,7 +269,7 @@ impl Filter {
                                     texture,
                                     image.width,
                                     image.height,
-                                    Pixel::RgbaF16,
+                                    image.pixel,
                                     Some(ready),
                                 ));
                             }
@@ -261,15 +298,17 @@ impl Filter {
                     Err(error) => return Err(error),
                 }
             }
-            let passes = self.hdr.as_mut().unwrap();
-            let (output, rtv) = passes.fallback_target(&self.device, image.width, image.height)?;
+            let passes = self.proxy.as_mut().unwrap();
+            let (output, rtv) =
+                passes.fallback_target(&self.device, image.width, image.height, image.pixel)?;
             passes.resolve_into(
                 &self.device,
                 original,
                 vsr_out,
                 &rtv,
-                image.width,
-                image.height,
+                (image.width, image.height),
+                model_size,
+                is_hdr,
             )?;
             self.copy_pooled(&output)
         }
@@ -292,13 +331,38 @@ impl Drop for Filter {
     fn drop(&mut self) {
         // Release any cached SRV/RTV referencing NGX's output texture before
         // tearing down the NGX state.
-        self.hdr = None;
+        self.proxy = None;
         // SAFETY: `state` came from create and is destroyed once, here; `_dll` is dropped after
         // this.
         unsafe {
             (self.destroy)(self.state);
         }
         self.state = ptr::null_mut();
+    }
+}
+
+/// Constant buffer layout matching `cbuffer Settings : register(b0)` in `rtx_video.hlsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProxyConstants {
+    source_width: u32,
+    source_height: u32,
+    model_width: u32,
+    model_height: u32,
+    is_hdr: u32,
+    padding: [u32; 3],
+}
+
+impl ProxyConstants {
+    fn new(source: (u32, u32), model: (u32, u32), is_hdr: bool) -> Self {
+        Self {
+            source_width: source.0,
+            source_height: source.1,
+            model_width: model.0,
+            model_height: model.1,
+            is_hdr: u32::from(is_hdr),
+            padding: [0; 3],
+        }
     }
 }
 
@@ -315,25 +379,29 @@ unsafe fn view(device: &Device, texture: &ID3D11Texture2D) -> Result<ID3D11Shade
     view.context("D3D11 returned no shader view")
 }
 
-/// The HDR picture's two passes around the model, and their textures.
-struct HdrPasses {
+/// The scaled-proxy and HDR picture's two passes around the model, and their textures.
+struct ProxyPasses {
     vertex: ID3D11VertexShader,
     prepare: ID3D11PixelShader,
     resolve: ID3D11PixelShader,
+    sampler: ID3D11SamplerState,
+    constants: ID3D11Buffer,
     proxy: ID3D11Texture2D,
     proxy_view: ID3D11ShaderResourceView,
     proxy_target: ID3D11RenderTargetView,
-    /// Lazy fallback FP16 render target used only when shared RTV pooling is
+    /// Lazy fallback render target used only when shared RTV pooling is
     /// unavailable.
-    fallback_output: Option<(ID3D11Texture2D, ID3D11RenderTargetView)>,
-    shape: (u32, u32),
+    fallback_output: Option<(Pixel, ID3D11Texture2D, ID3D11RenderTargetView)>,
+    source_shape: (u32, u32),
+    model_shape: (u32, u32),
+    output_pixel: Pixel,
     /// Views of the pictures this pass prepared, kept while the capture pool hands the same
     /// textures again: making one every frame cost the render thread a call and a lock turn.
     originals: Vec<Original>,
     /// Cached shader resource view for NGX's VSR output texture.
     enhanced_view: Option<(usize, u32, u32, ID3D11ShaderResourceView)>,
-    /// Cached render target views for pooled FP16 textures rendered into directly.
-    pooled_targets: Vec<(usize, u32, u32, ID3D11RenderTargetView)>,
+    /// Cached render target views for pooled textures rendered into directly.
+    pooled_targets: Vec<(usize, u32, u32, Pixel, ID3D11RenderTargetView)>,
 }
 /// A picture's view, with the live upstream capture texture, size and format it was made for.
 struct Original {
@@ -343,7 +411,7 @@ struct Original {
     pixel: Pixel,
     view: ID3D11ShaderResourceView,
 }
-impl HdrPasses {
+impl ProxyPasses {
     fn new(device: &Device) -> Result<Self> {
         // SAFETY: `device` is a live D3D11 device; each bytecode blob outlives its call.
         unsafe {
@@ -365,17 +433,44 @@ impl HdrPasses {
                 None,
                 Some(&mut resolve),
             )?;
+            let mut sampler = None;
+            device.device.CreateSamplerState(
+                &D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    MaxLOD: f32::MAX,
+                    ..Default::default()
+                },
+                Some(&mut sampler),
+            )?;
+            let mut constants = None;
+            device.device.CreateBuffer(
+                &D3D11_BUFFER_DESC {
+                    ByteWidth: std::mem::size_of::<ProxyConstants>() as u32,
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                    ..Default::default()
+                },
+                None,
+                Some(&mut constants),
+            )?;
             let (proxy, proxy_view, proxy_target) =
                 target(device, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM)?;
             Ok(Self {
                 vertex: vertex.context("no vertex shader")?,
                 prepare: prepare.context("no prepare shader")?,
                 resolve: resolve.context("no resolve shader")?,
+                sampler: sampler.context("no linear clamp sampler")?,
+                constants: constants.context("no proxy constant buffer")?,
                 proxy,
                 proxy_view,
                 proxy_target,
                 fallback_output: None,
-                shape: (1, 1),
+                source_shape: (1, 1),
+                model_shape: (1, 1),
+                output_pixel: Pixel::RgbaF16,
                 originals: Vec::new(),
                 enhanced_view: None,
                 pooled_targets: Vec::new(),
@@ -439,7 +534,7 @@ impl HdrPasses {
         self.enhanced_view = Some((raw, width, height, created.clone()));
         Ok(created)
     }
-    /// Cached render target view for a pooled FP16 texture.
+    /// Cached render target view for a pooled texture.
     ///
     /// # Safety
     /// Caller holds the device's multithread lock and `texture` is live on `device`.
@@ -449,12 +544,13 @@ impl HdrPasses {
         texture: &ID3D11Texture2D,
         width: u32,
         height: u32,
+        pixel: Pixel,
     ) -> Result<ID3D11RenderTargetView> {
         let raw = texture.as_raw() as usize;
-        if let Some((_, _, _, rtv)) = self
+        if let Some((_, _, _, _, rtv)) = self
             .pooled_targets
             .iter()
-            .find(|(k, w, h, _)| (*k, *w, *h) == (raw, width, height))
+            .find(|(k, w, h, p, _)| (*k, *w, *h, *p) == (raw, width, height, pixel))
         {
             return Ok(rtv.clone());
         }
@@ -469,7 +565,8 @@ impl HdrPasses {
         if self.pooled_targets.len() >= 8 {
             self.pooled_targets.clear();
         }
-        self.pooled_targets.push((raw, width, height, rtv.clone()));
+        self.pooled_targets
+            .push((raw, width, height, pixel, rtv.clone()));
         Ok(rtv)
     }
     fn fallback_target(
@@ -477,26 +574,45 @@ impl HdrPasses {
         device: &Device,
         width: u32,
         height: u32,
+        pixel: Pixel,
     ) -> Result<(ID3D11Texture2D, ID3D11RenderTargetView)> {
-        if let Some((texture, rtv)) = &self.fallback_output {
+        if let Some((cached_pixel, texture, rtv)) = &self.fallback_output
+            && *cached_pixel == pixel
+        {
             return Ok((texture.clone(), rtv.clone()));
         }
-        let (texture, _, rtv) = target(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT)?;
-        self.fallback_output = Some((texture.clone(), rtv.clone()));
+        let format = if pixel == Pixel::RgbaF16 {
+            DXGI_FORMAT_R16G16B16A16_FLOAT
+        } else {
+            DXGI_FORMAT_B8G8R8A8_UNORM
+        };
+        let (texture, _, rtv) = target(device, width, height, format)?;
+        self.fallback_output = Some((pixel, texture.clone(), rtv.clone()));
         Ok((texture, rtv))
     }
-    /// Makes the proxy texture `width` by `height` and drops stale views.
-    fn size(&mut self, device: &Device, width: u32, height: u32) -> Result<()> {
-        if self.shape == (width, height) {
+    /// Makes the proxy texture `model_shape` and drops stale views when source
+    /// dimensions, model scale, or output format change.
+    fn size(
+        &mut self,
+        device: &Device,
+        source_shape: (u32, u32),
+        model_shape: (u32, u32),
+        output_pixel: Pixel,
+    ) -> Result<()> {
+        if self.source_shape != source_shape || self.output_pixel != output_pixel {
+            self.originals.clear();
+            self.pooled_targets.clear();
+            self.fallback_output = None;
+            self.source_shape = source_shape;
+            self.output_pixel = output_pixel;
+        }
+        if self.model_shape == model_shape {
             return Ok(());
         }
-        self.originals.clear();
         self.enhanced_view = None;
-        self.pooled_targets.clear();
-        self.fallback_output = None;
         (self.proxy, self.proxy_view, self.proxy_target) =
-            target(device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM)?;
-        self.shape = (width, height);
+            target(device, model_shape.0, model_shape.1, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+        self.model_shape = model_shape;
         Ok(())
     }
     /// # Safety
@@ -505,6 +621,7 @@ impl HdrPasses {
         &self,
         device: &Device,
         shader: &ID3D11PixelShader,
+        constants: ProxyConstants,
         views: &[Option<ID3D11ShaderResourceView>],
         target: &ID3D11RenderTargetView,
         width: u32,
@@ -514,6 +631,14 @@ impl HdrPasses {
         // SAFETY: every bound object is live on this device; the bindings are cleared after the
         // draw, and the other passes on this context set their own state.
         unsafe {
+            context.UpdateSubresource(
+                &self.constants,
+                0,
+                None,
+                (&constants as *const ProxyConstants).cast(),
+                0,
+                0,
+            );
             context.IASetInputLayout(None);
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetShader(&self.vertex, None);
@@ -526,11 +651,15 @@ impl HdrPasses {
                 MaxDepth: 1.,
                 ..Default::default()
             }]));
+            context.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
+            context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             context.PSSetShaderResources(0, Some(views));
             context.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
             context.PSSetShader(shader, None);
             context.Draw(3, 0);
             context.PSSetShaderResources(0, Some(&[None, None, None]));
+            context.PSSetSamplers(0, Some(&[None]));
+            context.PSSetConstantBuffers(0, Some(&[None]));
             context.OMSetRenderTargets(None, None);
         }
     }
@@ -538,8 +667,9 @@ impl HdrPasses {
         &self,
         device: &Device,
         original: &ID3D11ShaderResourceView,
-        width: u32,
-        height: u32,
+        source_shape: (u32, u32),
+        model_shape: (u32, u32),
+        is_hdr: bool,
     ) {
         // SAFETY: the caller holds the device's multithread lock, as `draw` requires; the view
         // and target are live on `device`.
@@ -547,37 +677,41 @@ impl HdrPasses {
             self.draw(
                 device,
                 &self.prepare,
+                ProxyConstants::new(source_shape, model_shape, is_hdr),
                 &[Some(original.clone())],
                 &self.proxy_target,
-                width,
-                height,
+                model_shape.0,
+                model_shape.1,
             );
         }
     }
+    #[allow(clippy::too_many_arguments)]
     unsafe fn resolve_into(
         &mut self,
         device: &Device,
         original: &ID3D11ShaderResourceView,
         enhanced: &ID3D11Texture2D,
         output_target: &ID3D11RenderTargetView,
-        width: u32,
-        height: u32,
+        source_shape: (u32, u32),
+        model_shape: (u32, u32),
+        is_hdr: bool,
     ) -> Result<()> {
         // SAFETY: the caller holds the device's multithread lock, as `draw` requires; both
         // textures and `output_target` are live on `device`.
         unsafe {
-            let enhanced = self.enhanced_view(device, enhanced, width, height)?;
+            let enhanced = self.enhanced_view(device, enhanced, model_shape.0, model_shape.1)?;
             self.draw(
                 device,
                 &self.resolve,
+                ProxyConstants::new(source_shape, model_shape, is_hdr),
                 &[
                     Some(original.clone()),
                     Some(self.proxy_view.clone()),
                     Some(enhanced),
                 ],
                 output_target,
-                width,
-                height,
+                source_shape.0,
+                source_shape.1,
             );
             Ok(())
         }
@@ -638,7 +772,7 @@ fn bytecode(entry: &'static [u8], target: &'static [u8]) -> Result<&'static [u8]
 
 #[cfg(test)]
 mod tests {
-    /// Every RTX Video HDR pass ships precompiled DXBC bytecode, without a GPU.
+    /// Every RTX Video proxy/resolve pass ships precompiled DXBC bytecode, without a GPU.
     #[test]
     fn hdr_passes_compile() {
         let entries: [(&'static [u8], &'static [u8]); 3] = [
@@ -650,5 +784,18 @@ mod tests {
             let code = super::bytecode(entry, target).unwrap();
             assert!(code.starts_with(b"DXBC"));
         }
+    }
+
+    #[test]
+    fn proxy_constants_match_hlsl_cbuffer_layout() {
+        assert_eq!(std::mem::size_of::<super::ProxyConstants>(), 32);
+        let sdr = super::ProxyConstants::new((1920, 1080), (1440, 810), false);
+        assert_eq!(sdr.source_width, 1920);
+        assert_eq!(sdr.source_height, 1080);
+        assert_eq!(sdr.model_width, 1440);
+        assert_eq!(sdr.model_height, 810);
+        assert_eq!(sdr.is_hdr, 0);
+        let hdr = super::ProxyConstants::new((3840, 2160), (2880, 1620), true);
+        assert_eq!(hdr.is_hdr, 1);
     }
 }

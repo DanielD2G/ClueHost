@@ -27,7 +27,7 @@ pub const RTX_HDR_KEYS: &[&str] = &[
     "rtx_hdr_middle_gray",
 ];
 /// The RTX Video enhancement settings a device or app may set.
-pub const RTX_VIDEO_KEYS: &[&str] = &["rtx_video", "rtx_video_intensity"];
+pub const RTX_VIDEO_KEYS: &[&str] = &["rtx_video", "rtx_video_intensity", "rtx_video_scale"];
 /// App settings (the app's own JSON names) and the host setting each sets.
 pub const APP_KEYS: &[(&str, &str)] = &[
     ("rtx-hdr", "rtx_hdr"),
@@ -37,6 +37,7 @@ pub const APP_KEYS: &[(&str, &str)] = &[
     ("rtx-hdr-middle-gray", "rtx_hdr_middle_gray"),
     ("rtx-video", "rtx_video"),
     ("rtx-video-intensity", "rtx_video_intensity"),
+    ("rtx-video-scale", "rtx_video_scale"),
 ];
 /// Every enhancement setting.
 pub fn is_key(key: &str) -> bool {
@@ -102,6 +103,76 @@ pub fn quality_for(intensity: i64) -> Option<u32> {
         0 => None,
         value => Some(((value + 24) / 25) as u32),
     }
+}
+
+/// Minimum RTX Video processing scale percentage (4-tap bilinear downsample footprint).
+pub const RTX_VIDEO_SCALE_MIN: u32 = 50;
+/// Maximum RTX Video processing scale percentage (native capture resolution).
+pub const RTX_VIDEO_SCALE_MAX: u32 = 100;
+/// Step size in percentage points for [`rtx_video_scale`].
+pub const RTX_VIDEO_SCALE_STEP: u32 = 5;
+/// Default RTX Video processing scale percentage.
+pub const RTX_VIDEO_SCALE_DEFAULT: u32 = 100;
+
+/// Normalizes an RTX Video processing scale percentage into `50..=100` snapped
+/// to 5% steps (matching Foundation Sunshine's bilinear proxy downsample footprint).
+pub fn normalize_rtx_video_scale(percent: i64) -> u32 {
+    let clamped = percent.clamp(
+        i64::from(RTX_VIDEO_SCALE_MIN),
+        i64::from(RTX_VIDEO_SCALE_MAX),
+    ) as u32;
+    let offset = clamped - RTX_VIDEO_SCALE_MIN;
+    RTX_VIDEO_SCALE_MIN
+        + ((offset + RTX_VIDEO_SCALE_STEP / 2) / RTX_VIDEO_SCALE_STEP) * RTX_VIDEO_SCALE_STEP
+}
+
+/// The processing scale percentage (50 to 100 in 5% steps, default 100) at
+/// which RTX Video runs its proxy model pass before matched-sample residual
+/// resolution back onto the native capture.
+pub fn rtx_video_scale(config: &Config) -> u32 {
+    normalize_rtx_video_scale(config.integer("rtx_video_scale", i64::from(RTX_VIDEO_SCALE_DEFAULT)))
+}
+
+/// Scaled model dimension for `size` at `scale_percent` (`50..=100`), matching
+/// Foundation Sunshine's `nr_scaled_dimension`: rounded to the nearest pixel
+/// and at least 1. At 100%, returns `size` unchanged.
+pub fn scaled_dimension(size: u32, scale_percent: u32) -> u32 {
+    let pct = normalize_rtx_video_scale(i64::from(scale_percent));
+    if pct >= RTX_VIDEO_SCALE_MAX {
+        return size;
+    }
+    let scaled = ((u64::from(size) * u64::from(pct) + 50) / 100) as u32;
+    scaled.max(1)
+}
+
+/// Whether transitioning between `from` and `to` changes the pixel format or
+/// HDR signal kind (true when entering or leaving RTX HDR, which converts
+/// `Bgra8 <-> RgbaF16` and alters stream HDR metadata; false when toggling RTX
+/// Video on/off at constant pixel format).
+pub fn enhancement_transition_changes_format(from: Enhancement, to: Enhancement) -> bool {
+    from != to && (from == Enhancement::RtxHdr || to == Enhancement::RtxHdr)
+}
+
+/// Whether a live pre-encode enhancement transition requires tearing down and
+/// rebuilding the video encoder rather than swapping textures via a GPU fence.
+///
+/// Toggling RTX Video on/off (or changing its strength/scale) keeps pixel
+/// format, dimensions, and shareability identical, so NVENC swaps pool textures
+/// via `RtxPoolTransition::SwapViaFence` with zero encoder teardown.
+pub fn enhancement_requires_encoder_rebuild(
+    from: Enhancement,
+    to: Enhancement,
+    prev_source: Source,
+    next_source: Source,
+    same_device: bool,
+    accepts_gpu_device: bool,
+    hdr_changed: bool,
+) -> bool {
+    !same_device
+        || !accepts_gpu_device
+        || hdr_changed
+        || prev_source != next_source
+        || enhancement_transition_changes_format(from, to)
 }
 
 /// NGX's TrueHDR values: contrast and saturation (0 to 200, 100 neutral),
@@ -703,5 +774,113 @@ hdr_peak_brightness = 2000
         vid.values.insert(OFFERED_KEY.into(), "0".into());
         assert!(!rtx_video_runs(&vid));
         assert!(!any_runs(&vid));
+    }
+
+    #[test]
+    fn rtx_video_scale_normalizes_and_scales_dimensions() {
+        assert_eq!(rtx_video_scale(&config("")), 100);
+        assert_eq!(normalize_rtx_video_scale(100), 100);
+        assert_eq!(normalize_rtx_video_scale(120), 100);
+        assert_eq!(normalize_rtx_video_scale(20), 50);
+        assert_eq!(normalize_rtx_video_scale(50), 50);
+        assert_eq!(normalize_rtx_video_scale(72), 70);
+        assert_eq!(normalize_rtx_video_scale(73), 75);
+        assert_eq!(normalize_rtx_video_scale(75), 75);
+        assert_eq!(rtx_video_scale(&config("rtx_video_scale = 75\n")), 75);
+        assert_eq!(rtx_video_scale(&config("rtx_video_scale = 68\n")), 70);
+
+        assert_eq!(scaled_dimension(3840, 100), 3840);
+        assert_eq!(scaled_dimension(2160, 100), 2160);
+        assert_eq!(scaled_dimension(3840, 75), 2880);
+        assert_eq!(scaled_dimension(2160, 75), 1620);
+        assert_eq!(scaled_dimension(1920, 50), 960);
+        assert_eq!(scaled_dimension(1080, 50), 540);
+        assert_eq!(scaled_dimension(1, 50), 1);
+    }
+
+    #[test]
+    fn rtx_video_live_toggle_swaps_via_fence_without_encoder_rebuild() {
+        // Toggling RTX Video on/off at constant SDR or FP16 HDR format needs no rebuild.
+        assert!(!enhancement_transition_changes_format(
+            Enhancement::None,
+            Enhancement::RtxVideo
+        ));
+        assert!(!enhancement_transition_changes_format(
+            Enhancement::RtxVideo,
+            Enhancement::None
+        ));
+        assert!(!enhancement_requires_encoder_rebuild(
+            Enhancement::None,
+            Enhancement::RtxVideo,
+            Source::Sdr,
+            Source::Sdr,
+            true,
+            true,
+            false
+        ));
+        assert!(!enhancement_requires_encoder_rebuild(
+            Enhancement::RtxVideo,
+            Enhancement::None,
+            Source::ScRgb,
+            Source::ScRgb,
+            true,
+            true,
+            false
+        ));
+        // Entering or leaving RTX HDR alters Bgra8 <-> RgbaF16 and HDR metadata -> rebuild.
+        assert!(enhancement_transition_changes_format(
+            Enhancement::None,
+            Enhancement::RtxHdr
+        ));
+        assert!(enhancement_transition_changes_format(
+            Enhancement::RtxHdr,
+            Enhancement::RtxVideo
+        ));
+        assert!(enhancement_requires_encoder_rebuild(
+            Enhancement::None,
+            Enhancement::RtxHdr,
+            Source::Sdr,
+            Source::Sdr,
+            true,
+            true,
+            false
+        ));
+        // Dropping shareability or switching device/HDR forces a deterministic rebuild.
+        assert!(enhancement_requires_encoder_rebuild(
+            Enhancement::None,
+            Enhancement::RtxVideo,
+            Source::Sdr,
+            Source::Sdr,
+            true,
+            false,
+            false
+        ));
+        assert!(enhancement_requires_encoder_rebuild(
+            Enhancement::RtxVideo,
+            Enhancement::RtxVideo,
+            Source::Sdr,
+            Source::ScRgb,
+            true,
+            true,
+            false
+        ));
+        assert!(enhancement_requires_encoder_rebuild(
+            Enhancement::None,
+            Enhancement::RtxVideo,
+            Source::Sdr,
+            Source::Sdr,
+            false,
+            true,
+            false
+        ));
+        assert!(enhancement_requires_encoder_rebuild(
+            Enhancement::None,
+            Enhancement::RtxVideo,
+            Source::Sdr,
+            Source::Sdr,
+            true,
+            true,
+            true
+        ));
     }
 }
