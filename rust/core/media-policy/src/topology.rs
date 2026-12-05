@@ -218,13 +218,13 @@ pub fn validate_arrangement(current: &[Node], proposed: &[ProposedPosition]) -> 
     }
     Ok(updated)
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Mode {
     pub width: u32,
     pub height: u32,
     pub refresh_hz: f64,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Node {
     pub id: String,
     pub label: String,
