@@ -196,7 +196,10 @@ pub(super) async fn pake_start(
         } else {
             let matched = match h.otp.lock().unwrap().take_matching(auth, salt_hex, peer) {
                 Ok(m) => m,
-                Err(e) => return json_error(StatusCode::BAD_REQUEST, e.to_string()),
+                Err(e) => {
+                    h.pake_sessions.lock().unwrap().record_attempt(peer);
+                    return json_error(StatusCode::FORBIDDEN, e.to_string());
+                }
             };
             if let Some(otp) = matched {
                 tracing::info!(client = %name, "SPAKE2 pairing with a one-time PIN");

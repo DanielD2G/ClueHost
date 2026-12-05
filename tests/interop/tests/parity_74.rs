@@ -417,7 +417,8 @@ async fn spake2_rejects_bogus_otp_and_locks_out_after_five_abandoned_starts() ->
         .with_device_name("Nightjar-Lockout");
     let info = client.server_info(true)?;
 
-    // 1. Bogus OTP/passphrase must be rejected immediately (never paired via dummy PIN).
+    // 1. Bogus OTP/passphrase (both with no active OTP and against a live OTP) must be
+    //    rejected immediately and never pair via any decoy/dummy PIN.
     let info_otp = info.clone();
     let client_otp = HostClient::new("127.0.0.1", h.ports.http, identity.clone())?
         .with_device_name("Nightjar-Lockout");
@@ -427,17 +428,36 @@ async fn spake2_rejects_bogus_otp_and_locks_out_after_five_abandoned_starts() ->
     .await??;
     assert!(
         !matches!(otp_res, PairResult::Paired { .. }),
-        "bogus OTP must never pair: {otp_res:?}"
+        "bogus OTP (no active OTP) must never pair: {otp_res:?}"
+    );
+    h.h.otp.lock().unwrap().qr = Some(butterpollo_stream::state::OneTimePin {
+        pin: "7777".into(),
+        passphrase: "correct-passphrase".into(),
+        device_name: String::new(),
+        created: std::time::Instant::now(),
+        misses: Default::default(),
+        permission: None,
+    });
+    let info_otp2 = info.clone();
+    let client_otp2 = HostClient::new("127.0.0.1", h.ports.http, identity.clone())?
+        .with_device_name("Nightjar-Lockout");
+    let otp_res2 = tokio::task::spawn_blocking(move || {
+        client_otp2.pair_with_passphrase(&info_otp2, "0000", "wrong-passphrase")
+    })
+    .await??;
+    assert!(
+        !matches!(otp_res2, PairResult::Paired { .. }),
+        "bogus OTP (live OTP mismatch) must never pair: {otp_res2:?}"
     );
     assert!(
         h.h.paired.read().unwrap().clients.is_empty(),
         "bogus OTP must not add any paired client"
     );
 
-    // 2. Four more failed plain-PIN starts (where Nightjar rejects host_confirm locally and
+    // 2. Three more failed plain-PIN starts (where Nightjar rejects host_confirm locally and
     //    never calls /finish) reach PAKE_MAX_ATTEMPTS (5 total), locking out the 6th attempt
     //    with 429 before any PIN prompt is even created!
-    for _ in 0..4 {
+    for _ in 0..3 {
         let host_for_pin = h.h.clone();
         let pin_task = tokio::spawn(async move {
             for _ in 0..200 {
