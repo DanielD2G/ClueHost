@@ -513,7 +513,11 @@ impl AudioHapticsDsp {
             continuous_high: cont_high,
             transient_low: if has_transient { new_trans_low } else { 0.0 },
             transient_high: if has_transient { new_trans_high } else { 0.0 },
-            transient_duration_ms: if has_transient { transient_duration_ms } else { 0 },
+            transient_duration_ms: if has_transient {
+                transient_duration_ms
+            } else {
+                0
+            },
             has_transient,
             detected_scene: self.detected_scene(),
             music_blend: self.music_blend,
@@ -572,7 +576,11 @@ fn exp_alpha(dt_ms: f32, tau_ms: f32) -> f32 {
 
 #[inline]
 fn follow_env(current: f32, target: f32, dt_ms: f32, attack_ms: f32, release_ms: f32) -> f32 {
-    let tau = if target > current { attack_ms } else { release_ms };
+    let tau = if target > current {
+        attack_ms
+    } else {
+        release_ms
+    };
     current + (target - current) * exp_alpha(dt_ms, tau)
 }
 
@@ -729,10 +737,7 @@ fn downmix_frame_mono(frame: &[i16]) -> i16 {
         1 => i32::from(frame[0]),
         2 => (i32::from(frame[0]) + i32::from(frame[1])) / 2,
         4 => {
-            (i32::from(frame[0])
-                + i32::from(frame[1])
-                + i32::from(frame[2])
-                + i32::from(frame[3]))
+            (i32::from(frame[0]) + i32::from(frame[1]) + i32::from(frame[2]) + i32::from(frame[3]))
                 / 4
         }
         _ => {
@@ -804,13 +809,7 @@ impl RumblePriorityMixer {
         }
     }
 
-    pub fn set_authored_fallback(
-        &mut self,
-        slot: usize,
-        low: u16,
-        high: u16,
-        now_ms: u64,
-    ) {
+    pub fn set_authored_fallback(&mut self, slot: usize, low: u16, high: u16, now_ms: u64) {
         let Some(s) = self.slots.get_mut(slot) else {
             return;
         };
@@ -939,7 +938,9 @@ mod tests {
         (0..frames)
             .map(|i| {
                 let phase = 2.0 * PI * freq_hz * (i as f32) / (sample_rate as f32);
-                (phase.sin() * amp * 32767.0).round().clamp(-32768.0, 32767.0) as i16
+                (phase.sin() * amp * 32767.0)
+                    .round()
+                    .clamp(-32768.0, 32767.0) as i16
             })
             .collect()
     }
@@ -980,7 +981,11 @@ mod tests {
         for _ in 0..12 {
             last = dsp.process_mono(&bass, 48_000);
         }
-        assert!(last.device_amplitude > 100, "device_amp={}", last.device_amplitude);
+        assert!(
+            last.device_amplitude > 100,
+            "device_amp={}",
+            last.device_amplitude
+        );
         assert!(last.gamepad_low > 30_000, "low={}", last.gamepad_low);
         assert!(
             last.gamepad_low > last.gamepad_high * 2,
@@ -1085,7 +1090,12 @@ mod tests {
                 last = dsp.process_mono(block, 48_000);
             }
         }
-        assert_eq!(last.detected_scene, SceneMode::Music, "blend={}", last.music_blend);
+        assert_eq!(
+            last.detected_scene,
+            SceneMode::Music,
+            "blend={}",
+            last.music_blend
+        );
         assert!(last.music_blend >= 0.45);
 
         // 3 seconds of sustained rumble without beats -> Auto smoothly returns to Game.
@@ -1093,7 +1103,12 @@ mod tests {
         for _ in 0..300 {
             last = dsp.process_mono(&drone, 48_000);
         }
-        assert_eq!(last.detected_scene, SceneMode::Game, "blend={}", last.music_blend);
+        assert_eq!(
+            last.detected_scene,
+            SceneMode::Game,
+            "blend={}",
+            last.music_blend
+        );
         assert!(last.music_blend < 0.45);
     }
 

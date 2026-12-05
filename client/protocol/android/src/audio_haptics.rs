@@ -220,7 +220,13 @@ mod tests {
         assert_eq!(step_internal(&mut out), 0);
         assert_eq!(out[0], 0);
 
-        configure_internal(true, SceneMode::Game.ordinal(), OutputTarget::Both.ordinal(), 100, 10);
+        configure_internal(
+            true,
+            SceneMode::Game.ordinal(),
+            OutputTarget::Both.ordinal(),
+            100,
+            10,
+        );
         let mut stereo = Vec::with_capacity(4800 * 2);
         for i in 0..4800 {
             let v = ((2.0 * PI * 65.0 * i as f32 / 48_000.0).sin() * 28_000.0) as i16;
