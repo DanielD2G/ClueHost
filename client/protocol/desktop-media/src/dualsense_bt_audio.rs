@@ -58,6 +58,26 @@ pub fn supports_bt_audio_os(os: &str) -> bool {
     matches!(os, "windows" | "linux" | "macos")
 }
 
+/// Whether a PlayStation 5 gamepad's OS, connection state, and HID path eligibility qualify for
+/// Bluetooth DualSense speaker and haptics audio.
+///
+/// On Windows and Linux, SDL's HIDAPI driver always reports `SDL_JOYSTICK_CONNECTION_WIRELESS`.
+/// On macOS, SDL's MFI/GameController and IOKit joystick drivers leave `connection_state` as
+/// `SDL_JOYSTICK_CONNECTION_UNKNOWN` and expose no HID path, so `UNKNOWN` without a HID path is
+/// admitted on macOS and then verified against `SDL_HID_API_BUS_BLUETOOTH` during fallback
+/// enumeration.
+pub fn supports_bt_audio_connection(
+    os: &str,
+    connection: SDL_JoystickConnectionState,
+    has_hid_path: bool,
+) -> bool {
+    if !supports_bt_audio_os(os) {
+        return false;
+    }
+    connection == SDL_JOYSTICK_CONNECTION_WIRELESS
+        || (os == "macos" && !has_hid_path && connection == SDL_JOYSTICK_CONNECTION_UNKNOWN)
+}
+
 /// Whether `pid` is a known Sony DualSense or DualSense Edge product ID.
 pub fn is_dualsense_pid(pid: u16) -> bool {
     matches!(pid, DUALSENSE_PRODUCT_ID | DUALSENSE_EDGE_PRODUCT_ID)
@@ -90,25 +110,26 @@ pub struct HidCandidate {
 ///
 /// Filters to Sony Bluetooth DualSense devices (never matching wired USB endpoints), prefers
 /// Generic Desktop Gamepad/Joystick collections, and matches `target_serial` after normalization
-/// when present. Without a serial, selects only when a single unambiguous Bluetooth DualSense is
-/// connected so multi-controller setups never route audio to the wrong pad.
+/// when present. Without a serial, prefers an exact `target_pid` match when available (falling
+/// back to the full Bluetooth DualSense pool because macOS MFI/GameController synthesizes
+/// `0x0CE6` for DualSense Edge `0x0DF2`) and selects only when unambiguous so multi-controller
+/// setups never route audio to the wrong pad.
 pub fn select_bt_hid_path(
     candidates: &[HidCandidate],
     target_vid: u16,
     target_pid: u16,
     target_serial: Option<&str>,
 ) -> Option<String> {
-    let require_pid = (target_vid == SONY_VENDOR_ID && target_pid != 0).then_some(target_pid);
     let bt_dualsense: Vec<&HidCandidate> = candidates
         .iter()
         .filter(|c| {
             c.is_bluetooth
                 && !c.path.is_empty()
                 && c.vendor_id == SONY_VENDOR_ID
-                && match require_pid {
-                    Some(pid) => c.product_id == pid,
-                    None => is_dualsense_pid(c.product_id),
-                }
+                && (is_dualsense_pid(c.product_id)
+                    || (target_vid == SONY_VENDOR_ID
+                        && target_pid != 0
+                        && c.product_id == target_pid))
         })
         .collect();
     if bt_dualsense.is_empty() {
@@ -133,18 +154,37 @@ pub fn select_bt_hid_path(
         .map(normalize_serial)
         .filter(|s| !s.is_empty());
     if let Some(wanted) = wanted_serial {
-        return pool
+        let serial_matches: Vec<&HidCandidate> = pool
             .iter()
-            .find(|c| {
+            .copied()
+            .filter(|c| {
                 c.serial
                     .as_deref()
                     .map(normalize_serial)
                     .is_some_and(|s| s == wanted)
             })
-            .map(|c| c.path.clone());
+            .collect();
+        if let Some(exact) = serial_matches
+            .iter()
+            .find(|c| target_vid == SONY_VENDOR_ID && target_pid != 0 && c.product_id == target_pid)
+        {
+            return Some(exact.path.clone());
+        }
+        return serial_matches.first().map(|c| c.path.clone());
     }
 
-    (pool.len() == 1).then(|| pool[0].path.clone())
+    let pid_pool: Vec<&HidCandidate> = if target_vid == SONY_VENDOR_ID && target_pid != 0 {
+        let exact: Vec<&HidCandidate> = pool
+            .iter()
+            .copied()
+            .filter(|c| c.product_id == target_pid)
+            .collect();
+        if exact.is_empty() { pool } else { exact }
+    } else {
+        pool
+    };
+
+    (pid_pool.len() == 1).then(|| pid_pool[0].path.clone())
 }
 /// How often a report goes: 512 frames at 48 kHz.
 pub const PERIOD: Duration = Duration::from_nanos(10_666_667);
@@ -521,8 +561,8 @@ impl Output for Hid {
 
     fn drain(&mut self) {
         // SDL3's macOS hidapi (`src/hidapi/mac/hid.c`) spawns an input-report CFRunLoop thread
-        // that appends every incoming DualSense BT packet (up to 1000 Hz) to an unbounded linked
-        // list until read. Drain non-blockingly with a tight cap so memory stays bounded.
+        // that buffers up to 31 incoming DualSense BT reports per handle until read. Drain
+        // non-blockingly with a tight cap so the queue stays empty without stale buffered copies.
         const MAX_DRAIN: usize = 64;
         let mut scratch = [0u8; 128];
         for _ in 0..MAX_DRAIN {

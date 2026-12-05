@@ -141,12 +141,19 @@ impl Pad {
     /// A DualSense on Bluetooth, which plays speaker and haptics PCM through Sony's Bluetooth
     /// audio reports (on Windows, Linux and macOS).
     pub fn supports_bt_audio(&self) -> bool {
-        crate::dualsense_bt_audio::supports_bt_audio_os(std::env::consts::OS)
-            && unsafe {
-                SDL_GetGamepadType(self.handle) == SDL_GAMEPAD_TYPE_PS5
-                    && SDL_GetGamepadConnectionState(self.handle)
-                        == SDL_JOYSTICK_CONNECTION_WIRELESS
+        // SAFETY: `self.handle` is an open `SDL_Gamepad` on the UI thread.
+        unsafe {
+            if SDL_GetGamepadType(self.handle) != SDL_GAMEPAD_TYPE_PS5 {
+                return false;
             }
+            let connection = SDL_GetGamepadConnectionState(self.handle);
+            let has_hid_path = !SDL_GetGamepadPath(self.handle).is_null();
+            crate::dualsense_bt_audio::supports_bt_audio_connection(
+                std::env::consts::OS,
+                connection,
+                has_hid_path,
+            )
+        }
     }
 
     /// Whether the controller plays the stream's speaker and haptics PCM, over USB audio or

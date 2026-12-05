@@ -2,7 +2,7 @@ name: Release
 
 # A pushed v* tag builds the signed release APKs and bundle, the LG webOS .ipk, and the desktop client
 # (Windows zip and installer for x86_64 and ARM64; Linux tar.gz, .deb, .rpm, AppImage and Flatpak for x86_64 and aarch64;
-# macOS zip for Apple Silicon and Intel) and attaches them to the
+# macOS universal .dmg for Apple Silicon and Intel) and attaches them to the
 # GitHub release for that tag
 # (created here when it does not exist yet). The desktop, webOS and signed Android jobs run
 # side by side, and the release job publishes only once all of them passed, so a tag publishes
@@ -814,7 +814,7 @@ jobs:
     # runtime dylibs preserved cleanly, /Applications Finder symlink via hdiutil).
     needs: [preflight, desktop-macos]
     continue-on-error: true
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     permissions:
       contents: read

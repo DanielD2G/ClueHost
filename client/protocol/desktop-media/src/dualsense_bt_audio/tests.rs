@@ -235,6 +235,24 @@ fn desktop_platforms_including_macos_enable_bluetooth_dualsense_audio() {
     assert!(supports_bt_audio_os("macos"));
     assert!(!supports_bt_audio_os("android"));
     assert!(!supports_bt_audio_os("ios"));
+
+    // Windows and Linux require WIRELESS regardless of HID path.
+    for os in ["windows", "linux"] {
+        assert!(supports_bt_audio_connection(os, SDL_JOYSTICK_CONNECTION_WIRELESS, true));
+        assert!(supports_bt_audio_connection(os, SDL_JOYSTICK_CONNECTION_WIRELESS, false));
+        assert!(!supports_bt_audio_connection(os, SDL_JOYSTICK_CONNECTION_WIRED, true));
+        assert!(!supports_bt_audio_connection(os, SDL_JOYSTICK_CONNECTION_UNKNOWN, false));
+        assert!(!supports_bt_audio_connection(os, SDL_JOYSTICK_CONNECTION_UNKNOWN, true));
+    }
+
+    // macOS also admits UNKNOWN when SDL exposes no HID path (MFI/GameController or IOKit);
+    // wired HIDAPI pads (WIRED) and unknown HIDAPI pads (has_hid_path=true) stay excluded.
+    assert!(supports_bt_audio_connection("macos", SDL_JOYSTICK_CONNECTION_WIRELESS, true));
+    assert!(supports_bt_audio_connection("macos", SDL_JOYSTICK_CONNECTION_UNKNOWN, false));
+    assert!(!supports_bt_audio_connection("macos", SDL_JOYSTICK_CONNECTION_UNKNOWN, true));
+    assert!(!supports_bt_audio_connection("macos", SDL_JOYSTICK_CONNECTION_WIRED, true));
+    assert!(!supports_bt_audio_connection("macos", SDL_JOYSTICK_CONNECTION_WIRED, false));
+    assert!(!supports_bt_audio_connection("android", SDL_JOYSTICK_CONNECTION_WIRELESS, false));
 }
 
 #[test]
@@ -325,6 +343,27 @@ fn macos_bt_hid_selection_filters_bus_serial_pid_and_collection() {
             SONY_VENDOR_ID,
             DUALSENSE_EDGE_PRODUCT_ID,
             Some("11-22-33-44-55-66"),
+        ),
+        Some("IOService:/bt/edge-pad".into())
+    );
+
+    // macOS MFI/GameController synthesizes DualSense PID (0x0CE6) even for a DualSense Edge (0x0DF2):
+    // a sole Bluetooth DualSense Edge still matches cleanly, and serial matching works across both pads.
+    assert_eq!(
+        select_bt_hid_path(
+            std::slice::from_ref(&bt_edge),
+            SONY_VENDOR_ID,
+            DUALSENSE_PRODUCT_ID,
+            None,
+        ),
+        Some("IOService:/bt/edge-pad".into())
+    );
+    assert_eq!(
+        select_bt_hid_path(
+            &[bt_ds_pad.clone(), bt_edge.clone()],
+            SONY_VENDOR_ID,
+            DUALSENSE_PRODUCT_ID,
+            Some("11:22:33:44:55:66"),
         ),
         Some("IOService:/bt/edge-pad".into())
     );
