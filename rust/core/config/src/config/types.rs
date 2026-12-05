@@ -60,6 +60,19 @@ pub enum QuickSuspendMode {
     Manual,
 }
 
+/// Physical monitor privacy curtain (`Config::privacy_curtain_mode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrivacyCurtainMode {
+    /// Leave physical monitors uncovered.
+    #[default]
+    Off,
+    /// Cover physical monitors with a black screen hidden from stream capture.
+    Blank,
+    /// Cover physical monitors with a privacy poster hidden from stream capture.
+    Poster,
+}
+
 /// Updates (`Config::updates`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdatesMode {

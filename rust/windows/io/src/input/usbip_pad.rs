@@ -18,7 +18,7 @@ const PORT_NOT_FOUND: &str = "requested port(s) not found";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// usbip-win2's client: registered install folder or default folder (never PATH).
-pub(super) fn usbip_exe() -> Option<PathBuf> {
+pub(crate) fn usbip_exe() -> Option<PathBuf> {
     let mut folders: Vec<PathBuf> = [
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1",
         r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1",
@@ -46,12 +46,13 @@ pub(super) fn usbip_exe() -> Option<PathBuf> {
         .find(|exe| exe.is_file())
 }
 
+static USBIP_AVAIL_CACHE: std::sync::Mutex<Option<(std::time::Instant, bool)>> =
+    std::sync::Mutex::new(None);
+
 /// Cached check for [`usbip_exe`] so periodic capability polls don't re-walk registry/disk.
 pub(super) fn usbip_available_cached() -> bool {
     const TTL: Duration = Duration::from_secs(10);
-    static CACHE: std::sync::Mutex<Option<(std::time::Instant, bool)>> =
-        std::sync::Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = USBIP_AVAIL_CACHE.lock().unwrap();
     if let Some((at, present)) = *cache
         && at.elapsed() < TTL
     {
@@ -60,6 +61,11 @@ pub(super) fn usbip_available_cached() -> bool {
     let present = usbip_exe().is_some();
     *cache = Some((std::time::Instant::now(), present));
     present
+}
+
+/// Drop the cached `usbip.exe` presence check (called immediately after USB/IP Repair Doctor).
+pub fn invalidate_usbip_cache() {
+    *USBIP_AVAIL_CACHE.lock().unwrap() = None;
 }
 
 /// Runs usbip.exe and returns what it printed.

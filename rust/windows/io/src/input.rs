@@ -59,6 +59,8 @@ use keyboard_mouse::{
 };
 use touch_pen::{inject_pointer, refresh_due};
 pub use usbip_pad::UsbipDriver;
+pub use usbip_pad::invalidate_usbip_cache;
+pub(crate) use usbip_pad::usbip_exe;
 
 static HELD: std::sync::Mutex<BTreeMap<(bool, u32), usize>> =
     std::sync::Mutex::new(BTreeMap::new());

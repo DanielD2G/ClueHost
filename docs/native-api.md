@@ -92,6 +92,8 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | POST | `/session/suspend`, `/session/resume` `{}` | Launch or **host control**; the session's owner unless host control | QuickSuspendStatus; a refusal is `state` `refused` with `reason` and `message`. 403 `permission_required` |
 | GET | `/session/curtain` | View or Launch | LaunchCurtainSnapshot (feature `session.launch_curtain`, see [Launch curtain](#launch-curtain-sessionlaunch_curtain)) |
 | POST | `/session/curtain/dismiss` `{}` | Launch; the device that launched the game | LaunchCurtainSnapshot; 409 `not_session_owner` for another device, 409 `no_session` without a curtain |
+| GET | `/session/privacy-curtain` | View or Launch | PrivacyCurtainStatus (feature `session.privacy_curtain`, see [Physical monitor privacy curtain](#physical-monitor-privacy-curtain-sessionprivacy_curtain)) |
+| POST | `/session/privacy-curtain` `{"mode": "off" \| "blank" \| "poster"}` | Launch | PrivacyCurtainStatus; 400 `invalid_request` for unknown fields or modes |
 | GET | `/launch`, `/resume` (existing) | Launch / View | Play and Resume, unchanged |
 | GET | `/radeon` | View or Launch | Radeon |
 | POST | `/radeon/settings` | View + **host control**, owner of a `streaming` or `suspended` session | Radeon |
@@ -768,6 +770,18 @@ Listed while the host's `launch_curtain` is on (off by default). A launch that s
     "window_title": "Steam Guard - Computer Authorization Required",
     "since_unix_ms": 1795221890123 },
   "reason": null }
+```
+
+## Physical monitor privacy curtain (`session.privacy_curtain`)
+
+Listed for devices with View or Launch. Reads and toggles the host's physical monitor privacy curtain (`off`, `blank`, or `poster`), which covers physical monitors with a topmost `WDA_EXCLUDEFROMCAPTURE` window hidden from stream capture.
+
+- `GET /session/privacy-curtain` returns `mode` (`off`, `blank`, `poster`), `active`, `emergency_dismissed`, `can_toggle`, and `monitors_covered`.
+- `POST /session/privacy-curtain` with `{"mode": "off" | "blank" | "poster"}` (strict request schema, unknown fields return `400 invalid_request`; requires Launch permission) updates the active session's curtain mode live and returns the updated `PrivacyCurtainStatus`.
+
+```json
+{ "mode": "off", "active": false, "emergency_dismissed": false,
+  "can_toggle": false, "monitors_covered": 0 }
 ```
 
 ## Approve a device (`pairing.approve`)

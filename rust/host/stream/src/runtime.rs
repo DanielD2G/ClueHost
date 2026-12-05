@@ -262,6 +262,7 @@ fn show_app(h: &Shared, tray: &mut butterpollo_session::tray::Tracker) {
 /// End every stream and remote monitor and release the displays they held,
 /// which removes the virtual displays and restores the layout.
 pub fn release_displays(h: &Shared) {
+    h.privacy_curtain.emergency_dismiss(&h.directory);
     let teardown = h.session_teardown(crate::session_control::Scope::Session);
     let canceled = h.sessions.lock().unwrap().request_stop(None);
     drop(canceled);

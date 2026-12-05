@@ -107,6 +107,34 @@ impl RunningApp {
         if std::mem::take(&mut self.playnite_fullscreen) {
             crate::playnite::close_fullscreen(self.exit_timeout);
         }
+        if self.steam_big_picture.is_active() {
+            let steam_running = butterpollo_win_io::steam::is_running();
+            match self.steam_big_picture.on_terminal_teardown(steam_running) {
+                butterpollo_session::steam_big_picture::Action::Close => {
+                    tracing::info!(app = %self.name, "closing stream-scoped Steam Big Picture");
+                    if let Err(error) = Process::shell_detached(
+                        butterpollo_session::steam_big_picture::CLOSE_URI,
+                        directory(&self.working),
+                        false,
+                        &self.environment,
+                    ) {
+                        tracing::warn!(%error, app = %self.name, "failed to close Steam Big Picture");
+                    }
+                }
+                butterpollo_session::steam_big_picture::Action::SkipSteamNotRunning => {
+                    tracing::info!(
+                        app = %self.name,
+                        "Steam is no longer running; skipping Steam Big Picture close"
+                    );
+                }
+                _ => {}
+            }
+            if let Some(dir) = self.steam_big_picture_dir.take()
+                && let Err(error) = butterpollo_session::steam_big_picture::Journal::clear(&dir)
+            {
+                tracing::warn!(%error, "could not clear Steam Big Picture recovery journal");
+            }
+        }
         if let Some(child) = self.child.take()
             && let Err(error) = child.stop_graceful(self.exit_timeout)
         {

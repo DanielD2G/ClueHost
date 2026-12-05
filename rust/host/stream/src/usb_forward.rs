@@ -103,6 +103,14 @@ impl Default for UsbForwarding {
     }
 }
 
+impl UsbForwarding {
+    /// Drop the cached USB/IP driver readiness check so a freshly repaired or installed
+    /// `usbip-win2` driver is seen immediately without restarting the host.
+    pub fn invalidate_driver_cache(&self) {
+        *self.checked.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
 #[derive(Default)]
 struct Registry {
     next: u64,

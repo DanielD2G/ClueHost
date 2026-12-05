@@ -33,7 +33,7 @@ pub use focus::{FocusSnapshot, ForegroundCheck, ForegroundVerdict, ProcessScan, 
 
 #[cfg(test)]
 use launch::launch_with_environment;
-pub use launch::{BACKGROUND_ARG, LAUNCH_STOPPED, launch};
+pub use launch::{BACKGROUND_ARG, LAUNCH_STOPPED, STEAM_BIG_PICTURE_ARG, launch};
 use launch::{prep_failure, wait_failure};
 
 pub struct RunningApp {
@@ -83,6 +83,11 @@ pub struct RunningApp {
     /// A game Steam starts, followed through its install folder.
     steam: Option<butterpollo_session::steam::Tracker>,
     steam_check: std::time::Instant,
+    /// Stream-scoped Steam Big Picture state machine (entered before Steam library games,
+    /// closed on terminal app teardown when Steam is still running).
+    steam_big_picture: butterpollo_session::steam_big_picture::State,
+    /// Profile directory holding `steam-big-picture.json` while stream-scoped Big Picture is active.
+    steam_big_picture_dir: Option<std::path::PathBuf>,
     /// A game Playnite starts.
     playnite: Option<crate::playnite::Launch>,
     /// Playnite's fullscreen mode, closed when the app stops.
@@ -332,6 +337,8 @@ impl RunningApp {
             deferred_check: std::time::Instant::now(),
             steam: None,
             steam_check: std::time::Instant::now(),
+            steam_big_picture: butterpollo_session::steam_big_picture::State::default(),
+            steam_big_picture_dir: None,
             playnite: None,
             playnite_fullscreen: false,
             lossless: None,
@@ -395,6 +402,17 @@ impl RunningApp {
         environment: BTreeMap<String, String>,
         cancel: Option<&CommandCancellation>,
         exit_grace: Duration,
+    ) -> Result<Self> {
+        Self::with_environment_cancellable_options(app, environment, cancel, exit_grace, None)
+    }
+    /// As [`Self::with_environment_cancellable_grace`], optionally entering stream-scoped Steam
+    /// Big Picture (persisting a crash journal in `steam_big_picture_dir`) before launching.
+    pub(super) fn with_environment_cancellable_options(
+        app: &App,
+        environment: BTreeMap<String, String>,
+        cancel: Option<&CommandCancellation>,
+        exit_grace: Duration,
+        steam_big_picture_dir: Option<std::path::PathBuf>,
     ) -> Result<Self> {
         let stopped = || cancel.is_some_and(CommandCancellation::requested);
         let mut running = Self::base(app, environment);
@@ -533,6 +551,49 @@ impl RunningApp {
                     )
                 }
                 Err(error) => tracing::warn!(%error, "Game tracking unavailable"),
+            }
+        }
+        if let Some(dir) = steam_big_picture_dir {
+            let app_json = serde_json::to_value(app).unwrap_or(serde_json::Value::Null);
+            let eligible = butterpollo_session::steam_big_picture::should_enter(
+                true,
+                &app_json,
+                false,
+                false,
+                running.launcher_only,
+            );
+            if running
+                .steam_big_picture
+                .on_launch(eligible, running.id, &running.generation)
+                == butterpollo_session::steam_big_picture::Action::Open
+            {
+                let entered_at_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                let journal = butterpollo_session::steam_big_picture::Journal {
+                    app_id: running.id,
+                    generation: running.generation.clone(),
+                    entered_at_ms,
+                };
+                if let Err(error) = journal.write(&dir) {
+                    tracing::warn!(%error, "could not write Steam Big Picture recovery journal");
+                }
+                running.steam_big_picture_dir = Some(dir);
+                tracing::info!(app = %running.name, "entering stream-scoped Steam Big Picture");
+                if let Err(error) = Process::shell_detached(
+                    butterpollo_session::steam_big_picture::OPEN_URI,
+                    directory(&running.working),
+                    false,
+                    &running.environment,
+                ) {
+                    tracing::warn!(%error, app = %running.name, "failed to open Steam Big Picture before launch");
+                    // Clear state and journal since opening failed.
+                    let _ = running.steam_big_picture.on_terminal_teardown(false);
+                    if let Some(journal_dir) = running.steam_big_picture_dir.take() {
+                        let _ =
+                            butterpollo_session::steam_big_picture::Journal::clear(&journal_dir);
+                    }
+                }
             }
         }
         if let Some(commands) = app

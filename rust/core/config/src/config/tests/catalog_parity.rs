@@ -36,6 +36,8 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     assert_eq!(c.nucleus_path(), None);
     assert_eq!(c.nucleus_coop_players(), 4);
     assert_eq!(c.game_exit_grace_secs(), 5);
+    assert_eq!(c.privacy_curtain_mode(), PrivacyCurtainMode::Off);
+    assert!(!c.steam_big_picture());
 }
 
 #[test]
@@ -89,7 +91,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 226);
+    assert_eq!(toml_keys.len(), 229);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -100,7 +102,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
         super::super::catalog_gen::OVERRIDE_ALLOWED.len()
     );
     assert_eq!(generated_overrides, toml_overrides);
-    assert_eq!(generated_overrides.len(), 99);
+    assert_eq!(generated_overrides.len(), 102);
     for key in &generated_overrides {
         assert!(override_allowed(key), "{key}");
         assert!(!retired_name(key), "{key} is retired yet overridable");

@@ -506,6 +506,39 @@ impl Host {
         if let Err(error) = butterpollo_win_io::audio_party_route::recover(&directory) {
             tracing::warn!(%error, "party-audio startup speaker recovery failed");
         }
+        if let Some(journal) = butterpollo_session::steam_big_picture::Journal::read(&directory) {
+            let _ = butterpollo_session::steam_big_picture::Journal::clear(&directory);
+            let steam_running = butterpollo_win_io::steam::is_running();
+            match butterpollo_session::steam_big_picture::State::on_startup_recovery(
+                true,
+                steam_running,
+            ) {
+                butterpollo_session::steam_big_picture::Action::Close => {
+                    tracing::info!(
+                        app_id = journal.app_id,
+                        "recovering from crash during stream-scoped Steam Big Picture; closing Big Picture"
+                    );
+                    if let Ok(env) = butterpollo_win_io::process::user_environment()
+                        && let Err(error) = butterpollo_win_io::process::Process::shell_detached(
+                            butterpollo_session::steam_big_picture::CLOSE_URI,
+                            None,
+                            false,
+                            &env,
+                        )
+                    {
+                        tracing::warn!(%error, "crash-recovery Steam Big Picture close failed");
+                    }
+                }
+                butterpollo_session::steam_big_picture::Action::SkipSteamNotRunning => {
+                    tracing::info!(
+                        app_id = journal.app_id,
+                        "cleared stale Steam Big Picture journal; Steam is not running"
+                    );
+                }
+                _ => {}
+            }
+        }
+        crate::privacy_curtain::PrivacyCurtain::recover_on_startup(&directory);
         let maintain_wake = Arc::new(tokio::sync::Notify::new());
         let device_guests = crate::multiclient::DeviceGuests::default();
         // A launch or a stream that starts ends the maintenance loop's idle wait and wakes the
@@ -595,6 +628,7 @@ impl Host {
             usb: Default::default(),
             quick_suspend: Default::default(),
             curtain: Default::default(),
+            privacy_curtain: Default::default(),
             dvr: Default::default(),
             session: Mutex::new(session),
             session_history,

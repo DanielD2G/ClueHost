@@ -33,6 +33,16 @@ pub(crate) fn registry_string(root: HKEY, key: &str, value: &str) -> Option<Stri
     let length = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
     Some(String::from_utf16_lossy(&buffer[..length])).filter(|s| !s.is_empty())
 }
+/// Whether `steam.exe` is currently running on this PC. Used before sending
+/// `steam://close/bigpicture` so teardown never cold-starts Steam, and by controller
+/// auto-detection.
+pub fn is_running() -> bool {
+    crate::process::processes().is_ok_and(|list| {
+        list.iter()
+            .any(|process| process.name.eq_ignore_ascii_case("steam.exe"))
+    })
+}
+
 /// Steam installations: the installer's and the signed-in user's registry
 /// entries, then the usual folders. The host runs as SYSTEM, so the signed-in user's folders come
 /// from that user's environment, and a folder on a network share is skipped.

@@ -21,6 +21,7 @@ mod neural;
 pub mod pairing;
 mod party_audio;
 mod power;
+mod privacy_curtain;
 mod quick_suspend;
 pub mod radeon;
 pub mod wake;
@@ -158,6 +159,12 @@ pub fn router() -> Router<Shared> {
         .route(
             &path("/session/curtain/dismiss"),
             post(curtain::dismiss).fallback(unknown),
+        )
+        .route(
+            &path("/session/privacy-curtain"),
+            get(privacy_curtain::read)
+                .post(privacy_curtain::toggle)
+                .fallback(unknown),
         )
         .route(&path("/radeon"), get(radeon::read).fallback(unknown))
         .route(
@@ -550,6 +557,8 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         )
         // Stream Doctor 2.0, for a device that may see its stream.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::STREAM_DOCTOR_V2))
+        // Physical monitor privacy curtain read/toggle, for a device that may view or launch.
+        .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
         // While this host can run Nucleus Co-op sessions.
         .chain(coop.then_some(feature::COOP))
         // Where the host installs its own updates; installing needs Host control.

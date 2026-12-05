@@ -298,6 +298,61 @@ export interface UsbAttachment {
   since_unix_ms: number;
   error: string | null;
 }
+export type UsbipHealthStatus = 'healthy' | 'needs_repair' | 'not_installed' | 'restart_required';
+export type UsbipFindingSeverity = 'ok' | 'warning' | 'error';
+export interface UsbipServiceProbe {
+  present: boolean;
+  running: boolean;
+  disabled: boolean;
+  state: string;
+}
+export interface UsbipDevnodeProbe {
+  hardware_id: string;
+  problem_code: number;
+  started: boolean;
+}
+export interface UsbipProbe {
+  usb_forwarding_enabled: boolean;
+  client_exe_path: string | null;
+  client_exe_present: boolean;
+  installed_version: string | null;
+  expected_version: string;
+  ude_service: UsbipServiceProbe;
+  filter_service: UsbipServiceProbe;
+  vhci_devnodes: UsbipDevnodeProbe[];
+  legacy_vhci_leftovers: string[];
+  installer_bundle_present: boolean;
+  active_streams: number;
+  active_usb_attachments: number;
+}
+export interface UsbipFinding {
+  code: string;
+  severity: UsbipFindingSeverity;
+  title: string;
+  detail: string;
+  fixable: boolean;
+}
+export interface UsbipRepairPlan {
+  clean_legacy_leftovers: boolean;
+  enable_ude_service: boolean;
+  restart_vhci_devnode: boolean;
+  run_installer: boolean;
+}
+export interface UsbipDiagnosis {
+  status: UsbipHealthStatus;
+  summary: string;
+  can_repair: boolean;
+  repair_blocked_reason: string | null;
+  findings: UsbipFinding[];
+  plan: UsbipRepairPlan;
+  probe: UsbipProbe;
+}
+export interface UsbipRepairOutcome {
+  repaired: boolean;
+  restart_required: boolean;
+  steps: string[];
+  notes: string[];
+}
 export interface PendingPairing {
   uniqueid: string;
   name: string;

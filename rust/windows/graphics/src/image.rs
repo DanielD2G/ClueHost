@@ -39,6 +39,59 @@ pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
     unsafe { frame.GetSize(&mut width, &mut height)? };
     Ok((width, height))
 }
+
+/// Decode a local image file (PNG, JPEG, BMP, etc.) into top-down 32bpp BGRA pixels,
+/// scaling down proportionally if either edge exceeds `max_dimension`.
+pub fn decode_bgra(path: &Path, max_dimension: u32) -> Result<(u32, u32, Vec<u8>)> {
+    let _com = crate::capture::ComGuard::new()?;
+    let factory = factory()?;
+    let frame = frame(&factory, path)?;
+    // SAFETY: COM is initialised by `_com` for the entire block; all WIC interfaces and buffers
+    // are sized from validated dimensions before `CopyPixels`.
+    unsafe {
+        let (mut src_w, mut src_h) = (0u32, 0u32);
+        frame.GetSize(&mut src_w, &mut src_h)?;
+        anyhow::ensure!(src_w > 0 && src_h > 0, "image has zero dimensions");
+        let max_dim = max_dimension.max(1);
+        let (dst_w, dst_h) = if src_w > max_dim || src_h > max_dim {
+            if src_w >= src_h {
+                let h = ((u64::from(src_h) * u64::from(max_dim)) / u64::from(src_w)).max(1) as u32;
+                (max_dim, h)
+            } else {
+                let w = ((u64::from(src_w) * u64::from(max_dim)) / u64::from(src_h)).max(1) as u32;
+                (w, max_dim)
+            }
+        } else {
+            (src_w, src_h)
+        };
+        let source: IWICBitmapSource = if (dst_w, dst_h) != (src_w, src_h) {
+            let scaler = factory.CreateBitmapScaler()?;
+            scaler.Initialize(&frame, dst_w, dst_h, WICBitmapInterpolationModeFant)?;
+            windows::core::Interface::cast(&scaler)?
+        } else {
+            windows::core::Interface::cast(&frame)?
+        };
+        let converter = factory.CreateFormatConverter()?;
+        converter.Initialize(
+            &source,
+            &GUID_WICPixelFormat32bppBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.,
+            WICBitmapPaletteTypeCustom,
+        )?;
+        let stride = dst_w
+            .checked_mul(4)
+            .context("decoded image stride overflow")?;
+        let byte_len = usize::try_from(stride)
+            .ok()
+            .and_then(|s| s.checked_mul(dst_h as usize))
+            .context("decoded image buffer size overflow")?;
+        let mut pixels = vec![0u8; byte_len];
+        converter.CopyPixels(std::ptr::null(), stride, &mut pixels)?;
+        Ok((dst_w, dst_h, pixels))
+    }
+}
 /// Write `source` (JPEG, PNG, WebP with the Windows codec, ...) to
 /// `destination` as a PNG, replacing it only once the new file is complete.
 pub fn to_png(source: &Path, destination: &Path) -> Result<(u32, u32)> {

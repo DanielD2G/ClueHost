@@ -490,6 +490,9 @@ pub(crate) async fn api(
             | ("POST", "/api/reset-display-device-persistence")
             | ("DELETE", "/api/display/golden")
             | ("POST", "/api/display/terminate_virtual")
+            | ("GET", "/api/privacy-curtain")
+            | ("POST", "/api/privacy-curtain/mode")
+            | ("POST", "/api/privacy-curtain/dismiss")
             | ("GET", "/api/clients/display-layout")
             | ("PUT", "/api/clients/display-layout") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?
@@ -542,6 +545,8 @@ pub(crate) async fn api(
                 session::handle(&h, method.as_str(), path)?
             }
             ("GET", "/api/usb") => json!({"status":true,"devices":h.usb.list()}),
+            ("GET", "/api/usb/doctor") => butterpollo_stream::usb_doctor::status_json(&h)?,
+            ("POST", "/api/usb/doctor/repair") => butterpollo_stream::usb_doctor::repair(&h)?,
             ("POST", "/api/usb/detach") => {
                 let Some(id) = data.get("id").and_then(Value::as_u64) else {
                     anyhow::bail!("id is missing");

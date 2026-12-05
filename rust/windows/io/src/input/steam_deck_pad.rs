@@ -11,10 +11,7 @@ use std::path::Path;
 /// Whether Steam is running on the host, which `auto` needs: without Steam
 /// Input, games that read XInput would not see a Steam Deck controller.
 pub(super) fn steam_running() -> bool {
-    crate::process::processes().is_ok_and(|list| {
-        list.iter()
-            .any(|process| process.name.eq_ignore_ascii_case("steam.exe"))
-    })
+    crate::steam::is_running()
 }
 
 pub(super) struct DeckPad {

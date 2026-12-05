@@ -598,12 +598,14 @@ pub(super) fn prepare_launch_app(
         return fixture.prepare_app(h, app, launch);
     }
     let mut background = false;
+    let mut steam_big_picture = false;
     let mut effective_host_audio = launch.host_audio;
     if launch.role != Role::InputOnly {
         let config = timed("app configuration", || {
             crate::stream::effective_config(h, launch)
         })?;
         background = butterpollo_session::background::enabled(&config);
+        steam_big_picture = config.steam_big_picture();
         effective_host_audio = crate::stream::plays_host_audio(&config, launch);
         if config.boolean("stream_audio", true)
             && config.get("audio_capture_mode", "system") == "system"
@@ -661,13 +663,25 @@ pub(super) fn prepare_launch_app(
         let mut process_args = args.clone();
         process_args.insert("clientName".into(), launch.client.name.clone());
         process_args.insert("clientUuid".into(), launch.client.uuid.clone());
-        // The host decides this, never the client's launch query.
+        // The host decides this, never the client's launch query. Always write an explicit
+        // `"1"` or `"0"` so a per-device/per-app `false` override or Nucleus Co-op launch
+        // overrides a global `steam_big_picture = true` cleanly.
         process_args.remove(crate::process::BACKGROUND_ARG);
+        process_args.remove(crate::process::STEAM_BIG_PICTURE_ARG);
         if background {
             process_args.insert(crate::process::BACKGROUND_ARG.into(), "1".into());
         } else if effective_host_audio {
             process_args.insert("localAudioPlayMode".into(), "1".into());
         }
+        process_args.insert(
+            crate::process::STEAM_BIG_PICTURE_ARG.into(),
+            if steam_big_picture && launch.nucleus.is_none() && !background {
+                "1"
+            } else {
+                "0"
+            }
+            .into(),
+        );
         // The frame limiter's rate, which the stream's display set up, for the managed game
         // files' double limiter warning.
         process_args.remove(crate::game_files::FRAME_LIMIT_ARG);

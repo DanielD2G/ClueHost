@@ -42,6 +42,38 @@ pub(super) fn handle(
             butterpollo_stream::runtime::release_displays(h);
             json!({"status":true})
         }
+        ("GET", "/api/privacy-curtain") => {
+            let mut value = serde_json::to_value(h.privacy_curtain.snapshot(true))?;
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("status".into(), Value::Bool(true));
+            }
+            value
+        }
+        ("POST", "/api/privacy-curtain/dismiss") => {
+            h.privacy_curtain.emergency_dismiss(&h.directory);
+            let mut value = serde_json::to_value(h.privacy_curtain.snapshot(true))?;
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("status".into(), Value::Bool(true));
+            }
+            value
+        }
+        ("POST", "/api/privacy-curtain/mode") => {
+            let raw = data
+                .get("mode")
+                .and_then(Value::as_str)
+                .context("mode is required (off, blank, or poster)")?;
+            let mode = match raw.trim().to_ascii_lowercase().as_str() {
+                "off" => butterpollo_config::config::PrivacyCurtainMode::Off,
+                "blank" => butterpollo_config::config::PrivacyCurtainMode::Blank,
+                "poster" => butterpollo_config::config::PrivacyCurtainMode::Poster,
+                other => anyhow::bail!("unsupported privacy curtain mode: {other}"),
+            };
+            let mut value = serde_json::to_value(h.privacy_curtain.set_mode(mode, &h.directory))?;
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("status".into(), Value::Bool(true));
+            }
+            value
+        }
         ("GET", "/api/clients/display-layout") => butterpollo_stream::remote_display::snapshot(h)?,
         ("PUT", "/api/clients/display-layout") => {
             butterpollo_stream::remote_display::save(h, data)?
