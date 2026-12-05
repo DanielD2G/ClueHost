@@ -71,6 +71,8 @@ public class StreamSettings extends NightjarActivity {
     static final String HOST_DISPLAY_KEY = "host_display_location";
     /** A saved PC's PyroWave frame pace, opened from Debug › Diagnostics. */
     static final String PACE_CALIBRATION_KEY = "pace_calibration";
+    /** Opens the interactive 3-step HDR display calibration screen. */
+    static final String HDR_CALIBRATION_KEY = "hdr_calibration";
     /** The Automatic bitrate switch: stores nothing itself, it shows and sets whether the bitrate is the user's. */
     static final String AUTOMATIC_BITRATE_KEY = "automatic_bitrate";
     // Top-level screen keys (preferences_root.xml) and the preference categories each one shows. The last one

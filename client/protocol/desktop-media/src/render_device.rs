@@ -247,6 +247,7 @@ mod tests {
                 refresh_reported: true,
             },
             display_luminance: None,
+            hdr_calibration: None,
             pacing: PacingMode::Immediate,
             vrr: false,
             hardware: crate::media::Hardware::None,

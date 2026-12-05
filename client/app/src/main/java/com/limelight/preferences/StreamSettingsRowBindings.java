@@ -471,6 +471,13 @@ final class StreamSettingsRowBindings {
             fragment.startActivity(new Intent(fragment.getActivity(), com.limelight.LatencyBenchmarkActivity.class));
             return true;
         });
+        Preference hdrCalibration = fragment.findPreference(StreamSettings.HDR_CALIBRATION_KEY);
+        if (hdrCalibration != null) {
+            hdrCalibration.setOnPreferenceClickListener(preference -> {
+                fragment.startActivity(new Intent(fragment.getActivity(), com.limelight.HdrCalibrationActivity.class));
+                return true;
+            });
+        }
         // Set before the search descriptions are read: the tests' names find the row.
         Preference networkTests = fragment.findPreference(StreamSettings.NETWORK_TESTS_KEY);
         networkTests.setSummary(networkTestsSummary(activity));

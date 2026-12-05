@@ -363,7 +363,7 @@ fn every_marked_text_has_an_entry_in_every_language() {
 const SAME_IN_ENGLISH: &[&str] = &[
     "Xbox", "PlayStation", "Nintendo", "HDR", "CPU", "GPU", "Guide", "Start", "Radeon Anti-Lag", "Radeon Chill", "Radeon Boost",
     "Radeon Image Sharpening", "Enhanced Sync", "Frame Rate Target Control", "AMD Fluid Motion Frames", "Radeon Super Resolution",
-    "Rubylight {}", "NVIDIA GameStream", "Nightjar {}", "{} %", "Ctrl", "Shift", "Ctrl+F", "V-Sync", "{} ms", "{} fps", "OK",
+    "Rubylight {}", "NVIDIA GameStream", "Nightjar {}", "{} %", "Ctrl", "Shift", "Ctrl+F", "V-Sync", "{} ms", "{} fps", "{} nits", "OK",
     "Share / Misc", "PIN", "Co-op", "Enter", "Del", "{} s", "{} min", "Stereo", "Codec", "Back / Select", "Software", "Video", "Audio",
     "Jitter", "Offline", "PCs", "Streaming", "App", "Relay (DERP)", "Store", "Bitrate", "Debug", "Headset", "Overlay",
     "Frame pacing", "Input-only", "Mouse", "Display ({} Hz)", "X / West", "Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4", "Type",

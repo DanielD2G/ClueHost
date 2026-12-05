@@ -495,11 +495,12 @@ impl SessionThread<'_> {
             let checks_started = Instant::now();
             require_hdr_source(&s, || raw_image.gpu.display_in_hdr(), true)?;
             let frame_checks = checks_started.elapsed();
-            // Check whether the enhancement choice or device changed before
-            // pacing, repeat deferral and backpressure, without running GPU
-            // inference on frames that will be deferred or dropped.
+            // Check whether a format-changing enhancement transition (RTX HDR)
+            // is pending before pacing, repeat deferral and backpressure.
+            // RTX Video toggles preserve pixel format and swap via GPU fence
+            // without tearing down the encoder.
             rebuild_encoder |=
-                enhancer.will_change(&s, &runtime_config, runtime_revision, &raw_image);
+                enhancer.will_change_format(&s, &runtime_config, runtime_revision, &raw_image);
             // Resolution changes or DXGI loss can recreate the capture device.
             // Check D3D11 device identity only here: an enhancer (RTX Video /
             // RTX HDR) can output an NT-handle shared texture from a non-shared
@@ -597,8 +598,13 @@ impl SessionThread<'_> {
                 // EncoderCreate so live toggles do not fire a false Phase::Picture stall.
                 progress.mark(crate::stall_watch::Phase::EncoderCreate);
             }
-            let (mut image, enhancement_changed) =
+            let (mut image, enhancement) =
                 enhancer.apply(&s, &runtime_config, runtime_revision, raw_image.clone());
+            if enhancement.refreshed {
+                // Static-desktop repeats must encode the freshly toggled or
+                // retuned texture instead of reusing the previous frame.
+                last_image = None;
+            }
             if m.sync_hdr_state(
                 &s,
                 &mut stream,
@@ -614,7 +620,7 @@ impl SessionThread<'_> {
                 runtime_revision = runtime_revision.wrapping_add(1);
                 applied_luminance = None;
             }
-            if enhancement_changed
+            if enhancement.requires_rebuild
                 || (!rebuild_encoder
                     && encoder
                         .as_ref()

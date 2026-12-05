@@ -23,6 +23,7 @@ pub mod full_chroma;
 pub mod game_info;
 pub mod gamepad_constants;
 pub mod glass_probe;
+pub mod hdr_calibration;
 pub mod health;
 pub mod hosts;
 pub mod http;

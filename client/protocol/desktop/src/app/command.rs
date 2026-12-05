@@ -363,6 +363,26 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
                 self.latency_bench.stop();
                 self.launcher.latency_bench = self.latency_bench.state();
             }
+            Command::SaveHdrCalibration(volume) => {
+                self.launcher.hdr_calibration_store.set(
+                    &self.launcher.current_display_id,
+                    &self.launcher.current_display_name,
+                    volume,
+                );
+                match self.store.save_hdr_calibrations(&self.launcher.hdr_calibration_store) {
+                    Ok(()) => self.launcher.toast(tr("HDR calibration saved.")),
+                    Err(e) => self.launcher.message(tr("Could not save HDR calibration"), e.to_string()),
+                }
+            }
+            Command::ClearHdrCalibration => {
+                self.launcher
+                    .hdr_calibration_store
+                    .remove(&self.launcher.current_display_id);
+                match self.store.save_hdr_calibrations(&self.launcher.hdr_calibration_store) {
+                    Ok(()) => self.launcher.toast(tr("HDR calibration cleared.")),
+                    Err(e) => self.launcher.message(tr("Could not save HDR calibration"), e.to_string()),
+                }
+            }
             // Android's Export latency CSV: the last stream's file, saved where the dialog says.
             Command::ExportLatencyCsv => {
                 if !self.store.dir().join("statistics").join(stream::LATENCY_CSV).is_file() {

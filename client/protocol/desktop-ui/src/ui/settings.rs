@@ -216,6 +216,8 @@ pub(super) struct SectionsCtx<'a, 'h> {
     /// Settings' Restart now, after a change to or from a Mac's Own Space.
     pub(super) restart: bool,
     pub(super) open_page: Option<Screen>,
+    pub(super) open_hdr_calibration: bool,
+    pub(super) hdr_calibration_summary: String,
     pub(super) probe_device: usize,
     pub(super) gpu_mode: bool,
     pub(super) ten_bit: bool,
@@ -683,6 +685,7 @@ impl Launcher {
         let (mut open_controllers, mut open_help) = (None, false);
         let mut restart = false;
         let mut open_page: Option<Screen> = None;
+        let open_hdr_cal;
         {
             if searching {
                 ui.label(RichText::new(trf("Results for “{}”", &[&self.settings_view.query.trim()])).font(semibold(text::SECTION)).color(PAPER));
@@ -734,6 +737,11 @@ impl Launcher {
                 open_help,
                 restart,
                 open_page,
+                open_hdr_calibration: false,
+                hdr_calibration_summary: hdr_calibration::summary_for_display(
+                    &self.hdr_calibration_store,
+                    &self.current_display_id,
+                ),
                 probe_device,
                 gpu_mode,
                 ten_bit,
@@ -758,6 +766,7 @@ impl Launcher {
             open_help = ctx.open_help;
             restart = ctx.restart;
             open_page = ctx.open_page;
+            open_hdr_cal = ctx.open_hdr_calibration;
             self.hdr_display = ctx.hdr_display;
             self.settings_view.hdr_probed = ctx.hdr_probed;
             rows.finish(ui);
@@ -823,6 +832,10 @@ impl Launcher {
         if let Some(page) = open_page {
             commands.push(Command::SaveSettings);
             self.open(page);
+        }
+        if open_hdr_cal {
+            commands.push(Command::SaveSettings);
+            self.open_hdr_calibration();
         }
     }
 

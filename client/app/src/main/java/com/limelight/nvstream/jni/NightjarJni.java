@@ -507,7 +507,14 @@ public final class NightjarJni {
         return nativeUriCall(request);
     }
 
+    public static String hdrCalibrationCall(String request) {
+        ensureLibraryLoaded();
+        return nativeHdrCalibrationCall(request);
+    }
+
     private static native String nativeCapabilitiesCall(String request);
 
     private static native String nativeUriCall(String request);
+
+    private static native String nativeHdrCalibrationCall(String request);
 }

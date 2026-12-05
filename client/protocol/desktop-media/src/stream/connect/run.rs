@@ -73,6 +73,7 @@ pub(crate) fn connect(
         rate_change: rate_change::asked_at_launch(role),
         clipboard_sync: settings.clipboard_sync && role != AppRole::RemoteMonitor,
         display_luminance: plan.display_luminance,
+        hdr_calibration: plan.hdr_calibration,
         rtx_hdr: settings.rtx_hdr,
         rtx_video: settings.rtx_video,
         hdr_static_only: settings.hdr_format.static_metadata_only(),

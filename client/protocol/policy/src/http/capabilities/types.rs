@@ -160,10 +160,13 @@ pub enum Feature {
     AeadAudio,
     /// Client-acknowledged long-term reference frames (`LtrAckVersion >= 1`, `rlLtrAck=1`).
     AckedLtr,
+    /// Client-calibrated HDR display luminance volume (`HdrCalibrationVersion >= 1`,
+    /// `rlHdrMinMillinits`, `rlHdrPeakNits`, `rlHdrMaxFallNits`).
+    HdrCalibration,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 69] = [
+    pub const ALL: [Feature; 70] = [
         Feature::Permissions,
         Feature::OtpPairing,
         Feature::Clipboard,
@@ -233,6 +236,7 @@ impl Feature {
         Feature::ChaChaCipher,
         Feature::AeadAudio,
         Feature::AckedLtr,
+        Feature::HdrCalibration,
     ];
 }
 
@@ -434,4 +438,6 @@ pub struct Evidence {
     pub session_ciphers: i32,
     /// -1 without `LtrAckVersion`: the host does not mark LTR frames for `0x0350` acks.
     pub ltr_ack_version: i32,
+    /// -1 without `HdrCalibrationVersion`: the host does not accept `rlHdr*` calibration volume launch params.
+    pub hdr_calibration_version: i32,
 }

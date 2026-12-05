@@ -256,3 +256,45 @@ fn cached_enhancement_reuses_static_desktop_cursor_updates() {
     assert!(!active::can_reuse_cached(false, 7, 8, false));
     assert!(!active::can_reuse_cached(false, 0, 0, false));
 }
+
+#[test]
+fn format_change_predicate_allows_zero_rebuild_rtx_video_toggles() {
+    use nvidia_enhance::{Enhancement, enhancement_transition_changes_format};
+    assert!(!enhancement_transition_changes_format(
+        Enhancement::None,
+        Enhancement::RtxVideo
+    ));
+    assert!(!enhancement_transition_changes_format(
+        Enhancement::RtxVideo,
+        Enhancement::None
+    ));
+    assert!(enhancement_transition_changes_format(
+        Enhancement::None,
+        Enhancement::RtxHdr
+    ));
+    assert!(enhancement_transition_changes_format(
+        Enhancement::RtxHdr,
+        Enhancement::None
+    ));
+    assert!(enhancement_transition_changes_format(
+        Enhancement::RtxVideo,
+        Enhancement::RtxHdr
+    ));
+}
+
+#[test]
+fn video_loop_uses_zero_rebuild_swap_for_rtx_video_and_marks_encoder_create_on_switch() {
+    let run_src = include_str!("../stream/video/run.rs").replace("\r\n", "\n");
+    assert!(
+        run_src.contains("enhancer.will_change_format("),
+        "run.rs must gate pre-admission rebuild on format-changing enhancement transitions"
+    );
+    assert!(
+        run_src.contains("if enhancement.requires_rebuild"),
+        "run.rs must trigger post-apply encoder rebuild only when requires_rebuild or shareability demands it"
+    );
+    assert!(
+        run_src.contains("if enhancement.refreshed"),
+        "run.rs must clear last_image when enhancement switches or scale/strength changes so static frames re-encode"
+    );
+}

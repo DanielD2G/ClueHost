@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 use anyhow::{Result, bail};
 use rubylight_protocol::{
     audio_ext, clipboard_sync, controller_identity, cursor_shape, fec_gf16, fec_report, frame_warp,
-    frame_warp_v2, hdr, keyboard_layout, launch_curtain, party_audio, pen, pipeline_rates,
-    quick_suspend, rate_change, session_cipher, stream_dvr, text_input, transport_feedback, usb,
-    video_packet,
+    frame_warp_v2, hdr, hdr_calibration, keyboard_layout, launch_curtain, party_audio, pen,
+    pipeline_rates, quick_suspend, rate_change, session_cipher, stream_dvr, text_input,
+    transport_feedback, usb, video_packet,
 };
 
 pub use rubylight_protocol::fec_report::FecChoice;
@@ -159,6 +159,9 @@ pub struct Offered {
     pub session_ciphers: u8,
     /// `LtrAckVersion`: host honours `rlLtrAck=1` to mark LTR frames for `0x0350` acks.
     pub ltr_ack: bool,
+    /// `HdrCalibrationVersion`: host honours `rlHdrMinMillinits`, `rlHdrPeakNits`, and
+    /// `rlHdrMaxFallNits` launch options for virtual display HDR EDID volume and tone mapping.
+    pub hdr_calibration: bool,
 }
 
 impl Offered {
@@ -197,6 +200,7 @@ impl Offered {
         pake_pairing: false,
         session_ciphers: 0,
         ltr_ack: false,
+        hdr_calibration: false,
     };
 
     /// The serverinfo elements of what is offered, in a fixed order; none for
@@ -334,6 +338,12 @@ impl Offered {
             fields.push((
                 session_cipher::LTR_ACK_SERVERINFO_FIELD,
                 session_cipher::LTR_ACK_SERVERINFO_VERSION.to_string(),
+            ));
+        }
+        if self.hdr_calibration {
+            fields.push((
+                hdr_calibration::SERVERINFO_FIELD,
+                hdr_calibration::SERVERINFO_VERSION.to_string(),
             ));
         }
         fields

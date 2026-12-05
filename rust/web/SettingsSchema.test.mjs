@@ -776,6 +776,7 @@ test('RTX HDR and RTX Video settings show only where the host offers them, with 
     ['rtx_hdr_middle_gray', 'rtx_hdr', 50],
     ['rtx_video', 'rtx_video', false],
     ['rtx_video_intensity', 'rtx_video', 100],
+    ['rtx_video_scale', 'rtx_video', 100],
   ];
   for (const [key, name, fallback] of expected) {
     const setting = settings.get(key);
@@ -997,7 +998,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 225);
+  assert.equal(parts.length, 226);
 });
 
 test('stream-scoped Steam Big Picture and physical monitor privacy curtain default off and are overridable', () => {

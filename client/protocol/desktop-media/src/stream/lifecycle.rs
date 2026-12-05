@@ -29,6 +29,13 @@ impl Streaming {
                 interval_ms: 1000,
             }));
         }
+        if facts.display_caps
+            && connecting.settings.hdr
+            && facts.role != AppRole::InputOnly
+            && let Some(calibrated) = connecting.plan.hdr_calibration
+        {
+            let _ = session.send(ClientMessage::DisplayCaps(calibrated.to_display_caps()));
+        }
         let quick_suspend = quick_suspend::QuickSuspend::new(facts.quick_suspend);
         // Without the request the PC sends no notices, so the keyboard stays as the user leaves it.
         if facts.text_input

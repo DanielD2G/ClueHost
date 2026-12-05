@@ -1,14 +1,26 @@
-// RTX Video enhancement of an HDR (FP16 scRGB) picture through NVIDIA's SDR
-// model, at the capture's own size. Ported in part from Foundation Sunshine's
-// DLSS NR HDR filter (AlkaidLab/foundation-sunshine, GPL-3.0,
-// src/platform/windows/image_enhancement/dlss_nr/hdr_filter.cpp): the model
-// sees an SDR proxy normalized around 203-nit white with highlights
-// compressed, and the resolve pass adds back only the bounded change the
-// model made, decoded from the exact quantized proxy, so an unchanged proxy
-// leaves the original pixel exactly as it was.
+// RTX Video enhancement proxy and matched-sample residual resolve for SDR
+// (when scaled below 100%) and native FP16 scRGB HDR (50-100% processing
+// scale). Ported from Foundation Sunshine's pre-encode proxy/resolve shader
+// (AlkaidLab/foundation-sunshine, GPL-3.0,
+// src/platform/windows/image_enhancement/dlss_nr/hdr_filter.cpp):
+// - Prepare downsamples with a 4-tap bilinear footprint (or exact Load at 1:1)
+//   and normalizes FP16 HDR around 203-nit white into a BGRA8 proxy.
+// - Resolve samples both the quantized proxy and model output with identical
+//   coordinates so an unchanged model output yields a zero residual,
+//   preserving crisp native text, signed scRGB values, and HDR highlights.
 Texture2D<float4> original : register(t0);
 Texture2D<float4> proxy : register(t1);
 Texture2D<float4> enhanced : register(t2);
+SamplerState linear_clamp : register(s0);
+
+cbuffer Settings : register(b0) {
+  uint source_width;
+  uint source_height;
+  uint model_width;
+  uint model_height;
+  uint is_hdr;
+  uint3 padding;
+};
 
 float3 decode(float3 c) {
   return lerp(c / 12.92, pow(max((c + 0.055) / 1.055, 0), 2.4), step(0.04045, c));
@@ -22,16 +34,33 @@ float proxy_scale(float3 c) { return 2.5375 + max(0, max(c.r, max(c.g, c.b))); }
 float4 vertex(uint id : SV_VertexID) : SV_Position {
   return float4(id == 2 ? 3 : -1, id == 1 ? 3 : -1, 0, 1);
 }
-// The SDR proxy the model enhances (BGRA8 target).
+
+// The BGRA8 proxy the model enhances (at model_width x model_height).
 float4 prepare(float4 position : SV_Position) : SV_Target {
-  float3 c = original.Load(int3(uint2(position.xy), 0)).rgb;
-  return float4(saturate(encode(max(c, 0) / proxy_scale(c))), 1);
+  float2 uv = position.xy / float2(model_width, model_height);
+  float3 c;
+  if (source_width == model_width && source_height == model_height) {
+    c = original.Load(int3(uint2(position.xy), 0)).rgb;
+  } else {
+    // Four bilinear taps cover the low-resolution pixel footprint (50-100%).
+    float2 d = 0.25 / float2(model_width, model_height);
+    c = (original.SampleLevel(linear_clamp, uv + float2(-d.x, -d.y), 0).rgb
+       + original.SampleLevel(linear_clamp, uv + float2(d.x, -d.y), 0).rgb
+       + original.SampleLevel(linear_clamp, uv + float2(-d.x, d.y), 0).rgb
+       + original.SampleLevel(linear_clamp, uv + d, 0).rgb) * 0.25;
+  }
+  return float4(is_hdr ? saturate(encode(max(c, 0) / proxy_scale(c))) : c, 1);
 }
-// The original FP16 pixel with the model's bounded change added back.
+
+// The native-resolution pixel with the model's matched-sample residual added back.
 float4 resolve(float4 position : SV_Position) : SV_Target {
-  int3 at = int3(uint2(position.xy), 0);
-  float4 source = original.Load(at);
-  float3 delta = decode(enhanced.Load(at).rgb) - decode(proxy.Load(at).rgb);
-  float3 result = clamp(source.rgb + clamp(delta, -0.25, 0.25) * proxy_scale(source.rgb), -65504, 65504);
+  float4 source = original.Load(int3(uint2(position.xy), 0));
+  float2 uv = position.xy / float2(source_width, source_height);
+  float3 before = proxy.SampleLevel(linear_clamp, uv, 0).rgb;
+  float3 after = enhanced.SampleLevel(linear_clamp, uv, 0).rgb;
+  float3 delta = decode(after) - decode(before);
+  float3 result = is_hdr
+      ? clamp(source.rgb + clamp(delta, -0.25, 0.25) * proxy_scale(source.rgb), -65504, 65504)
+      : saturate(encode(max(decode(source.rgb) + delta, 0)));
   return float4(all(isfinite(result)) ? result : source.rgb, source.a);
 }

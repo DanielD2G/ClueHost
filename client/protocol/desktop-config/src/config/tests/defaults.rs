@@ -549,3 +549,25 @@ fn play_over_the_internet_is_on_by_default_and_in_old_files() {
     let old: HostRecord = serde_json::from_str(r#"{"address":"192.0.2.1"}"#).unwrap();
     assert!(old.internet_play.is_none());
 }
+
+#[test]
+fn hdr_calibrations_store_round_trips_per_display() {
+    let dir = std::env::temp_dir().join(format!("nightjar-hdr-cal-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::at(dir.clone()).unwrap();
+    assert!(store.hdr_calibrations().displays.is_empty());
+
+    let mut cal = nightjar_policy::hdr_calibration::CalibrationStore::default();
+    let vol = rubylight_protocol::hdr_calibration::HdrCalibrationVolume {
+        min_millinits: 0,
+        peak_nits: 1600,
+        max_fall_nits: 450,
+    };
+    cal.set("external:LG C4", "LG C4", vol);
+    store.save_hdr_calibrations(&cal).unwrap();
+
+    let reloaded = store.hdr_calibrations();
+    assert_eq!(reloaded.get("external:LG C4"), Some(vol));
+    assert!(reloaded.get("external:Other").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -372,6 +372,42 @@ impl Store {
         self.write(&self.dir.join("profiles.json"), profiles)
     }
 
+    pub fn hdr_calibrations(&self) -> nightjar_policy::hdr_calibration::CalibrationStore {
+        let path = self.dir.join("hdr-calibration.json");
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return nightjar_policy::hdr_calibration::CalibrationStore::default();
+            }
+            Err(e) => {
+                eprintln!(
+                    "nightjar: cannot read {} ({e}); it is left as it is",
+                    path.display()
+                );
+                self.leave_as_it_is(&path);
+                return nightjar_policy::hdr_calibration::CalibrationStore::default();
+            }
+        };
+        match nightjar_policy::hdr_calibration::CalibrationStore::from_json(&text) {
+            Some(store) => store,
+            None => {
+                eprintln!(
+                    "nightjar: ignoring unreadable {}; it is left as it is",
+                    path.display()
+                );
+                self.leave_as_it_is(&path);
+                nightjar_policy::hdr_calibration::CalibrationStore::default()
+            }
+        }
+    }
+
+    pub fn save_hdr_calibrations(
+        &self,
+        calibrations: &nightjar_policy::hdr_calibration::CalibrationStore,
+    ) -> std::io::Result<()> {
+        self.write(&self.dir.join("hdr-calibration.json"), calibrations)
+    }
+
     pub fn controller_mappings(&self) -> BTreeMap<String, crate::gamepad_types::Mapping> {
         let mut mappings: BTreeMap<String, crate::gamepad_types::Mapping> =
             self.read_or_keep_readable("controllers.json", keep_readable_controller_mappings);

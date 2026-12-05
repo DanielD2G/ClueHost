@@ -69,6 +69,7 @@ public class SettingsKeysTest {
             "game_info_steamgriddb", "game_info_igdb_client_id", "game_info_igdb_client_secret",
             "network_tests",
             StreamSettings.PACE_CALIBRATION_KEY,
+            StreamSettings.HDR_CALIBRATION_KEY,
             StreamSettings.SHARP_COLOR_KEY, StreamSettings.CONTROLLERS_KEY,
             "simple_screen", "simple_back_to_recommended",
             StreamSettings.AUTOMATIC_BITRATE_KEY,

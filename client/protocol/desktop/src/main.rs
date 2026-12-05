@@ -21,6 +21,7 @@ mod demo_driver;
 mod font_loader;
 mod game_info;
 mod gui;
+mod hdr_calibration_render;
 mod hosts;
 mod hotkey_sdl;
 mod input_source;
@@ -82,6 +83,7 @@ struct App {
     hosts: Hosts,
     launcher: Launcher,
     latency_bench: latency_bench::Bench,
+    hdr_cal_painter: hdr_calibration_render::Painter,
     pads: Gamepads,
     pad_poll: PadPoll,
     pad_activity: stream::direct_motion::PadActivity,
@@ -445,6 +447,14 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
     let mut launcher = Launcher::new(settings.clone(), profiles, store.shortcuts(), display);
     launcher.hdr_display = sdl::display_hdr_capable(window, renderer);
     launcher.profiles.screen = screen_of(window);
+    launcher.hdr_calibration_store = store.hdr_calibrations();
+    if let Some(screen) = &launcher.profiles.screen {
+        launcher.current_display_id = screen.id.clone();
+        launcher.current_display_name = screen.name.clone();
+    } else {
+        launcher.current_display_id = format!("display:{}x{}", display.width, display.height);
+        launcher.current_display_name = format!("{}x{}", display.width, display.height);
+    }
     // SAFETY: a live window.
     launcher.fullscreen_modes = fullscreen_modes(unsafe { SDL_GetDisplayForWindow(window) });
     // The System theme's light or dark; SDL tells of a change (SDL_EVENT_SYSTEM_THEME_CHANGED).
@@ -596,6 +606,7 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         hosts,
         launcher,
         latency_bench: Default::default(),
+        hdr_cal_painter: Default::default(),
         pads,
         pad_poll: PadPoll::default(),
         pad_activity: Default::default(),

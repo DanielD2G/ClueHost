@@ -155,6 +155,7 @@ pub mod fec_gf16;
 pub mod frame_warp;
 pub mod framegen;
 pub mod hdr;
+pub use rubylight_protocol::hdr_calibration;
 pub mod hdr_dynamic;
 pub mod hdr_static_sei;
 pub mod host_timing;

@@ -120,6 +120,10 @@ pub enum Command {
     StartLatencyBenchmark,
     /// The latency benchmark page's Stop, or leaving the page.
     StopLatencyBenchmark,
+    /// Save the calibrated HDR display luminance volume for the current display.
+    SaveHdrCalibration(nightjar_policy::hdr_calibration::HdrCalibrationVolume),
+    /// Remove any saved HDR calibration for the current display.
+    ClearHdrCalibration,
     /// Check that the PC answers at its saved address (the details page's remote access test).
     RemoteCheck(u64),
     /// Read a PC's app list if it was never read: Home's Play starts from it.
@@ -218,6 +222,8 @@ pub enum Screen {
     /// Settings → Advanced → Latency benchmark: this device's display, input, timer and decoder
     /// timing without a PC (`latency_bench`).
     LatencyBenchmark,
+    /// Settings → Video → HDR display calibration: interactive 3-step PQ/HDR clip patterns.
+    HdrCalibration,
 }
 
 impl Screen {
@@ -227,7 +233,7 @@ impl Screen {
             Self::Home | Self::AllGames | Self::Game { .. } => Self::Home,
             Self::Hosts | Self::Apps(_) | Self::HostDetails(_) | Self::Files(_) | Self::HostSettings(_) | Self::AppSettings(_) => Self::Hosts,
             Self::Settings | Self::Profiles | Self::ProfileSettings(_) | Self::Controllers | Self::Shortcuts | Self::StreamHotkeys
-            | Self::About | Self::LatencyBenchmark => Self::Settings,
+            | Self::About | Self::LatencyBenchmark | Self::HdrCalibration => Self::Settings,
             Self::Help => Self::Help,
         }
     }
@@ -240,7 +246,7 @@ impl Screen {
             Self::Profiles | Self::HostSettings(_) => crate::network::Pace::Live,
             Self::Home | Self::AllGames | Self::Game { .. } | Self::Hosts | Self::Apps(_) | Self::HostDetails(_) | Self::Files(_)
             | Self::Settings | Self::AppSettings(_) | Self::ProfileSettings(_) | Self::Controllers | Self::Shortcuts
-            | Self::StreamHotkeys | Self::Help | Self::About | Self::LatencyBenchmark => crate::network::Pace::Idle,
+            | Self::StreamHotkeys | Self::Help | Self::About | Self::LatencyBenchmark | Self::HdrCalibration => crate::network::Pace::Idle,
         }
     }
 

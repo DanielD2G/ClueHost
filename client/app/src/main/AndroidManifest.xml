@@ -265,6 +265,12 @@
         <activity android:name=".preferences.KeyboardShortcutsActivity" android:exported="false" android:resizeableActivity="true" />
         <activity android:name=".preferences.StreamHotkeysActivity" android:exported="false" android:resizeableActivity="true" />
         <activity android:name=".LatencyBenchmarkActivity" android:exported="false" android:resizeableActivity="true" />
+        <activity
+            android:name=".HdrCalibrationActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Nightjar.Stream"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
         <activity android:name=".HelpTopicsActivity" android:exported="false" android:resizeableActivity="true" />
         <activity android:name=".preferences.GpuDriverSettings" android:exported="false" android:resizeableActivity="true" />
         <activity

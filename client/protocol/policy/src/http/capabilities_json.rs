@@ -223,6 +223,10 @@ impl Evidence {
             "ltrAckVersion".into(),
             Value::from(self.ltr_ack_version),
         );
+        map.insert(
+            "hdrCalibrationVersion".into(),
+            Value::from(self.hdr_calibration_version),
+        );
         if let Some(version) = &self.rust_host_version {
             map.insert("rustHostVersion".into(), Value::from(version.as_str()));
         }
@@ -380,6 +384,7 @@ impl Evidence {
             pairing_pake_version: opt_i32("pairingPakeVersion", -1)?,
             session_ciphers: opt_i32("sessionCiphers", -1)?,
             ltr_ack_version: opt_i32("ltrAckVersion", -1)?,
+            hdr_calibration_version: opt_i32("hdrCalibrationVersion", -1)?,
         })
     }
 }

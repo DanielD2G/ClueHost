@@ -2090,6 +2090,14 @@ desktop_key = "hdr_format"
 advice = "Automatic by default. No Dolby Vision never asks for Dolby Vision (any profile) and keeps HDR10, HDR10+ and HLG as Automatic picks them; HDR10 only asks for plain HDR10 and tells a PC that offers `HdrDynamicControl` to leave out HDR10+ and HDR Vivid (`rlHdrDynamic=0`), while other PCs may still send HDR10+. No Dolby Vision is listed only where the app asks for Dolby Vision, or while it is selected."
 
 [[android_setting]]
+key = "hdr_calibration"
+category = "category_basic_settings"
+tier = "more"
+kind = "action"
+scope = "global"
+advice = "Opens an interactive 3-step HDR display calibration tool (minimum luminance / black floor, 10% window peak brightness, and full-frame sustained luminance). Saves the measured luminance volume per display and sends it to hosts that advertise `HdrCalibrationVersion` (Rubylight 7.4+) to configure virtual display HDR metadata and tone mapping."
+
+[[android_setting]]
 key = "more_video"
 category = "category_more_video"
 tier = "main"

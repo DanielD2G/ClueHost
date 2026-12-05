@@ -59,13 +59,18 @@ test('RTX HDR is an opt-in, RTX Video follows the host until set, and both round
   draft.setFlag('rtx-hdr', true);
   draft.setTristate('rtx-video', 'off');
   draft.app['rtx-video-intensity'] = 40;
+  draft.app['rtx-video-scale'] = 75;
   assert.equal(draft.numberError('rtx-video-intensity'), '');
+  assert.equal(draft.numberError('rtx-video-scale'), '');
   const record = draft.record();
   assert.equal(record['rtx-hdr'], true);
   assert.equal(record['rtx-video'], false);
   assert.equal(record['rtx-video-intensity'], 40);
+  assert.equal(record['rtx-video-scale'], 75);
   draft.app['rtx-video-intensity'] = 101;
   assert.notEqual(draft.numberError('rtx-video-intensity'), '');
+  draft.app['rtx-video-scale'] = 40;
+  assert.notEqual(draft.numberError('rtx-video-scale'), '');
   draft.setTristate('rtx-video', '');
   assert.ok(!('rtx-video' in draft.record()));
 });

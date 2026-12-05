@@ -264,6 +264,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("PairingPakeVersion", Reading::Read),
     ("SessionCiphers", Reading::Read),
     ("LtrAckVersion", Reading::Read),
+    ("HdrCalibrationVersion", Reading::Read),
     ("HostPlatform", Reading::Read),
     ("RustHostInternetPlayVersion", Reading::Read),
     (
@@ -451,7 +452,8 @@ fn expected(feature: Feature) -> Availability {
         | Feature::PakePairing
         | Feature::ChaChaCipher
         | Feature::AeadAudio
-        | Feature::AckedLtr => Supported,
+        | Feature::AckedLtr
+        | Feature::HdrCalibration => Supported,
     }
 }
 

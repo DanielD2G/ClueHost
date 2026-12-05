@@ -71,6 +71,8 @@ import com.limelight.ui.MicButton;
 import com.limelight.ui.OverlayPlacement;
 import com.limelight.ui.StreamGlass;
 import com.limelight.utils.Dialog;
+import com.limelight.utils.HdrBrightness;
+import com.limelight.utils.HdrCalibrationStore;
 import com.limelight.utils.LaunchSource;
 import com.limelight.utils.RedactedLog;
 import com.limelight.utils.UiHelper;
@@ -451,7 +453,8 @@ final class GameStreamUiSetup {
                 .setColorSpace(game.decoderRenderer.getPreferredColorSpace())
                 .setColorRange(game.decoderRenderer.getPreferredColorRange())
                 .setPersistGamepadsAfterDisconnect(!game.prefConfig.multiController)
-                .setDisplayLuminance(smallStream ? null : GameVideoOutput.launchLuminance(game.videoOutput.getVideoDisplay()))
+                .setHdrCalibration(smallStream ? null : HdrCalibrationStore.getForCurrentDisplay(game))
+                .setDisplayLuminance(smallStream ? null : launchLuminanceWithCalibration(game, game.videoOutput.getVideoDisplay()))
                 .build();
 
         game.conn = new NvConnection(
@@ -579,6 +582,14 @@ final class GameStreamUiSetup {
             if (!game.connected) conn.connectingCover = cover;
             screen.showCover(cover);
         }, "Connecting cover").start();
+    }
+
+    private static HdrBrightness launchLuminanceWithCalibration(Game game, Display display) {
+        HdrCalibrationStore.Volume calibrated = HdrCalibrationStore.getForCurrentDisplay(game);
+        if (calibrated != null) {
+            return calibrated.toHdrBrightness();
+        }
+        return GameVideoOutput.launchLuminance(display);
     }
 
     private static Bitmap menuCover(Bitmap cover, int width, int height) {

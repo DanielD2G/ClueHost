@@ -51,6 +51,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
         video_shown: false,
         confirm_replace: false,
         display_luminance: None,
+        hdr_calibration: None,
         bitrate_before_manual: None,
         resume_bitrate_kbps: None,
         resume_quality: None,

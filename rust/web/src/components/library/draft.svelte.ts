@@ -86,6 +86,7 @@ export const NUMBERS: Record<string, { min: number; max?: number }> = {
   'rtx-hdr-saturation': { min: -100, max: 100 },
   'rtx-hdr-middle-gray': { min: 10, max: 100 },
   'rtx-video-intensity': { min: 0, max: 100 },
+  'rtx-video-scale': { min: 50, max: 100 },
 };
 export type NumberKey =
   | 'exit-timeout'
@@ -99,7 +100,8 @@ export type NumberKey =
   | 'rtx-hdr-contrast'
   | 'rtx-hdr-saturation'
   | 'rtx-hdr-middle-gray'
-  | 'rtx-video-intensity';
+  | 'rtx-video-intensity'
+  | 'rtx-video-scale';
 
 /** Choices and free text. An empty value removes the key. */
 export type TextKey =

@@ -359,8 +359,13 @@ impl Prepared {
         if request.prefer_highest && physical && !joining_physical {
             request.refresh = Some(display::highest_refresh(output, turn.before)?.0);
         }
+        let hdr_volume = crate::stream::effective_hdr_calibration(launch, config);
         let virtual_options = display::VirtualOptions {
-            peak_nits: config.integer("hdr_peak_brightness", 1000).clamp(400, 2000) as u32,
+            peak_nits: hdr_volume.map_or_else(
+                || config.integer("hdr_peak_brightness", 1000).clamp(400, 2000) as u32,
+                |volume| u32::from(volume.peak_nits),
+            ),
+            hdr_volume,
             render_adapter: if virtual_mode {
                 crate::win_bridge::configured_render_adapter(config)
             } else {

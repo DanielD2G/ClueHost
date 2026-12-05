@@ -791,6 +791,21 @@ public class HostCapabilitiesTest {
     }
 
     @Test
+    public void hdrCalibrationVersionRoundTripsAndIsCapabilityGated() {
+        HostCapabilities offered = caps("<RustHostVersion>7.4.0</RustHostVersion><HdrCalibrationVersion>1</HdrCalibrationVersion>");
+        assertTrue(offered.has(HDR_CALIBRATION));
+        assertTrue(HostCapabilities.fromJson(offered.toJson()).has(HDR_CALIBRATION));
+
+        for (String version : new String[] {"", "<HdrCalibrationVersion>0</HdrCalibrationVersion>",
+                "<HdrCalibrationVersion>bad</HdrCalibrationVersion>"}) {
+            assertNever(caps("<RustHostVersion>7.3.0</RustHostVersion>" + version), HDR_CALIBRATION);
+        }
+        for (String fixture : new String[] {"sunshine-serverinfo.xml", "apollo-serverinfo.xml", "gamestream-serverinfo.xml"}) {
+            assertNever(TestHosts.fixture(fixture), HDR_CALIBRATION);
+        }
+    }
+
+    @Test
     public void reasonsFitSixtyCharactersInEveryLanguage() {
         for (Locale locale : new Locale[] {Locale.ENGLISH, Locale.GERMAN}) {
             Configuration configuration = new Configuration(RuntimeEnvironment.getApplication().getResources().getConfiguration());

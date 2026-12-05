@@ -123,6 +123,9 @@ final class NvHttpLaunch {
                     .put("max_full_frame_nits", sc.getDisplayLuminance().maxFullFrameNits)
                     .put("estimated_from_ratio", sc.getDisplayLuminance().estimatedFromRatio));
         }
+        if (sc.getHdrCalibration() != null) {
+            j.put("hdr_calibration", sc.getHdrCalibration().toJson());
+        }
         if (sc.getRtxHdr() != null) j.put("rtx_hdr", sc.getRtxHdr().booleanValue());
         if (sc.getRtxVideo() != null) j.put("rtx_video", sc.getRtxVideo().booleanValue());
         return j.toString();
