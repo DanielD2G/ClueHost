@@ -22,7 +22,11 @@ on:
         required: true
         type: string
       build_tests:
-        description: Build and run the host's tests and the Rust tests.
+        description: Build and run the host's tests, the Rust tests and the driver tests.
+        type: boolean
+        default: true
+      host_tests:
+        description: With build_tests, also build and run the host's tests (off for a change that only touches ui/).
         type: boolean
         default: true
       retention_days:
@@ -451,7 +455,7 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DBUILD_WERROR=ON \
-            -DBUILD_TESTS=${{ inputs.build_tests && 'ON' || 'OFF' }} \
+            -DBUILD_TESTS=${{ inputs.build_tests && inputs.host_tests && 'ON' || 'OFF' }} \
             -DBUILD_SUNSHINE_VIRTUAL_DISPLAY_DRIVER=OFF \
             -DBUILD_VIRTUALDISPLAY_PROBE=OFF \
             -DBUILD_VIRTUALDISPLAY_TOOLS=OFF \
@@ -493,7 +497,7 @@ jobs:
           [[ "${reported}" == *" version: ${BUILD_VERSION} commit: "* ]] || { echo "Expected version ${BUILD_VERSION}" >&2; exit 1; }
 
       - name: Test native AMF lifecycle behavior
-        if: inputs.build_tests
+        if: inputs.build_tests && inputs.host_tests
         run: |
           set -euo pipefail
           c++ -std=gnu++23 -O2 -pthread -DSUNSHINE_AMF_LIFECYCLE_STANDALONE -I. \
@@ -501,7 +505,7 @@ jobs:
           ./build/native-amf-lifecycle-test.exe
 
       - name: Run the host tests
-        if: inputs.build_tests
+        if: inputs.build_tests && inputs.host_tests
         run: |
           set -euo pipefail
           ctest --test-dir build --output-on-failure --no-tests=error --parallel 4
