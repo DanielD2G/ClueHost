@@ -271,7 +271,10 @@ async fn the_guest_page_is_its_own_build_and_never_the_consoles() {
         assert_eq!(page.headers["x-frame-options"], "DENY");
         assert_eq!(page.headers["x-content-type-options"], "nosniff");
         assert_eq!(page.headers[header::REFERRER_POLICY], "no-referrer");
-        assert_eq!(page.headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            page.headers[header::CACHE_CONTROL],
+            "no-cache, no-store, must-revalidate"
+        );
     }
     let script = guest(&f, WAN, "GET", "/guest/assets/guest-1.js", &[]).await;
     assert_eq!(script.status, StatusCode::OK);

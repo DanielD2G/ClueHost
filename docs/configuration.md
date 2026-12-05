@@ -1329,7 +1329,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | USB devices: USB forwarding | `usb_forwarding` | `false` | Let permitted devices attach their USB peripherals to this PC during a stream. Requires the usbip-win2 driver. |
 | USB devices: Max USB devices | `usb_max_devices` | `4` | Maximum number of forwarded USB devices connected to this PC at the same time. |
 | Virtual speakers: Keep virtual speakers default | `keep_sink_default` | `true` | Switch back to virtual speakers if Windows or another app changes the default audio device mid-stream. |
-| Virtual speakers: Keep virtual speakers while paused | `hold_sink_while_paused` | `true` | Keep virtual speakers active after a client disconnects while a game is still running, so sound does not burst out of your PC speakers and games keep their audio when you reconnect. |
+| Virtual speakers: Keep virtual speakers while paused | `hold_sink_while_paused` | `true` | Keep virtual speakers active when you disconnect mid-game so audio does not burst out of your PC speakers and games keep sound on reconnect. |
 | Virtual speakers: Auto-install Steam audio drivers | `install_steam_audio_drivers` | `true` | Automatically install Steam Streaming Speakers and Microphone when Steam is present and a stream needs them. |
 | Key remapping: Key remapping (JSON) | `keybindings` | none | Remap incoming keys using paired Windows virtual-key codes in JSON, such as ["0x10", "0xA0"]. |
 

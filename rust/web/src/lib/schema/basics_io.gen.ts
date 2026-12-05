@@ -121,7 +121,7 @@ export const settings: Setting[] = [
   {
     key: 'hold_sink_while_paused',
     label: 'Keep virtual speakers while paused',
-    description: 'Keep virtual speakers active after a client disconnects while a game is still running, so sound does not burst out of your PC speakers and games keep their audio when you reconnect.',
+    description: 'Keep virtual speakers active when you disconnect mid-game so audio does not burst out of your PC speakers and games keep sound on reconnect.',
     details: 'Your original playback device is restored when the game closes or the session ends.',
     category: 'audio',
     group: 'Virtual speakers',
