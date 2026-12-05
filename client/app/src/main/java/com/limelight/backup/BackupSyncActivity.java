@@ -302,6 +302,10 @@ public class BackupSyncActivity extends NightjarActivity {
 
     private void showPreApplyPreviewDialog(String envelope, char[] password,
                                            ClientBackupManager.BackupPreview preview) {
+        if (isFinishing() || isDestroyed()) {
+            Arrays.fill(password, '\0');
+            return;
+        }
         StringBuilder sb = new StringBuilder();
         sb.append(getString(R.string.backup_preview_section_line,
                 getString(R.string.backup_section_preferences),
@@ -455,6 +459,9 @@ public class BackupSyncActivity extends NightjarActivity {
     }
 
     private void showError(String message) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
         new NavigationDialogBuilder(this)
                 .setTitle(R.string.backup_sync_title)
                 .setMessage(message)

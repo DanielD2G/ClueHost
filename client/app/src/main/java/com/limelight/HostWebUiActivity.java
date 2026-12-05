@@ -275,6 +275,12 @@ public class HostWebUiActivity extends NightjarActivity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                Uri target = request != null ? request.getUrl() : null;
+                return target == null || !isAllowedWebUiUrl(target.toString());
+            }
+
+            @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 SslCertificate cert = error != null ? error.getCertificate() : null;
                 boolean allowed = handlePinnedSslError(pinnedCertSha256, cert, handler);

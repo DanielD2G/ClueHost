@@ -22,9 +22,9 @@ import java.util.function.IntConsumer;
 
 /**
  * A PC's options, one list for the PCs screen and for Home. In this order: Open library, Resume and Quit, Join co-op,
- * Shared folders, Pair, one-time PIN, Wake or Sleep, Restart PC, Shut down PC, Update the PC's host, Files, PC settings,
- * Rename, Unpair or Pairing help, then Remove PC last. The screen that shows it decides what each action does; this
- * class only knows what is offered for which state. Home adds its games filter after Open library.
+ * Shared folders, Pair, one-time PIN, Wake or Sleep, Restart PC, Shut down PC, Update the PC's host, Files, Host
+ * administration, PC settings, Rename, Unpair or Pairing help, then Remove PC last. The screen that shows it decides
+ * what each action does; this class only knows what is offered for which state. Home adds its games filter after Open library.
  */
 public final class HostMenu {
     /** How the Sleep, Restart PC or Shut down PC entry appears. */
