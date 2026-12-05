@@ -6,9 +6,7 @@
 //! keyboard (Arrows, Shift+Arrows / PageUp / PageDown coarse, Enter, Escape, R), and
 //! mouse/touch controls.
 
-use nightjar_policy::hdr_calibration::{
-    CalibrationStep, HdrCalibrationVolume, format_volume_summary,
-};
+use nightjar_policy::hdr_calibration::{CalibrationStep, format_volume_summary};
 
 use super::*;
 

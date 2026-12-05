@@ -685,7 +685,7 @@ impl Launcher {
         let (mut open_controllers, mut open_help) = (None, false);
         let mut restart = false;
         let mut open_page: Option<Screen> = None;
-        let mut open_hdr_cal = false;
+        let open_hdr_cal;
         {
             if searching {
                 ui.label(RichText::new(trf("Results for “{}”", &[&self.settings_view.query.trim()])).font(semibold(text::SECTION)).color(PAPER));

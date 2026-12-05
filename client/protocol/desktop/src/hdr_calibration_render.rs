@@ -43,7 +43,7 @@ pub(crate) fn f32_to_f16(value: f32) -> u16 {
 }
 
 /// Pixel-space geometry for the outer comparison patch and inner clip target.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy)]
 pub(crate) struct PatternRects {
     pub(crate) full: SDL_FRect,
     pub(crate) outer: SDL_FRect,
