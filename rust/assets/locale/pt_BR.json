@@ -696,7 +696,9 @@
     "background_stream": "Transmitir em segundo plano (divisor cooperativo, apenas controles)",
     "away_wake_relay": "Relé para acordar à distância (outro dispositivo nesta rede acorda o PC quando você está fora de casa)",
     "game_exit_grace_secs": "Atraso após sair do jogo",
-    "game_exit_grace_secs_desc": "Segundos de espera depois que um jogo monitorado fecha por conta própria antes de encerrar a transmissão. Defina 0 para encerrar imediatamente."
+    "game_exit_grace_secs_desc": "Segundos de espera depois que um jogo monitorado fecha por conta própria antes de encerrar a transmissão. Defina 0 para encerrar imediatamente.",
+    "pairing_pin_popup": "Aviso de PIN de pareamento em tela cheia",
+    "pairing_pin_popup_desc": "Mostra um aviso de PIN grande neste PC quando um dispositivo na rede local pede pareamento, navegável por teclado, toque ou controle XInput. Nunca abre para solicitações da internet nem durante transmissões ativas."
   },
   "index": {
     "description": "O Rubylight é um host de fluxo de jogos auto-hospedado para o Moonlight.",

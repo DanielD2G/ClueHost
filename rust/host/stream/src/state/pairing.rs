@@ -179,6 +179,101 @@ pub fn pairing_from_internet(address: std::net::IpAddr) -> bool {
     crate::network::reach(address) == crate::network::Reach::Wan
 }
 
+/// Evaluate the host full-screen pairing PIN prompt guard and, when allowed, open the
+/// couch-readable prompt for `request_id` (LAN-only, opt-in, never during active streams).
+pub fn maybe_show_pairing_popup(
+    h: &crate::state::Shared,
+    request_id: &str,
+    device_name: &str,
+    peer: std::net::IpAddr,
+) -> butterpollo_session::pairing_popup::PopupEligibility {
+    let enabled = h
+        .config
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .boolean("pairing_pin_popup", false);
+    let from_internet = pairing_from_internet(peer);
+    let active_stream = h
+        .sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .active
+        .values()
+        .any(|s| !s.stopping());
+    let eligibility = butterpollo_session::pairing_popup::should_show_popup(
+        butterpollo_session::pairing_popup::PopupPolicyInput {
+            enabled,
+            from_internet,
+            active_stream,
+            interactive_session: butterpollo_win_io::pairing_popup::interactive_session(),
+        },
+    );
+    if !eligibility.may_show() {
+        if enabled && from_internet {
+            tracing::info!(
+                client = %device_name,
+                %peer,
+                "pairing PIN popup suppressed for internet request; confirm in the web console"
+            );
+        }
+        return eligibility;
+    }
+    let host = h.clone();
+    let id = request_id.to_owned();
+    let shown_name = notice_name(device_name);
+    let source = pairing_source(peer);
+    butterpollo_win_io::pairing_popup::show(
+        id.clone(),
+        shown_name,
+        source,
+        butterpollo_session::pairing_popup::POPUP_TIMEOUT,
+        move |outcome| {
+            apply_popup_outcome(&host, &id, outcome);
+        },
+    );
+    eligibility
+}
+
+/// Apply the user's decision from the host full-screen pairing PIN prompt to `h.pins`.
+pub fn apply_popup_outcome(
+    h: &crate::state::Shared,
+    request_id: &str,
+    outcome: butterpollo_session::pairing_popup::PopupOutcome,
+) {
+    use butterpollo_session::pairing_popup::PopupOutcome;
+    match outcome {
+        PopupOutcome::Approved(pin) => {
+            let pending = h
+                .pins
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(request_id);
+            if let Some(p) = pending {
+                let name = p.name.clone();
+                if p.sender.send((pin, name, None, None)).is_ok() {
+                    tracing::info!(request_id, "pairing PIN approved from host prompt");
+                }
+            }
+        }
+        PopupOutcome::Denied => {
+            let removed = h
+                .pins
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(request_id);
+            if removed.is_some() {
+                tracing::info!(request_id, "pairing request denied from host prompt");
+            }
+        }
+        PopupOutcome::TimedOut | PopupOutcome::Cancelled => {}
+    }
+}
+
+/// Dismiss the host pairing PIN prompt if open for `request_id` (or any request when `None`).
+pub fn dismiss_pairing_popup(request_id: Option<&str>) {
+    butterpollo_win_io::pairing_popup::dismiss(request_id);
+}
+
 fn notice_name(name: &str) -> String {
     let name = butterpollo_crypto::pairing::without_direction_controls(name);
     let mut shown: String = name.chars().take(NOTICE_NAME_CHARS).collect();
@@ -231,5 +326,70 @@ mod tests {
             "sibling IID in same /64 must share refusal cap"
         );
         assert!(!misses.refuses(other_prefix));
+    }
+
+    #[test]
+    fn host_pairing_popup_respects_opt_in_wan_guard_and_applies_outcomes() {
+        use butterpollo_session::pairing_popup::{PopupEligibility, PopupOutcome};
+        let f = crate::state::test_support::Fixture::new();
+        let lan: std::net::IpAddr = "192.168.1.42".parse().unwrap();
+        let wan: std::net::IpAddr = "203.0.113.5".parse().unwrap();
+
+        // Off by default (opt-in).
+        assert_eq!(
+            maybe_show_pairing_popup(&f.host, "req-lan", "TV", lan),
+            PopupEligibility::Disabled
+        );
+
+        // Enabled: WAN peer is still strictly blocked.
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("pairing_pin_popup".into(), "true".into());
+        assert_eq!(
+            maybe_show_pairing_popup(&f.host, "req-wan", "Remote", wan),
+            PopupEligibility::BlockedWan
+        );
+
+        // Approved outcome delivers PIN to pending oneshot channel.
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        f.host.pins.lock().unwrap().insert(
+            "req-approve".into(),
+            PendingPin {
+                name: "Shield TV".into(),
+                certificate: "cert".into(),
+                address: lan,
+                created: Instant::now(),
+                sender: tx,
+            },
+        );
+        apply_popup_outcome(
+            &f.host,
+            "req-approve",
+            PopupOutcome::Approved("7391".into()),
+        );
+        let (pin, name, perm, approver) = rx.blocking_recv().unwrap();
+        assert_eq!(pin, "7391");
+        assert_eq!(name, "Shield TV");
+        assert_eq!(perm, None);
+        assert_eq!(approver, None);
+
+        // Denied outcome removes pending entry and closes the sender.
+        let (tx2, rx2) = tokio::sync::oneshot::channel();
+        f.host.pins.lock().unwrap().insert(
+            "req-deny".into(),
+            PendingPin {
+                name: "Phone".into(),
+                certificate: "cert".into(),
+                address: lan,
+                created: Instant::now(),
+                sender: tx2,
+            },
+        );
+        apply_popup_outcome(&f.host, "req-deny", PopupOutcome::Denied);
+        assert!(f.host.pins.lock().unwrap().get("req-deny").is_none());
+        assert!(rx2.blocking_recv().is_err());
     }
 }

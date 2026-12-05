@@ -50,6 +50,10 @@ pub enum Action {
     StopSessions,
     /// Quit the running app, as the console's close button does.
     QuitApp,
+    /// Set the active stream's live bitrate directly (in kbps).
+    SetBitrateKbps(u32),
+    /// Adjust the active stream's live bitrate by a signed delta (in kbps).
+    AdjustBitrateKbps(i32),
     /// Look for a newer release and say what was found.
     CheckUpdates,
     /// Save the settings, without secrets, to the user's Documents folder.
@@ -278,6 +282,8 @@ struct Shown {
     summary: Option<String>,
     /// The app whose launch failed, while it is still the running app.
     failed: Option<String>,
+    /// Live bitrate snapshot while a stream is active; `None` when idle.
+    bitrate: Option<status::LiveBitrate>,
 }
 impl Shown {
     fn status(&self) -> Status {
@@ -290,6 +296,7 @@ static APP: Mutex<Shown> = Mutex::new(Shown {
     app: None,
     summary: None,
     failed: None,
+    bitrate: None,
 });
 /// Show the running app (None when none runs) in the tray: the icon's
 /// state, the tooltip and the menu's item that quits it.
@@ -297,11 +304,17 @@ pub fn show_app(icon: Icon, app: Option<&str>, summary: Option<&str>) {
     let mut shown = APP.lock().unwrap();
     let changed = shown.app.as_deref() != app;
     let failed = if changed { None } else { shown.failed.take() };
+    let bitrate = if icon == Icon::Streaming {
+        shown.bitrate
+    } else {
+        None
+    };
     *shown = Shown {
         icon,
         app: app.map(str::to_owned),
         summary: summary.map(str::to_owned),
         failed,
+        bitrate,
     };
     drop(shown);
     if changed {
@@ -309,6 +322,14 @@ pub fn show_app(icon: Icon, app: Option<&str>, summary: Option<&str>) {
         show_held(held);
     }
     repaint();
+}
+/// Update the live stream bitrate snapshot read when the tray menu opens.
+/// Does not trigger a tray icon repaint (zero Win32 overhead when idle or streaming).
+pub fn set_live_bitrate(bitrate: Option<status::LiveBitrate>) {
+    let mut shown = APP.lock().unwrap();
+    if shown.bitrate != bitrate {
+        shown.bitrate = bitrate;
+    }
 }
 /// App `app` closed right after it started: the tray shows the error while it stays
 /// the running app.
@@ -331,6 +352,69 @@ fn repaint() {
         }
     }
 }
+/// Populate a Win32 popup menu (including checked entries and nested submenus),
+/// recording each enabled entry's [`Action`] at `command_id - 1`.
+unsafe fn populate_menu(menu: HMENU, items: &[Item], actions: &mut Vec<Action>) {
+    // SAFETY: Caller passes a live `HMENU` created by `CreatePopupMenu`; any child
+    // submenus attached via `MF_POPUP` are owned and freed by the parent `DestroyMenu`.
+    unsafe {
+        for item in items {
+            match item {
+                Item::Separator => {
+                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+                }
+                Item::Header(label) => {
+                    let label: Vec<u16> = status::menu_label(label)
+                        .encode_utf16()
+                        .chain(Some(0))
+                        .collect();
+                    let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(label.as_ptr()));
+                }
+                Item::Entry {
+                    action,
+                    label,
+                    enabled,
+                    checked,
+                } => {
+                    let mut flags = if *enabled {
+                        MF_STRING
+                    } else {
+                        MF_STRING | MF_GRAYED
+                    };
+                    if *checked {
+                        flags |= MF_CHECKED;
+                    }
+                    let id = if *enabled {
+                        actions.push(*action);
+                        actions.len()
+                    } else {
+                        0
+                    };
+                    let label: Vec<u16> = status::menu_label(label)
+                        .encode_utf16()
+                        .chain(Some(0))
+                        .collect();
+                    let _ = AppendMenuW(menu, flags, id, PCWSTR(label.as_ptr()));
+                }
+                Item::Submenu { label, items: sub } => {
+                    if let Ok(submenu) = CreatePopupMenu() {
+                        populate_menu(submenu, sub, actions);
+                        let label: Vec<u16> = status::menu_label(label)
+                            .encode_utf16()
+                            .chain(Some(0))
+                            .collect();
+                        if AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(label.as_ptr()))
+                            .is_err()
+                        {
+                            let _ = DestroyMenu(submenu);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 unsafe extern "system" fn window(
     hwnd: HWND,
     message: u32,
@@ -408,31 +492,15 @@ unsafe extern "system" fn window(
                         if let Ok(menu) = CreatePopupMenu() {
                             let items = {
                                 let app = APP.lock().unwrap();
-                                status::menu(app.status(), app.app.as_deref(), hide_controls)
+                                status::menu_with_bitrate(
+                                    app.status(),
+                                    app.app.as_deref(),
+                                    hide_controls,
+                                    app.bitrate,
+                                )
                             };
-                            // Command ids are the item's position plus one; 0 is no choice.
-                            for (at, item) in items.iter().enumerate() {
-                                let (flags, label) = match item {
-                                    Item::Separator => {
-                                        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-                                        continue;
-                                    }
-                                    Item::Header(label) => (MF_STRING | MF_GRAYED, label),
-                                    Item::Entry { label, enabled, .. } => (
-                                        if *enabled {
-                                            MF_STRING
-                                        } else {
-                                            MF_STRING | MF_GRAYED
-                                        },
-                                        label,
-                                    ),
-                                };
-                                let label: Vec<u16> = status::menu_label(label)
-                                    .encode_utf16()
-                                    .chain(Some(0))
-                                    .collect();
-                                let _ = AppendMenuW(menu, flags, at + 1, PCWSTR(label.as_ptr()));
-                            }
+                            let mut actions = Vec::new();
+                            populate_menu(menu, &items, &mut actions);
                             let mut point = POINT::default();
                             let _ = GetCursorPos(&mut point);
                             // These calls can re-enter `window`; keep only copied
@@ -450,15 +518,7 @@ unsafe extern "system" fn window(
                             .0;
                             let action = usize::try_from(id)
                                 .ok()
-                                .and_then(|id| items.get(id.checked_sub(1)?))
-                                .and_then(|item| match item {
-                                    Item::Entry {
-                                        action,
-                                        enabled: true,
-                                        ..
-                                    } => Some(*action),
-                                    _ => None,
-                                });
+                                .and_then(|id| actions.get(id.checked_sub(1)?).copied());
                             if let Some(action) = action {
                                 let s = &*state;
                                 let _ = s.sender.send(action);

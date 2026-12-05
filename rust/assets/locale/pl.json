@@ -696,7 +696,9 @@
     "background_stream": "Strumieniuj w tle (podział kooperacji, tylko kontrolery)",
     "away_wake_relay": "Przekaźnik zdalnego wybudzania (inne urządzenie w tej sieci wybudza komputer, gdy jesteś poza domem)",
     "game_exit_grace_secs": "Opóźnienie po zamknięciu gry",
-    "game_exit_grace_secs_desc": "Liczba sekund oczekiwania po samodzielnym zamknięciu śledzonej gry przed zakończeniem strumienia. Ustaw 0, aby zakończyć natychmiast."
+    "game_exit_grace_secs_desc": "Liczba sekund oczekiwania po samodzielnym zamknięciu śledzonej gry przed zakończeniem strumienia. Ustaw 0, aby zakończyć natychmiast.",
+    "pairing_pin_popup": "Pełnoekranowe okno kodu PIN parowania",
+    "pairing_pin_popup_desc": "Wyświetla na tym komputerze czytelne okno PIN dla żądań parowania z sieci lokalnej, obsługiwane klawiaturą, dotykiem lub kontrolerem XInput. Nigdy nie otwiera się dla żądań z internetu ani podczas aktywnego strumienia."
   },
   "index": {
     "description": "Rubylight jest samodzielnym hostem strumienia gry dla Moonlight.",

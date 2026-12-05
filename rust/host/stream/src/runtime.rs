@@ -206,6 +206,16 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
                 h.stop_app(AppStop::Tray);
             });
         }
+        Action::SetBitrateKbps(kbps) => {
+            if let Some(live) = apply_tray_bitrate(h, TrayBitrateChange::Set(kbps)) {
+                butterpollo_win_io::tray::set_live_bitrate(Some(live));
+            }
+        }
+        Action::AdjustBitrateKbps(delta) => {
+            if let Some(live) = apply_tray_bitrate(h, TrayBitrateChange::Delta(delta)) {
+                butterpollo_win_io::tray::set_live_bitrate(Some(live));
+            }
+        }
         Action::CheckUpdates => maintenance::trigger_update(h, true),
         Action::BackupSettings => {
             let h = h.clone();
@@ -241,6 +251,84 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
         }
     }
 }
+/// Change requested from the system tray's live bitrate submenu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrayBitrateChange {
+    Set(u32),
+    Delta(i32),
+}
+
+/// Read the active stream's live bitrate and codec cap for the tray menu (`None` when idle).
+fn active_tray_bitrate(h: &Shared) -> Option<butterpollo_win_io::tray::status::LiveBitrate> {
+    let sessions = h.sessions.lock().unwrap();
+    let session = sessions
+        .active
+        .values()
+        .find(|s| s.launch.role == Role::Stream && !s.stopping())?;
+    let current_kbps = session.bitrate.load(Ordering::Acquire);
+    let codec = session.config.codec;
+    drop(sessions);
+    let cfg = h.config.read().unwrap();
+    let ceiling_kbps =
+        butterpollo_media_policy::stream_policy::runtime_bitrate_kbps_for(&cfg, codec, u32::MAX);
+    Some(butterpollo_win_io::tray::status::LiveBitrate {
+        current_kbps,
+        ceiling_kbps,
+    })
+}
+
+/// Apply a tray live bitrate change to every active primary stream session via the
+/// existing live bitrate control path, returning the updated tray snapshot.
+fn apply_tray_bitrate(
+    h: &Shared,
+    change: TrayBitrateChange,
+) -> Option<butterpollo_win_io::tray::status::LiveBitrate> {
+    let cfg = h.config.read().unwrap().clone();
+    let sessions = h.sessions.lock().unwrap();
+    let mut updated = None;
+    for s in sessions
+        .active
+        .values()
+        .filter(|s| s.launch.role == Role::Stream && !s.stopping())
+    {
+        let ceiling_kbps = butterpollo_media_policy::stream_policy::runtime_bitrate_kbps_for(
+            &cfg,
+            s.config.codec,
+            u32::MAX,
+        );
+        let current_kbps = s.bitrate.load(Ordering::Acquire);
+        let requested = match change {
+            TrayBitrateChange::Set(kbps) => {
+                butterpollo_win_io::tray::status::clamp_bitrate_kbps(kbps, ceiling_kbps)
+            }
+            TrayBitrateChange::Delta(delta) => {
+                butterpollo_win_io::tray::status::adjust_bitrate_kbps(
+                    current_kbps,
+                    delta,
+                    ceiling_kbps,
+                )
+            }
+        };
+        let applied = butterpollo_media_policy::stream_policy::runtime_bitrate_kbps_for(
+            &cfg,
+            s.config.codec,
+            requested,
+        );
+        crate::nvhttp::set_client_bitrate(s, requested, applied);
+        tracing::info!(
+            client = %s.launch.client.name,
+            from_kbps = current_kbps,
+            to_kbps = applied,
+            "live stream bitrate adjusted from system tray"
+        );
+        updated.get_or_insert(butterpollo_win_io::tray::status::LiveBitrate {
+            current_kbps: applied,
+            ceiling_kbps,
+        });
+    }
+    updated
+}
+
 /// Keep routine app status in the tray instead of covering the captured
 /// desktop with launch, pause and resume notifications.
 fn show_app(h: &Shared, tray: &mut butterpollo_session::tray::Tracker) {
@@ -250,9 +338,17 @@ fn show_app(h: &Shared, tray: &mut butterpollo_session::tray::Tracker) {
         .unwrap()
         .as_ref()
         .map(|app| app.name.clone());
+    let is_streaming = streaming(h);
+    // Keep the tray's live bitrate snapshot current while streaming; clear when idle.
+    let live_bitrate = if is_streaming {
+        active_tray_bitrate(h)
+    } else {
+        None
+    };
+    butterpollo_win_io::tray::set_live_bitrate(live_bitrate);
     let current = butterpollo_session::tray::Status {
         app,
-        streaming: streaming(h),
+        streaming: is_streaming,
     };
     let Some(_) = tray.update(current) else {
         return;

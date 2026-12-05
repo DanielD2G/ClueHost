@@ -6,7 +6,7 @@
   import CoopCard from '../components/overview/CoopCard.svelte';
   import GuestsCard from '../components/overview/GuestsCard.svelte';
   import InviteCard from '../components/overview/InviteCard.svelte';
-  import { coverPath, coverVersion, placeholder } from '../components/library/app';
+  import { coverPath, coverStyle, coverVersion, placeholder } from '../components/library/app';
   import { homeLead, problems } from '../lib/host-readiness';
   import { applyFix, dismissWarning, fixes } from '../lib/host-fixes.svelte';
   import CopyButton from '../components/CopyButton.svelte';
@@ -385,7 +385,7 @@
       </div>
       {#if game}
         <a class="now" href={game.app?.uuid ? `/library/${encodeURIComponent(game.app.uuid)}` : '/library'} use:link>
-          <span class="art-frame"><AppCover name={game.name} uuid={game.app?.uuid} path={game.app ? coverPath(game.app) : ''} /></span>
+          <span class="art-frame"><AppCover name={game.name} uuid={game.app?.uuid} path={game.app ? coverPath(game.app) : ''} style={game.app ? coverStyle(game.app) : ''} /></span>
           <span class="now-text"><span class="now-label">{gameLabel}</span><strong>{game.name}</strong></span>
         </a>
       {/if}
@@ -441,7 +441,7 @@
   {:else}<div class="game-shelf">
     {#each apps.slice(0, 6) as app (app.uuid ?? app.name)}
       <a class="game" href={app.uuid ? `/library/${encodeURIComponent(app.uuid)}` : '/library'} use:link>
-        <span class="art-frame"><AppCover name={app.name} uuid={app.uuid} path={coverPath(app)} /></span><strong class="name">{app.name}</strong>
+        <span class="art-frame"><AppCover name={app.name} uuid={app.uuid} path={coverPath(app)} style={coverStyle(app)} /></span><strong class="name">{app.name}</strong>
       </a>
     {/each}
   </div>{/if}

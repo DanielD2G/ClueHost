@@ -6,7 +6,7 @@
   import { api, type App, type SessionStatus } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
   import { link } from '../../lib/router.svelte';
-  import { closeApp, confirmClose, coverPath, isRunningApp, launchApp, runningName } from './app';
+  import { closeApp, confirmClose, coverPath, coverStyle, isRunningApp, launchApp, runningName } from './app';
   import { AppSelection, counted, launcherCounts, type Launcher } from './selection.svelte';
 
   let {
@@ -270,7 +270,7 @@
             {@const uuid = app.uuid}
             <label class="open pick" class:picked={selection.selected.has(uuid)}>
               <span class="art">
-                <AppCover name={app.name} {uuid} path={coverPath(app)} />
+                <AppCover name={app.name} {uuid} path={coverPath(app)} style={coverStyle(app)} />
                 <input class="tick" type="checkbox" checked={selection.selected.has(uuid)} onchange={() => selection.toggle(uuid)} />
               </span>
               <span class="name">{app.name || 'Unnamed game'}</span>
@@ -278,7 +278,7 @@
           {:else if app.uuid}
             <a class="open" href="/library/{encodeURIComponent(app.uuid)}" use:link draggable="false">
               <div class="art">
-                <AppCover name={app.name} uuid={app.uuid} path={coverPath(app)} />
+                <AppCover name={app.name} uuid={app.uuid} path={coverPath(app)} style={coverStyle(app)} />
                 {#if isRunning}
                   <span class="state">
                     {#if status?.paused}<Badge tone="warn">Paused</Badge>{:else}<Badge tone="live">Running</Badge>{/if}
@@ -291,7 +291,7 @@
             </a>
           {:else}
             <div class="open" title="Editable once Rubylight restarts.">
-              <div class="art"><AppCover name={app.name} /></div>
+              <div class="art"><AppCover name={app.name} style={coverStyle(app)} /></div>
               <span class="name">{app.name || 'Unnamed game'}</span>
               <span class="muted note">Editable after a restart</span>
             </div>

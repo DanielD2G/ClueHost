@@ -696,7 +696,9 @@
     "background_stream": "백그라운드에서 스트리밍 (협동 분할, 컨트롤러만)",
     "away_wake_relay": "외부 깨우기 릴레이 (이 네트워크의 다른 기기가 외출 중에 PC를 깨웁니다)",
     "game_exit_grace_secs": "게임 종료 후 대기 시간",
-    "game_exit_grace_secs_desc": "추적 중인 게임이 스스로 종료된 후 스트림을 끝내기 전에 기다리는 시간(초)입니다. 0으로 설정하면 즉시 종료됩니다."
+    "game_exit_grace_secs_desc": "추적 중인 게임이 스스로 종료된 후 스트림을 끝내기 전에 기다리는 시간(초)입니다. 0으로 설정하면 즉시 종료됩니다.",
+    "pairing_pin_popup": "전체 화면 페어링 PIN 입력 창",
+    "pairing_pin_popup_desc": "로컬 네트워크 기기에서 페어링을 요청할 때 키보드, 터치 또는 XInput 컨트롤러로 조작할 수 있는 큰 PIN 입력 화면을 이 PC에 표시합니다. 인터넷 요청이나 스트리밍 중에는 절대 열리지 않습니다."
   },
   "index": {
     "description": "Rubylight은 Moonlight의 게임 스트리밍 프로그램입니다.",

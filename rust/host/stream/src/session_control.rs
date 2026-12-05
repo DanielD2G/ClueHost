@@ -632,6 +632,8 @@ impl Host {
     /// A launch or resume of a stream starts. The guard moves the session
     /// back to where it was if the launch fails.
     pub fn session_begin(&self, owner: &str, app: Option<&App>) -> LaunchSession<'_> {
+        // Never leave a host pairing PIN prompt up over a starting stream.
+        crate::state::dismiss_pairing_popup(None);
         self.with_session(|machine, facts, now| {
             let app = app
                 .map(|app| session_app(std::slice::from_ref(app), app.id(), &app.name))

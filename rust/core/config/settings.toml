@@ -435,6 +435,7 @@ keys = [
 heading = "### Network"
 keys = [
   "enable_pairing",
+  "pairing_pin_popup",
   "upnp",
   "internet_play",
   "enable_discovery",
@@ -655,6 +656,18 @@ category = "network"
 group = "Pairing"
 label = "Allow new pairings"
 description = "Allow new devices to pair with this PC. Already paired devices continue working when turned off."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "pairing_pin_popup"
+part = "basics_core"
+type = "bool"
+default = false
+category = "network"
+group = "Pairing"
+label = "Full-screen pairing PIN prompt"
+description = "Show a full-screen PIN prompt on this PC when a local network device asks to pair, navigable by keyboard, touch, or gamepad."
+details = "Supports keyboard arrows and digits, touch or mouse taps, and XInput gamepads. Never opens for internet pairing requests or during active streams."
 control = { kind = "toggle" }
 
 [[setting]]

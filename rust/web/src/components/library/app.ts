@@ -2,6 +2,7 @@
 import { api, type App, type SessionStatus } from '../../lib/api';
 import { confirm, failed, notify } from '../../lib/feedback.svelte';
 import { initials } from '../../lib/initials';
+import { isCoverStyle, type CoverStyle } from './cover-generator';
 
 /** The cover placeholder's letters, shared with the play page (lib/initials.ts). */
 export { initials };
@@ -34,6 +35,12 @@ export function coverVersion(path: string): string {
 export function coverPath(app: App): string {
   const path = app['image-path'];
   return typeof path === 'string' ? path : '';
+}
+
+/** Optional user-selected auto-generated cover template; '' means automatic from title hash. */
+export function coverStyle(app: App): CoverStyle | '' {
+  const style = app['cover-style'];
+  return isCoverStyle(style) ? style : '';
 }
 
 /** The running app's name, or '' when nothing runs. */

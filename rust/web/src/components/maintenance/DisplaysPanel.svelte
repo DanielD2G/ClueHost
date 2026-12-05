@@ -5,7 +5,7 @@
   import Panel from '../Panel.svelte';
   import LoadState from '../LoadState.svelte';
   import DisplayTopologyCanvas from '../devices/DisplayTopologyCanvas.svelte';
-  import { api, type DisplayDevice, type GoldenStatus } from '../../lib/api';
+  import { api, type ArrangeDisplayItem, type DisplayDevice, type GoldenStatus } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
   import { reason } from './util';
 
@@ -24,6 +24,22 @@
       displaysError = '';
     } catch (error) {
       displaysError = reason(error);
+    }
+  }
+
+  async function applyArrangement(arranged: ArrangeDisplayItem[]) {
+    try {
+      const result = await api.displays.arrange(arranged);
+      if (Array.isArray(result.displays) && result.displays.length > 0) {
+        displays = result.displays;
+      } else {
+        await loadDisplays();
+      }
+      await load();
+      notify('Display arrangement applied.', 'ok');
+    } catch (error) {
+      failed('Applying the display arrangement failed', error);
+      throw error;
     }
   }
 
@@ -123,7 +139,7 @@
       {/if}
       <div class="group">
         <h4>Displays now</h4>
-        <DisplayTopologyCanvas {displays} error={displaysError} onretry={loadDisplays} />
+        <DisplayTopologyCanvas {displays} error={displaysError} onretry={loadDisplays} editable onapply={applyArrangement} />
       </div>
       <div class="columns">
         <div class="group">

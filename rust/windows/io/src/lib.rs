@@ -28,6 +28,7 @@ pub mod net;
 pub mod net_adapter;
 pub mod nucleus;
 pub(crate) mod os_helpers;
+pub mod pairing_popup;
 pub mod playnite;
 pub mod power;
 pub mod process;

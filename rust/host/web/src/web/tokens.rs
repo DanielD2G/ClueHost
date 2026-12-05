@@ -61,6 +61,7 @@ pub(super) fn catalog() -> Vec<auth::Scope> {
         ("/api/privacy-curtain", &["GET"][..]),
         ("/api/privacy-curtain/mode", &["POST"][..]),
         ("/api/privacy-curtain/dismiss", &["POST"][..]),
+        ("/api/display/arrange", &["POST"][..]),
         ("/api/reset-display-device-persistence", &["POST"][..]),
         ("/api/updates", &["GET"][..]),
         ("/api/updates/check", &["POST"][..]),

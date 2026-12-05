@@ -256,6 +256,20 @@ export interface DisplayDevice {
   /** A Rubylight virtual display. */
   virtual?: boolean;
 }
+
+/** One active display's target desktop coordinates sent to `POST /api/display/arrange`. */
+export interface ArrangeDisplayItem {
+  device_id: string;
+  x: number;
+  y: number;
+  primary: boolean;
+}
+
+export interface ArrangeDisplayResult {
+  status: true;
+  displays: DisplayDevice[];
+  saved_client_placements: number;
+}
 export interface GoldenStatus {
   status: true;
   exists: boolean;

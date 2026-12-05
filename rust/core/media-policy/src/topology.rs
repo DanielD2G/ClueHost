@@ -55,13 +55,176 @@ pub struct Position {
     pub x: i32,
     pub y: i32,
 }
-#[derive(Clone, Serialize, Deserialize)]
+/// A proposed desktop position for one active display in an interactive arrangement.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProposedPosition {
+    pub device_id: String,
+    pub x: i32,
+    pub y: i32,
+    #[serde(default)]
+    pub primary: Option<bool>,
+}
+/// Axis-aligned desktop rectangle in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+}
+impl Rect {
+    pub fn from_node(node: &Node) -> Self {
+        Self {
+            x: i64::from(node.desired_position.x),
+            y: i64::from(node.desired_position.y),
+            width: i64::from(node.mode.width),
+            height: i64::from(node.mode.height),
+        }
+    }
+    /// Strictly overlapping interior area (touching along an edge is NOT an overlap).
+    pub fn overlaps(self, other: Self) -> bool {
+        self.x < other.x + other.width
+            && self.x + self.width > other.x
+            && self.y < other.y + other.height
+            && self.y + self.height > other.y
+    }
+    /// Shares a non-zero edge segment with `other` without overlapping.
+    pub fn touches(self, other: Self) -> bool {
+        if self.overlaps(other) {
+            return false;
+        }
+        let shared_y = (self.y + self.height).min(other.y + other.height) - self.y.max(other.y);
+        let shared_x = (self.x + self.width).min(other.x + other.width) - self.x.max(other.x);
+        let touch_x =
+            (self.x + self.width == other.x || other.x + other.width == self.x) && shared_y > 0;
+        let touch_y =
+            (self.y + self.height == other.y || other.y + other.height == self.y) && shared_x > 0;
+        touch_x || touch_y
+    }
+}
+/// Whether every rectangle belongs to a single edge-connected component.
+pub fn are_contiguous(rects: &[Rect]) -> bool {
+    if rects.len() <= 1 {
+        return true;
+    }
+    let mut visited = vec![false; rects.len()];
+    let mut queue = std::collections::VecDeque::new();
+    visited[0] = true;
+    queue.push_back(0);
+    let mut seen = 1;
+    while let Some(i) = queue.pop_front() {
+        for j in 0..rects.len() {
+            if !visited[j] && rects[i].touches(rects[j]) {
+                visited[j] = true;
+                seen += 1;
+                queue.push_back(j);
+            }
+        }
+    }
+    seen == rects.len()
+}
+/// Validate a proposed desktop arrangement against the current active displays.
+/// Enforces:
+/// - Every active display is accounted for with valid coordinates within bounds
+/// - Exactly one primary display, positioned at `(0, 0)`
+/// - Zero overlapping display interiors
+/// - Contiguous (edge-connected) layout so Windows CCD accepts it cleanly
+pub fn validate_arrangement(current: &[Node], proposed: &[ProposedPosition]) -> Result<Vec<Node>> {
+    let active: Vec<&Node> = current.iter().filter(|n| n.active).collect();
+    if active.is_empty() {
+        bail!("no active displays to arrange");
+    }
+    if proposed.is_empty() || proposed.len() > 256 {
+        bail!("invalid display arrangement count");
+    }
+    let mut seen_ids = BTreeSet::new();
+    let mut by_id = BTreeMap::new();
+    for item in proposed {
+        if item.device_id.trim().is_empty() {
+            bail!("display arrangement item is missing device_id");
+        }
+        if !seen_ids.insert(item.device_id.as_str()) {
+            bail!("duplicate display in arrangement: {}", item.device_id);
+        }
+        if item.x.unsigned_abs() > 1_000_000 || item.y.unsigned_abs() > 1_000_000 {
+            bail!("display position exceeds the limit");
+        }
+        by_id.insert(item.device_id.as_str(), item);
+    }
+    if by_id.len() != active.len() {
+        bail!(
+            "arrangement must include every active display ({} expected, {} provided)",
+            active.len(),
+            by_id.len()
+        );
+    }
+    let mut updated = Vec::with_capacity(active.len());
+    let mut explicit_primaries = 0usize;
+    for node in &active {
+        let Some(item) = by_id.get(node.device_id.as_str()) else {
+            bail!("arrangement is missing active display {}", node.device_id);
+        };
+        if node.mode.width == 0 || node.mode.height == 0 {
+            bail!("display {} has no reported resolution", node.device_id);
+        }
+        let mut next = (*node).clone();
+        next.desired_position = Position {
+            x: item.x,
+            y: item.y,
+        };
+        if let Some(primary) = item.primary {
+            next.primary = primary;
+            if primary {
+                explicit_primaries += 1;
+            }
+        }
+        updated.push(next);
+    }
+    let any_explicit_primary = proposed.iter().any(|p| p.primary.is_some());
+    if explicit_primaries > 1 {
+        bail!("only one display may be primary");
+    }
+    if any_explicit_primary && explicit_primaries == 1 {
+        for node in &mut updated {
+            let explicit = by_id
+                .get(node.device_id.as_str())
+                .and_then(|item| item.primary)
+                .unwrap_or(false);
+            node.primary = explicit;
+        }
+    }
+    let primary_count = updated.iter().filter(|n| n.primary).count();
+    if primary_count != 1 {
+        bail!("arrangement must designate exactly one primary display");
+    }
+    let primary = updated.iter().find(|n| n.primary).unwrap();
+    if primary.desired_position != (Position { x: 0, y: 0 }) {
+        bail!("primary display must be positioned at (0, 0)");
+    }
+    let rects: Vec<Rect> = updated.iter().map(Rect::from_node).collect();
+    for i in 0..rects.len() {
+        for j in (i + 1)..rects.len() {
+            if rects[i].overlaps(rects[j]) {
+                bail!(
+                    "displays {} and {} overlap",
+                    updated[i].device_id,
+                    updated[j].device_id
+                );
+            }
+        }
+    }
+    if !are_contiguous(&rects) {
+        bail!("displays must touch along an edge with no gaps between groups");
+    }
+    Ok(updated)
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Mode {
     pub width: u32,
     pub height: u32,
     pub refresh_hz: f64,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Node {
     pub id: String,
     pub label: String,
@@ -455,6 +618,206 @@ mod tests {
             layout
                 .compose(&[node("a", Kind::Client, 1, 1), node("b", Kind::Client, 1, 1)])
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn validate_arrangement_checks_primary_overlap_and_contiguity() {
+        let mut m1 = node("mon1", Kind::Physical, 2560, 1440);
+        m1.primary = true;
+        let mut m2 = node("mon2", Kind::Physical, 1920, 1080);
+        m2.primary = false;
+        m2.desired_position = Position { x: 2560, y: 0 };
+        let mut m3 = node("vdd1", Kind::Client, 1920, 1200);
+        m3.primary = false;
+        m3.desired_position = Position { x: 0, y: 1440 };
+
+        // Valid contiguous 3-display layout with mon1 primary at (0,0)
+        let valid = validate_arrangement(
+            &[m1.clone(), m2.clone(), m3.clone()],
+            &[
+                ProposedPosition {
+                    device_id: "mon1".into(),
+                    x: 0,
+                    y: 0,
+                    primary: Some(true),
+                },
+                ProposedPosition {
+                    device_id: "mon2".into(),
+                    x: -1920,
+                    y: 180,
+                    primary: Some(false),
+                },
+                ProposedPosition {
+                    device_id: "vdd1".into(),
+                    x: 320,
+                    y: 1440,
+                    primary: Some(false),
+                },
+            ],
+        )
+        .expect("contiguous non-overlapping layout must pass");
+        assert_eq!(
+            valid
+                .iter()
+                .find(|n| n.device_id == "mon2")
+                .unwrap()
+                .desired_position,
+            Position { x: -1920, y: 180 }
+        );
+
+        // Switching primary to mon2 at (0,0) works
+        let swapped = validate_arrangement(
+            &[m1.clone(), m2.clone()],
+            &[
+                ProposedPosition {
+                    device_id: "mon2".into(),
+                    x: 0,
+                    y: 0,
+                    primary: Some(true),
+                },
+                ProposedPosition {
+                    device_id: "mon1".into(),
+                    x: 1920,
+                    y: 0,
+                    primary: Some(false),
+                },
+            ],
+        )
+        .expect("swapped primary at (0,0) must pass");
+        assert!(
+            swapped
+                .iter()
+                .find(|n| n.device_id == "mon2")
+                .unwrap()
+                .primary
+        );
+        assert!(
+            !swapped
+                .iter()
+                .find(|n| n.device_id == "mon1")
+                .unwrap()
+                .primary
+        );
+
+        // Primary not at (0,0) fails
+        let err = validate_arrangement(
+            &[m1.clone(), m2.clone()],
+            &[
+                ProposedPosition {
+                    device_id: "mon1".into(),
+                    x: 100,
+                    y: 0,
+                    primary: Some(true),
+                },
+                ProposedPosition {
+                    device_id: "mon2".into(),
+                    x: 2660,
+                    y: 0,
+                    primary: Some(false),
+                },
+            ],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("(0, 0)"));
+
+        // Overlapping displays fail
+        let err = validate_arrangement(
+            &[m1.clone(), m2.clone()],
+            &[
+                ProposedPosition {
+                    device_id: "mon1".into(),
+                    x: 0,
+                    y: 0,
+                    primary: Some(true),
+                },
+                ProposedPosition {
+                    device_id: "mon2".into(),
+                    x: 2559,
+                    y: 0,
+                    primary: Some(false),
+                },
+            ],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("overlap"));
+
+        // Corner-touching only (zero shared edge) or detached gap fails contiguity
+        let err = validate_arrangement(
+            &[m1.clone(), m2.clone()],
+            &[
+                ProposedPosition {
+                    device_id: "mon1".into(),
+                    x: 0,
+                    y: 0,
+                    primary: Some(true),
+                },
+                ProposedPosition {
+                    device_id: "mon2".into(),
+                    x: 2560,
+                    y: 1440,
+                    primary: Some(false),
+                },
+            ],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("touch along an edge"));
+
+        // Detached gap fails contiguity
+        let err = validate_arrangement(
+            &[m1.clone(), m2.clone()],
+            &[
+                ProposedPosition {
+                    device_id: "mon1".into(),
+                    x: 0,
+                    y: 0,
+                    primary: Some(true),
+                },
+                ProposedPosition {
+                    device_id: "mon2".into(),
+                    x: 2600,
+                    y: 0,
+                    primary: Some(false),
+                },
+            ],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("touch along an edge"));
+
+        // Missing display fails
+        assert!(
+            validate_arrangement(
+                &[m1.clone(), m2.clone()],
+                &[ProposedPosition {
+                    device_id: "mon1".into(),
+                    x: 0,
+                    y: 0,
+                    primary: Some(true),
+                }]
+            )
+            .is_err()
+        );
+
+        // Two primaries fail
+        assert!(
+            validate_arrangement(
+                &[m1, m2],
+                &[
+                    ProposedPosition {
+                        device_id: "mon1".into(),
+                        x: 0,
+                        y: 0,
+                        primary: Some(true),
+                    },
+                    ProposedPosition {
+                        device_id: "mon2".into(),
+                        x: 2560,
+                        y: 0,
+                        primary: Some(true),
+                    },
+                ]
+            )
+            .is_err()
         );
     }
 }

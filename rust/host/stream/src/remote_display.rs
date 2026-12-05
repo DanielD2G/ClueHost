@@ -353,6 +353,91 @@ pub fn remember_placement(h: &Shared, client: &str) {
     remember_placements(h, &[client.to_owned()]);
 }
 
+/// Insert or update `client`'s inferred placement, clearing `primary` on all other
+/// saved client placements whenever `inferred.primary` is true so `Layout::validate`
+/// never fails with duplicate primary clients. Returns `true` if `layout` changed.
+fn upsert_inferred_placement(
+    layout: &mut Layout,
+    client: &str,
+    inferred: butterpollo_media_policy::topology::Placement,
+) -> bool {
+    let mut changed = false;
+    if inferred.primary {
+        for (other_id, placement) in layout.placements.iter_mut() {
+            if other_id != client && placement.primary {
+                placement.primary = false;
+                changed = true;
+            }
+        }
+    }
+    if layout.placements.get(client) != Some(&inferred) {
+        layout.placements.insert(client.to_owned(), inferred);
+        changed = true;
+    }
+    changed
+}
+
+/// Persist inferred relative placements for any active client virtual displays present
+/// in `arranged`, using `monitors` already queried on the interactive desktop. Returns
+/// how many client placements were updated.
+pub fn remember_placements_from_arranged_with_monitors(
+    h: &Shared,
+    arranged: &[Node],
+    monitors: &[display::Monitor],
+) -> Result<usize> {
+    let retained: Vec<(String, String)> = {
+        let monitors = h.monitors.lock().unwrap_or_else(PoisonError::into_inner);
+        monitors
+            .iter()
+            .map(|(id, lease)| (id.clone(), lease.current_output()))
+            .collect()
+    };
+    if retained.is_empty() {
+        return Ok(0);
+    }
+    let mut tagged = arranged.to_vec();
+    let mut active_clients = Vec::new();
+    for (client_id, output) in retained {
+        let Some(mon) = monitors.iter().find(|m| m.display_name == output) else {
+            continue;
+        };
+        if let Some(node) = tagged.iter_mut().find(|n| n.device_id == mon.device_id) {
+            node.kind = Kind::Client;
+            node.id = client_id.clone();
+            active_clients.push(client_id);
+        }
+    }
+    if active_clients.is_empty() {
+        return Ok(0);
+    }
+    let mut next = layout(h)?;
+    let mut updated = 0usize;
+    for client in &active_clients {
+        if let Some(inferred) = Layout::infer_placement(&tagged, client)
+            && upsert_inferred_placement(&mut next, client, inferred)
+        {
+            updated += 1;
+        }
+    }
+    if updated > 0 {
+        let serialized = serde_json::to_string(&next)?;
+        let snapshot = {
+            let mut paired = h.paired.write().unwrap_or_else(PoisonError::into_inner);
+            paired.document["root"]["remote_display_layout"] = json!(serialized);
+            paired.snapshot()
+        };
+        snapshot.save(&h.paired_path)?;
+    }
+    Ok(updated)
+}
+
+/// Persist inferred relative placements for any active client virtual displays present
+/// in `arranged`, querying monitors on the active input desktop.
+pub fn remember_placements_from_arranged(h: &Shared, arranged: &[Node]) -> Result<usize> {
+    let monitors = butterpollo_win_io::input::on_input_desktop(display::monitors)?;
+    remember_placements_from_arranged_with_monitors(h, arranged, &monitors)
+}
+
 fn remember_placements(h: &Shared, clients: &[String]) {
     if clients.is_empty() {
         return;
@@ -374,7 +459,7 @@ fn remember_placements(h: &Shared, clients: &[String]) {
     let mut changed = false;
     for client in clients {
         if let Some(inferred) = Layout::infer_placement(&current, client)
-            && next.placements.get(client) != Some(&inferred)
+            && upsert_inferred_placement(&mut next, client, inferred.clone())
         {
             tracing::info!(
                 client = %client,
@@ -383,7 +468,6 @@ fn remember_placements(h: &Shared, clients: &[String]) {
                 offset_px = ?inferred.offset_px,
                 "remembering remote monitor desktop placement"
             );
-            next.placements.insert(client.clone(), inferred);
             changed = true;
         }
     }
@@ -511,5 +595,45 @@ mod device_config_tests {
         let fallback = device_render_config(&f.host, None);
         assert_eq!(fallback.get("adapter_name", ""), "Global GPU");
         assert_eq!(fallback.get("adapter_pnp_id", ""), "PCI\\GLOBAL");
+    }
+
+    #[test]
+    fn upsert_inferred_placement_clears_primary_on_offline_client_so_layout_stays_valid() {
+        use butterpollo_media_policy::topology::{Alignment, Edge, Placement};
+        let mut layout = Layout::default();
+        layout.placements.insert(
+            "offline-client".into(),
+            Placement {
+                anchor_kind: Kind::Physical,
+                anchor_id: "mon1".into(),
+                edge: Edge::Right,
+                alignment: Alignment::Start,
+                gap_px: 0,
+                primary: true,
+                offset_px: Some(0),
+            },
+        );
+        let active_primary = Placement {
+            anchor_kind: Kind::Physical,
+            anchor_id: "mon1".into(),
+            edge: Edge::Left,
+            alignment: Alignment::Start,
+            gap_px: 0,
+            primary: true,
+            offset_px: Some(0),
+        };
+        assert!(upsert_inferred_placement(
+            &mut layout,
+            "active-client",
+            active_primary
+        ));
+        assert!(!layout.placements["offline-client"].primary);
+        assert!(layout.placements["active-client"].primary);
+        layout
+            .validate(
+                &["offline-client".into(), "active-client".into()],
+                &["mon1".into()],
+            )
+            .expect("layout must remain valid with exactly one primary client");
     }
 }

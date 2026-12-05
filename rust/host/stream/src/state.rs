@@ -39,7 +39,8 @@ pub use lifecycle::{AppStop, RetainedDisplay, take_retained};
 use packed_probe::{PACKED_SESSION_TRIES, packed_mode_names};
 pub use pairing::{
     ONE_TIME_PIN_LIFETIME, ONE_TIME_PIN_SPENT, OneTimePin, OneTimePins, OtpMisses, PendingPin,
-    PinEntry, pairing_approved_notice, pairing_ended_notice, pairing_from_internet, pairing_notice,
+    PinEntry, apply_popup_outcome, dismiss_pairing_popup, maybe_show_pairing_popup,
+    pairing_approved_notice, pairing_ended_notice, pairing_from_internet, pairing_notice,
     pairing_source,
 };
 

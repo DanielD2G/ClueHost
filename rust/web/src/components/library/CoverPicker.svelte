@@ -6,6 +6,7 @@
   import { failed } from '../../lib/feedback.svelte';
   import { coverPath } from './app';
   import { coverFromFile, searchCovers, type CoverCandidate } from './covers';
+  import { COVER_STYLE_OPTIONS, isCoverStyle, resolveCoverStyle, type CoverStyle } from './cover-generator';
   import type { AppDraft } from './draft.svelte';
 
   let { draft }: { draft: AppDraft } = $props();
@@ -28,6 +29,9 @@
   const savedPath = $derived(coverPath(draft.saved));
   const preview = $derived(chosen && chosen.path === path ? chosen.src : undefined);
   const name = $derived(draft.app.name.trim());
+  const rawStyle = $derived(draft.text('cover-style'));
+  const selectedStyle = $derived<CoverStyle | ''>(isCoverStyle(rawStyle) ? rawStyle : '');
+  const autoStyle = $derived(resolveCoverStyle(draft.app.name));
   const playnite = $derived(typeof draft.app['playnite-id'] === 'string' && draft.app['playnite-id'] !== '');
 
   // Search 300 ms after the last keystroke.
@@ -119,6 +123,7 @@
       uuid={draft.saved.uuid}
       path={path && path === savedPath ? savedPath : ''}
       src={preview}
+      style={selectedStyle}
       alt={name ? `Cover of ${name}` : 'Cover'}
     />
   </div>
@@ -142,6 +147,22 @@
     </Button>
     <Button size="sm" variant="ghost" disabled={!path || storing !== ''} onclick={remove}>Remove cover</Button>
   </div>
+  <Field
+    label="Auto-generated cover style"
+    id="{uid}-cover-style"
+    hint={selectedStyle ? 'Shown whenever this app has no custom cover image.' : `Automatic picks “${COVER_STYLE_OPTIONS.find((o) => o.value === autoStyle)?.label ?? autoStyle}” from the title.`}
+  >
+    <select
+      id="{uid}-cover-style"
+      class="select"
+      value={selectedStyle}
+      onchange={(event) => draft.setText('cover-style', event.currentTarget.value)}
+    >
+      {#each COVER_STYLE_OPTIONS as option (option.value)}
+        <option value={option.value}>{option.label}</option>
+      {/each}
+    </select>
+  </Field>
   </div>
   </div>
   <input

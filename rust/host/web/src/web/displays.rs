@@ -74,6 +74,7 @@ pub(super) fn handle(
             }
             value
         }
+        ("POST", "/api/display/arrange") => arrange_displays(h, data)?,
         ("GET", "/api/clients/display-layout") => butterpollo_stream::remote_display::snapshot(h)?,
         ("PUT", "/api/clients/display-layout") => {
             butterpollo_stream::remote_display::save(h, data)?
@@ -154,11 +155,333 @@ fn reset_persistence(
     Ok(json!({"status":true}))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArrangeRequest {
+    displays: Vec<butterpollo_media_policy::topology::ProposedPosition>,
+    #[serde(default = "default_true")]
+    save_client_layout: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// RAII guard that releases every temporary display-recovery position entry written
+/// during an interactive arrangement, even if a later entry fails mid-loop.
+struct RecoveryJournalGuard<F: FnMut(&str)> {
+    ids: Vec<String>,
+    release: F,
+}
+
+impl<F: FnMut(&str)> RecoveryJournalGuard<F> {
+    fn new(release: F) -> Self {
+        Self {
+            ids: Vec::new(),
+            release,
+        }
+    }
+
+    fn record(&mut self, id: String) {
+        self.ids.push(id);
+    }
+}
+
+impl<F: FnMut(&str)> Drop for RecoveryJournalGuard<F> {
+    fn drop(&mut self) {
+        for id in &self.ids {
+            (self.release)(id);
+        }
+    }
+}
+
+/// Whether an active stream or display-arrangement lease already owns crash-recovery entries.
+fn stream_holds_displays(h: &Shared) -> bool {
+    butterpollo_win_display::display_arrangement::has_active_lease()
+        || h.sessions
+            .lock()
+            .unwrap()
+            .active
+            .values()
+            .any(|s| !s.stopping())
+}
+
+/// Validate and apply an interactive display arrangement through Windows CCD,
+/// taking a crash-safe snapshot before moving monitors and persisting per-device
+/// coordinates for any active virtual displays.
+fn arrange_displays(h: &Shared, data: &Value) -> anyhow::Result<Value> {
+    let request: ArrangeRequest =
+        serde_json::from_value(data.clone()).context("invalid display arrangement request")?;
+    let journal_positions = !stream_holds_displays(h);
+    arrange_displays_with(
+        h,
+        &request.displays,
+        request.save_client_layout,
+        || {
+            butterpollo_win_io::input::on_input_desktop(|| {
+                butterpollo_win_display::display::Topology::query()?.nodes()
+            })
+        },
+        |validated| {
+            butterpollo_win_io::input::on_input_desktop(|| {
+                let before = butterpollo_win_display::display::Snapshot::capture()
+                    .context("failed to capture display snapshot before arranging")?;
+                let current_monitors = butterpollo_win_display::display::monitors()?;
+                // Only write/release display_recovery entries when no active stream holds displays;
+                // during an active stream we never clobber or erase the stream's pre-stream baseline
+                // (synchronous CCD failures still restore `before`).
+                let mut journal = RecoveryJournalGuard::new(|id: &str| {
+                    let _ = butterpollo_win_display::display_recovery::release_position(id);
+                });
+                if journal_positions {
+                    for node in validated {
+                        if let Some(old) =
+                            before.nodes.iter().find(|n| n.device_id == node.device_id)
+                            && old.desired_position != node.desired_position
+                            && let Some(mon) = current_monitors
+                                .iter()
+                                .find(|m| m.device_id == node.device_id)
+                        {
+                            butterpollo_win_display::display_recovery::position(
+                                &node.device_id,
+                                &mon.display_name,
+                                old.desired_position,
+                                node.desired_position,
+                            )?;
+                            journal.record(node.device_id.clone());
+                        }
+                    }
+                }
+                let positions: std::collections::BTreeMap<_, _> = validated
+                    .iter()
+                    .map(|n| (n.device_id.clone(), n.desired_position))
+                    .collect();
+                let applied = butterpollo_win_display::display::Topology::query()
+                    .and_then(|mut t| t.set_positions(&positions));
+                if let Err(error) = applied {
+                    tracing::warn!(
+                        error = %format!("{error:#}"),
+                        "applying interactive display arrangement failed; restoring previous snapshot"
+                    );
+                    let _ = before.restore();
+                    return Err(error);
+                }
+                drop(journal);
+                if let Err(error) = butterpollo_win_display::display::Topology::save_current() {
+                    tracing::debug!(
+                        error = %format!("{error:#}"),
+                        "saving arranged display layout to Windows database failed"
+                    );
+                }
+                let monitors = butterpollo_win_display::display::monitors()?;
+                let placed =
+                    serde_json::to_value(butterpollo_win_display::display::placed(&monitors))?;
+                Ok((placed, monitors))
+            })
+        },
+        |validated, monitors| {
+            butterpollo_stream::remote_display::remember_placements_from_arranged_with_monitors(
+                h, validated, monitors,
+            )
+        },
+    )
+}
+
+fn arrange_displays_with<M>(
+    h: &Shared,
+    proposed: &[butterpollo_media_policy::topology::ProposedPosition],
+    save_client_layout: bool,
+    query_nodes: impl FnOnce() -> anyhow::Result<Vec<butterpollo_media_policy::topology::Node>>,
+    apply_positions: impl FnOnce(
+        &[butterpollo_media_policy::topology::Node],
+    ) -> anyhow::Result<(Value, M)>,
+    remember_clients: impl FnOnce(
+        &[butterpollo_media_policy::topology::Node],
+        &M,
+    ) -> anyhow::Result<usize>,
+) -> anyhow::Result<Value> {
+    let Ok(_gate) = h.launch_transition.try_lock() else {
+        anyhow::bail!(
+            "a stream launch or display change is already in progress; try again shortly"
+        );
+    };
+    if butterpollo_stream::display_session::displays_settling() {
+        anyhow::bail!(
+            "the last stream's display layout is still going back; try again in a few seconds"
+        );
+    }
+    let current = query_nodes()?;
+    let validated = butterpollo_media_policy::topology::validate_arrangement(&current, proposed)?;
+    let (displays, monitors) = apply_positions(&validated)?;
+    let saved_client_placements = if save_client_layout {
+        remember_clients(&validated, &monitors).unwrap_or_else(|error| {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "remembering client display placements after arrange failed"
+            );
+            0
+        })
+    } else {
+        0
+    };
+    Ok(json!({
+        "status": true,
+        "displays": displays,
+        "saved_client_placements": saved_client_placements,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use butterpollo_media_policy::topology::{Kind, Mode, Node, Position, ProposedPosition};
     use butterpollo_stream::state::test_support::Fixture;
     use std::time::Instant;
+
+    fn test_node(id: &str, x: i32, y: i32, w: u32, h: u32, primary: bool) -> Node {
+        Node {
+            id: id.into(),
+            label: id.into(),
+            kind: Kind::Physical,
+            active: true,
+            primary,
+            desired_position: Position { x, y },
+            mode: Mode {
+                width: w,
+                height: h,
+                refresh_hz: 60.0,
+            },
+            device_id: id.into(),
+        }
+    }
+
+    #[test]
+    fn recovery_journal_guard_releases_earlier_entries_on_partial_error() {
+        let released = std::cell::RefCell::new(Vec::<String>::new());
+        let outcome: anyhow::Result<()> = (|| {
+            let mut guard = RecoveryJournalGuard::new(|id: &str| {
+                released.borrow_mut().push(id.to_owned());
+            });
+            guard.record("mon1".into());
+            guard.record("mon2".into());
+            anyhow::bail!("simulated disk write failure on mon3");
+        })();
+        assert!(outcome.is_err());
+        assert_eq!(
+            *released.borrow(),
+            vec!["mon1".to_owned(), "mon2".to_owned()]
+        );
+    }
+
+    #[test]
+    fn arrange_displays_validates_applies_and_respects_launch_and_settle_guards() {
+        let f = Fixture::new();
+        let current = vec![
+            test_node("mon1", 0, 0, 2560, 1440, true),
+            test_node("mon2", 2560, 0, 1920, 1080, false),
+        ];
+        let valid_proposed = vec![
+            ProposedPosition {
+                device_id: "mon1".into(),
+                x: 0,
+                y: 0,
+                primary: Some(true),
+            },
+            ProposedPosition {
+                device_id: "mon2".into(),
+                x: -1920,
+                y: 180,
+                primary: Some(false),
+            },
+        ];
+
+        // Refused while a launch holds the transition lock.
+        let gate = f.host.launch_transition.lock().unwrap();
+        let err = arrange_displays_with(
+            &f.host,
+            &valid_proposed,
+            true,
+            || Ok(current.clone()),
+            |_| Ok((json!([]), ())),
+            |_, _| Ok(0),
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("already in progress"));
+        drop(gate);
+
+        // Refused while displays are settling after a stream.
+        butterpollo_stream::display_session::DISPLAYS_SETTLING.with(|s| s.set(true));
+        let err = arrange_displays_with(
+            &f.host,
+            &valid_proposed,
+            true,
+            || Ok(current.clone()),
+            |_| Ok((json!([]), ())),
+            |_, _| Ok(0),
+        )
+        .unwrap_err();
+        butterpollo_stream::display_session::DISPLAYS_SETTLING.with(|s| s.set(false));
+        assert!(format!("{err:#}").contains("still going back"));
+
+        // Overlapping layout never reaches apply_positions.
+        let applied = std::cell::Cell::new(false);
+        let overlap = vec![
+            ProposedPosition {
+                device_id: "mon1".into(),
+                x: 0,
+                y: 0,
+                primary: Some(true),
+            },
+            ProposedPosition {
+                device_id: "mon2".into(),
+                x: 1000,
+                y: 0,
+                primary: Some(false),
+            },
+        ];
+        assert!(
+            arrange_displays_with(
+                &f.host,
+                &overlap,
+                true,
+                || Ok(current.clone()),
+                |_| {
+                    applied.set(true);
+                    Ok((json!([]), ()))
+                },
+                |_, _| Ok(0),
+            )
+            .is_err()
+        );
+        assert!(!applied.get());
+
+        // Valid layout invokes apply_positions and passes the queried monitors to remember_clients.
+        let remembered = std::cell::Cell::new(false);
+        let reply = arrange_displays_with(
+            &f.host,
+            &valid_proposed,
+            true,
+            || Ok(current.clone()),
+            |nodes| {
+                applied.set(true);
+                assert_eq!(nodes.len(), 2);
+                Ok((
+                    json!([{"device_id": "mon1", "x": 0, "y": 0}]),
+                    "mon-snapshot",
+                ))
+            },
+            |_, monitors| {
+                assert_eq!(*monitors, "mon-snapshot");
+                remembered.set(true);
+                Ok(1)
+            },
+        )
+        .unwrap();
+        assert!(applied.get());
+        assert!(remembered.get());
+        assert_eq!(reply["status"], true);
+        assert_eq!(reply["saved_client_placements"], 1);
+    }
 
     #[test]
     fn display_persistence_resets_only_while_no_stream_starts_or_ends() {

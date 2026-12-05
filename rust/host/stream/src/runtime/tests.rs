@@ -599,3 +599,50 @@ fn updater_active_is_false_when_unset_or_idle_and_true_for_active_phases() {
         );
     }
 }
+
+#[test]
+fn tray_live_bitrate_adjusts_active_stream_and_is_idle_when_no_stream_runs() {
+    let f = Fixture::new();
+    // Idle: no live bitrate reported and changes are a no-op.
+    assert!(active_tray_bitrate(&f.host).is_none());
+    assert!(apply_tray_bitrate(&f.host, TrayBitrateChange::Set(50_000)).is_none());
+
+    // Active stream at 20 Mbps with 100 Mbps host cap.
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("max_bitrate".into(), "100000".into());
+    let session = crate::state::Session::new(
+        f.launch(f.client(u32::MAX), Role::Stream),
+        butterpollo_media_policy::rtsp::Negotiated {
+            codec: 1,
+            bitrate_kbps: 20_000,
+            ..Default::default()
+        },
+    );
+    session.bitrate.store(20_000, Ordering::Release);
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .insert("tray-test".into(), session.clone());
+
+    let live = active_tray_bitrate(&f.host).expect("active stream reports bitrate");
+    assert_eq!(live.current_kbps, 20_000);
+    assert_eq!(live.ceiling_kbps, 100_000);
+
+    // Preset set to 50 Mbps updates the live session bitrate.
+    let updated = apply_tray_bitrate(&f.host, TrayBitrateChange::Set(50_000)).unwrap();
+    assert_eq!(updated.current_kbps, 50_000);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 50_000);
+
+    // Quick-adjust +10 Mbps moves to 60 Mbps; +100 Mbps clamps to ceiling (100 Mbps).
+    let bumped = apply_tray_bitrate(&f.host, TrayBitrateChange::Delta(10_000)).unwrap();
+    assert_eq!(bumped.current_kbps, 60_000);
+    let capped = apply_tray_bitrate(&f.host, TrayBitrateChange::Delta(100_000)).unwrap();
+    assert_eq!(capped.current_kbps, 100_000);
+    assert_eq!(session.bitrate.load(Ordering::Acquire), 100_000);
+}

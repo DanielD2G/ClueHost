@@ -696,7 +696,9 @@
     "background_stream": "Streama i bakgrunden (co-op-delning, endast handkontroller)",
     "away_wake_relay": "Väckningsrelä på distans (en annan enhet i det här nätverket väcker datorn när du är borta)",
     "game_exit_grace_secs": "Fördröjning efter avslutat spel",
-    "game_exit_grace_secs_desc": "Sekunder att vänta efter att ett spårat spel avslutas av sig självt innan strömmen avslutas. Ställ in 0 för att avsluta direkt."
+    "game_exit_grace_secs_desc": "Sekunder att vänta efter att ett spårat spel avslutas av sig självt innan strömmen avslutas. Ställ in 0 för att avsluta direkt.",
+    "pairing_pin_popup": "Helskärmsdialog för parkopplings-PIN",
+    "pairing_pin_popup_desc": "Visar en tydlig PIN-dialog på den här datorn när en enhet på det lokala nätverket vill parkoppla, styrbar med tangentbord, pekskärm eller XInput-handkontroll. Öppnas aldrig för internetförfrågningar eller under aktiva strömmar."
   },
   "index": {
     "description": "Solsken är en själv-värd spel ström värd för Moonlight.",

@@ -31,6 +31,8 @@ import type {
   CoopInstall,
   CoopSessions,
   CoopStatus,
+  ArrangeDisplayItem,
+  ArrangeDisplayResult,
   DisplayDevice,
   GameSettingsStatus,
   GoldenStatus,
@@ -427,6 +429,8 @@ export const api = {
   },
   displays: {
     devices: () => get<DisplayDevice[]>('/api/display-devices'),
+    arrange: (displays: ArrangeDisplayItem[], saveClientLayout = true) =>
+      post<ArrangeDisplayResult>('/api/display/arrange', { displays, save_client_layout: saveClientLayout }, ACTION_TIMEOUT_MS),
     goldenStatus: () => get<GoldenStatus>('/api/display/golden_status?compare_current=1'),
     exportGolden: () => post<Ok>('/api/display/export_golden'),
     restoreGolden: () => post<Ok>('/api/display/restore_golden', {}, ACTION_TIMEOUT_MS),

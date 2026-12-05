@@ -493,6 +493,7 @@ pub(crate) async fn api(
             | ("GET", "/api/privacy-curtain")
             | ("POST", "/api/privacy-curtain/mode")
             | ("POST", "/api/privacy-curtain/dismiss")
+            | ("POST", "/api/display/arrange")
             | ("GET", "/api/clients/display-layout")
             | ("PUT", "/api/clients/display-layout") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?
