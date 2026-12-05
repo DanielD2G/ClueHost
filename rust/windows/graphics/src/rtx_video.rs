@@ -196,7 +196,12 @@ impl Filter {
                     self.proxy = Some(ProxyPasses::new(&self.device)?);
                 }
                 let passes = self.proxy.as_mut().unwrap();
-                passes.size(&self.device, (image.width, image.height), model_size, image.pixel)?;
+                passes.size(
+                    &self.device,
+                    (image.width, image.height),
+                    model_size,
+                    image.pixel,
+                )?;
                 let copy = passes.original(&self.device, image)?;
                 passes.prepare(
                     &self.device,
@@ -240,10 +245,12 @@ impl Filter {
         // SAFETY: Caller holds `self.lock`; all resources live on `self.device`.
         unsafe {
             if self.signal.is_some() {
-                match self
-                    .pool
-                    .acquire_texture(&self.device, image.width, image.height, dxgi_format)
-                {
+                match self.pool.acquire_texture(
+                    &self.device,
+                    image.width,
+                    image.height,
+                    dxgi_format,
+                ) {
                     Ok(Some(texture)) => {
                         let passes = self.proxy.as_mut().unwrap();
                         let rtv = passes.pooled_target(
@@ -352,6 +359,8 @@ struct ProxyConstants {
     is_hdr: u32,
     padding: [u32; 3],
 }
+
+const _: () = assert!(std::mem::size_of::<ProxyConstants>() == 32);
 
 impl ProxyConstants {
     fn new(source: (u32, u32), model: (u32, u32), is_hdr: bool) -> Self {
@@ -610,8 +619,12 @@ impl ProxyPasses {
             return Ok(());
         }
         self.enhanced_view = None;
-        (self.proxy, self.proxy_view, self.proxy_target) =
-            target(device, model_shape.0, model_shape.1, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+        (self.proxy, self.proxy_view, self.proxy_target) = target(
+            device,
+            model_shape.0,
+            model_shape.1,
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+        )?;
         self.model_shape = model_shape;
         Ok(())
     }

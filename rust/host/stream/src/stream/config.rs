@@ -306,7 +306,9 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
                     );
                 }
                 Ok(None) => tracing::debug!(%selection, "HDR calibration has no MHC2 peak"),
-                Err(error) => tracing::debug!(%error, %selection, "HDR calibration peak unavailable"),
+                Err(error) => {
+                    tracing::debug!(%error, %selection, "HDR calibration peak unavailable")
+                }
             }
         }
     }

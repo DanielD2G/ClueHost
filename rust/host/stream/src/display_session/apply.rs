@@ -359,7 +359,7 @@ impl Prepared {
         if request.prefer_highest && physical && !joining_physical {
             request.refresh = Some(display::highest_refresh(output, turn.before)?.0);
         }
-        let hdr_volume = crate::stream::config::launch_hdr_calibration(launch);
+        let hdr_volume = crate::stream::launch_hdr_calibration(launch);
         let virtual_options = display::VirtualOptions {
             peak_nits: hdr_volume.map_or_else(
                 || config.integer("hdr_peak_brightness", 1000).clamp(400, 2000) as u32,

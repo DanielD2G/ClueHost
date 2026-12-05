@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::display_profile::DisplayMatcher;
-use crate::http::luminance::DisplayLuminance;
+use crate::http::DisplayLuminance;
 pub use rubylight_protocol::hdr_calibration::{
     HdrCalibrationVolume, MAX_FALL_NITS_MAX, MAX_FALL_NITS_MIN, MIN_LUMINANCE_MILLINITS_MAX,
     MIN_LUMINANCE_MILLINITS_MIN, PEAK_NITS_MAX, PEAK_NITS_MIN,
@@ -535,19 +535,17 @@ impl CalibrationStore {
     #[must_use]
     pub fn get(&self, display_id: &str) -> Option<HdrCalibrationVolume> {
         let trimmed = display_id.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
+        let query = DisplayMatcher::new(trimmed, "")?;
         if let Some(exact) = self.displays.get(trimmed) {
             return Some(exact.volume());
         }
         for (stored, entry) in &self.displays {
-            if DisplayMatcher::matches(stored, trimmed) {
+            if DisplayMatcher::new(stored, "").is_some_and(|m| m.matches(&query)) {
                 return Some(entry.volume());
             }
         }
         for (stored, entry) in &self.displays {
-            if DisplayMatcher::matches_builtin_fallback(stored, trimmed) {
+            if DisplayMatcher::new(stored, "").is_some_and(|m| m.matches_builtin_fallback(&query)) {
                 return Some(entry.volume());
             }
         }
@@ -582,10 +580,13 @@ impl CalibrationStore {
         if self.displays.remove(trimmed).is_some() {
             return true;
         }
+        let Some(query) = DisplayMatcher::new(trimmed, "") else {
+            return false;
+        };
         let matched = self
             .displays
             .keys()
-            .find(|stored| DisplayMatcher::matches(stored, trimmed))
+            .find(|stored| DisplayMatcher::new(stored, "").is_some_and(|m| m.matches(&query)))
             .cloned();
         if let Some(key) = matched {
             self.displays.remove(&key);

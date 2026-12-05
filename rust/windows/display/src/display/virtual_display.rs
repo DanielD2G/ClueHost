@@ -643,12 +643,14 @@ impl VirtualDisplay {
         )
         .min(1_000_000);
         let recreated = (self.mode.0, self.mode.1, listed);
-        let response = self.driver.add_bytes(&rubylight_vdd::add_request_with_volume(
-            self.id,
-            recreated,
-            self.options.peak_nits,
-            self.options.hdr_volume,
-        ))?;
+        let response = self
+            .driver
+            .add_bytes(&rubylight_vdd::add_request_with_volume(
+                self.id,
+                recreated,
+                self.options.peak_nits,
+                self.options.hdr_volume,
+            ))?;
         // A new display: its driver list starts again from the mode it is created with.
         let previous_offered = std::mem::replace(&mut self.offered, vec![recreated]);
         let previous_protection = self.startup_protection.replace(protection);

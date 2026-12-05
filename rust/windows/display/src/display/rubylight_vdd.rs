@@ -319,6 +319,7 @@ pub fn hardware_cursor_supported() -> bool {
 /// (`hdr_peak_brightness`): full-frame light at two fifths of the peak and a
 /// 0.05-nit black, the proportions of the EDID's built-in ~1000 / 400 / 0.05
 /// nits, so DXGI never reports zero for either.
+#[cfg(test)]
 pub(super) fn add_request(id: u64, mode: (u32, u32, u32), peak_nits: u32) -> AddRequest {
     add_request_with_volume(id, mode, peak_nits, None)
 }

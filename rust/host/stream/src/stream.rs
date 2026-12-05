@@ -36,8 +36,8 @@ use butterpollo_media_policy::audio_passthrough::Codec;
 #[cfg(test)]
 use config::{apply_overrides, sets_peak};
 pub use config::{
-    cap_stream_resolution, device_config, effective_config, launch_app, launched_through_steam,
-    plays_host_audio, report_stream_resolution_cap,
+    cap_stream_resolution, device_config, effective_config, launch_app, launch_hdr_calibration,
+    launched_through_steam, plays_host_audio, report_stream_resolution_cap,
 };
 #[cfg(test)]
 use control::{
