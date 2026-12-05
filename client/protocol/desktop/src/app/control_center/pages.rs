@@ -71,7 +71,7 @@ impl Host<'_> {
                 Some(false) => self.next = Some(stream_menu::Page::Grid),
                 None => {}
             },
-            stream_menu::Page::Shortcuts => match stream_menu::shortcuts_page(ui, self.shortcuts, focus_first) {
+            stream_menu::Page::Shortcuts => match stream_menu::shortcuts_page_for_platform(ui, self.shortcuts, focus_first, s.facts.host_platform) {
                 Some(stream_menu::ShortcutChoice::Send(shortcut)) => {
                     s.toggle_menu(window, pads);
                     s.send_shortcut(&shortcut);
@@ -82,7 +82,7 @@ impl Host<'_> {
                 Some(stream_menu::ShortcutChoice::Add) => self.next = Some(stream_menu::Page::Editor(stream_menu::Draft::default())),
                 None => {}
             },
-            stream_menu::Page::Editor(draft) => match stream_menu::editor(ui, draft, self.shortcuts, focus_first) {
+            stream_menu::Page::Editor(draft) => match stream_menu::editor_for_platform(ui, draft, self.shortcuts, focus_first, s.facts.host_platform) {
                 stream_menu::Edited::Stay => {}
                 stream_menu::Edited::Changed => {
                     self.shortcuts_changed = true;
@@ -175,7 +175,7 @@ impl Host<'_> {
             cards::notice_row(ui, notice);
             ui.add_space(cards::GAP);
         }
-        let chosen = stream_menu::tab_cards(ui, dock, tab, self.shortcuts, pressed, focus_first);
+        let chosen = stream_menu::tab_cards_for_platform(ui, dock, tab, self.shortcuts, pressed, focus_first, self.s.facts.host_platform);
         self.chosen(chosen);
         let has_cards = tab
             .modules()

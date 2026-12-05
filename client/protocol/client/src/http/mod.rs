@@ -111,10 +111,10 @@ pub use usb::{
 pub use nightjar_policy::http::{
     App, AppControl, AppRole, Availability, DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT,
     DisplayLuminance, Error, Evidence, Family, Feature, HostApiError, HostCapabilities,
-    LaunchUnanswered, PERMISSION_CLIPBOARD_READ, PERMISSION_CLIPBOARD_SET, PERMISSION_CONTROLLER,
-    PERMISSION_INPUT, PERMISSION_LAUNCH, PERMISSION_LIST, PERMISSION_SERVER_COMMAND,
-    PERMISSION_VIEW, PYROWAVE_CODEC_BITS, Reason, SECOND_SCREEN_PARAMETER, ServerInfo, app_control,
-    parse_app_list, parse_rubylight_version, xml,
+    HostPlatform, LaunchUnanswered, PERMISSION_CLIPBOARD_READ, PERMISSION_CLIPBOARD_SET,
+    PERMISSION_CONTROLLER, PERMISSION_INPUT, PERMISSION_LAUNCH, PERMISSION_LIST,
+    PERMISSION_SERVER_COMMAND, PERMISSION_VIEW, PYROWAVE_CODEC_BITS, Reason,
+    SECOND_SCREEN_PARAMETER, ServerInfo, app_control, parse_app_list, parse_rubylight_version, xml,
 };
 pub use rubylight_native_api as native_api;
 

@@ -187,6 +187,7 @@ impl Handshake {
                 audio_packet_duration_ms: 5,
                 audio_codec: 0,
                 audio_unchunked: false,
+                audio_quality_confirmed: None,
                 pyrowave_records_enabled: false,
                 audio_port: 0,
                 video_port: 0,
@@ -201,6 +202,7 @@ impl Handshake {
                 hdr_format: 0,
                 dolby_vision_full_range: false,
                 fec_summaries: false,
+                capture_timing: false,
             },
         })
     }
@@ -350,6 +352,7 @@ impl Handshake {
                 .fec_summaries
                 .then(|| self.out.config.video_fec.summary_percentage()),
             max_video_packet: describe.max_video_packet,
+            capture_timing: self.out.capture_timing,
             host_control_messages: &describe.control_messages,
             host_feature_flags: describe.sunshine_feature_flags,
         });
@@ -539,6 +542,14 @@ impl Handshake {
                     self.out.audio_codec = super::dolby_ss::confirm(accept, response)?;
                     self.out.audio_unchunked = self.out.audio_codec != 0;
                 }
+                if self.out.audio_codec
+                    & (rubylight_protocol::audio_ext::CODEC_AC3
+                        | rubylight_protocol::audio_ext::CODEC_EAC3)
+                    != 0
+                {
+                    self.out.audio_quality_confirmed =
+                        super::dolby_ss::confirm_audio_quality(response);
+                }
                 Stage::Play
             }
             Stage::Play => {
@@ -619,6 +630,14 @@ impl Handshake {
             && !info
                 .control_messages
                 .contains(&rubylight_protocol::fec_report::FEC_REPORT_MESSAGE_TYPE);
+        // Capture-timing appends 8 bytes to each frame header and uses 0x5510/0x5511 probes (or
+        // Rubylight's 0x5537). Never collide with 0x5510 FecSummary when 0x5537 is unavailable.
+        self.out.capture_timing = self.quad()[3] < 0
+            && info.capture_timing
+            && (!self.out.fec_summaries
+                || info
+                    .control_messages
+                    .contains(&rubylight_protocol::control::CLOCK_SYNC_MESSAGE_TYPE));
         // A host takes a microphone only encrypted.
         if config.microphone {
             match info.microphone {

@@ -28,6 +28,7 @@ struct VtInFlight {
     enqueue_us: u64,
     input_us: u64,
     host_latency: u16,
+    capture_start_host_us: u64,
 }
 
 /// Live direct VideoToolbox decoder state owned by [`super::Decoder`] on macOS.
@@ -179,6 +180,7 @@ impl VtDirect {
                     enqueue_us: frame.enqueue_time_us,
                     input_us: started,
                     host_latency: frame.host_processing_latency,
+                    capture_start_host_us: frame.capture_start_host_us,
                 },
             ));
         }
@@ -274,6 +276,7 @@ impl VtDirect {
                 input_us: own.input_us,
                 ready_us: ready,
                 host_latency: own.host_latency,
+                capture_start_host_us: own.capture_start_host_us,
                 early: 0,
                 first_block_us: 0,
                 visible,

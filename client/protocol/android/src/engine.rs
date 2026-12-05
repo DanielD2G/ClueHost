@@ -2,6 +2,7 @@
 //! reports, the microphone encoder and the present clock. The JNI entry points in `lib.rs`
 //! are thin wrappers over these functions.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -15,6 +16,9 @@ use nightjar_core::sdp::{self, StreamConfig};
 use nightjar_core::session::{
     AudioGauges, HostInfo, Interrupt, NetworkChange, NetworkHint, Session, SessionConfig,
     VideoGauges,
+};
+use rubylight_protocol::capture_latency::{
+    CaptureClockReply, CaptureClockTracker, CaptureLatencyStats, CaptureLatencyTracker,
 };
 use rubylight_protocol::clipboard_sync::{CLIPBOARD_SYNC_MESSAGE_TYPE, Frame};
 use rubylight_protocol::control::ClockSyncReply;
@@ -51,6 +55,47 @@ struct Microphone {
     errors: u32,
 }
 
+struct CaptureLatencyState {
+    clock: CaptureClockTracker,
+    tracker: CaptureLatencyTracker,
+    /// Unwrapped 90 kHz RTP clock fallback when 0x5537 is active without 16-byte capture headers.
+    rtp_anchor: Option<(u32, u64)>,
+    /// Recent `(frame_number, host_capture_us)` pairs bounded to 64 frames.
+    recent_captures: VecDeque<(u32, u64)>,
+    last_clock_sync_probe_us: u64,
+}
+
+impl CaptureLatencyState {
+    fn reset(&mut self) {
+        self.clock.reset();
+        self.tracker.clear();
+        self.rtp_anchor = None;
+        self.recent_captures.clear();
+        self.last_clock_sync_probe_us = 0;
+    }
+
+    fn rtp_to_host_us(&mut self, rtp: u32) -> u64 {
+        let ticks = match self.rtp_anchor {
+            Some((prev_rtp, prev_ticks)) => {
+                let delta = rtp.wrapping_sub(prev_rtp) as i32;
+                let next = if delta >= 0 {
+                    prev_ticks.saturating_add(delta as u64)
+                } else {
+                    prev_ticks.saturating_sub(delta.unsigned_abs() as u64)
+                };
+                self.rtp_anchor = Some((rtp, next));
+                next
+            }
+            None => {
+                let initial = u64::from(rtp);
+                self.rtp_anchor = Some((rtp, initial));
+                initial
+            }
+        };
+        ticks.saturating_mul(100) / 9
+    }
+}
+
 struct Engine {
     /// Held only for one short call (input, a query, a send). Stop takes the session out
     /// before tearing it down, so callbacks that query it while threads join cannot deadlock.
@@ -64,6 +109,10 @@ struct Engine {
     microphone: Mutex<Option<Microphone>>,
     microphone_state: AtomicI32,
     present_clock: Mutex<Option<PresentClock>>,
+    /// Whether RTSP negotiated the 16-byte capture-timing video frame header extension.
+    capture_timing: AtomicBool,
+    /// Clock-synced end-to-end capture-to-display latency tracker (0x5537 and 0x5510/0x5511).
+    capture_latency: Mutex<CaptureLatencyState>,
     /// The session's video gauges, for the decoder's own calls: MediaCodec's submit runs on the
     /// receive thread under the receiver's lock, so it must not take `session` (another thread
     /// may hold it while it waits for that lock). Never held across another lock.
@@ -97,6 +146,14 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| Engine {
     microphone: Mutex::new(None),
     microphone_state: AtomicI32::new(MIC_STATE_OFF),
     present_clock: Mutex::new(None),
+    capture_timing: AtomicBool::new(false),
+    capture_latency: Mutex::new(CaptureLatencyState {
+        clock: CaptureClockTracker::new(),
+        tracker: CaptureLatencyTracker::new(),
+        rtp_anchor: None,
+        recent_captures: VecDeque::new(),
+        last_clock_sync_probe_us: 0,
+    }),
     video_gauges: Mutex::new(None),
     audio_gauges: Mutex::new(None),
     host_messages: Mutex::new(Vec::new()),
@@ -212,6 +269,8 @@ pub fn start(bridge: Arc<Bridge>, params: StartParams) -> i32 {
     set_host_messages(&[]);
     ENGINE.host_packed444_modes.store(-1, Ordering::SeqCst);
     ENGINE.announced_hdr_format.store(0, Ordering::SeqCst);
+    ENGINE.capture_timing.store(false, Ordering::SeqCst);
+    lock(&ENGINE.capture_latency).reset();
     *lock(&ENGINE.clipboard) = None;
     // Before the session starts: the renderers ask for it as the video starts.
     crate::frame_warp::begin(params.config.frame_warp.clone());
@@ -346,6 +405,8 @@ pub fn stop() {
     crate::frame_warp::end();
     ENGINE.host_packed444_modes.store(-1, Ordering::SeqCst);
     ENGINE.announced_hdr_format.store(0, Ordering::SeqCst);
+    ENGINE.capture_timing.store(false, Ordering::SeqCst);
+    lock(&ENGINE.capture_latency).reset();
     if let Some(microphone) = lock(&ENGINE.microphone).take() {
         platform::info(&format!(
             "Microphone: stopped after {} packets sent ({} errors)",
@@ -668,6 +729,112 @@ pub fn clock_sync(reply: &ClockSyncReply, received_us: u64) {
     if let Some(clock) = lock(&ENGINE.present_clock).as_mut() {
         clock.offset.add(reply, received_us);
     }
+    lock(&ENGINE.capture_latency)
+        .clock
+        .accept_clock_sync_reply(reply, received_us);
+}
+
+/// Records whether RTSP negotiated the capture-timing video header extension and resets per-stream
+/// capture latency state.
+pub fn set_capture_timing(enabled: bool) {
+    ENGINE.capture_timing.store(enabled, Ordering::SeqCst);
+    lock(&ENGINE.capture_latency).reset();
+}
+
+/// A Vibepollo / Rubylight capture-clock reply (`0x5511`) from the control thread.
+pub fn capture_clock_reply(reply: &CaptureClockReply, received_us: u64) {
+    lock(&ENGINE.capture_latency)
+        .clock
+        .accept_capture_reply(reply, received_us);
+}
+
+/// Records the host capture-start timestamp (or 90 kHz RTP fallback) for `frame_number` when a
+/// video frame is handed to the decoder. Never takes `ENGINE.session`.
+pub fn record_frame_capture_host_us(
+    frame_number: u32,
+    rtp_timestamp: u32,
+    capture_start_host_us: u64,
+) {
+    let mut state = lock(&ENGINE.capture_latency);
+    let host_us = if capture_start_host_us != 0 {
+        capture_start_host_us
+    } else {
+        state.rtp_to_host_us(rtp_timestamp)
+    };
+    if host_us == 0 {
+        return;
+    }
+    if state.recent_captures.len() >= 64 {
+        state.recent_captures.pop_front();
+    }
+    state.recent_captures.push_back((frame_number, host_us));
+}
+
+/// Sends a clock-sync (`0x5537`) or capture-clock (`0x5510`) probe if one is due.
+pub fn tick_capture_clock_probe() -> bool {
+    let now_us = platform::monotonic_us();
+    let supports_clock_sync =
+        host_supports(rubylight_protocol::control::CLOCK_SYNC_MESSAGE_TYPE);
+    if supports_clock_sync {
+        let should_send = {
+            let mut state = lock(&ENGINE.capture_latency);
+            if now_us.saturating_sub(state.last_clock_sync_probe_us) >= 250_000 {
+                state.last_clock_sync_probe_us = now_us;
+                true
+            } else {
+                false
+            }
+        };
+        if should_send {
+            return with_session(false, |s| s.send_clock_sync_probe(now_us).is_ok());
+        }
+        return false;
+    }
+    if !ENGINE.capture_timing.load(Ordering::Acquire) {
+        return false;
+    }
+    let should_send = lock(&ENGINE.capture_latency).clock.begin_probe(now_us);
+    if should_send {
+        return with_session(false, |s| s.send_capture_clock_probe(now_us).is_ok());
+    }
+    false
+}
+
+/// Records a frame submitted for presentation at `submit_us` (`CLOCK_MONOTONIC` microseconds).
+pub fn capture_latency_record_submit(frame_number: u32, submit_us: u64) {
+    let now_us = platform::monotonic_us();
+    let mut state = lock(&ENGINE.capture_latency);
+    let Some(host_capture_us) = state
+        .recent_captures
+        .iter()
+        .rev()
+        .find(|&&(num, _)| num == frame_number)
+        .map(|&(_, ts)| ts)
+    else {
+        return;
+    };
+    let Some(estimate) = state.clock.estimate(now_us, host_capture_us) else {
+        return;
+    };
+    state
+        .tracker
+        .record_submit(Some(u64::from(frame_number)), submit_us, host_capture_us, estimate);
+}
+
+/// Records display confirmation for `frame_number` at `display_us` (`CLOCK_MONOTONIC` microseconds).
+pub fn capture_latency_record_display(frame_number: u32, display_us: u64) {
+    lock(&ENGINE.capture_latency)
+        .tracker
+        .record_display(u64::from(frame_number), display_us, 0);
+}
+
+/// Returns current rolling 5-second capture-to-display latency stats if a fresh clock exists.
+pub fn capture_latency_stats() -> Option<CaptureLatencyStats> {
+    let now_us = platform::monotonic_us();
+    let state = lock(&ENGINE.capture_latency);
+    state
+        .tracker
+        .stats(now_us, state.clock.active_generation(now_us))
 }
 
 /// The tests that share the engine's global state (here and in `frame_warp`) run one at a time.

@@ -63,13 +63,25 @@ impl InlineSender {
                 micros(packetize_started.saturating_duration_since(processing_started));
             let cap = frame.frame_cap_bytes.unwrap_or(0) as usize;
             let blocks = self.delivery.blocks();
+            let header_bytes =
+                butterpollo_media_policy::pyrowave::frame_header_bytes(ctx.s.config.capture_timing);
+            let capture_start_us = ctx.s.config.capture_timing.then(|| {
+                butterpollo_media_policy::clock_sync::capture_timestamp_us(
+                    Some(self.start),
+                    captured,
+                )
+            });
             // Ask before the buffer moves: `streamed_in` drops it,
             // capacity and all, when it refuses the frame.
-            let streamed = if self.packetizer.streamable(blocks, cap) {
-                self.packetizer.streamed_in(
+            let streamed = if self
+                .packetizer
+                .streamable_for_header(blocks, cap, header_bytes)
+            {
+                self.packetizer.streamed_in_with_capture(
                     std::mem::take(&mut self.slice_spare),
                     timestamp,
                     processing,
+                    capture_start_us,
                     blocks,
                     blocks.max(ctx.s.config.slices as usize),
                     cap,
@@ -347,7 +359,13 @@ impl InlineSender {
         crate::video_send::report_oversized(ctx.s, &self.batch, sent.drops_at_start.oversized);
         // As the whole-frame path judges it, from the frame's size, so an
         // abandoned frame reports as well as a finished one.
-        if (streamed.fec_limited() || self.packetizer.fec_limited(payload_bytes))
+        let header_bytes =
+            butterpollo_media_policy::pyrowave::frame_header_bytes(ctx.s.config.capture_timing);
+        let fec_limited = streamed.fec_limited()
+            || self
+                .packetizer
+                .fec_limited_for_header(payload_bytes, header_bytes);
+        if fec_limited
             && self
                 .fec_reported
                 .is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(1))
@@ -377,7 +395,7 @@ impl InlineSender {
                 cap_bytes: frame.frame_cap_bytes,
                 cap_target_bytes: frame.frame_cap_target,
                 reencoded: frame.reencoded,
-                fec_limited: streamed.fec_limited() || self.packetizer.fec_limited(payload_bytes),
+                fec_limited,
                 wire_bytes,
                 pace_bps: bps,
                 elapsed: finished.saturating_duration_since(started),

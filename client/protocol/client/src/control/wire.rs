@@ -47,6 +47,13 @@ pub mod ptype {
     pub const LINK_NOTICE: u16 = rubylight_protocol::control::LINK_NOTICE_MESSAGE_TYPE;
     pub const FEC_REPORT: u16 = rubylight_protocol::fec_report::FEC_REPORT_MESSAGE_TYPE;
     pub const FEC_SUMMARY: u16 = rubylight_protocol::fec_report::FEC_SUMMARY_MESSAGE_TYPE;
+    /// Vibepollo / Rubylight capture-clock probe (`0x5510`, 8 B LE, client to host) and reply
+    /// (`0x5511`, 24 B LE, host to client). Never sent when Foundation Sunshine `FEC_SUMMARY` is
+    /// active (`0x5510`, 12 B BE).
+    pub const CAPTURE_CLOCK_REQUEST: u16 =
+        rubylight_protocol::capture_latency::CAPTURE_CLOCK_REQUEST_MESSAGE_TYPE;
+    pub const CAPTURE_CLOCK_REPLY: u16 =
+        rubylight_protocol::capture_latency::CAPTURE_CLOCK_REPLY_MESSAGE_TYPE;
     pub const TRANSPORT_FEEDBACK: u16 =
         rubylight_protocol::transport_feedback::TRANSPORT_FEEDBACK_MESSAGE_TYPE;
     pub const TEXT_INPUT: u16 = rubylight_protocol::text_input::TEXT_INPUT_MESSAGE_TYPE;

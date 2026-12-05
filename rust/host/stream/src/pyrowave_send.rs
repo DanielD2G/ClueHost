@@ -344,8 +344,14 @@ impl Sender {
                 let packetized = Instant::now();
                 let processing = micros(packetized.saturating_duration_since(processing_started));
                 // The framed picture is copied from the codec's output straight into the packets.
+                let capture_start_us = current.config.capture_timing.then(|| {
+                    butterpollo_media_policy::clock_sync::capture_timestamp_us(
+                        Some(start),
+                        captured,
+                    )
+                });
                 let prepared = match frame.payload() {
-                    Ok(payload) => packetizer.pyrowave_blocks_pooled(payload, timestamp, processing, PyrowaveFec {
+                    Ok(payload) => packetizer.pyrowave_blocks_pooled_with_capture(payload, timestamp, processing, capture_start_us, PyrowaveFec {
                         records: current.config.pyrowave_records, critical_percentage, detail_percentage,
                         wire_budget, ipv6: peer.ip().to_canonical().is_ipv6(),
                     }, Some(&shared.pool)),

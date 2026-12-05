@@ -1,0 +1,4 @@
+# PyroWave quality, live end-to-end latency telemetry, and protocol compatibility
+- **Sharper PyroWave detail and cleaner FEC budgeting.** PyroWave now allocates frame bits by incremental distortion with band-weighted detail preservation, and critical-block parity reservation stays within what the wire packet budget can carry.
+- **Live capture-to-display latency telemetry.** The host now sends per-frame capture timestamps and clock-sync replies so Nightjar and compatible Moonlight clients can display true end-to-end capture-to-display latency.
+- **OS-aware shortcuts and Dolby audio quality selection.** The host now advertises its operating system so clients can show platform-appropriate shortcut hints, and stereo and 5.1 Dolby AC-3 / E-AC-3 streams now follow the client's audio quality selection while keeping Opus unchanged.

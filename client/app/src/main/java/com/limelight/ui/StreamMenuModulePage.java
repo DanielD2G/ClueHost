@@ -164,8 +164,9 @@ final class StreamMenuModulePage {
             if (cell.kind == StreamMenuModel.Cell.Kind.SHORTCUT) {
                 if (saved == null || cell.shortcut >= saved.size()) continue;
                 KeyboardShortcuts.Shortcut shortcut = saved.get(cell.shortcut);
+                String hostPlatform = o.host != null ? o.host.hostPlatform : null;
                 card = ControlCenterCards.card(context, R.drawable.ic_keyboard, shortcut.name,
-                        StreamMenuShortcutsPage.keysUnder(shortcut), null, null, capsShown, view.windowHeightDp());
+                        StreamMenuShortcutsPage.keysUnder(shortcut, hostPlatform), null, null, capsShown, view.windowHeightDp());
                 card.setOnClickListener(pressed -> host.send(shortcut));
             } else if (cell.kind == StreamMenuModel.Cell.Kind.ADD) {
                 card = ControlCenterCards.card(context, R.drawable.ic_plus,

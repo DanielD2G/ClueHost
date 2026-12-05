@@ -310,11 +310,16 @@ impl InlineSender {
         self.packetizer.fec_percent = ctx.s.frame_fec_percent(false);
         let mut routed = Vec::with_capacity(output.len());
         for frame in output {
+            let header_bytes =
+                butterpollo_media_policy::pyrowave::frame_header_bytes(ctx.s.config.capture_timing);
             let result = self.slice_route.route(frame, |first| {
                 self.delivery.streams()
                     && first.frame_cap_bytes.is_some_and(|cap| {
-                        self.packetizer
-                            .streamable(self.delivery.blocks(), cap as usize)
+                        self.packetizer.streamable_for_header(
+                            self.delivery.blocks(),
+                            cap as usize,
+                            header_bytes,
+                        )
                     })
             });
             // On the sender thread, it sees the new frame begin and drops the old one itself.

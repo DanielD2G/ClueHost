@@ -204,6 +204,9 @@ pub struct RtspOutcome {
     /// The AC3 or E-AC3 frames of `audio_codec` come unchunked, one whole frame per datagram,
     /// as hosts of the `x-ss-audio` dialect send them; false for Rubylight's chunked frames.
     pub audio_unchunked: bool,
+    /// Host-confirmed Dolby quality (`x-nv-audio.surround.AudioQuality` header on ANNOUNCE reply,
+    /// Vibeshine PR #430): `Some(true)` = HQ, `Some(false)` = standard, `None` when omitted.
+    pub audio_quality_confirmed: Option<bool>,
     pub pyrowave_records_enabled: bool,
     pub audio_port: u16,
     pub video_port: u16,
@@ -228,6 +231,10 @@ pub struct RtspOutcome {
     /// ANNOUNCE carried `x-ml-video.fecPercentage`, and the control stream sends 0x5510
     /// summaries. Never with PyroWave, nor for a host that takes Rubylight's 0x5539 reports.
     pub fec_summaries: bool,
+    /// Negotiated capture-timing extension (`x-ss-video.captureTiming:1` offered and
+    /// `x-ml-video.captureTiming:1` sent): video frame headers include an 8-byte LE
+    /// capture-start timestamp (us).
+    pub capture_timing: bool,
 }
 
 impl RtspOutcome {

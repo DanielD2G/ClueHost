@@ -89,6 +89,7 @@ pub(crate) fn config(format: u32) -> VideoConfig {
         early_chunks: false,
         colorspace: COLORSPACE_REC_709,
         encryption_key: None,
+        capture_timing: false,
     }
 }
 
@@ -765,6 +766,7 @@ fn forged_encrypted_datagram_does_not_move_transport_feedback_base() {
     assert_eq!(reports[0].base, 0);
 }
 
+mod capture_timing;
 mod dolby_vision;
 pub(crate) mod early_chunks;
 mod multi_block;

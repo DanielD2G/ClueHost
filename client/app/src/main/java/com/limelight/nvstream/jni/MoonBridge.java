@@ -1030,6 +1030,22 @@ public class MoonBridge implements MoonBridgeConstants {
         return NightjarJni.isAvailable() && NightjarJni.sendClockSyncProbe();
     }
 
+    public static boolean tickCaptureClockProbe() {
+        return NightjarJni.isAvailable() && NightjarJni.tickCaptureClockProbe();
+    }
+
+    public static void recordCaptureLatencySubmit(int frameNumber, long submitTimeNs) {
+        if (NightjarJni.isAvailable()) NightjarJni.recordCaptureLatencySubmit(frameNumber, submitTimeNs);
+    }
+
+    public static void recordCaptureLatencyDisplay(int frameNumber, long displayTimeNs) {
+        if (NightjarJni.isAvailable()) NightjarJni.recordCaptureLatencyDisplay(frameNumber, displayTimeNs);
+    }
+
+    public static boolean captureLatencyStats(long[] out) {
+        return NightjarJni.isAvailable() && NightjarJni.captureLatencyStats(out);
+    }
+
     public static void presentClockStart(int minIntervalUs, boolean adaptive) {
         if (NightjarJni.isAvailable()) NightjarJni.presentClockStart(minIntervalUs, adaptive);
     }

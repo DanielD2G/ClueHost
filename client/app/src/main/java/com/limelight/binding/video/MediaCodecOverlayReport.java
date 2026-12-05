@@ -319,18 +319,32 @@ final class MediaCodecOverlayReport {
                 t.audioCodec, t.audioBitrateKbps, t.audioChannels, t.audioSampleRateHz, t.audioBitDepth);
         if (audioLine != null) decode.append('\n').append(audioLine);
         decode.append('\n').append(t.thermalStats());
+        MoonBridge.tickCaptureClockProbe();
+        long[] captureLatencyBuf = new long[4];
+        String captureLatencyStatsLine = null;
+        if (MoonBridge.captureLatencyStats(captureLatencyBuf)) {
+            boolean displayConfirmed = captureLatencyBuf[0] != 0;
+            captureLatencyStatsLine = PerformanceOverlay.captureLatencyLine(
+                    r.context, displayConfirmed, captureLatencyBuf[1], captureLatencyBuf[2], captureLatencyBuf[3], false);
+            String captureLatencyDebugLine = PerformanceOverlay.captureLatencyLine(
+                    displayConfirmed, captureLatencyBuf[1], captureLatencyBuf[2], captureLatencyBuf[3], true);
+            if (captureLatencyDebugLine != null) {
+                decode.append('\n').append(captureLatencyDebugLine);
+            }
+        }
         decode.append('\n').append(t.latencyOverlay);
         double[][] timings = t.latencySummary;
         float panelHz = PerformanceOverlay.panelHz(vsyncNs, r.outputDisplay == null ? -1 :
                 r.outputDisplay.getMode().getRefreshRate());
+        CharSequence statsText = PerformanceOverlay.statisticsText(r.context, stream, PerformanceOverlay.renderedFps(frameRates),
+                frameRates[0], t.receivedVideoMbps, t.wireMbps, fps.lossPercent,
+                networkMs, varianceMs, t.shownHostProcessingMs,
+                PerformanceOverlay.average(timings, FrameLatencyStats.HOST_SENT_STAGE), t.shownDecodeTimeMs,
+                PerformanceOverlay.average(timings, 2), !mediaCodec);
+        statsText = PerformanceOverlay.withCaptureLatency(statsText, captureLatencyStatsLine);
+        statsText = PerformanceOverlay.withDecoderDrops(r.context, statsText, fps.decoderDrops);
         r.perfListener.onPerfUpdate(video.toString(), network, decode.toString(),
-                PerformanceOverlay.withDecoderDrops(r.context,
-                        PerformanceOverlay.statisticsText(r.context, stream, PerformanceOverlay.renderedFps(frameRates),
-                                frameRates[0], t.receivedVideoMbps, t.wireMbps, fps.lossPercent,
-                                networkMs, varianceMs, t.shownHostProcessingMs,
-                                PerformanceOverlay.average(timings, FrameLatencyStats.HOST_SENT_STAGE), t.shownDecodeTimeMs,
-                                PerformanceOverlay.average(timings, 2), !mediaCodec),
-                        fps.decoderDrops),
+                statsText,
                 PerformanceOverlay.compactText(r.context, PerformanceOverlay.renderedFps(frameRates),
                         PerformanceOverlay.healthFps(frameRates), frameRates[0], panelHz, networkMs,
                         fps.lossPercent, t.getDecodeTimeMs()),

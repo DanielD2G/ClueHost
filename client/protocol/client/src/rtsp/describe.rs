@@ -53,6 +53,10 @@ pub struct DescribeInfo {
     /// `a=x-rl-max-packet-size`: the largest video packet this stream's path carries, including
     /// a client's 32-byte encryption header. 0 when it offers no more than stock 1400.
     pub max_video_packet: u16,
+    /// Vibepollo / Rubylight capture-timing extension (`a=x-ss-video.captureTiming:1`): when
+    /// opted into via `x-ml-video.captureTiming:1`, the host appends an 8-byte LE capture-start
+    /// timestamp (us) to each video frame header and answers `0x5510` with `0x5511`.
+    pub capture_timing: bool,
 }
 
 /// moonlight-common-c's parseSdpAttributeToUInt: the first occurrence of `name` anywhere,
@@ -228,6 +232,10 @@ impl DescribeInfo {
             max_video_packet: attribute(sdp, rubylight_protocol::video_packet::DESCRIBE_ATTRIBUTE)
                 .map(rubylight_protocol::video_packet::parse_offer)
                 .unwrap_or(0),
+            capture_timing: attribute(
+                sdp,
+                rubylight_protocol::capture_latency::DESCRIBE_ATTRIBUTE,
+            ) == Some("1"),
         }
     }
 

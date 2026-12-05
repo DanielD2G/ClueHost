@@ -167,6 +167,10 @@ impl Sender {
                 }).max(last_stamp + Duration::from_nanos(11_112));
                 last_stamp = stamp;
                 let timestamp = (stamp.saturating_duration_since(start).as_secs_f64() * 90000.) as u64 as u32;
+                let header_bytes = butterpollo_media_policy::pyrowave::frame_header_bytes(s.config.capture_timing);
+                let capture_start_us = s.config.capture_timing.then(|| {
+                    butterpollo_media_policy::clock_sync::capture_timestamp_us(Some(start), captured)
+                });
                 if frame.unit != Unit::Whole {
                     // The first unit of a streamed frame.
                     let packetized = Instant::now();
@@ -177,7 +181,7 @@ impl Sender {
                         peer, claimed, polled, packetized,
                         processing: micros(packetized.saturating_duration_since(processing_started)),
                         age: micros(claimed.saturating_duration_since(captured)),
-                        claim, timestamp, cap: frame.frame_cap_bytes, blocks: slice_blocks,
+                        claim, timestamp, capture_start_us, cap: frame.frame_cap_bytes, blocks: slice_blocks,
                     });
                     let last = streamed::is_last(frame.unit);
                     streams.unit(
@@ -193,7 +197,7 @@ impl Sender {
                 packetizer.fec_percent = s.video_fec_percent(frame.idr || frame.after_invalidation, frame.bytes.len());
                 let wire_frame = packetizer.frame;
                 s.frame_warp.tag(wire_frame, claim.as_ref().map(|claim| claim.presented));
-                let plan = packetizer.conventional_plan(frame.bytes.len());
+                let plan = packetizer.conventional_plan_for_header(frame.bytes.len(), header_bytes);
                 let fec_limited = plan.limited(packetizer.fec_percent);
                 let wire = packetizer.clone();
                 // Punktfunk's GameStream boundary: this loop's capture/encode
@@ -220,7 +224,7 @@ impl Sender {
                     state.whole_open
                 };
                 if early {
-                    let dropped = early::send(shared, &mut packetizer, &frame, timestamp, processing, &plan.layout, &plan, peer, |blocks, counts, block, part, frame_wire_bytes| {
+                    let dropped = early::send(shared, &mut packetizer, &frame, timestamp, processing, capture_start_us, &plan.layout, &plan, peer, |blocks, counts, block, part, frame_wire_bytes| {
                         details(blocks, counts, InlineBlocks::one(block), Some(part), frame_wire_bytes)
                     });
                     if let Some(error) = dropped? {
@@ -246,9 +250,9 @@ impl Sender {
                 };
                 let mut counts = InlineBlocks::new();
                 let prepared = (|| -> Result<()> {
-                    let (_, mut next) = packetizer.conventional_blocks_planned(
+                    let (_, mut next) = packetizer.conventional_blocks_planned_with_capture(
                         &frame.bytes, frame.idr, frame.after_invalidation, timestamp, processing,
-                        &plan,
+                        capture_start_us, &plan,
                     )?;
                     for block in blocks.iter_mut() {
                         let count = next(block)?;

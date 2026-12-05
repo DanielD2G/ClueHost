@@ -41,6 +41,7 @@ fn params<'a>(
         audio_codec_accept: None,
         video_fec_percentage: None,
         max_video_packet: 0,
+        capture_timing: false,
         host_control_messages: &[],
         host_feature_flags: 0,
     }

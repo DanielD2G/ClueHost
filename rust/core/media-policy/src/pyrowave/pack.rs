@@ -114,6 +114,7 @@ impl FrameScratch {
         ordinary: &[Record],
         use_bigs: bool,
         payload: usize,
+        header_bytes: usize,
     ) {
         let size = self.build_fits(ordinary);
         // Only a frame with records over a packet in row order needs to know what is placed.
@@ -130,12 +131,12 @@ impl FrameScratch {
                 }
                 while next_big < self.bigs.len() && self.bigs[next_big].0 <= front {
                     let r = self.bigs[next_big].1;
-                    big(out, bitstream, &r, payload);
+                    big(out, bitstream, &r, payload, header_bytes);
                     next_big += 1;
                 }
             }
             loop {
-                let room = payload - (out.written() + 8) % payload;
+                let room = payload - (out.written() + header_bytes) % payload;
                 let mut chosen = self.fitting(size, room / 4);
                 if chosen != usize::MAX && room - ordinary[chosen].size == 4 {
                     chosen = self.exact(size, room / 4).min(if room >= 16 {
@@ -160,14 +161,20 @@ impl FrameScratch {
         if has_bigs {
             for i in next_big..self.bigs.len() {
                 let r = self.bigs[i].1;
-                big(out, bitstream, &r, payload);
+                big(out, bitstream, &r, payload, header_bytes);
             }
         }
     }
 }
 
-pub(super) fn big(out: &mut impl Sink, bitstream: &[u8], r: &Record, payload: usize) {
-    let room = payload - (out.written() + 8) % payload;
+pub(super) fn big(
+    out: &mut impl Sink,
+    bitstream: &[u8],
+    r: &Record,
+    payload: usize,
+    header_bytes: usize,
+) {
+    let room = payload - (out.written() + header_bytes) % payload;
     if r.size % payload == room - 4 {
         out.pad(8);
     }
@@ -180,16 +187,18 @@ pub(super) fn first_fit(
     bitstream: &[u8],
     ordinary: &[Record],
     payload: usize,
+    header_bytes: usize,
 ) {
     SCRATCH.with(|cell| {
         cell.borrow_mut()
-            .first_fit_inner(out, bitstream, ordinary, false, payload);
+            .first_fit_inner(out, bitstream, ordinary, false, payload, header_bytes);
     });
 }
 
 /// Sorts the fine records (`r.index >= coarse`) by `(steps[r.index], r.index)`
 /// in O(N + bands) via counting sort (preserving exact stable order even for
 /// unsorted inputs) and packs them with first-fit.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn pack_row_order(
     out: &mut impl Sink,
     bitstream: &[u8],
@@ -198,6 +207,7 @@ pub(super) fn pack_row_order(
     steps: &[u16],
     ordinary: &mut Vec<Record>,
     payload: usize,
+    header_bytes: usize,
 ) -> Result<()> {
     SCRATCH.with(|cell| {
         let mut scratch = cell.borrow_mut();
@@ -273,7 +283,7 @@ pub(super) fn pack_row_order(
                 ordinary.push(r);
             }
         }
-        scratch.first_fit_inner(out, bitstream, ordinary, true, payload);
+        scratch.first_fit_inner(out, bitstream, ordinary, true, payload, header_bytes);
         Ok(())
     })
 }

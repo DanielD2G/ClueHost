@@ -16,6 +16,7 @@ extern crate std;
 mod fuzz;
 
 pub mod audio_ext;
+pub mod capture_latency;
 pub mod clipboard_sync;
 pub mod control;
 pub mod controller_identity;

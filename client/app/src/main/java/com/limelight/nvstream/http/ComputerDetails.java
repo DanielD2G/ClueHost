@@ -135,6 +135,11 @@ public class ComputerDetails {
      */
     public int packed444Modes = -1;
     /**
+     * Operating system advertised in {@code <HostPlatform>} ({@code "windows"}, {@code "linux"},
+     * {@code "macos"}, or {@code "unknown"} / empty when omitted).
+     */
+    public String hostPlatform = "";
+    /**
      * Why this device's latest stream on the host failed, in the host's words (Rubylight's
      * {@code RustHostLastFailure}), or empty when it does not say.
      */
@@ -296,6 +301,7 @@ public class ComputerDetails {
         this.pyroWaveCriticalFecPercentage = details.pyroWaveCriticalFecPercentage;
         this.pyroWaveMinParityShards = details.pyroWaveMinParityShards;
         this.packed444Modes = details.packed444Modes;
+        this.hostPlatform = details.hostPlatform;
         this.hostLastFailure = details.hostLastFailure;
     }
 
@@ -312,7 +318,7 @@ public class ComputerDetails {
                 encoderBitrateKbps, initialEncoderBitrateKbps, new ArrayList<>(serverCommands), frameLimiterEnabled,
                 virtualDisplayFrameLimiterEnabled, frameLimiterFpsLimitMilliHz, pyroWaveHostLinkMbps,
                 pyroWaveBandwidthProbeBytes, pyroWaveBurstProbe, pyroWaveCriticalFecPercentage,
-                pyroWaveMinParityShards, packed444Modes, hostLastFailure, internetPath, unreachable,
+                pyroWaveMinParityShards, packed444Modes, hostPlatform, hostLastFailure, internetPath, unreachable,
                 anotherCertificate,
         };
     }

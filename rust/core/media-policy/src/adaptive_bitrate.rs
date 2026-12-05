@@ -26,14 +26,22 @@ impl WireBudget {
             rubylight_protocol::audio_ext::CODEC_AC3 => {
                 u64::from(
                     crate::audio_passthrough::Codec::Ac3
-                        .bitrate(stream.audio_channels)
+                        .bitrate_for_quality(
+                            stream.audio_channels,
+                            stream.audio_quality,
+                            stream.audio_unchunked,
+                        )
                         .unwrap_or(640_000),
                 ) / 1000
             }
             rubylight_protocol::audio_ext::CODEC_EAC3 => {
                 u64::from(
                     crate::audio_passthrough::Codec::Eac3
-                        .bitrate(stream.audio_channels)
+                        .bitrate_for_quality(
+                            stream.audio_channels,
+                            stream.audio_quality,
+                            stream.audio_unchunked,
+                        )
                         .unwrap_or(1_536_000),
                 ) / 1000
             }

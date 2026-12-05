@@ -446,6 +446,8 @@ impl Streaming {
             captured: false,
             fullscreen: false,
             offset: ClockOffset::default(),
+            capture_clock: CaptureClockTracker::default(),
+            capture_latency: CaptureLatencyTracker::default(),
             timing_csv: open_timing_csv(reconnect_recovery),
             #[cfg(target_os = "linux")]
             glass: wl_presentation::Glass::default(),

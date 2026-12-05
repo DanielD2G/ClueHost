@@ -29,6 +29,8 @@ pub struct Decoded {
     pub ready_us: u64,
     /// Host processing latency in 1/10 ms (0 when the host does not report it).
     pub host_latency: u16,
+    /// Host capture-start timestamp in microseconds (capture-timing extension), 0 when absent.
+    pub capture_start_host_us: u64,
     /// How early decode went for this frame: 0 off or not PyroWave, 1 early, 2 fell back to
     /// decoding the whole frame (the timing CSV's `early`).
     pub early: u8,

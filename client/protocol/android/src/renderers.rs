@@ -346,6 +346,11 @@ impl VideoDecoder for Video {
     }
 
     fn submit(&mut self, frame: &Frame) -> DecodeStatus {
+        crate::engine::record_frame_capture_host_us(
+            frame.number,
+            frame.rtp_timestamp,
+            frame.capture_start_host_us,
+        );
         // Chunks still collected go first: the frame's end packet, which sends a batch, was lost.
         self.flush_chunks();
         let b = Arc::clone(&self.bridge);

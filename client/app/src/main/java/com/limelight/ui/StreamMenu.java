@@ -461,6 +461,7 @@ public final class StreamMenu {
         entries = new ArrayList<>();
         modulePage.clear();
         shortcutsPage.clearViews();
+        shortcutsPage.setHostPlatform(o.host != null ? o.host.hostPlatform : null);
         failure = null;
         // A remote has no face buttons: the caps show only while a controller could press them.
         boolean caps = capsShown();

@@ -133,6 +133,19 @@ pub struct Negotiated {
     /// `rubylight_protocol::audio_ext::CODEC_*` bit); 0 or 1 is Opus.
     #[serde(default)]
     pub audio_codec: u8,
+    /// Third-party / Vibepollo Dolby codec acceptance token (`a=x-ss-audio-codec-accept`).
+    #[serde(default)]
+    pub ss_audio_codec_accept: Option<String>,
+    /// True when Dolby AC-3 / E-AC-3 was negotiated via `x-ss-audio-codec-accept` and must be
+    /// transmitted as one unchunked syncframe per RTP datagram instead of Rubylight's chunked
+    /// `ChunkHeader` framing.
+    #[serde(default)]
+    pub audio_unchunked: bool,
+    /// The client opted into Vibepollo / Nonary Moonlight capture-timing video frame headers
+    /// (`x-ml-video.captureTiming:1`): every video frame's 8-byte short header is followed by
+    /// an unsigned 64-bit LE host-monotonic capture-start timestamp in microseconds.
+    #[serde(default)]
+    pub capture_timing: bool,
     /// The host setting `hdr_sdr_tone_map` is on: an SDR stream of an HDR
     /// desktop compresses highlights with BT.2446 Method B instead of clipping
     /// at SDR white. The encoder sets it, not the client.
@@ -187,6 +200,9 @@ impl Default for Negotiated {
             hdr_format: 0,
             dolby_vision_full_range: false,
             audio_codec: 0,
+            ss_audio_codec_accept: None,
+            audio_unchunked: false,
+            capture_timing: false,
             sdr_tone_map: false,
         }
     }
@@ -383,6 +399,9 @@ impl Negotiated {
             get("x-nv-video[0].enableIntraRefresh", 0)?,
         )? != 0;
         n.vrr_low_latency = get("x-ss-video[0].vrrLowLatency", 0)? != 0;
+        n.capture_timing = attrs
+            .get(rubylight_protocol::capture_latency::ANNOUNCE_ATTRIBUTE)
+            .is_some_and(|v| *v == "1");
         n.pyrowave_records = attrs.contains_key("x-ss-video[0].pyrowaveAdaptiveFec")
             || get("x-ss-video[0].pyrowaveFeatures", 0)? & 1 != 0;
         n.pyrowave_client_link_mbps = get("x-ss-video[0].pyrowaveLinkMbps", 0)?;
@@ -415,6 +434,9 @@ impl Negotiated {
             rubylight_protocol::audio_ext::CODEC_ANNOUNCE_ATTRIBUTE,
             0,
         )?)?;
+        n.ss_audio_codec_accept = attrs
+            .get(crate::audio_passthrough::SS_ACCEPT_ATTRIBUTE)
+            .map(|value| (*value).to_owned());
         let mic_framing = get(rubylight_protocol::mic::FRAMING_ATTRIBUTE, 0)?;
         if mic_framing > u32::from(rubylight_protocol::mic::FRAMING_SINGLE_PKCS7) {
             bail!("unsupported microphone framing mode {mic_framing}");

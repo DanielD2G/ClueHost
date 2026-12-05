@@ -389,3 +389,29 @@ fn default_client_hotkeys_leave_monitor_switch_chords_unclaimed() {
         }
     }
 }
+
+#[test]
+fn shortcut_hints_and_built_ins_adapt_to_host_platform() {
+    use crate::http::HostPlatform;
+    assert_eq!(key_label_for_platform("WIN", HostPlatform::Windows), "Win");
+    assert_eq!(key_label_for_platform("WIN", HostPlatform::Unknown), "Win");
+    assert_eq!(key_label_for_platform("WIN", HostPlatform::Linux), "Super");
+    assert_eq!(key_label_for_platform("WIN", HostPlatform::MacOs), "Cmd");
+    assert_eq!(key_label_for_platform("ALT", HostPlatform::MacOs), "Option");
+    assert_eq!(key_label_for_platform("ENTER", HostPlatform::MacOs), "Return");
+    assert_eq!(
+        chord_label_for_platform(&keys(&["WIN", "D"]), HostPlatform::Linux),
+        "Super + D"
+    );
+    assert_eq!(
+        chord_label_for_platform(&keys(&["WIN", "ALT", "ESC"]), HostPlatform::MacOs),
+        "Cmd + Option + Esc"
+    );
+    let mac = built_ins_for_platform(&[], HostPlatform::MacOs);
+    assert!(mac.iter().any(|b| b.id == "close_window" && b.keys == ["WIN", "Q"]));
+    assert!(!mac.iter().any(|b| b.id == "game_bar"));
+    let linux = built_ins_for_platform(&[], HostPlatform::Linux);
+    assert!(linux.iter().any(|b| b.id == "show_desktop" && b.keys == ["WIN", "D"]));
+    assert!(!linux.iter().any(|b| b.id == "start_menu"));
+    assert_eq!(built_ins_for_platform(&[], HostPlatform::Unknown), built_ins(&[]));
+}

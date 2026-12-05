@@ -34,6 +34,7 @@ pub(super) struct Depacketizer {
     codec: Codec,
     sunshine: bool,
     header_size: fn(u8) -> u32,
+    capture_timing: bool,
     records: bool,
     /// Give each envelope packet to the sink as it is appended ([`VideoSink::chunk`]).
     early: bool,
@@ -63,6 +64,7 @@ pub(super) struct Depacketizer {
     first_packet_receive_time_us: u64,
     first_packet_presentation_time: u64,
     first_packet_rtp_timestamp: u32,
+    frame_capture_start_host_us: u64,
     drop_state_pending: bool,
     idr_frame_processed: bool,
     consecutive_frame_drops: u32,
@@ -73,6 +75,9 @@ pub(super) struct Depacketizer {
 
     pyro_last_block: u8,
     pyro_last_block_ended: bool,
+    /// Reusable buffer for stripping the 8-byte capture timestamp from a PyroWave frame-start
+    /// packet before passing the normalized 8-byte header into the records envelope.
+    pyro_header_buf: Vec<u8>,
 
     /// The SEI ranges a key frame's first packet holds back, kept for its capacity.
     held: Vec<Range<usize>>,
@@ -100,6 +105,7 @@ struct Rewind {
     first_packet_receive_time_us: u64,
     first_packet_presentation_time: u64,
     first_packet_rtp_timestamp: u32,
+    frame_capture_start_host_us: u64,
 }
 
 /// Frame header length by host version and the header's first byte.
@@ -125,6 +131,7 @@ impl Depacketizer {
             codec: config.codec(),
             sunshine: config.sunshine(),
             header_size: header_size_for(config),
+            capture_timing: config.capture_timing,
             records: config.pyrowave_records,
             early: config.pyrowave_records && config.early_chunks,
             max_packet_bytes,
@@ -148,12 +155,14 @@ impl Depacketizer {
             first_packet_receive_time_us: 0,
             first_packet_presentation_time: 0,
             first_packet_rtp_timestamp: 0,
+            frame_capture_start_host_us: 0,
             drop_state_pending: false,
             idr_frame_processed: false,
             consecutive_frame_drops: 0,
             decoder_overflow: false,
             pyro_last_block: 0,
             pyro_last_block_ended: false,
+            pyro_header_buf: Vec::new(),
             held: Vec::new(),
             ahead: 0,
             rewind_to: Rewind::default(),
@@ -278,6 +287,7 @@ impl Depacketizer {
             enqueue_time_us: io.now_us,
             presentation_time_us: self.first_packet_presentation_time,
             rtp_timestamp: self.first_packet_rtp_timestamp,
+            capture_start_host_us: self.frame_capture_start_host_us,
             hdr_active: self.hdr_active,
             colorspace: if self.hdr_active {
                 COLORSPACE_REC_2020
@@ -387,6 +397,7 @@ impl Depacketizer {
                 presentation_time_us
             };
             self.first_packet_rtp_timestamp = rtp_timestamp;
+            self.frame_capture_start_host_us = 0;
         }
 
         self.last_packet_in_stream = stream_packet_index;
@@ -429,7 +440,26 @@ impl Depacketizer {
                     u16::from_le_bytes([data[cur.offset + 4], data[cur.offset + 5]]);
             }
 
-            frame_header_size = (self.header_size)(data[0]);
+            let base_header = (self.header_size)(data[0]);
+            if self.capture_timing && data[0] == 0x01 {
+                frame_header_size =
+                    base_header + rubylight_protocol::capture_latency::CAPTURE_TIMING_BYTES as u32;
+                if cur.length >= frame_header_size as usize {
+                    let start = cur.offset + base_header as usize;
+                    self.frame_capture_start_host_us = u64::from_le_bytes([
+                        data[start],
+                        data[start + 1],
+                        data[start + 2],
+                        data[start + 3],
+                        data[start + 4],
+                        data[start + 5],
+                        data[start + 6],
+                        data[start + 7],
+                    ]);
+                }
+            } else {
+                frame_header_size = base_header;
+            }
             if cur.length >= frame_header_size as usize {
                 cur.offset += frame_header_size as usize;
                 cur.length -= frame_header_size as usize;
@@ -610,6 +640,7 @@ impl Depacketizer {
                 first_packet_receive_time_us: self.first_packet_receive_time_us,
                 first_packet_presentation_time: self.first_packet_presentation_time,
                 first_packet_rtp_timestamp: self.first_packet_rtp_timestamp,
+                frame_capture_start_host_us: self.frame_capture_start_host_us,
             };
         }
         self.process_rtp_payload(
@@ -654,5 +685,6 @@ impl Depacketizer {
         self.first_packet_receive_time_us = r.first_packet_receive_time_us;
         self.first_packet_presentation_time = r.first_packet_presentation_time;
         self.first_packet_rtp_timestamp = r.first_packet_rtp_timestamp;
+        self.frame_capture_start_host_us = r.frame_capture_start_host_us;
     }
 }

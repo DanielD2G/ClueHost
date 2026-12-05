@@ -1,6 +1,7 @@
 //! Client-to-host control messages: payloads, channels and delivery, as
 //! moonlight-common-c's `ControlStream.c` and Nightjar's `android_control.c` send them.
 
+use rubylight_protocol::capture_latency::CaptureClockRequest;
 use rubylight_protocol::control::{
     ClockSyncRequest, DisplayCaps, HostTimingRequest, LinkNoticeRequest, Reconfigure,
 };
@@ -84,6 +85,8 @@ pub enum ClientMessage {
     Reconfigure(Reconfigure),
     HostTimingRequest(HostTimingRequest),
     ClockSync(ClockSyncRequest),
+    /// Vibepollo / Rubylight capture-clock probe (0x5510, 8 bytes LE, unsequenced).
+    CaptureClockRequest(CaptureClockRequest),
     /// Asks the host to say when it lowers the video bitrate for the network (0x5538).
     LinkNoticeRequest(LinkNoticeRequest),
     /// The once-a-second video FEC loss report (0x5539).
@@ -156,6 +159,7 @@ impl ClientMessage {
             Self::Reconfigure(_) => ptype::RECONFIGURE,
             Self::HostTimingRequest(_) => ptype::HOST_TIMING,
             Self::ClockSync(_) => ptype::CLOCK_SYNC,
+            Self::CaptureClockRequest(_) => ptype::CAPTURE_CLOCK_REQUEST,
             Self::LinkNoticeRequest(_) => ptype::LINK_NOTICE,
             Self::FecReport(_) => ptype::FEC_REPORT,
             Self::FecSummary(_) => ptype::FEC_SUMMARY,
@@ -205,6 +209,7 @@ impl ClientMessage {
             Self::Reconfigure(request) => out.extend_from_slice(&request.encode()),
             Self::HostTimingRequest(request) => out.extend_from_slice(&request.encode()),
             Self::ClockSync(request) => out.extend_from_slice(&request.encode()),
+            Self::CaptureClockRequest(request) => out.extend_from_slice(&request.encode()),
             Self::LinkNoticeRequest(request) => out.extend_from_slice(&request.encode()),
             Self::FecReport(report) => out.extend_from_slice(&report.encode()),
             Self::FecSummary(summary) => out.extend_from_slice(&summary.encode()),
@@ -291,6 +296,7 @@ impl ClientMessage {
             // Arrival feedback is stale once the next report is due; a late one still counts.
             Self::FrameFecStatus(_)
             | Self::ClockSync(_)
+            | Self::CaptureClockRequest(_)
             | Self::ControllerMicrophone(_)
             | Self::TransportFeedback(_) => Delivery::Unsequenced,
             // A lost report is replaced half a second later, a lost FEC report or summary a

@@ -525,6 +525,7 @@ impl Streaming {
                         input_us: 0,
                         ready_us: 0,
                         host_latency: 0,
+                        capture_start_host_us: 0,
                         early: 0,
                         first_block_us: 0,
                         setup: fallback_setup,
@@ -557,6 +558,7 @@ impl Streaming {
                 if let Some(glass_us) = shown.glass_us() {
                     self.doctor.shown(0, shown.ready_us, glass_us);
                     self.held_clock.shown(shown.frame, glass_us);
+                    self.capture_latency.record_display(u64::from(shown.frame), glass_us, 0);
                 }
                 if let wl_presentation::Outcome::Presented { to_glass_ns, flags } = shown.outcome {
                     row = crate::timing_csv::Glass { frame: Some(shown.frame), to_glass_us: to_glass_ns.map(|ns| ns / 1000), flags: Some(flags) };
@@ -732,6 +734,22 @@ impl Streaming {
                 if (0..2_000_000).contains(&latency) {
                     w.latency_us += latency;
                     w.latency_n += 1;
+                }
+            }
+            let capture_host_us = if p.decoded.capture_start_host_us != 0 {
+                Some(p.decoded.capture_start_host_us)
+            } else {
+                u64::try_from(host_us).ok().filter(|&us| us > 0)
+            };
+            if let Some(host_capture_us) = capture_host_us {
+                let now_us = session::now_us();
+                if let Some(estimate) = self.capture_clock.estimate(now_us, host_capture_us) {
+                    let id = u64::from(p.decoded.number);
+                    self.capture_latency
+                        .record_submit(Some(id), presented, host_capture_us, estimate);
+                    if by_kms {
+                        self.capture_latency.record_display(id, presented, 0);
+                    }
                 }
             }
             // A picture on a display plane stays out of the decoder's pool while it shows.

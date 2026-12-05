@@ -12,6 +12,13 @@ licenses/pyrowave next to the application. The SDK is built with the patches in
 rust/codec-patches/pyrowave, two of them adapted from Punktfunk
 (https://git.unom.io/unom/punktfunk, Copyright (c) 2026 unom - Enrico Bühler,
 MIT OR Apache-2.0, used under MIT); the MIT notice is in rust/THIRD_PARTY.md.
+Patch 0006 (incremental-distortion rate allocation and band-weighted detail
+preservation) is ported from Nonary/Vibepollo (GPLv3), and Nightjar's decoder
+empty-detail-band skip optimization (0006-decoder-skip-empty-detail-bands.patch)
+is ported from Nonary/moonlight-qt (GPLv3). The negotiated capture-timing video
+header extension, capture-clock probes (0x5510/0x5511), <HostPlatform> serverinfo
+field, and client-selected Dolby AC-3 / E-AC-3 quality negotiation follow
+Nonary/Vibepollo, Nonary/vibeshine (PR #430), and Nonary/moonlight-qt (GPLv3).
 
 KosmicKrisp and the Vulkan loader (Nightjar for macOS)
 

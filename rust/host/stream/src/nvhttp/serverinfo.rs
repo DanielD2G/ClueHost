@@ -305,6 +305,8 @@ pub fn serverinfo_response(
             .to_string(),
         ),
         ("hostname", crate::network::host_name(config)),
+        // Matches Vibepollo 2.23.1 / Vibeshine 2.25.1 so clients can tailor OS-specific shortcut hints.
+        ("HostPlatform", "windows".into()),
         ("appversion", "7.1.431.-1".into()),
         ("GfeVersion", "3.23.0.74".into()),
         ("uniqueid", h.paired.read().unwrap().unique_id.clone()),
@@ -534,6 +536,14 @@ mod tests {
         assert!(
             plain_body.contains(&tag),
             "paired serverinfo must advertise {tag}: {plain_body}"
+        );
+        assert!(
+            unpaired_body.contains("<HostPlatform>windows</HostPlatform>"),
+            "unpaired serverinfo must advertise HostPlatform: {unpaired_body}"
+        );
+        assert!(
+            plain_body.contains("<HostPlatform>windows</HostPlatform>"),
+            "paired serverinfo must advertise HostPlatform: {plain_body}"
         );
     }
 

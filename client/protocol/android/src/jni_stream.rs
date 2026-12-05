@@ -255,6 +255,63 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendClockSync
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_tickCaptureClockProbe(
+    _: JNIEnv,
+    _: JClass,
+) -> jboolean {
+    jbool(engine::tick_capture_clock_probe())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_recordCaptureLatencySubmit(
+    _: JNIEnv,
+    _: JClass,
+    frame_number: jint,
+    submit_time_ns: jlong,
+) {
+    if submit_time_ns > 0 {
+        engine::capture_latency_record_submit(frame_number as u32, (submit_time_ns as u64) / 1000);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_recordCaptureLatencyDisplay(
+    _: JNIEnv,
+    _: JClass,
+    frame_number: jint,
+    display_time_ns: jlong,
+) {
+    if display_time_ns > 0 {
+        engine::capture_latency_record_display(
+            frame_number as u32,
+            (display_time_ns as u64) / 1000,
+        );
+    }
+}
+
+/// out: [display_confirmed (0/1), median_us, p95_us, uncertainty_us].
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_captureLatencyStats(
+    env: JNIEnv,
+    _: JClass,
+    out: JLongArray,
+) -> jboolean {
+    if env.get_array_length(&out).unwrap_or(0) < 4 {
+        return JNI_FALSE;
+    }
+    let Some(stats) = engine::capture_latency_stats() else {
+        return JNI_FALSE;
+    };
+    let values = [
+        i64::from(stats.display_confirmed),
+        stats.median_us as i64,
+        stats.p95_us as i64,
+        stats.uncertainty_us as i64,
+    ];
+    jbool(env.set_long_array_region(&out, 0, &values).is_ok())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_presentClockStart(
     _: JNIEnv,
     _: JClass,

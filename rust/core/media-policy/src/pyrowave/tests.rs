@@ -130,6 +130,83 @@ fn legacy_parity_fits_the_existing_length_framing_wire_allowance() {
     }
 }
 #[test]
+fn feasible_critical_parity_reservation_matches_wire_roundtrip() {
+    let packet_size = 1392;
+    let shard = packet_size - 16;
+    for rate in [0u32, 1, 20, 100, 101, 255] {
+        for minimum in [2usize, 10, 254, 255] {
+            let mut worst_parity = 0usize;
+            for data in 1..=300usize {
+                let bound = critical_parity_bound(data, rate as usize, minimum);
+                if data <= 255 && data + bound <= 255 {
+                    worst_parity = worst_parity.max(bound);
+                }
+                let image = data * shard - BASE_FRAME_HEADER_BYTES;
+                let wire = (data + worst_parity) * (packet_size + WIRE_OVERHEAD);
+                assert_eq!(
+                    wire_bytes_for_image(
+                        image,
+                        packet_size,
+                        rate,
+                        minimum,
+                        BASE_FRAME_HEADER_BYTES
+                    ),
+                    wire,
+                    "rate={rate} min={minimum} data={data}"
+                );
+                assert_eq!(
+                    image_bytes_with_header(
+                        wire,
+                        packet_size,
+                        rate,
+                        minimum,
+                        BASE_FRAME_HEADER_BYTES
+                    ),
+                    image,
+                    "rate={rate} min={minimum} data={data}"
+                );
+                assert!(
+                    image_bytes_with_header(
+                        wire - 1,
+                        packet_size,
+                        rate,
+                        minimum,
+                        BASE_FRAME_HEADER_BYTES
+                    ) < image,
+                    "rate={rate} min={minimum} data={data}"
+                );
+            }
+        }
+    }
+    // Small-frame check (400 Mbps for 4 ms = 200_000 wire bytes -> 131 packets at 1392+134):
+    // 109 data + 22 critical parity = 131 packets (never over-reserves parity for packets > 109).
+    let wire_4ms = 200_000;
+    assert_eq!(
+        image_bytes(wire_4ms, packet_size, 20),
+        109 * shard - BASE_FRAME_HEADER_BYTES
+    );
+}
+
+#[test]
+fn capture_timestamp_header_moves_pyrowave_record_boundaries() {
+    let shard = 64;
+    let extended_header = frame_header_bytes(true);
+    assert_eq!(extended_header, 16);
+    let bitstream = frame(&[(0, 12), (1, 12), (2, 12), (3, 12), (4, 12), (5, 12)]);
+    let framed = record_frame_with_header(&bitstream, shard, 4096, false, extended_header).unwrap();
+    let aligned = layout_with_header(&framed, shard, extended_header).unwrap();
+    assert!(aligned.starts.len() > 1);
+    assert!(aligned.starts.iter().all(|&starts| starts));
+    let unaligned = layout_with_header(&framed, shard, BASE_FRAME_HEADER_BYTES).unwrap();
+    assert_ne!(unaligned.starts, aligned.starts);
+    assert_eq!(
+        max_frame_bytes_for_header(256, true, BASE_FRAME_HEADER_BYTES)
+            - max_frame_bytes_for_header(256, true, extended_header),
+        CAPTURE_TIMING_BYTES
+    );
+}
+
+#[test]
 fn record_budgets_reserve_the_negotiated_representable_minimum() {
     let period = Duration::from_secs_f64(1. / 60.);
     for minimum in [2, 24, 44, 255] {

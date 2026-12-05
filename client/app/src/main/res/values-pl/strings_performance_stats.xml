@@ -24,4 +24,6 @@
     <string name="hardware_gpu_memory">VRAM: %1$s MB (%2$s%%)</string>
     <string name="hardware_gpu_encoder_summary">Koder %1$s%%</string>
     <string name="hardware_gpu_encoder">Koder wideo: %1$s%%</string>
+    <string name="stats_capture_to_display">Opóźnienie: %1$s ms (±%2$s ms) od przechwycenia do wyświetlania</string>
+    <string name="stats_capture_to_submit">Opóźnienie: %1$s ms (±%2$s ms) od przechwycenia do wysłania</string>
 </resources>
