@@ -38,10 +38,34 @@ fn wire_budget_accounts_for_passthrough_audio_codecs() {
     // PCM: 48 kHz * 16-bit * channels = 768 kbps/ch.
     assert_eq!(budget_for(CODEC_PCM, 2, false), 2 * 768 * 1500 + 500_000);
     assert_eq!(budget_for(CODEC_PCM, 12, false), 12 * 768 * 1500 + 500_000);
-    // AC3: negotiated per-channel bitrate (640 kbps for 5.1, 192 kbps for stereo).
-    assert_eq!(budget_for(CODEC_AC3, 6, false), 640 * 1500 + 500_000);
-    assert_eq!(budget_for(CODEC_AC3, 2, false), 192 * 1500 + 500_000);
-    // E-AC3: negotiated per-channel bitrate (1024 kbps for 7.1) or 1536 kbps fallback.
-    assert_eq!(budget_for(CODEC_EAC3, 8, false), 1024 * 1500 + 500_000);
+    // AC3: negotiated per-channel + quality bitrate (640/384 kbps for 5.1, 192/128 kbps for stereo).
+    assert_eq!(budget_for(CODEC_AC3, 6, true), 640 * 1500 + 500_000);
+    assert_eq!(budget_for(CODEC_AC3, 6, false), 384 * 1500 + 500_000);
+    assert_eq!(budget_for(CODEC_AC3, 2, true), 192 * 1500 + 500_000);
+    assert_eq!(budget_for(CODEC_AC3, 2, false), 128 * 1500 + 500_000);
+    // E-AC3: chunked HQ/std (768/384 for 5.1, 1024/512 for 7.1) and unchunked x-ss-audio (384/192 for 5.1).
+    assert_eq!(budget_for(CODEC_EAC3, 6, true), 768 * 1500 + 500_000);
+    assert_eq!(budget_for(CODEC_EAC3, 6, false), 384 * 1500 + 500_000);
+    assert_eq!(budget_for(CODEC_EAC3, 8, true), 1024 * 1500 + 500_000);
+    assert_eq!(budget_for(CODEC_EAC3, 8, false), 512 * 1500 + 500_000);
     assert_eq!(budget_for(CODEC_EAC3, 12, false), 1536 * 1500 + 500_000);
+
+    let unchunked_hq = WireBudget::of(&Negotiated {
+        audio_codec: CODEC_EAC3,
+        audio_channels: 6,
+        audio_quality: true,
+        audio_unchunked: true,
+        ..Default::default()
+    })
+    .audio_bps;
+    assert_eq!(unchunked_hq, 384 * 1500 + 500_000);
+    let unchunked_std = WireBudget::of(&Negotiated {
+        audio_codec: CODEC_EAC3,
+        audio_channels: 6,
+        audio_quality: false,
+        audio_unchunked: true,
+        ..Default::default()
+    })
+    .audio_bps;
+    assert_eq!(unchunked_std, 192 * 1500 + 500_000);
 }

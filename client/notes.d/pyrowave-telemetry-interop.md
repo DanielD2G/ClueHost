@@ -1,5 +1,6 @@
 ## en
-- Live performance overlay now shows clock-synced end-to-end capture-to-display latency with a conservative uncertainty bound when the host supports capture timing or clock sync.
+- Performance overlay now displays clock-synced capture-to-display latency with a conservative uncertainty bound.
+- Stream shortcuts adapt key labels and built-ins to the host OS (Windows, Linux, macOS), and Dolby AC-3 / E-AC-3 passthrough honors client audio quality.
+
+## desktop
 - PyroWave decoder skips empty detail bands to lower GPU decode work on high-resolution and HDR streams.
-- Stream shortcuts adapt key labels and built-in chords to the host's operating system (Windows, Linux, or macOS).
-- Dolby AC-3 and E-AC-3 passthrough now negotiates client-selected audio quality for stereo and 5.1 streams.

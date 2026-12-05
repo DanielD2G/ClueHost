@@ -24,4 +24,6 @@
     <string name="hardware_gpu_memory">Видеопамять: %1$s МБ (%2$s%%)</string>
     <string name="hardware_gpu_encoder_summary">Кодировщик %1$s%%</string>
     <string name="hardware_gpu_encoder">Видеокодировщик: %1$s%%</string>
+    <string name="stats_capture_to_display">Задержка: %1$s мс (±%2$s мс) от захвата до вывода</string>
+    <string name="stats_capture_to_submit">Задержка: %1$s мс (±%2$s мс) от захвата до отправки</string>
 </resources>

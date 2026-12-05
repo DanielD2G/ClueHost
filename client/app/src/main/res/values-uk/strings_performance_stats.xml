@@ -24,4 +24,6 @@
     <string name="hardware_gpu_memory">VRAM: %1$s МБ (%2$s%%)</string>
     <string name="hardware_gpu_encoder_summary">Кодувальник %1$s%%</string>
     <string name="hardware_gpu_encoder">Відеокодувальник: %1$s%%</string>
+    <string name="stats_capture_to_display">Затримка: %1$s мс (±%2$s мс) від захоплення до показу</string>
+    <string name="stats_capture_to_submit">Затримка: %1$s мс (±%2$s мс) від захоплення до надсилання</string>
 </resources>

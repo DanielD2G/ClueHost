@@ -243,15 +243,20 @@ class FrameLatencyStats {
         onOutputReleasedLocked(outputIndex, releaseNs, 0, false, hasRenderCallback, false);
     }
 
-    /** Combined scheduler plan + output hand-off in one monitor acquisition, notifying CompositorWatch outside the lock. */
+    /** Combined scheduler plan + output hand-off in one monitor acquisition, notifying watchers and JNI outside the lock. */
     void onScheduledHandedOff(int outputIndex, long vsyncNs, long holdNs, boolean late, int inFlight,
                               long releaseNs, long displayAtNs, boolean hasRenderCallback) {
         CompositorWatch cw = null;
+        int releasedFrameNumber = -1;
         synchronized (this) {
             onScheduled(outputIndex, vsyncNs, holdNs, late, inFlight);
             if (onOutputReleasedLocked(outputIndex, releaseNs, displayAtNs, true, hasRenderCallback, true)) {
                 cw = compositorWatch;
+                if (lastRenderRelease != null) releasedFrameNumber = lastRenderRelease.number;
             }
+        }
+        if (releasedFrameNumber >= 0) {
+            recordCaptureSubmit(releasedFrameNumber, releaseNs);
         }
         if (cw != null) cw.onReleased(releaseNs, hasRenderCallback);
     }
@@ -261,22 +266,81 @@ class FrameLatencyStats {
     static final int PYROWAVE_EVENT_RENDERED = 2;
     static final int PYROWAVE_EVENT_STRIDE = 4;
 
-    /** Applies a native batch of PyroWave frame lifecycle events under one monitor acquisition. */
-    synchronized void applyPyroWaveEvents(long[] events, int eventCount, long pollNs) {
-        for (int i = 0; i < eventCount; i++) {
-            int base = i * PYROWAVE_EVENT_STRIDE;
-            int kind = (int) events[base];
-            long ptsUs = events[base + 1];
-            long timeNs = events[base + 2];
-            if (kind == PYROWAVE_EVENT_DECODED) {
-                onDecoderOutput((int) ptsUs, ptsUs, timeNs);
-            } else if (kind == PYROWAVE_EVENT_QUEUED) {
-                long flags = events[base + 3];
-                onPresentQueued((int) ptsUs, timeNs, (flags & 1L) != 0, (flags & 2L) != 0);
-            } else if (kind == PYROWAVE_EVENT_RENDERED) {
-                if (timeNs == 0) discard(ptsUs, "surface_changed");
-                else onFrameRendered(ptsUs, timeNs, pollNs);
+    private static final class RenderedNotify {
+        CompositorWatch cw;
+        DisplayQueueWatch watch;
+        long handoffNs;
+        long renderNs;
+        long presentedNs;
+        int frameNumber = -1;
+    }
+
+    /**
+     * Applies a native batch of PyroWave frame lifecycle events under one monitor acquisition,
+     * dispatching all JNI capture-latency hooks and watcher callbacks outside {@code synchronized (this)}.
+     */
+    void applyPyroWaveEvents(long[] events, int eventCount, long pollNs) {
+        if (eventCount <= 0) return;
+        int[] submitFrames = null;
+        long[] submitNs = null;
+        boolean[] submitHasRenderCb = null;
+        CompositorWatch[] submitCw = null;
+        int submitCount = 0;
+        RenderedNotify[] rendered = null;
+        int renderedCount = 0;
+
+        synchronized (this) {
+            for (int i = 0; i < eventCount; i++) {
+                int base = i * PYROWAVE_EVENT_STRIDE;
+                int kind = (int) events[base];
+                long ptsUs = events[base + 1];
+                long timeNs = events[base + 2];
+                if (kind == PYROWAVE_EVENT_DECODED) {
+                    onDecoderOutput((int) ptsUs, ptsUs, timeNs);
+                } else if (kind == PYROWAVE_EVENT_QUEUED) {
+                    long flags = events[base + 3];
+                    boolean shown = (flags & 1L) != 0;
+                    boolean hasRenderCallback = (flags & 2L) != 0;
+                    if (onOutputReleasedLocked((int) ptsUs, timeNs, 0, shown, hasRenderCallback, shown)) {
+                        int frameNumber = lastRenderRelease != null ? lastRenderRelease.number : -1;
+                        if (frameNumber >= 0 || compositorWatch != null) {
+                            if (submitFrames == null) {
+                                submitFrames = new int[eventCount];
+                                submitNs = new long[eventCount];
+                                submitHasRenderCb = new boolean[eventCount];
+                                submitCw = new CompositorWatch[eventCount];
+                            }
+                            submitFrames[submitCount] = frameNumber;
+                            submitNs[submitCount] = timeNs;
+                            submitHasRenderCb[submitCount] = hasRenderCallback;
+                            submitCw[submitCount] = compositorWatch;
+                            submitCount++;
+                        }
+                    }
+                } else if (kind == PYROWAVE_EVENT_RENDERED) {
+                    if (timeNs == 0) {
+                        discard(ptsUs, "surface_changed");
+                    } else {
+                        RenderedNotify notify = renderedLocked(ptsUs, timeNs, pollNs, timeNs);
+                        if (notify != null) {
+                            if (rendered == null) rendered = new RenderedNotify[eventCount];
+                            rendered[renderedCount++] = notify;
+                        }
+                    }
+                }
             }
+        }
+
+        for (int i = 0; i < submitCount; i++) {
+            if (submitFrames[i] >= 0) {
+                recordCaptureSubmit(submitFrames[i], submitNs[i]);
+            }
+            if (submitCw[i] != null) {
+                submitCw[i].onReleased(submitNs[i], submitHasRenderCb[i]);
+            }
+        }
+        for (int i = 0; i < renderedCount; i++) {
+            dispatchRenderedNotify(rendered[i]);
         }
     }
 
@@ -362,12 +426,13 @@ class FrameLatencyStats {
         if (cw != null) cw.onReleased(releaseNs, hasRenderCallback);
     }
 
-    private long lastCaptureClockTickNs = 0;
+    private final java.util.concurrent.atomic.AtomicLong lastCaptureClockTickNs =
+            new java.util.concurrent.atomic.AtomicLong(0);
 
     private void recordCaptureSubmit(int frameNumber, long releaseNs) {
         com.limelight.nvstream.jni.MoonBridge.recordCaptureLatencySubmit(frameNumber, releaseNs);
-        if (releaseNs - lastCaptureClockTickNs >= 180_000_000L) {
-            lastCaptureClockTickNs = releaseNs;
+        long prev = lastCaptureClockTickNs.get();
+        if (releaseNs - prev >= 180_000_000L && lastCaptureClockTickNs.compareAndSet(prev, releaseNs)) {
             com.limelight.nvstream.jni.MoonBridge.tickCaptureClockProbe();
         }
     }
@@ -547,49 +612,60 @@ class FrameLatencyStats {
     // Performs watcher JNI calls and logging OUTSIDE synchronized (this) to prevent priority
     // inversion against VideoRecv / Video - Renderer.
     private void renderedAndNotify(long ptsUs, long renderNs, long callbackReceivedNs, long screenNs) {
-        CompositorWatch cw = null;
-        DisplayQueueWatch watch = null;
-        long handoffNs = 0;
-        long presentedNs = 0;
-        int renderedFrameNumber = -1;
+        RenderedNotify notify;
         synchronized (this) {
-            Frame frame = pending.get(ptsUs);
-            if (frame == null) return;
-            frame.renderNs = renderNs;
-            // Delivery is diagnostic only. Render latency and FPS use the platform timestamp.
-            frame.callbackReceivedNs = callbackReceivedNs;
-            boolean valid = frame.inputNs > 0 && frame.outputNs >= frame.inputNs && renderNs >= frame.outputNs;
-            if (valid) {
-                // Presented FPS and present-interval jitter use scanoutNs when known (Vulkan passes queuedNs as renderNs).
-                presentedNs = screenNs > 0 && screenNs >= frame.outputNs ? screenNs : renderNs;
-                renderedFrameNumber = frame.number;
-                metrics.onFramePresented(presentedNs);
-                if (frame.handoffNs == 0) {
-                    metrics.addSample(2, frame.outputNs, renderNs);
-                    metrics.addSample(3, clientStartNs(frame), renderNs);
-                }
-                latencyProbe.onFrameRendered(frame.receiveNs, renderNs);
-                presentJitter.record(presentedNs);
-                handoffNs = frame.handoffNs;
-                cw = compositorWatch;
-                if (handoffNs != 0 && renderNs >= handoffNs) {
-                    watch = displayQueueWatch;
-                }
+            notify = renderedLocked(ptsUs, renderNs, callbackReceivedNs, screenNs);
+        }
+        if (notify != null) {
+            dispatchRenderedNotify(notify);
+        }
+    }
+
+    private RenderedNotify renderedLocked(long ptsUs, long renderNs, long callbackReceivedNs, long screenNs) {
+        Frame frame = pending.get(ptsUs);
+        if (frame == null) return null;
+        frame.renderNs = renderNs;
+        // Delivery is diagnostic only. Render latency and FPS use the platform timestamp.
+        frame.callbackReceivedNs = callbackReceivedNs;
+        boolean valid = frame.inputNs > 0 && frame.outputNs >= frame.inputNs && renderNs >= frame.outputNs;
+        RenderedNotify notify = null;
+        if (valid) {
+            // Presented FPS and present-interval jitter use scanoutNs when known (Vulkan passes queuedNs as renderNs).
+            long presentedNs = screenNs > 0 && screenNs >= frame.outputNs ? screenNs : renderNs;
+            metrics.onFramePresented(presentedNs);
+            if (frame.handoffNs == 0) {
+                metrics.addSample(2, frame.outputNs, renderNs);
+                metrics.addSample(3, clientStartNs(frame), renderNs);
             }
-            if (screenNs > 0 && frame.outputNs > 0 && screenNs >= frame.outputNs) {
-                metrics.recordScanout(screenNs - frame.outputNs, screenNs);
+            latencyProbe.onFrameRendered(frame.receiveNs, renderNs);
+            presentJitter.record(presentedNs);
+            notify = new RenderedNotify();
+            notify.frameNumber = frame.number;
+            notify.presentedNs = presentedNs;
+            notify.handoffNs = frame.handoffNs;
+            notify.renderNs = renderNs;
+            notify.cw = compositorWatch;
+            if (frame.handoffNs != 0 && renderNs >= frame.handoffNs) {
+                notify.watch = displayQueueWatch;
             }
-            finish(frame, valid ? "rendered" : "invalid_render_time");
         }
-        if (renderedFrameNumber >= 0 && presentedNs > 0) {
-            com.limelight.nvstream.jni.MoonBridge.recordCaptureLatencyDisplay(renderedFrameNumber, presentedNs);
+        if (screenNs > 0 && frame.outputNs > 0 && screenNs >= frame.outputNs) {
+            metrics.recordScanout(screenNs - frame.outputNs, screenNs);
         }
-        if (cw != null) {
-            cw.onRendered(handoffNs, presentedNs);
+        finish(frame, valid ? "rendered" : "invalid_render_time");
+        return notify;
+    }
+
+    private static void dispatchRenderedNotify(RenderedNotify notify) {
+        if (notify.frameNumber >= 0 && notify.presentedNs > 0) {
+            com.limelight.nvstream.jni.MoonBridge.recordCaptureLatencyDisplay(notify.frameNumber, notify.presentedNs);
         }
-        if (watch != null) {
-            watch.onRendered(renderNs - handoffNs, renderNs);
-            String event = watch.takeEvent();
+        if (notify.cw != null) {
+            notify.cw.onRendered(notify.handoffNs, notify.presentedNs);
+        }
+        if (notify.watch != null) {
+            notify.watch.onRendered(notify.renderNs - notify.handoffNs, notify.renderNs);
+            String event = notify.watch.takeEvent();
             if (event != null) com.limelight.LimeLog.info(event);
         }
     }

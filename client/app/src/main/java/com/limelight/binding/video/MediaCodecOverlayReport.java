@@ -325,7 +325,7 @@ final class MediaCodecOverlayReport {
         if (MoonBridge.captureLatencyStats(captureLatencyBuf)) {
             boolean displayConfirmed = captureLatencyBuf[0] != 0;
             captureLatencyStatsLine = PerformanceOverlay.captureLatencyLine(
-                    displayConfirmed, captureLatencyBuf[1], captureLatencyBuf[2], captureLatencyBuf[3], false);
+                    r.context, displayConfirmed, captureLatencyBuf[1], captureLatencyBuf[2], captureLatencyBuf[3], false);
             String captureLatencyDebugLine = PerformanceOverlay.captureLatencyLine(
                     displayConfirmed, captureLatencyBuf[1], captureLatencyBuf[2], captureLatencyBuf[3], true);
             if (captureLatencyDebugLine != null) {

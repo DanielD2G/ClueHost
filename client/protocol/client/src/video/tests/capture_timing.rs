@@ -96,3 +96,32 @@ fn capture_timing_strips_8_bytes_from_pyrowave_records_envelope() {
     assert_eq!(last_len, 8 + pyro_payload.len());
     assert_eq!(&raw[20..20 + pyro_payload.len()], &pyro_payload);
 }
+
+#[test]
+fn capture_timing_preserves_pyrowave_timestamp_when_packet_1_arrives_before_packet_0() {
+    let mut host = Host::new();
+    host.fec_percent = 0;
+    let mut cfg = config(VIDEO_FORMAT_PYROWAVE);
+    cfg.pyrowave_records = true;
+    cfg.capture_timing = true;
+    let mut rx = VideoReceiver::new(cfg);
+
+    // 2-packet PyroWave records frame (> 1008 B slice).
+    let capture_us = 777_888u64;
+    let mut body = Vec::new();
+    body.extend_from_slice(&capture_us.to_le_bytes());
+    body.extend(std::iter::repeat_n(0xCDu8, 1200));
+
+    let mut packets = host.frame(&body, 2);
+    assert_eq!(packets.len(), 2);
+    // Reorder: deliver packet 1 before packet 0 (PYRO_PACKET_FRAME_START).
+    packets.swap(0, 1);
+
+    let mut events = Vec::new();
+    for pkt in &packets {
+        rx.receive(pkt, 2_000, &mut events);
+    }
+    let decoded = frames(&events);
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].capture_start_host_us, capture_us);
+}

@@ -141,13 +141,16 @@ impl Depacketizer {
             self.first_packet_receive_time_us = packet.receive_time_us;
             self.first_packet_presentation_time = packet.presentation_time_us;
             self.first_packet_rtp_timestamp = packet.rtp_timestamp;
-            self.frame_capture_start_host_us = capture_start_host_us;
-            self.frame_host_processing_latency =
-                if flags & PYRO_PACKET_FRAME_START != 0 && payload.len() >= 3 {
-                    u16::from_le_bytes([payload[1], payload[2]])
-                } else {
-                    0
-                };
+            self.frame_capture_start_host_us = 0;
+            self.frame_host_processing_latency = 0;
+        }
+        if flags & PYRO_PACKET_FRAME_START != 0 {
+            if capture_start_host_us != 0 {
+                self.frame_capture_start_host_us = capture_start_host_us;
+            }
+            if payload.len() >= 3 {
+                self.frame_host_processing_latency = u16::from_le_bytes([payload[1], payload[2]]);
+            }
         }
         self.last_packet_in_stream = spi;
         self.pyro_last_block = block;

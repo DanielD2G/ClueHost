@@ -517,14 +517,17 @@ impl CaptureLatencyTracker {
         capture_host_us: u64,
         estimate: CaptureClockEstimate,
     ) {
-        if let Some(id) = submission_id {
-            if self.have_id && id < self.last_id {
-                self.clear();
-            }
-            self.last_id = id;
-            self.have_id = true;
+        if let Some(id) = submission_id
+            && self.have_id
+            && id < self.last_id
+        {
+            self.clear();
         }
         if capture_host_us == 0 || submission_us == 0 {
+            if let Some(id) = submission_id {
+                self.last_id = id;
+                self.have_id = true;
+            }
             return;
         }
         // Reset history if clock generation changed, clock stepped backwards, or consecutive
@@ -542,6 +545,10 @@ impl CaptureLatencyTracker {
             {
                 self.clear();
             }
+        }
+        if let Some(id) = submission_id {
+            self.last_id = id;
+            self.have_id = true;
         }
         self.clock_generation = estimate.generation;
         self.last_clock_at_us = submission_us;
@@ -831,5 +838,34 @@ mod tests {
         let est = tracker.estimate(2_001_000, 500_500).unwrap();
         assert_eq!(est.offset_us, 1_500_000);
         assert!(est.uncertainty_us >= 400);
+    }
+
+    #[test]
+    fn record_submit_preserves_submission_id_after_generation_change() {
+        let mut latency = CaptureLatencyTracker::new();
+        let gen1 = CaptureClockEstimate {
+            offset_us: 10_000,
+            uncertainty_us: 200,
+            generation: 1,
+        };
+        let gen2 = CaptureClockEstimate {
+            offset_us: 20_000,
+            uncertainty_us: 200,
+            generation: 2,
+        };
+        latency.record_submit(Some(10), 1_020_000, 1_000_000, gen1);
+        // Generation changes on frame 11: history clears, but have_id/last_id must record 11.
+        latency.record_submit(Some(11), 1_046_000, 1_016_000, gen2);
+        assert!(latency.have_id);
+        assert_eq!(latency.last_id, 11);
+        // Confirming display for frame 11 works, and an out-of-order lower ID (9) resets cleanly.
+        latency.record_display(11, 1_050_000, 0);
+        let stats = latency.stats(1_060_000, Some(2)).unwrap();
+        assert!(stats.display_confirmed);
+        assert_eq!(stats.median_us, 14_000);
+        latency.record_submit(Some(9), 1_070_000, 1_032_000, gen2);
+        let after_reset = latency.stats(1_080_000, Some(2)).unwrap();
+        assert!(!after_reset.display_confirmed);
+        assert_eq!(after_reset.eligible, 1);
     }
 }

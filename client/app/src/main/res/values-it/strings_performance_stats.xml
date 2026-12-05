@@ -24,4 +24,6 @@
     <string name="hardware_gpu_memory">VRAM: %1$s MB (%2$s%%)</string>
     <string name="hardware_gpu_encoder_summary">Encoder %1$s%%</string>
     <string name="hardware_gpu_encoder">Encoder video: %1$s%%</string>
+    <string name="stats_capture_to_display">Latenza: %1$s ms (±%2$s ms) da cattura a schermo</string>
+    <string name="stats_capture_to_submit">Latenza: %1$s ms (±%2$s ms) da cattura a invio</string>
 </resources>
