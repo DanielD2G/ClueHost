@@ -9,7 +9,8 @@
 
 <p align="center">
   <b>The Windows game-streaming host built for Clue.</b><br>
-  Streams your PC to the <a href="https://github.com/DanielD2G/Clue">Clue Android client</a> with a host that sits at its latency floor.
+  Streams your PC to the <a href="https://github.com/DanielD2G/Clue">Clue Android client</a> with a host that sits at its latency floor.<br>
+  <a href="https://danield2g.github.io/Clue/"><b>danield2g.github.io/Clue</b></a>
 </p>
 
 <p align="center">
