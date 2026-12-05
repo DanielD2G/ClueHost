@@ -1600,12 +1600,29 @@ function Remove-DeviceNode {
     Remove-DeviceNodeForHardwareId -HardwareId $hardwareId -Label 'Sunshine virtual display'
 }
 
+function Test-RunningAsSystem {
+    return [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -eq 'S-1-5-18'
+}
+
 function Test-TemporaryVirtualDisplay {
     Write-Host '[SunshineVirtualDisplay] Running temporary display self-test.'
     $result = Invoke-DriverHealthProcess -FilePath $probePath -ArgumentList @('--self-test-temp', '1920', '1080', '60') -TimeoutSeconds 60
     if ($result.ExitCode -eq 0) {
         Write-Host '[SunshineVirtualDisplay] Temporary display self-test passed.'
         return $true
+    }
+
+    # The driver's control device admits only SYSTEM and the broker service (the INF's
+    # Security SDDL). An installer running as an administrator is denied (native_error=5)
+    # however healthy the driver is, so a denial there is not a failed driver: PnP health
+    # decides, and the host (SYSTEM) checks the control device itself at its first stream.
+    if ([string]$result.Output -match 'native_error=5\b' -and -not (Test-RunningAsSystem)) {
+        $node = $null
+        try { $node = (Get-SunshineDeviceHealth).Node } catch { Write-Warning $_.Exception.Message }
+        if ($null -ne $node -and [int]$node.ConfigManagerErrorCode -eq 0) {
+            Write-Host '[SunshineVirtualDisplay] Temporary display self-test needs SYSTEM (the control device denies administrators); the device reports healthy in PnP.'
+            return $true
+        }
     }
 
     if (-not [string]::IsNullOrWhiteSpace($result.Output)) {

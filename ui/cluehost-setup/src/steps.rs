@@ -251,6 +251,17 @@ fn read_driver_output(text: &str, action: DriverAction, outcome: &mut Outcome) {
     if text.contains("RESTART_REQUIRED") {
         outcome.restart_required = true;
     }
+    // Which driver waits on the restart, in words: a silent install otherwise says only 3010.
+    for (marker, driver) in [
+        ("VIRTUAL_DISPLAY_RESTART_REQUIRED", "virtual display"),
+        ("VIRTUAL_GAMEPAD_RESTART_REQUIRED", "virtual gamepad"),
+    ] {
+        if text.contains(marker) {
+            outcome
+                .notes
+                .push(format!("Windows has to restart to finish setting up the {driver} driver. ClueHost runs meanwhile; the log has the details."));
+        }
+    }
     let failed = match action {
         DriverAction::Install => "didn't install",
         DriverAction::Remove => "couldn't be removed",
@@ -658,6 +669,11 @@ mod tests {
         let mut o = Outcome::default();
         read_driver_output("[SunshineVirtualDisplay] VIRTUAL_DISPLAY_RESTART_REQUIRED: x", DriverAction::Install, &mut o);
         assert!(o.restart_required && o.warnings.is_empty());
+        // The restart says which driver it's for, also with no window (silent installs).
+        assert_eq!(
+            o.notes,
+            vec!["Windows has to restart to finish setting up the virtual display driver. ClueHost runs meanwhile; the log has the details."]
+        );
         read_driver_output("WARNING: VIRTUAL_GAMEPAD_DRIVER_WARNING: consent", DriverAction::Install, &mut o);
         assert_eq!(o.warnings, vec!["The virtual gamepad driver didn't install. The log has the details."]);
         // An uninstall says what it couldn't remove, not that something didn't install.
