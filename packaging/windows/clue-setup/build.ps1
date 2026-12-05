@@ -129,11 +129,12 @@ foreach ($component in $components) {
 }
 New-Item -ItemType Directory -Force (Join-Path $stage 'tools') | Out-Null
 Copy-Item (Join-Path $BuildDir 'tools\sunshinesvc.exe') (Join-Path $stage 'tools\sunshinesvc.exe')
-# The desktop app and its CLI, always.
-$requiredExe = @('cluehost-app', 'cluehostctl')
+# Always: the desktop app, its CLI, and the Xbox mode helper (the host offers Xbox mode only
+# when cluehost-xbox-mode.exe sits next to sunshine.exe).
+$requiredExe = @('cluehost-app', 'cluehostctl', 'cluehost-xbox-mode')
 # Other ClueHost tools, shipped next to sunshine.exe once their crates are in the workspace:
-# Xbox mode (#2), the game library's launcher and optimizer, the app's updater.
-$optionalExe = @('cluehost-xbox-mode', 'cluehost-launch', 'cluehost-optimize', 'cluehost-updater')
+# the game library's launcher and optimizer, the app's updater.
+$optionalExe = @('cluehost-launch', 'cluehost-optimize', 'cluehost-updater')
 foreach ($exe in $requiredExe + $optionalExe) {
     $src = Join-Path $release "$exe.exe"
     if (Test-Path $src) {
@@ -157,7 +158,7 @@ foreach ($rel in 'scripts', 'plugins', 'drivers\sudovda', 'tools\playnite-launch
 # 3. Check.
 $required = @(
     'sunshine.exe', 'zlib1.dll', 'tools\sunshinesvc.exe', 'tools\sunshine_wgc_capture.exe',
-    'cluehost-app.exe', 'cluehostctl.exe', 'uninstall.exe',
+    'cluehost-app.exe', 'cluehostctl.exe', 'cluehost-xbox-mode.exe', 'uninstall.exe',
     'assets\shaders', 'drivers\install-bundled-drivers.ps1', 'drivers\driver-inventory.ps1',
     'drivers\vhf-gamepad\cleanup.ps1'
 )

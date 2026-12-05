@@ -79,6 +79,7 @@
   #include "platform/windows/misc.h"
   #include "platform/windows/display_helper_integration.h"
   #include "platform/windows/virtual_display.h"
+  #include "platform/windows/xbox_mode.h"
 #endif
 
 #ifdef __APPLE__
@@ -1137,6 +1138,12 @@ int main(int argc, char *argv[]) {
     return lifetime::desired_exit_code;
   }
 
+#ifdef _WIN32
+  // A host that died during an Xbox mode session left Windows in that mode. Put the desktop
+  // back before any client can start a session.
+  platf::xbox_mode::recover();
+#endif
+
   std::thread httpThread {nvhttp::start};
   std::thread rtspThread {rtsp_stream::start};
 
@@ -1149,6 +1156,9 @@ int main(int argc, char *argv[]) {
   control::register_settings_commands(control_dispatcher, control::make_real_settings_backend());
   control::register_apps_commands(control_dispatcher, control::make_real_apps_backend());
   control::register_maintenance_commands(control_dispatcher, control::make_real_maintenance_backend());
+  // A game the library optimized for a stream that never ended cleanly (power loss, crash)
+  // gets the user's own settings back before anyone plays it locally.
+  control::start_library_revert();
   auto control_server = std::make_shared<control::pipe_server_t>("ClueHost.Control", control_dispatcher);
   if (control_server->start()) {
     // broadcast() only enqueues, as the event sink contract requires.

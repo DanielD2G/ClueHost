@@ -59,7 +59,7 @@ namespace nvhttp::pairing_policy {
         return std::string {trimmed_name};
       }
     }
-    return "Sunshine";
+    return "ClueHost";
   }
 
   bool valid_unique_id(const std::string_view value) {

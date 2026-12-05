@@ -78,7 +78,8 @@ pub struct AppEntry {
 }
 
 impl AppEntry {
-    /// System apps (Desktop, Remote Input, Remote Monitor) are not edited from here.
+    /// System apps (Remote Input, Remote Monitor) are not edited from here. Desktop and Second
+    /// screen are built-in launch modes of the host, never in this list.
     pub fn can_edit(&self) -> bool {
         !self.system
     }
@@ -547,7 +548,7 @@ mod tests {
     #[test]
     fn system_apps_cannot_be_edited() {
         let parsed = parse_apps(&json!({ "apps": [
-            { "uuid": "d", "name": "Desktop", "cmd": "", "working_dir": "", "has_cover": true, "system": true },
+            { "uuid": "d", "name": "Remote Input", "cmd": "", "working_dir": "", "has_cover": true, "system": true },
             { "uuid": "g", "name": "Game", "cmd": "game.exe", "working_dir": "C:\\G", "has_cover": false, "system": false },
             { "name": "no uuid" },
         ]}))

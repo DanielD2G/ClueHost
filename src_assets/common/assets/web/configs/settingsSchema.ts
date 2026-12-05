@@ -1284,7 +1284,7 @@ export const settingsDefaults: Record<string, unknown> = {
   csrf_allowed_origins: '',
   system_tray: true,
   lid_close_ends_streams: true,
-  notify_pre_releases: true,
+  notify_pre_releases: false,
   min_log_level: 2,
   global_prep_cmd: [],
   session_history_enabled: true,

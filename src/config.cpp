@@ -849,11 +849,9 @@ namespace config {
     true,  // limit_framerate
     true,  // double_refreshrate
 
-    28,  // qp
-
     0,  // hevc_mode
     0,  // av1_mode
-    true,  // pyrowave
+    false,  // pyrowave (ClueHost fixed: off, see drop_fixed_option)
 
     2,  // min_threads
     {
@@ -923,7 +921,6 @@ namespace config {
 
     {
       false,  // rtx_hdr.enabled
-      false,  // rtx_hdr.force_sdr
       0,  // rtx_hdr.sdr_brightness
       0,  // rtx_hdr.contrast
       0,  // rtx_hdr.saturation
@@ -987,7 +984,6 @@ namespace config {
     20,  // minimum_fps_target (FPS; 0 uses the capture/encoder path fallback)
     true,  // wgc_pacing_smoothing
     "1920x1080x60",  // fallback_mode
-    false,  // ignore_encoder_probe_failure
     true  // wgc_direct_encoder_input
   };
 
@@ -1029,7 +1025,6 @@ namespace config {
     platf::get_host_name(),  // sunshine_name,
     "sunshine_state.json"s,  // file_state
     "vibeshine_state.json"s,  // vibeshine_file_state
-    {},  // external_ip
   };
 
   input_t input {
@@ -1128,7 +1123,7 @@ namespace config {
     "ipv4",  // Address family
     {},  // Bind address
     (platf::appdata() / default_log_filename).string(),  // log file
-    true,  // notify_pre_releases
+    false,  // notify_pre_releases: release candidates are opt-in
     false,  // legacy_ordering
     true,  // system_tray
     {},  // prep commands
@@ -1789,6 +1784,29 @@ namespace config {
     drop_deprecated_option("headless_mode");
     drop_deprecated_option("isolated_virtual_display_option");
     drop_deprecated_option("legacy_virtual_display_mode");
+    // ClueHost: options that were parsed but read by nothing in the host. App-enabled RTX HDR
+    // always forces an SDR source, so rtx_hdr_force_sdr had nothing left to change either.
+    drop_deprecated_option("qp");
+    drop_deprecated_option("nvenc_intra_refresh");
+    drop_deprecated_option("ignore_encoder_probe_failure");
+    drop_deprecated_option("external_ip");
+    drop_deprecated_option("rtx_hdr_force_sdr");
+
+    // ClueHost fixes these to their built-in value, whatever an older sunshine.conf or the
+    // web UI says; the native app doesn't show them.
+    //   encoder: Automatic, which picks NVENC on NVIDIA.
+    //   pyrowave: off. Clue doesn't decode PyroWave, and leaving it off skips its codec probe.
+    auto drop_fixed_option = [&](const char *name) {
+      auto it = vars.find(name);
+      if (it == vars.end()) {
+        return;
+      }
+      BOOST_LOG(info) << "config: [" << name << "] is fixed in ClueHost; ignoring the configured value.";
+      vars.erase(it);
+      modified_config_settings.erase(name);
+    };
+    drop_fixed_option("encoder");
+    drop_fixed_option("pyrowave");
 
     auto remap_option = [&](const char *old_name, const char *new_name) {
       auto it = vars.find(old_name);
@@ -1806,10 +1824,8 @@ namespace config {
     remap_option("double_refreshrate", "dd_wa_virtual_double_refresh");
 
     bool_f(vars, "limit_framerate", video.limit_framerate);
-    int_f(vars, "qp", video.qp);
     int_between_f(vars, "hevc_mode", video.hevc_mode, {0, 3});
     int_between_f(vars, "av1_mode", video.av1_mode, {0, 3});
-    bool_f(vars, "pyrowave", video.pyrowave);
     int_f(vars, "min_threads", video.min_threads);
     string_f(vars, "sw_preset", video.sw.sw_preset);
     if (!video.sw.sw_preset.empty()) {
@@ -1824,7 +1840,6 @@ namespace config {
     generic_f(vars, "nvenc_split_encode", video.nv.split_encode_mode, nv::split_encode_mode_from_view);
     generic_f(vars, "nvenc_twopass", video.nv.two_pass, nv::twopass_from_view);
     bool_f(vars, "nvenc_h264_cavlc", video.nv.h264_cavlc);
-    bool_f(vars, "nvenc_intra_refresh", video.nv.intra_refresh);
     // Clue: expose the encoder's QP floor. A floor keeps rate control from picking an
     // extremely low QP after static content, which otherwise produces a frame many times the
     // per-frame budget at the next scene change (a send burst and a visible hitch).
@@ -1940,7 +1955,6 @@ namespace config {
     int_f(vars, "vk_rc_mode", video.vk.rc_mode);
 
     bool_f(vars, "rtx_hdr", video.rtx_hdr.enabled);
-    bool_f(vars, "rtx_hdr_force_sdr", video.rtx_hdr.force_sdr);
     int_between_f(vars, "rtx_hdr_sdr_brightness", video.rtx_hdr.sdr_brightness, {0, 100});
     int_between_f(vars, "rtx_hdr_contrast", video.rtx_hdr.contrast, {-100, 100});
     int_between_f(vars, "rtx_hdr_saturation", video.rtx_hdr.saturation, {-100, 100});
@@ -1950,14 +1964,6 @@ namespace config {
     string_f(vars, "capture", video.capture);
     bool_f(vars, "wgc_pacing_smoothing", video.wgc_pacing_smoothing);
     bool_f(vars, "wgc_direct_encoder_input", video.wgc_direct_encoder_input);
-    string_f(vars, "encoder", video.encoder);
-    const auto configured_encoder = video.encoder;
-    video.encoder = std::string(nvenc::canonical_encoder_name(video.encoder));
-    video.encoder = std::string(amf::lifecycle::canonical_encoder_name(video.encoder));
-    if (video.encoder != configured_encoder) {
-      BOOST_LOG(info) << "config: encoder = " << configured_encoder
-                      << " is deprecated; using " << video.encoder << '.';
-    }
     string_f(vars, "adapter_name", video.adapter_name);
     string_f(vars, "adapter_pnp_id", video.adapter_pnp_id);
     if (!video.adapter_pnp_id.empty() && video.adapter_name.empty()) {
@@ -2014,7 +2020,8 @@ namespace config {
     bool_f(vars, "dd_remove_virtual_display_after_restore", video.dd.remove_virtual_display_after_restore);
     bool_f(vars, "dd_config_revert_on_disconnect", video.dd.config_revert_on_disconnect);
     {
-      int value = 0;
+      // Start from the default: an absent key keeps the 600 s idle-session limit instead of 0 (off).
+      int value = video.dd.paused_virtual_display_timeout_secs;
       int_between_f(vars, "dd_paused_virtual_display_timeout_secs", value, {0, std::numeric_limits<int>::max()});
       video.dd.paused_virtual_display_timeout_secs = std::max(0, value);
     }
@@ -2087,7 +2094,6 @@ namespace config {
     double_between_f(vars, "minimum_fps_target", video.minimum_fps_target, {0.0, 1000.0});
 
     string_f(vars, "fallback_mode", video.fallback_mode);
-    bool_f(vars, "ignore_encoder_probe_failure", video.ignore_encoder_probe_failure);
 
     // Cross-platform frame limiter options. Provider-specific RTSS settings below remain Windows-only.
     bool_f(vars, "frame_limiter_enable", frame_limiter.enable);
@@ -2171,7 +2177,6 @@ namespace config {
     config::sunshine.credentials_file = config::nvhttp.file_state;
     path_f(vars, "credentials_file", config::sunshine.credentials_file);
 
-    string_f(vars, "external_ip", nvhttp.external_ip);
     list_prep_cmd_f(vars, "global_prep_cmd", config::sunshine.prep_cmds);
     list_prep_cmd_f(vars, "global_state_cmd", config::sunshine.state_cmds);
     list_server_cmd_f(vars, "server_cmd", config::sunshine.server_cmds);
@@ -2837,12 +2842,10 @@ namespace config {
         "pacing_group_demand_limit",
         "host_adaptive_pacing",
         "pyrowave_critical_fec_percentage",
-        "qp",
         "min_threads",
         "hevc_mode",
         "av1_mode",
         "capture",
-        "encoder",
 
         // Playnite per-app focus behavior
         "playnite_focus_attempts",
@@ -2893,7 +2896,6 @@ namespace config {
         "vk_tune",
         "vk_rc_mode",
         "rtx_hdr",
-        "rtx_hdr_force_sdr",
         "rtx_hdr_sdr_brightness",
         "rtx_hdr_contrast",
         "rtx_hdr_saturation",
@@ -3507,10 +3509,6 @@ namespace config {
       auto normalized_key = nv::normalize_split_encode_key(std::move(k));
       if (!is_valid_override_key(normalized_key) || !is_allowed_override_key(normalized_key)) {
         continue;
-      }
-      if (normalized_key == "encoder") {
-        v = std::string(nvenc::canonical_encoder_name(v));
-        v = std::string(amf::lifecycle::canonical_encoder_name(v));
       }
       filtered.emplace(std::move(normalized_key), std::move(v));
     }

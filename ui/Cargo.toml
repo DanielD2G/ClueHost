@@ -1,3 +1,3 @@
 [workspace]
 resolver = "2"
-members = ["cluehost-proto", "cluehost-client", "cluehost-app", "cluehost-setup"]
+members = ["cluehost-proto", "cluehost-client", "cluehost-app", "cluehost-xbox-mode", "cluehost-setup"]

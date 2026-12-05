@@ -1,0 +1,162 @@
+## video Video
+  # Codecs
+   - HEVC support | select | 0 | Automatic,Disabled,8-bit,8-bit and 10-bit HDR | Allows the client to request HEVC Main or HEVC Main10 video streams. HEVC is mor
+   - AV1 support | select | 0 | Automatic,Disabled,8-bit,8-bit and 10-bit HDR | Allows the client to request AV1 Main 8-bit or 10-bit video streams. AV1 is more
+  # Bitrate
+   - Maximum bitrate | int | 0 |  | The maximum bitrate (in Kbps) that ClueHost will encode the stream at. If set to
+## display Display
+  # Target display
+   - Device configuration | select | verify_only | Verify it is active,Activate it,Activate and make primary,Us | Choose how ClueHost prepares the selected display before a stream.
+   - Display ID | display_output |  |  | Leave blank to let ClueHost choose the display. Otherwise use an exact device na
+   - Adapter name | display_adapter |  |  | Choose the GPU used for capture. Automatic selection is recommended. Windows sto
+  # Resolution, refresh rate and HDR
+   - Screen resolution | select | auto | Match the client,Keep the current resolution,Use a manual re | Follow the client’s requested resolution, preserve the host display, or use a ma
+   - Manual resolution | text |  |  | Use WIDTHxHEIGHT, for example 2560x1440. For a new app launch with no app or str
+   - Screen refresh rate | select | auto | Match the client,Prefer the highest available,Keep the curre | Follow the requested stream FPS using ClueHost’s display policy, preserve the ho
+   - Manual refresh rate | text |  |  | Enter a whole or decimal refresh rate in hertz. For a new app launch with no app
+   - HDR | select | auto | Match the client,Do not change HDR | Follow the client HDR request when the selected display supports it.
+  # When the client disconnects
+   - Restore as soon as the client disconnects | bool | disabled |  | Restore the physical desktop immediately instead of keeping the game and virtual
+## input Input
+  # Devices
+   - Enable keyboard input | bool | enabled |  | Allows guests to control the host system with the keyboard
+   - Enable mouse input | bool | enabled |  | Allows guests to control the host system with the mouse
+   - Enable gamepad input | bool | enabled |  | Allows guests to control the host system with a gamepad / controller
+   - Emulated gamepad type | select | auto | Automatic,X360 (Xbox 360),DS4 (PS4),ClueHost Virtual Gamepad | Choose which type of gamepad to emulate on the host. The ClueHost Virtual Gamepa
+   - Forward controller rumble | bool | enabled |  | 
+   - DualSense haptics strength | text | 1 |  | Native waveform strength: 1 preserves the original signal and 0 mutes it. Range:
+   - Native pen/touch support | bool | enabled |  | When enabled, ClueHost will pass through native pen/touch events from Moonlight 
+   - High resolution scrolling support | bool | enabled |  | When enabled, ClueHost will pass through high resolution scroll events from Moon
+## audio Audio
+  # Routing
+   - Stream audio | bool | enabled |  | Whether to stream audio or not. Disabling this can be useful for streaming headl
+   - Audio sink | audio_sink |  |  | Leave blank to select the host audio output automatically.
+   - Virtual sink | audio_sink |  |  | Manually specify a virtual audio device to use. If unset, the device is chosen a
+   - Keep audio sink as default | bool | enabled |  | 
+   - High quality audio | bool | disabled |  | Use a higher bitrate for Dolby audio at the cost of increased network bandwidth.
+## advanced Advanced
+  # Virtual display
+   - Streaming display | select | per_client | Physical display,Virtual display for each client,One shared  | Choose whether ClueHost captures a physical monitor or creates a display sized f
+   - How it joins the desktop | select | exclusive | Virtual display only,Extend the desktop,Extend and make virt | Choose whether physical displays remain part of the host desktop while streaming
+   - Virtual display scale | select | 0 | Recommended (resolution-based),Retain existing (default),100 | Retain existing (default) preserves your current scale for future streams. On Wi
+   - HDR requested by the client | select | auto | Follow the client,Always enable HDR,Always disable HDR | Follow the client by default, or override HDR for clients and games that report 
+  # Remote Monitor
+   - Virtual screen limit | int | 4 |  | Allow 1 to 8 managed virtual screens (default 4). Each additional Remote Monitor
+   - Confirm before replacing a running app | bool | enabled |  | Reject the first request to replace a running app, then advertise it as resumabl
+   - Mute audio on Remote Monitor | bool | disabled |  | Send picture and input without sending game or desktop audio to the Remote Monit
+   - Remove it when the Remote Monitor stream ends | bool | disabled |  | Remove the client's extra monitor when its stream finishes. Leave this off to ke
+   - Remove it when the client disconnects | bool | disabled |  | Remove the extra monitor as soon as the client connection drops or you use Disco
+   - Terminate on the first request | bool | disabled |  | Moonlight needs ClueHost to advertise the host as available to extra clients so 
+  # Virtual-display driver
+   - Auto-activate ClueHost virtual display | bool | disabled |  | When using ClueHost's virtual display driver, turn the virtual monitor on and te
+   - Always-available virtual displays | int | 0 |  | Keep up to four virtual monitors outside streams. 0 creates them only when neede
+   - Display restore engine | select | auto | Automatic,Current engine,Legacy engine | Engine used to apply and restore display settings. Automatic runs the new engine
+   - Vulkan HDR layer for virtual displays | bool | enabled |  | Registers a system-wide Vulkan layer that exposes HDR surface formats on virtual
+   - HDR 10-bit workaround for physical dummy plugs | bool | disabled |  | Locks physical dummy plugs to 30 Hz and keeps the VSYNC override active so HDR10
+  # Restore behavior
+   - Fallback display mode | text | 1920x1080x60 |  | 
+   - Remove virtual display after final restore | bool | disabled |  | Remove owned virtual displays after the game has closed, the last stream has end
+   - Display restore delay | int | 3000 |  | Wait this many milliseconds after the last stream or app ends before restoring t
+   - Always restore from snapshot | bool | enabled |  | Use the saved recovery snapshot first whenever ClueHost restores the desktop. If
+   - Keep a disconnected virtual display for | int | 7200 |  | When a disconnected stream leaves its game running, keep the virtual display ava
+   - Restore snapshot hotkey | text |  |  | Windows-only global hotkey. Useful for forcing virtual displays off and restorin
+   - Restore hotkey modifiers | text | ctrl+alt+shift |  | Modifiers for the restore hotkey (e.g., ctrl+alt+shift, ctrl|shift, win, none). 
+   - End all streams hotkey | text |  |  | Optional Windows host shortcut. Enter a letter, digit, or F1-F24 (for example Q)
+   - End all streams hotkey modifiers | text | ctrl+alt+shift |  | Required modifiers for the end-stream shortcut, for example ctrl+alt+shift. Choo
+  # Capture method
+   - Smooth Windows capture cadence | bool | enabled |  | Reduce visible pacing changes when Windows Graphics Capture is active.
+   - Direct Windows capture input | bool | enabled |  | Encode each Windows capture frame directly instead of copying it first. This low
+  # Frame limiter
+   - Frame limiter provider | select | auto | Automatic,RivaTuner Statistics Server,NVIDIA Control Panel,N | Used by manual limiting and automatic virtual-screen game smoothness. Automatic 
+   - Frame limiter FPS limit | text | 0 |  | 0 follows the stream rate. A nonzero value also replaces the automatically calcu
+   - Capture timing (virtual screen refresh) | select | enabled | VRR — always 1000 Hz, frames captured within 1 ms,Automatic  | Windows only hands ClueHost a new frame when it redraws the virtual screen. If t
+   - Disable VSYNC during streams | bool | disabled |  | Controls the manual limiter. Automatic virtual-screen game smoothness temporaril
+   - Limit frame rate | bool | enabled |  | 
+   - Allow non-Reflex RTSS modes on virtual displays | bool | disabled |  | Virtual displays normally enforce NVIDIA Reflex because DLSS Frame Generation ca
+  # Pacing integrations
+   - RTSS SyncLimiter mode | select | async | Async,Front-edge sync,Back-edge sync,NVIDIA Reflex | This mode applies to physical-display streams. Virtual displays use NVIDIA Refle
+   - Use legacy Lossless Scaling detection | bool | disabled |  | Use the legacy timer-based detection path only if the normal Lossless Scaling ho
+  # Client input
+   - Keyboard and mouse input backend | select | auto | Auto (prefer VHF),Windows SendInput,Virtual HID (VHF) | Auto prefers VHF when a compatible virtual input driver is available and otherwi
+   - Enable input-only mode | bool | disabled |  | 
+   - App ordering for legacy clients | bool | disabled |  | Enable ordering support workaround for legacy clients. Can cause issues with cli
+   - Emulate a DS4 gamepad if the client gamepad reports motion sensors are present | bool | enabled |  | If disabled, motion sensors will not be taken into account during gamepad type s
+   - Emulate a DS4 gamepad if the client gamepad reports a touchpad is present | bool | enabled |  | If disabled, touchpad presence will not be taken into account during gamepad typ
+   - Map Back/Select to touchpad click | bool | enabled |  | When forcing DS4 emulation, map Back/Select to Touchpad Click
+   - Always send scancodes | bool | enabled |  | Sending scancodes enhances compatibility with games and apps but may result in i
+  # Keyboard repeat
+   - Home/Guide button emulation timeout | int | -1 |  | If the Back/Select button is held down for the specified number of milliseconds,
+   - Keyboard key for Home/Guide | int | 0 |  | Raw client virtual-key code (decimal 1–255), or 0 to disable. For example, bind 
+   - Home/Guide target controller slot | int | 0 |  | Client-relative slot 0–15 (0 is the sending client's first controller). Never ta
+   - Map right Alt key to Windows key | bool | disabled |  | It may be possible that you cannot send the Windows Key from Moonlight directly.
+   - Key repeat delay | int | 500 |  | Control how fast keys will repeat themselves. The initial delay in milliseconds 
+   - Key repeat frequency | text | 24.9 |  | How often keys repeat every second. This configurable option supports decimals. 
+  # Audio routing
+   - Automatically select audio capture sink | bool | enabled |  | 
+   - Audio stream format | select | opus | Opus (default),AC-3 (Dolby Digital),E-AC-3 (Dolby Digital Pl | Choose Opus or a Dolby format for compatible clients. If Dolby is unavailable or
+   - Capture audio sink only | bool | disabled |  | Capture the selected audio sink without changing Windows default output devices.
+   - Install Steam audio drivers | bool | enabled |  | If Steam is installed, this will automatically install the Steam Streaming Speak
+  # RTX HDR
+   - RTX HDR | bool | disabled |  | Enables RTX HDR when an app or client runtime override opts the stream in.
+   - Force SDR source for RTX HDR | bool | disabled |  | Legacy setting kept for compatibility. App-enabled RTX HDR always keeps the sour
+   - Peak brightness (nits) | int | 1000 |  | Client display peak luminance in nits (400–2000, default 1000). This value is us
+   - SDR brightness | int | 0 |  | Brightness boost for desktop/non-matching frames in RTX HDR streams (0–100, 0 = 
+   - Middle gray | int | 50 |  | Mid-tone brightness target (10–100, default 50). Higher values brighten the over
+   - Contrast | int | 0 |  | HDR contrast (-100–100, 0 = neutral).
+   - Saturation | int | 0 |  | HDR color saturation (-100–100, 0 = neutral).
+  # Encoder selection
+   - Video encoder | select |  | Automatic · Recommended,NVIDIA NVENC (Native),Intel Quick Sy | Automatic follows the configured display adapter, or the dedicated GPU with the 
+   - Ignore encoder probe failure | bool | disabled |  | 
+  # Codec capability
+   - PyroWave support | bool | enabled |  | Allows PyroWave-capable clients to request PyroWave, an intra-only GPU wavelet c
+  # Quality and transport budget
+   - Minimum FPS target | text | 20 |  | Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame inter
+   - Minimum CPU thread count | int | 2 |  | Increasing the value slightly reduces encoding efficiency, but the tradeoff is u
+   - Quantization parameter | int | 28 |  | Some devices may not support Constant Bit Rate. For those devices, QP is used in
+   - Network recovery (FEC) | int | 20 |  | Adds recovery packets to each video frame. Set to 0 to disable standard FEC. The
+   - Max video batch size | select | 64 | 64 KiB (default),32 KiB,16 KiB | Maximum size in KiB for each outgoing video send batch. The default is 64 KiB. L
+   - PyroWave critical FEC percentage | int | 20 |  | Error correction for the first few percent of each PyroWave frame, which carries
+  # NVIDIA NVENC
+   - Performance preset | select | 1 | P1 (fastest, default),P2,P3,P4 (balanced quality),P5,P6,P7 ( | Higher numbers improve compression (quality at given bitrate) at the cost of inc
+   - Intra refresh | bool | disabled |  | Use periodic intra refresh instead of full keyframes when supported. Automatic l
+   - Spatial AQ | bool | disabled |  | Assign higher QP values to flat regions of the video. Recommended to enable when
+   - Single-frame VBV/HRD percentage increase | int | 0 |  | By default ClueHost uses single-frame VBV/HRD, which means any encoded video fra
+   - Use realtime priority in hardware-accelerated GPU scheduling | bool | enabled |  | Currently NVIDIA drivers may freeze in encoder when HAGS is enabled, realtime pr
+   - Prefer lower encoding latency over power savings | bool | enabled |  | ClueHost requests maximum GPU clock speed while streaming to reduce encoding lat
+   - Present OpenGL/Vulkan on top of DXGI | bool | enabled |  | ClueHost can't capture fullscreen OpenGL and Vulkan programs at full frame rate 
+   - Prefer CAVLC over CABAC in H.264 | bool | disabled |  | Simpler form of entropy coding. CAVLC needs around 10% more bitrate for same qua
+  # Software encoding
+   - Software preset | select | superfast | ultrafast,superfast (default),veryfast,faster,fast,medium,sl | Optimize the trade-off between encoding speed (encoded frames per second) and co
+   - Software tune | select | zerolatency | film -- use for high quality movie content; lowers deblockin | Tuning options, which are applied after the preset. Defaults to zerolatency.
+  # Access and connectivity
+   - UPnP | bool | disabled |  | Automatically configure port forwarding for streaming over the Internet
+   - Enable network discovery | bool | enabled |  | 
+   - Address family | select | ipv4 | IPv4 only,IPv4 and IPv6 | Set the address family used by ClueHost
+   - Port | int | 47989 |  | Choose the base TCP and UDP port that Moonlight connects to.
+   - Bind address | text |  |  | Leave blank to listen on all available interfaces.
+   - External IP | text |  |  | If no external IP address is given, ClueHost will automatically detect external 
+   - Ping timeout | int | 10000 |  | How long to wait in milliseconds for data from moonlight before shutting down th
+   - Control peer timeout | int | 0 |  | Host ENet control retry timeout in milliseconds (0 to 86399999). 0 keeps the def
+  # Stream security
+   - Enable client pairing | bool | enabled |  | 
+   - LAN encryption mode | select | 0 | Disabled,Use when supported,Required | This determines when encryption will be used when streaming over your local netw
+   - WAN encryption mode | select | 1 | Disabled,Use when supported,Required | This determines when encryption will be used when streaming over the Internet. E
+  # Identity and local behavior
+   - ClueHost name | text |  |  | The name displayed by Moonlight. If not specified, the PC's hostname is used
+   - Environment variable compatibility mode | bool | disabled |  | 
+   - Log level | select | 2 | Verbose,Debug,Info,Warning,Error,Fatal only,None | The minimum log level printed to standard out
+  # History and live diagnostics
+   - Enable realtime stats | bool | enabled |  | Collect live host metrics (CPU, GPU, RAM, VRAM, network) for the Stats page. Dis
+   - Update frequency (ms) | int | 2000 |  | How often host stats are sampled and the dashboard refreshes, in milliseconds. L
+   - Chart retention | int | 300 |  | How far back the live history charts keep data.
+   - Max chart points | int | 300 |  | Upper bound on the number of data points kept for the live charts, regardless of
+   - Pause when tab hidden | bool | enabled |  | Stop polling while the browser tab is in the background to save resources; resum
+   - Show active sessions card | bool | enabled |  | 
+   - Show host stats card | bool | enabled |  | 
+   - Show history charts card | bool | enabled |  | 
+   - Show session history card | bool | enabled |  | 
+   - Persist session history | bool | enabled |  | Store stream sessions, samples, and events in the local history database. Disabl
+   - Session history retention (days) | int | 0 |  | Automatically delete ended sessions older than this many days. Set 0 to disable 
+   - Session history DB size limit (MiB) | int | 0 |  | Approximate live size limit for the session history database. Oldest ended sessi
+   - Send hardware metrics to streaming clients | bool | disabled |  | Allow paired clients with View or Launch permission to request CPU and supported
+   - Client hardware metrics interval | int | 1000 |  | Minimum time between requested samples, in milliseconds (500–10000). Requests sh

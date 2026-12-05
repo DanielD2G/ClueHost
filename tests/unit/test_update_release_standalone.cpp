@@ -19,7 +19,7 @@ static_assert([] {
 using nlohmann::json;
 std::string platform_package() {
 #ifdef _WIN32
-  return "VibepolloSetup.exe";
+  return "ClueHostSetup.exe";
 #elif defined(__APPLE__)
 #if defined(__aarch64__) || defined(__arm64__)
   return "Vibepollo-macOS-arm64.dmg";
@@ -196,14 +196,14 @@ int main() {
   assert(select(json::array({invalid_revision}),"2.0.0",true).is_null());
   auto published=release("2.0.0");
 #ifdef _WIN32
-  published["assets"][0]["name"]="VibepolloSetup-v2.0.0.exe";
+  published["assets"][0]["name"]="ClueHostSetup-v2.0.0.exe";
 #endif
   assert(select(json::array({published}),"1.18.4-stable.4",false)["tag_name"]=="2.0.0");
   auto wrong_platform=release("9.0.0");
 #ifdef _WIN32
   wrong_platform["assets"][0]["name"]="vibepollo-fixture-x86_64.pkg.tar.zst";
 #else
-  wrong_platform["assets"][0]["name"]="VibepolloSetup.exe";
+  wrong_platform["assets"][0]["name"]="ClueHostSetup.exe";
 #endif
   assert(select(json::array({wrong_platform}),"1.0.0",true).is_null());
 #ifndef _WIN32
@@ -261,5 +261,24 @@ int main() {
   auto wrong_core = compatible;
   wrong_core["nightly_metadata"]["version"] = "2.0.2-daily.d20261011.3+aaaaaaaaaaaa";
   assert(select(json::array({wrong_core}), "2.0.0", true).is_null());
+#ifdef _WIN32
+  // ClueHost: vX.Y.Z[-rc.N] tags carrying ClueHostSetup-<version>.exe (docs/clue/releasing.md).
+  auto clue = [](std::string tag, bool pre = false, std::string name = "") {
+    auto result = release(tag, pre);
+    result["assets"][0]["name"] = name.empty() ? "ClueHostSetup-" + tag.substr(1) + ".exe" : name;
+    return result;
+  };
+  assert(select(json::array({clue("v0.1.0")}), "0.1.0-rc.1", false)["tag_name"] == "v0.1.0");
+  assert(select(json::array({clue("v0.1.0-rc.2", true)}), "0.1.0-rc.1", true)["tag_name"] == "v0.1.0-rc.2");
+  assert(select(json::array({clue("v0.1.0")}), "0.1.0", true).is_null());
+  assert(select(json::array({clue("v0.1.0")}), "0.1.1", true).is_null());
+  assert(select(json::array({clue("v0.2.0-rc.1", true)}), "0.1.0", false).is_null());
+  assert(select(json::array({clue("v0.1.0-rc.3", true)}), "0.1.0", true).is_null());
+  assert(select(json::array({clue("v0.2.0", false, "ClueHost-0.2.0.msi")}), "0.1.0", true).is_null());
+  auto clue_draft = clue("v0.2.0");
+  clue_draft["draft"] = true;
+  assert(select(json::array({clue_draft}), "0.1.0", true).is_null());
+  assert(select(json::array({clue("v0.2.0"), clue("v0.1.1")}), "0.1.0", false)["tag_name"] == "v0.2.0");
+#endif
   std::cout << "release selection regression checks passed\n";
 }

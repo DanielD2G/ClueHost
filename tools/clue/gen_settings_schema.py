@@ -80,8 +80,9 @@ WORD_MAP = {"Id": "ID"}
 # Explicit labels for anything the rule gets wrong; keyed by setting key or "group:<id>".
 LABEL_OVERRIDES = {
     "nvenc_realtime_hags": "Use realtime priority in hardware-accelerated GPU scheduling",
-    "sw_preset": "Software preset",
-    "sw_tune": "Software tune",
+    "dd_paused_virtual_display_timeout_secs": "End an abandoned session after",
+    "wgc_pacing_smoothing": "Smooth capture cadence",
+    "rtx_hdr_peak_brightness": "HDR peak brightness (nits)",
 }
 
 _EDGE = re.compile(r"^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$")
@@ -188,19 +189,27 @@ DESCRIPTION_OVERRIDES = {
     "frame_limiter_provider": "Used by manual limiting and automatic virtual-screen game smoothness. "
                               "Automatic prefers RTSS, then NVIDIA Control Panel.",
     "minimum_fps_target": "Controls idle-frame timing. Defaults to 20 FPS. Zero uses the stream frame "
-                          "interval in asynchronous encoders, including PyroWave. Actual frame delivery "
-                          "depends on the capture and encoder path.",
-    "pyrowave": "Allows PyroWave-capable clients to request PyroWave, an intra-only GPU wavelet codec. "
-                "Each frame is coded on its own in well under a millisecond and a lost frame never needs "
-                "a keyframe, but a clean picture needs hundreds of Mbps, so use it on wired LANs only. "
-                "Critical packets use the PyroWave Critical FEC Percentage setting. Requires a compatible "
-                "Vulkan GPU.",
+                          "interval in asynchronous encoders. Actual frame delivery depends on the "
+                          "capture and encoder path.",
+    # ClueHost also ends a session whose game runs on with no stream (clue_idle_session).
+    "dd_paused_virtual_display_timeout_secs": "Seconds a game can keep running with no stream connected "
+                                              "before ClueHost ends the session as Close app does: the game "
+                                              "closes, the virtual display goes away and the host's screen "
+                                              "comes back. The same limit applies to a virtual display left "
+                                              "over from a paused stream. 0 turns this off.",
+    # The smoothing lives in the shared capture loop, so it applies to Desktop Duplication too.
+    "wgc_pacing_smoothing": "When a frame arrives slightly late, keep the following captures on their "
+                            "steady schedule instead of re-timing them around the late frame. Applies to "
+                            "Desktop Duplication and Windows Graphics Capture.",
+    # Drives every HDR virtual display, not only RTX HDR.
+    "rtx_hdr_peak_brightness": "Peak brightness of the client's screen, from 400 to 2000 nits. ClueHost "
+                               "puts it in the virtual display's HDR information and in the HDR10 metadata "
+                               "of the stream, and RTX HDR uses it when an app turns RTX HDR on.",
 }
 
 # Descriptions that name another setting by its old web label (Title Case, or renamed) name it
 # by the app's label instead, lower-cased mid-sentence. check_descriptions flags the rest.
 DESCRIPTION_REPLACEMENTS = [
-    ("PyroWave Critical FEC Percentage", "PyroWave critical FEC percentage"),
     ("The FEC Percentage setting", "The network recovery (FEC) setting"),
     ("Audio Sink", "audio sink"),
     ("Ping Timeout", "the ping timeout"),
@@ -295,7 +304,6 @@ CONFIG_DEFAULT_OVERRIDES = {
     "sunshine_name": "",  # the host uses the computer name when the key is absent
     "dd_manual_refresh_rate": "",
     "dd_snapshot_restore_hotkey": "",
-    "nvenc_intra_refresh": "disabled",
     "nvenc_spatial_aq": "disabled",
     "min_log_level": "2",  # release builds; pre-release builds log at debug (1)
 }
@@ -375,7 +383,7 @@ ENCRYPTION = [
     ("2", "ui.settings.options.encryption.required"),
 ]
 
-# Fractional values (refresh rate, haptics gain, fps targets) are `text`: the
+# Fractional values (refresh rate, fps targets) are `text`: the
 # app's `int` kind is integers only.
 SECTIONS = [
     ("video", "Video", [
@@ -412,6 +420,7 @@ SECTIONS = [
                 ("auto", "ui.settings.options.hdr.auto"),
                 ("disabled", "ui.settings.options.hdr.preserve"),
             ]),
+            I("rtx_hdr_peak_brightness", 400, 2000, 1),
         ]),
         ("recovery", "When the client disconnects", [
             B("dd_config_revert_on_disconnect",
@@ -426,7 +435,6 @@ SECTIONS = [
             B("controller"),
             S("gamepad", GAMEPADS_WINDOWS),
             B("forward_rumble"),
-            T("dualsense_haptics_gain"),
             B("native_pen_touch"),
             B("high_resolution_scrolling"),
         ]),
@@ -437,7 +445,6 @@ SECTIONS = [
             F("audio_sink", "audio_sink"),
             F("virtual_sink", "audio_sink"),
             B("keep_sink_default"),
-            B("high_quality_audio"),
         ]),
     ]),
     ("advanced", "Advanced", [
@@ -478,7 +485,6 @@ SECTIONS = [
             B("remote_monitor_terminate_on_first_request"),
         ]),
         ("display_driver", None, [
-            B("dd_activate_virtual_display"),
             I("dd_virtual_display_permanent_count", 0, 4, 1),
             S("dd_display_helper_engine", [
                 ("auto", "_common.auto"),
@@ -486,10 +492,8 @@ SECTIONS = [
                 ("legacy", "ui.settings.options.display_engine.legacy"),
             ]),
             B("vulkan_hdr_layer"),
-            B("dd_wa_dummy_plug_hdr10", vis=("virtual_display_mode", "disabled")),
         ]),
         ("display_recovery", None, [
-            T("fallback_mode"),
             B("dd_remove_virtual_display_after_restore"),
             I("dd_config_revert_delay", 0, None, 100,
               label="ui.settings.fields.dd_config_revert_delay.label",
@@ -503,7 +507,6 @@ SECTIONS = [
         ]),
         ("pacing_capture", None, [
             B("wgc_pacing_smoothing"),
-            B("wgc_direct_encoder_input"),
         ]),
         ("pacing_limiter", None, [
             S("frame_limiter_provider", [
@@ -521,9 +524,7 @@ SECTIONS = [
             ]),
             B("frame_limiter_disable_vsync"),
             B("limit_framerate"),
-            B("rtss_allow_virtual_display_override"),
-        ]),
-        ("pacing_integrations", None, [
+            # The mode rtss_allow_virtual_display_override applies, so the two sit together.
             S("rtss_frame_limit_type", [
                 ("async", "ui.settings.options.rtss_type.async"),
                 ("front edge sync", "ui.settings.options.rtss_type.front_edge"),
@@ -531,7 +532,7 @@ SECTIONS = [
                 ("nvidia reflex", "ui.settings.options.rtss_type.reflex"),
             ], label="ui.settings.fields.rtss_frame_limit_type.label",
               desc="ui.settings.fields.rtss_frame_limit_type.description"),
-            B("lossless_scaling_legacy_auto_detect"),
+            B("rtss_allow_virtual_display_override"),
         ]),
         ("input_devices", None, [
             S("keyboard_mouse_backend", [
@@ -556,42 +557,11 @@ SECTIONS = [
         ]),
         ("audio_routing", None, [
             B("auto_capture_sink"),
-            S("audio_format", [
-                ("opus", "config.audio_format_opus"),
-                ("ac3", "config.audio_format_ac3"),
-                ("eac3", "config.audio_format_eac3"),
-            ]),
             B("audio_sink_capture_only"),
             B("install_steam_audio_drivers"),
         ]),
-        ("video_rtx_hdr", None, [
-            B("rtx_hdr"),
-            B("rtx_hdr_force_sdr"),
-            I("rtx_hdr_peak_brightness", 400, 2000, 1),
-            I("rtx_hdr_sdr_brightness", 0, 100, 1),
-            I("rtx_hdr_middle_gray", 10, 100, 1),
-            I("rtx_hdr_contrast", -100, 100, 1),
-            I("rtx_hdr_saturation", -100, 100, 1),
-        ]),
-        ("video_encoder", None, [
-            S("encoder", [
-                ("", "ui.settings.options.encoder.auto"),
-                ("nvenc", "ui.settings.options.encoder.nvenc"),
-                ("quicksync", "ui.settings.options.encoder.quicksync"),
-                ("amdvce_ffmpeg", "ui.settings.options.encoder.amdvce_ffmpeg"),
-                ("amdvce_experimental", "ui.settings.options.encoder.amdvce_experimental"),
-                ("mediafoundation", "ui.settings.options.encoder.mediafoundation"),
-                ("software", "ui.settings.options.encoder.software"),
-            ], label="ui.settings.fields.encoder.label", desc="ui.settings.fields.encoder.description"),
-            B("ignore_encoder_probe_failure"),
-        ]),
-        ("video_codecs", None, [
-            B("pyrowave"),
-        ]),
         ("video_quality", None, [
             T("minimum_fps_target"),
-            I("min_threads", 1, None, 1),
-            I("qp", 0, 51, 1),
             I("fec_percentage", 0, 255, 1,
               label="ui.settings.fields.fec_percentage.label",
               desc="ui.settings.fields.fec_percentage.description"),
@@ -601,23 +571,15 @@ SECTIONS = [
                 ("32", "=32 KiB"),
                 ("16", "=16 KiB"),
             ]),
-            I("pyrowave_critical_fec_percentage", 0, 255, 1),
         ]),
         ("encoder_nvenc", None, [
             S("nvenc_preset", [(str(p), f"ui.settings.options.nvenc_preset.p{p}") for p in range(1, 8)]),
-            B("nvenc_intra_refresh"),
             B("nvenc_spatial_aq"),
             I("nvenc_vbv_increase", 0, 400, 1),
             B("nvenc_realtime_hags"),
             B("nvenc_latency_over_power"),
             B("nvenc_opengl_vulkan_on_dxgi"),
             B("nvenc_h264_cavlc"),
-        ]),
-        ("encoder_sw", None, [
-            S("sw_preset", [(v, f"config.sw_preset_{v}") for v in (
-                "ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow")]),
-            S("sw_tune", [(v, f"config.sw_tune_{v}") for v in (
-                "film", "animation", "grain", "stillimage", "fastdecode", "zerolatency")]),
         ]),
         ("network_access", None, [
             B("upnp"),
@@ -628,7 +590,6 @@ SECTIONS = [
             ]),
             I("port", 1029, 65514, 1, desc="ui.settings.fields.port.description"),
             T("bind_address"),
-            T("external_ip"),
             I("ping_timeout", 0, None, 1),
             I("control_peer_timeout", 0, 86399999, 1),
         ]),
@@ -653,18 +614,9 @@ SECTIONS = [
         ("host_history", None, [
             B("realtime_stats_enabled"),
             I("realtime_stats_poll_interval_ms", 250, 60000, 50, vis=("realtime_stats_enabled", "enabled")),
-            I("realtime_stats_history_retention_seconds", 30, 3600, 30, vis=("realtime_stats_enabled", "enabled")),
-            I("realtime_stats_max_history_points", 30, 2000, 10, vis=("realtime_stats_enabled", "enabled")),
-            B("realtime_stats_pause_when_hidden", vis=("realtime_stats_enabled", "enabled")),
-            B("realtime_stats_show_active_sessions", vis=("realtime_stats_enabled", "enabled")),
-            B("realtime_stats_show_host_stats", vis=("realtime_stats_enabled", "enabled")),
-            B("realtime_stats_show_host_charts", vis=("realtime_stats_enabled", "enabled")),
-            B("realtime_stats_show_session_history", vis=("realtime_stats_enabled", "enabled")),
             B("session_history_enabled"),
             I("session_history_ttl_days", 0, None, 1, vis=("session_history_enabled", "enabled")),
             I("session_history_db_size_limit_mb", 0, None, 1, vis=("session_history_enabled", "enabled")),
-            B("hardware_metrics"),
-            I("hardware_metrics_interval", 500, 10000, 100, vis=("hardware_metrics", "enabled")),
         ]),
     ]),
 ]

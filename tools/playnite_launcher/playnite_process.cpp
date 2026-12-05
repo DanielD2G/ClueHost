@@ -180,7 +180,7 @@ namespace playnite_launcher::playnite {
         return std::nullopt;
       }
 
-      std::filesystem::path root = std::filesystem::path(local_app_data) / L"Vibepollo" / cleanup_watchdog_cache_directory;
+      std::filesystem::path root = std::filesystem::path(local_app_data) / L"ClueHost" / cleanup_watchdog_cache_directory;
       CoTaskMemFree(local_app_data);
       return root;
     }

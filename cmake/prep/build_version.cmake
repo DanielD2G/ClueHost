@@ -24,12 +24,10 @@ if(DEFINED ENV{TAG})
     set(GITHUB_TAG $ENV{TAG})
 endif()
 
-# Allow forks / CI to override which GitHub repo is used for update checks.
-# Cache variables can be provided via -DSUNSHINE_REPO_OWNER=... or -DSUNSHINE_REPO_NAME=...
-set(SUNSHINE_REPO_OWNER "Nonary" CACHE STRING "GitHub repo owner for update checks")
-set(SUNSHINE_REPO_NAME "vibepollo" CACHE STRING "GitHub repo name for update checks")
-
-# Allow environment variables to override the cache values (useful in CI)
+# GitHub repository the update check reads releases from. Forks can override it with
+# -DSUNSHINE_REPO_OWNER=... / -DSUNSHINE_REPO_NAME=... or the environment variables below.
+set(SUNSHINE_REPO_OWNER "DanielD2G" CACHE STRING "GitHub repo owner for update checks")
+set(SUNSHINE_REPO_NAME "ClueHost" CACHE STRING "GitHub repo name for update checks")
 if(DEFINED ENV{SUNSHINE_REPO_OWNER})
     set(SUNSHINE_REPO_OWNER $ENV{SUNSHINE_REPO_OWNER})
 endif()
@@ -37,19 +35,21 @@ if(DEFINED ENV{SUNSHINE_REPO_NAME})
     set(SUNSHINE_REPO_NAME $ENV{SUNSHINE_REPO_NAME})
 endif()
 
-# Try to infer owner/name from the clone URL when available and the defaults are still in use
-if(DEFINED GITHUB_CLONE_URL AND (SUNSHINE_REPO_OWNER STREQUAL "Nonary" OR SUNSHINE_REPO_NAME STREQUAL "vibepollo"))
-    string(REGEX MATCH "github.com[:/]+([^/]+)/([^/]+)(\\.git)?$" _match "${GITHUB_CLONE_URL}")
-    if(_match)
-        set(SUNSHINE_REPO_OWNER "${CMAKE_MATCH_1}")
-        string(REGEX REPLACE "\\.git$" "" _repo_name "${CMAKE_MATCH_2}")
-        set(SUNSHINE_REPO_NAME "${_repo_name}")
-        message(STATUS "Inferred GitHub repo: ${SUNSHINE_REPO_OWNER}/${SUNSHINE_REPO_NAME} from ${GITHUB_CLONE_URL}")
-    endif()
+# ClueHost's version lives in VERSION.txt at the repository root (docs/clue/releasing.md).
+# The inherited Vibepollo git tags (2.x) are never read: they describe upstream, not ClueHost.
+set(CLUEHOST_VERSION_FILE "${SUNSHINE_VERSION_REPO_ROOT}/VERSION.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CLUEHOST_VERSION_FILE}")
+if(NOT EXISTS "${CLUEHOST_VERSION_FILE}")
+    message(FATAL_ERROR "Missing ${CLUEHOST_VERSION_FILE}: it holds ClueHost's version (X.Y.Z).")
+endif()
+file(STRINGS "${CLUEHOST_VERSION_FILE}" CLUEHOST_VERSION LIMIT_COUNT 1)
+string(STRIP "${CLUEHOST_VERSION}" CLUEHOST_VERSION)
+if(NOT CLUEHOST_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "VERSION.txt must hold a plain X.Y.Z version; found '${CLUEHOST_VERSION}'.")
 endif()
 
-# BUILD_VERSION is authoritative from the environment or -DBUILD_VERSION.
-# BRANCH is optional context and does not determine version selection.
+# BUILD_VERSION (environment or -DBUILD_VERSION) overrides it: the release workflow passes the
+# tag without its "v", e.g. 0.1.0 or 0.1.0-rc.1. BRANCH is optional context.
 if(DEFINED BUILD_VERSION AND NOT "${BUILD_VERSION}" STREQUAL "")
     if(DEFINED ENV{BRANCH} AND NOT "$ENV{BRANCH}" STREQUAL "")
         message("Got explicit build version '${BUILD_VERSION}' for '$ENV{BRANCH}'")
@@ -58,110 +58,30 @@ if(DEFINED BUILD_VERSION AND NOT "${BUILD_VERSION}" STREQUAL "")
     endif()
     set(PROJECT_VERSION "${BUILD_VERSION}")
     string(REGEX REPLACE "^v" "" PROJECT_VERSION "${PROJECT_VERSION}")  # remove the v prefix if it exists
-    set(CMAKE_PROJECT_VERSION "${PROJECT_VERSION}")  # cpack will use this to set the binary versions
-else()
-    # Resolve version from environment tag or git tags
-    find_package(Git)
-
-    function(_sunshine_select_latest_git_tag out_var)
-        if(NOT GIT_EXECUTABLE)
-            set(${out_var} "" PARENT_SCOPE)
-            return()
-        endif()
-
-        set(_tag_patterns "[0-9]*.[0-9]*.[0-9]*" "v[0-9]*.[0-9]*.[0-9]*")
-        foreach(_tag_pattern IN LISTS _tag_patterns)
-            execute_process(
-                COMMAND ${GIT_EXECUTABLE} tag --merged HEAD --sort=-version:refname --list "${_tag_pattern}"
-                OUTPUT_VARIABLE _git_tag_candidates_raw
-                RESULT_VARIABLE _git_tag_candidates_error
-                WORKING_DIRECTORY "${SUNSHINE_VERSION_REPO_ROOT}"
-                OUTPUT_STRIP_TRAILING_WHITESPACE)
-
-            if(_git_tag_candidates_error)
-                continue()
-            endif()
-
-            string(REPLACE "\n" ";" _git_tag_candidates "${_git_tag_candidates_raw}")
-            foreach(_git_tag_candidate IN LISTS _git_tag_candidates)
-                if(_git_tag_candidate MATCHES "^v?[0-9]+\\.[0-9]+\\.[0-9]+([.-][0-9A-Za-z.-]+)?$")
-                    set(${out_var} "${_git_tag_candidate}" PARENT_SCOPE)
-                    return()
-                endif()
-            endforeach()
-        endforeach()
-
-        set(${out_var} "" PARENT_SCOPE)
-    endfunction()
-
-    set(_VER_FROM_ENV "${GITHUB_TAG}")
-    if(DEFINED ENV{TAG} AND NOT $ENV{TAG} STREQUAL "")
-        set(_VER_FROM_ENV "$ENV{TAG}")
+    string(REGEX REPLACE "[-+].*$" "" _cluehost_build_base "${PROJECT_VERSION}")
+    if(NOT _cluehost_build_base STREQUAL CLUEHOST_VERSION)
+        message(WARNING "BUILD_VERSION ${PROJECT_VERSION} does not match VERSION.txt (${CLUEHOST_VERSION}).")
     endif()
+    unset(_cluehost_build_base)
+else()
+    set(PROJECT_VERSION "${CLUEHOST_VERSION}")
+    message(STATUS "Using version from VERSION.txt: ${PROJECT_VERSION}")
+endif()
+set(CMAKE_PROJECT_VERSION "${PROJECT_VERSION}")  # cpack will use this to set the binary versions
 
-    if(NOT _VER_FROM_ENV STREQUAL "")
-        set(PROJECT_VERSION "${_VER_FROM_ENV}")
-        string(REGEX REPLACE "^v" "" PROJECT_VERSION "${PROJECT_VERSION}")
-        set(CMAKE_PROJECT_VERSION ${PROJECT_VERSION})
-        message(STATUS "Using version from TAG: ${PROJECT_VERSION}")
-    elseif(GIT_EXECUTABLE)
-        # Current branch name
-        execute_process(
-            COMMAND ${GIT_EXECUTABLE} rev-parse --abbrev-ref HEAD
-            OUTPUT_VARIABLE GIT_DESCRIBE_BRANCH
-            RESULT_VARIABLE GIT_BRANCH_ERROR
-            WORKING_DIRECTORY "${SUNSHINE_VERSION_REPO_ROOT}"
-            OUTPUT_STRIP_TRAILING_WHITESPACE)
-        # Highest merged semver tag from the active release-tag family.
-        _sunshine_select_latest_git_tag(GIT_NEAREST_TAG_RAW)
-        # Short commit for logging
-        execute_process(
-            COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
-            OUTPUT_VARIABLE GIT_SHORT
-            RESULT_VARIABLE GIT_SHORT_ERROR
-            WORKING_DIRECTORY "${SUNSHINE_VERSION_REPO_ROOT}"
-            OUTPUT_STRIP_TRAILING_WHITESPACE)
-        # Dirty state
-        execute_process(
-            COMMAND ${GIT_EXECUTABLE} diff --quiet --exit-code
-            RESULT_VARIABLE GIT_IS_DIRTY
-            WORKING_DIRECTORY "${SUNSHINE_VERSION_REPO_ROOT}"
-            OUTPUT_STRIP_TRAILING_WHITESPACE)
-
-        if(NOT GIT_NEAREST_TAG_RAW STREQUAL "")
-            set(PROJECT_VERSION "${GIT_NEAREST_TAG_RAW}")
-            string(REGEX REPLACE "^v" "" PROJECT_VERSION "${PROJECT_VERSION}")
-            set(CMAKE_PROJECT_VERSION ${PROJECT_VERSION})
-            message(STATUS "Detected git tag version: ${PROJECT_VERSION}")
-        else()
-            execute_process(
-                COMMAND ${GIT_EXECUTABLE} describe --tags --abbrev=0
-                OUTPUT_VARIABLE GIT_NEAREST_TAG_RAW
-                RESULT_VARIABLE GIT_TAG_ERROR
-                WORKING_DIRECTORY "${SUNSHINE_VERSION_REPO_ROOT}"
-                OUTPUT_STRIP_TRAILING_WHITESPACE)
-            if(NOT GIT_TAG_ERROR)
-                set(PROJECT_VERSION "${GIT_NEAREST_TAG_RAW}")
-                string(REGEX REPLACE "^v" "" PROJECT_VERSION "${PROJECT_VERSION}")
-                set(CMAKE_PROJECT_VERSION ${PROJECT_VERSION})
-                message(STATUS "Detected fallback git tag version: ${PROJECT_VERSION}")
-            else()
-                # Fallback when no tags: leave PROJECT_VERSION as-is (from project())
-                message(WARNING "No git tags found; using default PROJECT_VERSION=${PROJECT_VERSION}")
-            endif()
-        endif()
-
-        if(NOT GIT_BRANCH_ERROR)
-            message(STATUS "Git branch: ${GIT_DESCRIBE_BRANCH}")
-        endif()
-        if(NOT GIT_SHORT_ERROR)
-            message(STATUS "Git short commit: ${GIT_SHORT}")
-        endif()
-        if(GIT_IS_DIRTY)
-            message(STATUS "Git tree is dirty")
-        endif()
+find_package(Git)
+if(GIT_EXECUTABLE)
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} rev-parse --abbrev-ref HEAD
+        OUTPUT_VARIABLE GIT_DESCRIBE_BRANCH
+        RESULT_VARIABLE GIT_BRANCH_ERROR
+        WORKING_DIRECTORY "${SUNSHINE_VERSION_REPO_ROOT}"
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    if(GIT_BRANCH_ERROR)
+        unset(GIT_DESCRIBE_BRANCH)
     else()
-        message(WARNING "Git not found; using default PROJECT_VERSION=${PROJECT_VERSION}")
+        message(STATUS "Git branch: ${GIT_DESCRIBE_BRANCH}")
     endif()
 endif()
 
@@ -172,7 +92,7 @@ if(DEFINED PROJECT_VERSION)
     set(PROJECT_VERSION_FULL "${PROJECT_VERSION}")
     if(NOT PROJECT_VERSION_FULL MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?(\\+[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$")
         message(FATAL_ERROR
-            "Invalid Vibepollo build version '${PROJECT_VERSION_FULL}'. Expected a numeric "
+            "Invalid ClueHost build version '${PROJECT_VERSION_FULL}'. Expected a numeric "
             "major.minor.patch version with optional prerelease/build metadata.")
     endif()
     string(REGEX REPLACE "[-+].*$" "" PROJECT_VERSION_NUMERIC "${PROJECT_VERSION}")

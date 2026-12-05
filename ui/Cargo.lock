@@ -1019,6 +1019,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cluehost-xbox-mode"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "cocoa"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

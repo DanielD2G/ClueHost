@@ -2,6 +2,9 @@
 //!
 //! Variable de entorno `CLUEHOST_PIPE`: nombre de pipe alternativo (solo para pruebas
 //! contra un servidor falso); por defecto `cluehost_proto::PIPE_NAME`.
+//!
+//! `--background`: arranca solo con el ícono de la bandeja, sin mostrar la ventana (lo usa
+//! la entrada de inicio de sesión que pone `tools/clue/install.sh`).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -40,6 +43,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const RETRY: Duration = Duration::from_secs(2);
 const TRAY_POLL: Duration = Duration::from_millis(100);
+const BACKGROUND_ARG: &str = "--background";
 
 fn main() {
     let alt_pipe = std::env::var("CLUEHOST_PIPE").ok();
@@ -49,6 +53,7 @@ fn main() {
         Instance::Secondary => return,
     };
     let pipe = alt_pipe.unwrap_or_else(|| cluehost_proto::PIPE_NAME.into());
+    let background = std::env::args().skip(1).any(|a| a == BACKGROUND_ARG);
 
     gpui::application()
         .with_assets(assets::AppAssets)
@@ -63,7 +68,10 @@ fn main() {
                 .inspect_err(|e| eprintln!("could not create the tray icon: {e}"))
                 .ok();
             let (client, events) = ClientHandle::spawn(&pipe, RETRY);
-            let window = match open_main_window(client.clone(), events, tray.is_some(), cx) {
+            // Oculta solo si hay bandeja: sin ícono no habría forma de abrirla.
+            let hidden = background && tray.is_some();
+            let window = match open_main_window(client.clone(), events, tray.is_some(), hidden, cx)
+            {
                 Ok(window) => window,
                 Err(e) => {
                     eprintln!("could not open the window: {e:#}");
@@ -120,6 +128,7 @@ fn open_main_window(
     client: ClientHandle,
     events: async_channel::Receiver<cluehost_client::ClientEvent>,
     has_tray: bool,
+    hidden: bool,
     cx: &mut App,
 ) -> gpui::Result<AnyWindowHandle> {
     // Test-only (with `CLUEHOST_PIPE` set): open this many px wide and high (the minimum or
@@ -146,6 +155,8 @@ fn open_main_window(
             appears_transparent: true,
             ..Default::default()
         }),
+        show: !hidden,
+        focus: !hidden,
         ..Default::default()
     };
     let (window, _shell) = gpui::open_window(options, cx, move |window, cx| {

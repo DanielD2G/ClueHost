@@ -21,7 +21,7 @@ TEST(HttpPairingClientNames, DisplayClientNameSkipsSelfPlaceholder) {
   ASSERT_EQ(pairing_policy::display_client_name("Living Room", "TTV", "Vibeshine"), "Living Room");
   ASSERT_EQ(pairing_policy::display_client_name(" self ", "TTV", "Vibeshine"), "TTV");
   ASSERT_EQ(pairing_policy::display_client_name("", " self ", "Vibeshine"), "Vibeshine");
-  ASSERT_EQ(pairing_policy::display_client_name("self", "", ""), "Sunshine");
+  ASSERT_EQ(pairing_policy::display_client_name("self", "", ""), "ClueHost");
 }
 
 TEST(HttpPairingAdmission, BoundsPendingState) {

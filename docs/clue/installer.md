@@ -13,7 +13,7 @@
 |---|---|
 | The host (`sunshine.exe`, its DLLs, `tools\`, `assets\`) | `C:\ClueHost` by default |
 | `ClueHostService` (display name `ClueHost`), automatic start, restarts if it crashes | Windows services |
-| The desktop app (`cluehost-app.exe`), `cluehostctl.exe`, and the other ClueHost tools the build has (Xbox mode, the game library's launcher and optimizer, the updater) | the install folder |
+| The desktop app (`cluehost-app.exe`), `cluehostctl.exe`, the Xbox mode helper (`cluehost-xbox-mode.exe`), and the other ClueHost tools the build has (the game library's launcher and optimizer, the updater) | the install folder |
 | Start menu and desktop shortcuts | all users |
 | Start with Windows: `cluehost-app.exe --background` waits in the tray | `HKLM\...\Run\ClueHost` |
 | The virtual display driver with its Vulkan HDR layer, and the virtual gamepad driver (see [Drivers](#drivers)) | through the bundled driver scripts |
@@ -166,8 +166,8 @@ The version is SemVer: `0.1.0`, or a prerelease such as `0.1.0-rc.1`. It appears
    - The check in step 4 fails if the display driver, either Vulkan layer or the VHF package is missing. `-NoDrivers` builds a test setup without them, which must run with `--skip-drivers`.
    - The VHF package must already be signed by `sign-gamepad.ps1` for the setup to install the gamepad. Then configure with `-DSUNSHINE_LIBVIRTUALGAMEPAD_PREBUILT_DIR=<signed package>` and `-DSUNSHINE_ALLOW_LOCAL_VHF_GAMEPAD_TEST_PACKAGE=ON`, so the build accepts a package whose certificate ships next to it. A local build can sign with `sign-gamepad.ps1 -SourceRoot <producer package> -OutRoot <signed> -PfxPath <pfx>`.
    - It writes `drivers\signers.txt`, the signer of each driver catalog. An unsigned display driver catalog stops the build. An unsigned gamepad catalog gives a warning, and that setup leaves the gamepad out. A self-signed gamepad catalog whose signer isn't the thumbprint pinned in its `install.ps1` stops the build.
-   - It always ships `cluehost-app.exe` and `cluehostctl.exe`.
-   - It ships `cluehost-xbox-mode.exe`, `cluehost-launch.exe`, `cluehost-optimize.exe` and `cluehost-updater.exe` once their crates are in the workspace.
+   - It always ships `cluehost-app.exe`, `cluehostctl.exe` and `cluehost-xbox-mode.exe` (the host offers Xbox mode only when the helper sits next to `sunshine.exe`).
+   - It ships `cluehost-launch.exe`, `cluehost-optimize.exe` and `cluehost-updater.exe` once their crates are in the workspace.
 3. Drops what ClueHost doesn't ship: Vibepollo's MSI scripts, the Playnite plugin and launcher, the SudoVDA driver, the CLI diagnostics.
 4. Checks the stage, zips it, and builds `cluehost-setup` again with the zip compiled in (`CLUEHOST_SETUP_PAYLOAD`).
 
@@ -179,7 +179,7 @@ The version is SemVer: `0.1.0`, or a prerelease such as `0.1.0-rc.1`. It appears
 - **The legacy MSI bootstrapper** (`packaging/windows/bootstrapper`) still approves only Nonary's nightly gamepad certificate. ClueHost ships this setup instead, so it was left as is.
 - **The app**: it should say "controllers unavailable" when the virtual gamepad isn't installed, with a button that runs `uninstall.exe --gamepad-only`.
 - **A clean PC.** This setup hasn't installed real drivers yet: there was no clean PC or VM, and the development PC runs other sessions' installs. The driver step was tested with stub scripts (see below).
-- **Releases.** The release pipeline (its own branch) publishes the setup and its `.sha256`.
+- **Releases.** The release pipeline (`.github/workflows/`) publishes the setup and its `.sha256`.
 
 ## Testing it without touching the real install
 

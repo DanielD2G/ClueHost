@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  REVIEW COPY of the SignPath artifact configuration "cluehost-setup".
+  The SignPath portal is the source of truth: editing this file changes nothing.
+  Paste it into Project "ClueHost" > Artifact configurations > cluehost-setup.
+
+  Used by: .github/workflows/release.yml, job "Sign the installer".
+  Input:   ClueHostSetup-<version>.exe, uploaded on its own (not zipped) by ci-windows.yml.
+  Signs:   the outer installer EXE with Authenticode.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <pe-file>
+    <authenticode-sign/>
+  </pe-file>
+</artifact-configuration>

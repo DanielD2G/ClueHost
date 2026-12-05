@@ -1,0 +1,1134 @@
+<!DOCTYPE html>
+<!--
+  ClueHost · Option 1: Library (Steam desktop client)
+  Structure: 40px custom title bar > 48px UPPERCASE text nav (own row, outside the drag area) with a gliding
+  accent underline and a Ctrl+K search entry > 280px master list + detail page > 32px status strip.
+  Pair reads like a Steam game page: the host or device is the "game" (full-bleed hero art built from tokens),
+  and "Pair a device" is the PLAY button in a Steam-style play bar with stat columns. Apps reuses the same
+  library pattern (cover capsules). Settings: category column + small hero strip + grouped rows, search grouped
+  by category.
+  Identity: Graphite tokens only (theme.rs names), gradients and rgba of those tokens. System fonts (Segoe UI
+  Variable / Cascadia Mono), no webfonts. Icons: Material Symbols filled (product set; missing ones from Iconify
+  material-symbols, Apache 2.0).
+  New components (built from the existing vocabulary, not in widgets.rs today): right-click context menu,
+  tooltips with keycaps, play bar with stat columns, bitrate sparkline in the status strip.
+  Deviations: none in color or type. Close-button hover uses ERROR (coral) as the destructive affordance.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClueHost · Option 1: Library</title>
+<style>
+:root{
+  --bg:#0A0B0D; --surface:#121417; --surface-variant:#1A1D22; --line:#262A31; --line2:#343A43;
+  --text:#F2F4F7; --text-dim:#9AA3AF; --accent:#1A9FFF; --accent-2:#1487DB; --on-accent:#03111F;
+  --good:#4CD37F; --warning:#FFB547; --error:#FF8A80;
+  --selected:rgba(26,159,255,.14); --highlight:rgba(26,159,255,.10); --tab-hover:rgba(26,159,255,.16);
+  --menu-border:rgba(26,159,255,.22); --danger-line:rgba(255,138,128,.45);
+  --hover:rgba(255,255,255,.05); --hover-strong:rgba(255,255,255,.07); --shadow:rgba(0,0,0,.55);
+  --good-soft:rgba(76,211,127,.14); --warning-soft:rgba(255,181,71,.14); --error-soft:rgba(255,138,128,.12);
+  --r-card:14px; --r-row:12px; --r-ctl:8px; --r-item:8px;
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --font-display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --font-text:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --font-mono:"Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:#000000;color:var(--text);font:13.5px/1.45 var(--font-text);overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+.ic{width:18px;height:18px;flex:none;display:block}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+::selection{background:var(--selected)}
+.scroll::-webkit-scrollbar{width:10px}
+.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
+.scroll::-webkit-scrollbar-thumb:hover{background:var(--line2);background-clip:padding-box;border:3px solid transparent}
+.kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;font:600 10.5px/1 var(--font-mono);color:var(--text-dim);background:var(--surface-variant);border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;letter-spacing:0}
+.kbds{display:inline-flex;gap:3px;align-items:center}
+
+/* ---------- Preview switcher (outside the product) ---------- */
+.preview{height:52px;display:flex;align-items:center;gap:14px;padding:0 24px;color:var(--text-dim);font-size:12px}
+.preview .lbl{font-weight:700;letter-spacing:1.4px;text-transform:uppercase;font-size:10.5px}
+.seg{display:flex;padding:3px;gap:2px;border:1px dashed var(--line2);border-radius:10px}
+.seg button{height:28px;padding:0 12px;border-radius:7px;color:var(--text-dim);font-weight:600;font-size:12px;transition:background .2s var(--ease),color .2s var(--ease)}
+.seg button:hover{color:var(--text);background:var(--hover)}
+.seg button[aria-pressed="true"]{background:var(--surface-variant);color:var(--text);box-shadow:inset 0 0 0 1px var(--line2)}
+.preview .hint{margin-left:auto;display:flex;gap:14px;align-items:center}
+.preview .hint span{display:inline-flex;gap:6px;align-items:center}
+
+/* ---------- Window ---------- */
+.stage{position:absolute;inset:52px 16px 16px 16px;display:flex;justify-content:center}
+.win{width:100%;max-width:1440px;height:100%;min-height:760px;background:var(--bg);border:1px solid var(--line2);border-radius:10px;overflow:hidden;display:grid;grid-template-rows:40px 48px minmax(0,1fr) 32px;box-shadow:0 30px 80px var(--shadow);position:relative}
+
+.titlebar{display:flex;align-items:center;padding-left:14px;user-select:none}
+.titlebar .brand{display:flex;align-items:center;gap:10px;font:600 13px var(--font-display)}
+.titlebar .brand small{color:var(--text-dim);font:500 11.5px var(--font-text);padding-left:10px;border-left:1px solid var(--line)}
+.logo{width:22px;height:22px}
+.caps{margin-left:auto;display:flex;height:100%}
+.caps button{width:46px;height:40px;display:grid;place-items:center;color:var(--text-dim);transition:background .2s var(--ease),color .2s var(--ease)}
+.caps button .ic{width:15px;height:15px}
+.caps button:hover{background:var(--hover-strong);color:var(--text)}
+.caps button.x:hover{background:var(--error);color:var(--on-accent)}
+
+.nav{display:flex;align-items:stretch;padding:0 14px 0 8px;border-bottom:1px solid var(--line);position:relative;background:linear-gradient(180deg,var(--bg),var(--surface))}
+.nav .items{display:flex;position:relative}
+.nav .item{position:relative;display:flex;align-items:center;gap:8px;padding:0 16px;font:600 13px var(--font-display);letter-spacing:1.5px;text-transform:uppercase;color:var(--text-dim);transition:color .2s var(--ease)}
+.nav .item:hover{color:var(--text)}
+.nav .item[aria-current="page"]{color:var(--text)}
+.nav .count{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--warning);color:var(--on-accent);font:700 10.5px/18px var(--font-text);letter-spacing:0;text-align:center}
+.nav .underline{position:absolute;bottom:-1px;height:2px;background:var(--accent);border-radius:2px;transition:left .26s var(--ease),width .26s var(--ease)}
+.nav .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.gsearch{display:flex;align-items:center;gap:8px;width:300px;height:32px;padding:0 6px 0 10px;background:var(--surface-variant);border:1px solid var(--line2);border-radius:var(--r-ctl);color:var(--text-dim);transition:border-color .2s var(--ease),background .2s var(--ease)}
+.gsearch:hover{border-color:var(--text-dim)}
+.gsearch:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.gsearch input{flex:1;min-width:0;background:none;border:0;font-size:13px;color:var(--text)}
+.gsearch input::placeholder{color:var(--text-dim)}
+.hostchip{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 10px;border:1px solid var(--line2);border-radius:var(--r-ctl);font-weight:600;font-size:12.5px;transition:background .2s var(--ease)}
+.hostchip:hover{background:var(--hover)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good);flex:none}
+.dot.warn{background:var(--warning)} .dot.err{background:var(--error)} .dot.off{background:var(--line2)}
+.dot.live{box-shadow:0 0 0 3px var(--good-soft)}
+
+.main{display:grid;grid-template-columns:280px minmax(0,1fr);min-height:0}
+.page{display:none;min-height:0}
+.page.on{display:contents}
+
+/* ---------- Master list ---------- */
+.list{background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.list-head{padding:12px 12px 6px}
+.filter{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-ctl);color:var(--text-dim);transition:border-color .2s var(--ease)}
+.filter:focus-within{border-color:var(--accent)}
+.filter input{flex:1;min-width:0;background:none;border:0;font-size:13px}
+.filter input::placeholder{color:var(--text-dim)}
+.filter .ic{width:16px;height:16px}
+.list-body{flex:1;overflow:auto;padding:4px 8px 12px;position:relative}
+.selpill{position:absolute;left:8px;right:8px;height:40px;border-radius:var(--r-item);background:var(--selected);box-shadow:inset 0 0 0 1px var(--menu-border);transition:top .24s var(--ease),opacity .2s;pointer-events:none}
+.selpill::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--accent)}
+.grp{display:flex;align-items:center;gap:6px;height:32px;padding:10px 8px 0;font:600 11px var(--font-text);letter-spacing:1.4px;text-transform:uppercase;color:var(--text-dim);width:100%;text-align:left}
+.grp .ic{width:14px;height:14px;transition:transform .2s var(--ease)}
+.grp.closed .ic{transform:rotate(-90deg)}
+.grp:hover{color:var(--text)}
+.grp .n{font-weight:500;letter-spacing:0}
+.grp.warn{color:var(--warning)}
+.row{position:relative;display:flex;align-items:center;gap:10px;height:40px;padding:0 10px;border-radius:var(--r-item);width:100%;text-align:left;transition:background .2s var(--ease)}
+.row:hover{background:var(--hover)}
+.row .tile{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;background:var(--surface-variant);color:var(--text-dim);flex:none;position:relative}
+.row .tile .ic{width:16px;height:16px}
+.row .tile .st{position:absolute;right:-3px;bottom:-3px;width:10px;height:10px;border-radius:50%;border:2px solid var(--surface)}
+.row .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:13.5px}
+.row .meta{font-size:11.5px;color:var(--text-dim);flex:none}
+.row.sel .tile{background:var(--tab-hover);color:var(--accent)}
+.row.pending .tile{background:var(--warning-soft);color:var(--warning)}
+.row.dim{opacity:.45}
+.row .meta.good{color:var(--good)}
+.list-foot{padding:10px 12px;border-top:1px solid var(--line)}
+.addbtn{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 12px;border-radius:var(--r-ctl);color:var(--text-dim);font-weight:600;font-size:12.5px;letter-spacing:1px;text-transform:uppercase;transition:background .2s var(--ease),color .2s var(--ease)}
+.addbtn:hover{background:var(--hover);color:var(--text)}
+.addbtn .ic{width:18px;height:18px}
+
+/* ---------- Detail ---------- */
+.detail{overflow:auto;min-height:0;position:relative}
+.hero{position:relative;height:232px;overflow:hidden;background:linear-gradient(180deg,var(--bg) 0%,var(--surface) 100%);border-bottom:1px solid var(--line)}
+.hero .glow{position:absolute;inset:0;background:radial-gradient(520px 260px at 74% 52%,rgba(26,159,255,.17),transparent 70%),radial-gradient(900px 300px at 100% 0%,rgba(20,135,219,.10),transparent 70%)}
+.hero[data-tone="warn"] .glow{background:radial-gradient(520px 260px at 74% 52%,rgba(255,181,71,.13),transparent 70%),radial-gradient(900px 300px at 100% 0%,rgba(26,159,255,.06),transparent 70%)}
+.hero[data-tone="err"] .glow{background:radial-gradient(520px 260px at 74% 52%,rgba(255,138,128,.08),transparent 70%)}
+.hero[data-tone="good"] .glow{background:radial-gradient(520px 260px at 74% 52%,rgba(26,159,255,.22),transparent 70%),radial-gradient(500px 200px at 88% 70%,rgba(76,211,127,.08),transparent 70%)}
+.hero .grid{position:absolute;inset:0;background-image:radial-gradient(rgba(52,58,67,.85) 1px,transparent 1.3px);background-size:16px 16px;-webkit-mask-image:linear-gradient(90deg,transparent 35%,#000000 75%);mask-image:linear-gradient(90deg,transparent 35%,#000000 75%);opacity:.55}
+.hero .art{position:absolute;right:28px;top:0;height:100%;width:auto}
+.hero .copy{position:relative;padding:40px 40px 0;max-width:62%}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font:700 11px var(--font-text);letter-spacing:1.6px;text-transform:uppercase;color:var(--text-dim)}
+.eyebrow.good{color:var(--good)} .eyebrow.warn{color:var(--warning)} .eyebrow.err{color:var(--error)} .eyebrow.acc{color:var(--accent)}
+.h-title{margin-top:10px;font:700 36px/1.1 var(--font-display);letter-spacing:-.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.h-title.long{font-size:30px}
+.h-sub{margin-top:10px;font-size:14.5px;color:var(--text-dim);max-width:560px}
+.h-sub b{color:var(--text);font-weight:600}
+.rename-in{margin-top:8px;width:100%;max-width:640px;font:700 30px/1.2 var(--font-display);background:var(--surface-variant);border:1px solid var(--accent);border-radius:var(--r-ctl);padding:2px 10px;box-shadow:0 0 0 1px var(--accent)}
+.rename-hint{margin-top:8px;font-size:12px;color:var(--text-dim);display:flex;gap:6px;align-items:center}
+
+.playbar{display:flex;align-items:center;gap:0;min-height:72px;padding:0 24px 0 40px;background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.play{display:inline-flex;align-items:center;gap:10px;height:40px;padding:0 22px 0 16px;border-radius:var(--r-ctl);background:linear-gradient(180deg,var(--accent),var(--accent-2));color:var(--on-accent);font:700 13px var(--font-display);letter-spacing:1.2px;text-transform:uppercase;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(3,17,31,.25);transition:filter .2s var(--ease),transform .2s var(--ease);white-space:nowrap}
+.play .ic{width:20px;height:20px}
+.play:hover{filter:brightness(1.1)}
+.play:active{transform:scale(.98);background:var(--accent-2)}
+.play[disabled]{opacity:.45;cursor:default;filter:none}
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 14px 0 11px;border-radius:var(--r-ctl);background:var(--surface-variant);border:1px solid var(--line2);font-weight:600;font-size:13px;white-space:nowrap;transition:background .2s var(--ease),border-color .2s var(--ease)}
+.btn .ic{width:17px;height:17px}
+.btn:hover{background:var(--hover-strong);border-color:var(--text-dim)}
+.btn.lg{height:40px;padding:0 18px 0 14px}
+.btn.danger{background:transparent;color:var(--error);border-color:var(--danger-line)}
+.btn.danger:hover{background:var(--error-soft);border-color:var(--error)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--text-dim)}
+.btn.ghost:hover{color:var(--text);background:var(--hover)}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.ibtn{width:32px;height:32px;display:grid;place-items:center;border-radius:var(--r-ctl);color:var(--text-dim);border:1px solid transparent;transition:background .2s var(--ease),color .2s var(--ease),border-color .2s var(--ease)}
+.ibtn:hover{background:var(--hover-strong);color:var(--text);border-color:var(--line2)}
+.ibtn.bordered{border-color:var(--line2);background:var(--surface-variant)}
+.ibtn.bordered:hover{border-color:var(--text-dim)}
+.ibtn.danger{color:var(--error)}
+.ibtn.danger:hover{background:var(--error-soft);border-color:var(--danger-line);color:var(--error)}
+.spin .ic{animation:spin .7s var(--ease)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.stats{display:flex;align-items:center;margin-left:28px;gap:0;min-width:0}
+.stat{padding:0 22px;border-left:1px solid var(--line);min-width:0}
+.stat .k{font:700 10.5px var(--font-text);letter-spacing:1.3px;text-transform:uppercase;color:var(--text-dim);white-space:nowrap}
+.stat .v{font-size:13.5px;font-weight:600;margin-top:2px;white-space:nowrap;display:flex;align-items:center;gap:7px}
+.stat .v.dim{color:var(--text-dim);font-weight:500}
+.playbar .tools{margin-left:auto;display:flex;gap:6px;padding-left:16px}
+
+/* PIN */
+.pinwrap{display:flex;align-items:center;gap:18px}
+.pin{display:flex;gap:8px}
+.pin input{width:44px;height:48px;text-align:center;font:700 22px var(--font-mono);background:var(--surface-variant);border:1px solid var(--line2);border-radius:var(--r-ctl);caret-color:var(--accent);transition:border-color .2s var(--ease),box-shadow .2s var(--ease)}
+.pin input:hover{border-color:var(--text-dim)}
+.pin input:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 0 0 4px var(--highlight)}
+.pin input.filled{border-color:var(--accent);color:var(--text)}
+.pinhint{font-size:12px;color:var(--text-dim);display:flex;flex-direction:column;gap:6px}
+.pinhint span{display:flex;align-items:center;gap:6px}
+
+.body{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:28px;padding:24px 24px 32px 40px}
+.col{display:flex;flex-direction:column;gap:22px;min-width:0}
+.sh{display:flex;align-items:center;gap:12px;margin-bottom:10px;font:600 11px var(--font-text);letter-spacing:1.5px;text-transform:uppercase;color:var(--text-dim)}
+.sh::after{content:"";flex:1;height:1px;background:var(--line);order:1}
+.sh .n{order:2;letter-spacing:0;font-weight:500}
+.sh .act{order:3;text-transform:none;letter-spacing:0}
+.sh .act.btn{height:28px;font-size:12px;letter-spacing:0;text-transform:none}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);overflow:hidden}
+.drow{display:flex;align-items:center;gap:14px;min-height:60px;padding:10px 12px 10px 14px;border-top:1px solid var(--line);transition:background .2s var(--ease);cursor:default}
+.drow:first-child{border-top:0}
+.drow:hover{background:var(--hover)}
+.drow.sel{background:var(--highlight)}
+.drow .tile{width:38px;height:38px;border-radius:9px;display:grid;place-items:center;background:var(--surface-variant);color:var(--text-dim);flex:none}
+.drow .tile.on{background:var(--tab-hover);color:var(--accent)}
+.drow .tile .ic{width:20px;height:20px}
+.drow .txt{flex:1;min-width:0}
+.drow .t1{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drow .t2{font-size:12.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drow .acts{display:flex;gap:4px;align-items:center;flex:none}
+.chip{display:inline-flex;align-items:center;gap:7px;height:24px;padding:0 10px;border-radius:12px;border:1px solid var(--line2);font-size:12px;font-weight:600;white-space:nowrap;background:var(--surface-variant)}
+.chip.good{color:var(--good);border-color:rgba(76,211,127,.35);background:var(--good-soft)}
+.chip.warn{color:var(--warning);border-color:rgba(255,181,71,.35);background:var(--warning-soft)}
+.chip.err{color:var(--error);border-color:var(--danger-line);background:var(--error-soft)}
+.badge{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;border:1px solid var(--line2);font:700 10px var(--font-text);letter-spacing:1px;text-transform:uppercase;color:var(--text-dim)}
+.feed .drow{min-height:48px}
+.feed .tile{width:30px;height:30px;border-radius:50%}
+.feed .tile .ic{width:16px;height:16px}
+.feed .when{font-size:12px;color:var(--text-dim);flex:none}
+.side .card{padding:4px 0}
+.kv{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:9px 16px;border-top:1px solid var(--line);font-size:13px}
+.kv:first-child{border-top:0}
+.kv .k{color:var(--text-dim)}
+.kv .v{font-weight:600;text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:6px}
+.kv .v.mono{font:500 12.5px var(--font-mono)}
+.steps{counter-reset:s;padding:6px 0}
+.step{display:flex;gap:12px;padding:9px 16px;font-size:13px;color:var(--text-dim)}
+.step::before{counter-increment:s;content:counter(s);flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--surface-variant);border:1px solid var(--line2);color:var(--text);font:700 11.5px var(--font-text)}
+.step b{color:var(--text);font-weight:600}
+.step.done::before{background:var(--selected);border-color:var(--menu-border);color:var(--accent)}
+
+/* streaming graph */
+.graphcard{padding:16px 18px 14px}
+.graphcard .top{display:flex;align-items:baseline;gap:20px;flex-wrap:wrap}
+.big{font:700 28px var(--font-display);letter-spacing:-.3px}
+.big small{font:600 13px var(--font-text);color:var(--text-dim);margin-left:4px}
+.metrics{display:flex;gap:22px;margin-left:auto}
+.metric .k{font:700 10px var(--font-text);letter-spacing:1.2px;text-transform:uppercase;color:var(--text-dim)}
+.metric .v{font-weight:600;font-size:13px}
+.graph{display:block;width:100%;height:90px;margin-top:10px}
+
+/* empty / offline */
+.notice{display:flex;gap:14px;align-items:flex-start;padding:16px 18px;border:1px solid var(--danger-line);background:var(--error-soft);border-radius:var(--r-card)}
+.notice .ic{color:var(--error);width:20px;height:20px;margin-top:1px}
+.notice b{display:block;font-size:14px}
+.notice p{color:var(--text-dim);font-size:13px}
+
+/* ---------- Apps ---------- */
+.cover{border-radius:6px;display:grid;place-items:center;flex:none;position:relative;overflow:hidden;color:var(--text);font:800 13px var(--font-display);letter-spacing:-.3px;border:1px solid var(--line2)}
+.cover .ic{width:55%;height:55%}
+.c-desk{background:linear-gradient(160deg,var(--surface-variant),var(--bg));color:var(--text-dim)}
+.c-steam{background:linear-gradient(150deg,var(--accent) 0%,var(--accent-2) 45%,var(--on-accent) 100%);color:var(--text)}
+.c-cp{background:linear-gradient(200deg,var(--accent-2) 0%,var(--on-accent) 55%,var(--bg) 100%)}
+.c-hades{background:radial-gradient(circle at 30% 20%,var(--line2),var(--surface) 55%,var(--bg))}
+.c-remote{background:linear-gradient(160deg,var(--surface),var(--surface-variant));color:var(--accent)}
+.hero .capsule{position:absolute;left:40px;top:28px;width:132px;height:176px;border-radius:10px;font-size:46px;box-shadow:0 18px 40px var(--shadow)}
+.hero .capsule::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.10),transparent 40%)}
+.hero.apphero .copy{padding-left:196px;max-width:none;padding-right:40px}
+.mono{font-family:var(--font-mono);font-size:12.5px}
+.field{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;background:var(--surface-variant);border:1px solid var(--line2);border-radius:var(--r-ctl);min-width:0;transition:border-color .2s var(--ease)}
+.field:hover{border-color:var(--text-dim)}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.field input{flex:1;min-width:0;background:none;border:0;font-size:13px}
+.field input.mono{font-family:var(--font-mono);font-size:12.5px}
+.field .suf{color:var(--text-dim);font-size:12px}
+.formrow{display:grid;grid-template-columns:160px minmax(0,1fr);gap:16px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.formrow:first-child{border-top:0}
+.formrow .k{font-weight:600;font-size:13px}
+.formrow .k small{display:block;color:var(--text-dim);font-weight:400;font-size:12px}
+.formrow .val{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- Settings ---------- */
+.cats{padding:4px 8px;position:relative}
+.cat{position:relative;display:flex;align-items:center;gap:12px;height:40px;padding:0 10px;border-radius:var(--r-item);width:100%;text-align:left;font-weight:600;font-size:13.5px;transition:background .2s var(--ease),opacity .2s}
+.cat:hover{background:var(--hover)}
+.cat .ic{width:18px;height:18px;color:var(--text-dim)}
+.cat.sel .ic{color:var(--accent)}
+.cat .n{margin-left:auto;font-size:11.5px;color:var(--text-dim);font-weight:500}
+.cat .n.hit{color:var(--on-accent);background:var(--accent);border-radius:9px;padding:0 6px;font-weight:700;line-height:18px}
+.cat.zero{opacity:.45}
+.toc{padding:8px 8px 0}
+.toc .grp{padding-left:10px}
+.toc a{display:flex;align-items:center;gap:10px;height:30px;padding:0 10px 0 12px;border-radius:6px;color:var(--text-dim);text-decoration:none;font-size:12.5px;transition:background .2s,color .2s;border-left:2px solid var(--line);margin-left:10px;border-radius:0 6px 6px 0}
+.toc a:hover{color:var(--text);background:var(--hover)}
+.toc a.on{color:var(--text);border-left-color:var(--accent)}
+.toc a .n{margin-left:auto;font-size:11px}
+.foothint{margin:12px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-row);font-size:12px;color:var(--text-dim);display:flex;gap:10px}
+.foothint .ic{width:16px;height:16px;color:var(--accent);margin-top:1px}
+.foothint b{color:var(--text);font-weight:600;display:block;font-size:12.5px}
+.sethero{position:relative;padding:26px 40px 20px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,var(--bg),var(--surface));overflow:hidden;display:flex;align-items:flex-end;gap:16px}
+.sethero .glow{position:absolute;inset:0;background:radial-gradient(420px 140px at 88% 40%,rgba(26,159,255,.12),transparent 70%);pointer-events:none}
+.sethero .grid{position:absolute;inset:0;background-image:radial-gradient(rgba(52,58,67,.85) 1px,transparent 1.3px);background-size:16px 16px;-webkit-mask-image:linear-gradient(90deg,transparent 50%,#000000 90%);mask-image:linear-gradient(90deg,transparent 50%,#000000 90%);opacity:.5}
+.sethero .t{position:relative;flex:1;min-width:0}
+.sethero h1{font:700 28px/1.15 var(--font-display);letter-spacing:-.3px;margin-top:6px}
+.sethero p{color:var(--text-dim);font-size:13px;margin-top:4px}
+.sethero .acts{position:relative;display:flex;gap:8px}
+.setbody{padding:20px 40px 40px;display:flex;flex-direction:column;gap:22px}
+.srow{display:flex;align-items:center;gap:24px;padding:13px 16px 13px 18px;border-top:1px solid var(--line);transition:background .2s var(--ease)}
+.srow:first-child{border-top:0}
+.srow:hover{background:var(--hover)}
+.srow .txt{flex:1;min-width:0}
+.srow .crumb{font-size:11px;color:var(--text-dim);letter-spacing:.3px;margin-bottom:1px}
+.srow .lab{font-weight:600;font-size:14px}
+.srow .desc{font-size:12.5px;color:var(--text-dim);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:640px;margin-top:2px}
+.srow .ctl{flex:none;display:flex;justify-content:flex-end;min-width:200px}
+mark{background:var(--tab-hover);color:var(--text);border-radius:3px;padding:0 1px;box-shadow:0 0 0 1px var(--menu-border)}
+.select{display:inline-flex;align-items:center;justify-content:space-between;gap:10px;height:32px;min-width:200px;max-width:280px;padding:0 8px 0 12px;background:var(--surface-variant);border:1px solid var(--line2);border-radius:var(--r-ctl);font-weight:600;font-size:13px;transition:border-color .2s var(--ease),background .2s var(--ease)}
+.select span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.select .ic{width:18px;height:18px;color:var(--text-dim);transition:transform .18s var(--ease)}
+.select:hover{border-color:var(--text-dim)}
+.select[aria-expanded="true"]{border-color:var(--accent)}
+.select[aria-expanded="true"] .ic{transform:rotate(180deg)}
+.num{width:200px;height:32px}
+.num input{text-align:right}
+.switch{position:relative;width:40px;height:22px;border-radius:11px;background:var(--surface-variant);border:1px solid var(--line2);transition:background .2s var(--ease),border-color .2s var(--ease)}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--text-dim);transition:transform .22s var(--ease),background .2s}
+.switch[aria-checked="true"]{background:var(--accent);border-color:var(--accent)}
+.switch[aria-checked="true"]::after{transform:translateX(18px);background:var(--on-accent)}
+.switch:hover{border-color:var(--text-dim)}
+.switch[aria-checked="true"]:hover{filter:brightness(1.08);border-color:var(--accent)}
+.empty{padding:48px 0;text-align:center;color:var(--text-dim)}
+.empty b{display:block;color:var(--text);font-size:15px;margin-bottom:4px}
+
+/* ---------- Status strip ---------- */
+.strip{display:flex;align-items:center;gap:0;padding:0 8px 0 14px;background:var(--surface);border-top:1px solid var(--line);font-size:12px;color:var(--text-dim);min-width:0}
+.strip .seg2{display:flex;align-items:center;gap:8px;padding:0 14px;height:20px;border-left:1px solid var(--line);white-space:nowrap}
+.strip .seg2:first-child{border-left:0;padding-left:0}
+.strip b{color:var(--text);font-weight:600}
+.strip .live{flex:1;min-width:0;overflow:hidden}
+.strip .live .txt{overflow:hidden;text-overflow:ellipsis}
+.spark{width:96px;height:18px;flex:none}
+.strip .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.sbtn{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:6px;font-weight:600;font-size:12px;color:var(--text);transition:background .2s var(--ease)}
+.sbtn:hover{background:var(--hover-strong)}
+.sbtn .ic{width:15px;height:15px}
+.sbtn.warn{color:var(--warning);background:var(--warning-soft)}
+.sbtn.acc{color:var(--accent)}
+
+/* ---------- Floating: menus, tooltips, popovers, toasts ---------- */
+.menu{position:fixed;z-index:50;min-width:220px;padding:6px;background:var(--surface-variant);border:1px solid var(--menu-border);border-radius:12px;box-shadow:0 18px 48px var(--shadow);transform-origin:top left;animation:menuIn .18s var(--ease)}
+.menu.closing{animation:menuOut .14s var(--ease) forwards;pointer-events:none}
+@keyframes menuIn{from{opacity:0;transform:scale(.94)}}
+@keyframes menuOut{to{opacity:0;transform:scale(.96)}}
+.mi{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;border-radius:var(--r-item);font-size:13px;text-align:left;transition:background .15s}
+.mi:hover,.mi:focus-visible{background:var(--tab-hover);outline:none}
+.mi .ic{width:17px;height:17px;color:var(--text-dim)}
+.mi .chk{width:17px;height:17px;color:var(--accent)}
+.mi .kbds{margin-left:auto}
+.mi.danger{color:var(--error)} .mi.danger .ic{color:var(--error)}
+.mi.danger:hover{background:var(--error-soft)}
+.mi[disabled]{opacity:.45;pointer-events:none}
+.msep{height:1px;background:var(--line2);margin:5px 4px}
+.mhead{padding:6px 10px 4px;font:700 10.5px var(--font-text);letter-spacing:1.3px;text-transform:uppercase;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.tip{position:fixed;z-index:60;pointer-events:none;display:flex;align-items:center;gap:8px;padding:5px 8px 5px 10px;background:var(--surface-variant);border:1px solid var(--line2);border-radius:7px;font-size:12px;box-shadow:0 8px 24px var(--shadow);opacity:0;transform:translateY(2px);transition:opacity .14s var(--ease),transform .14s var(--ease);white-space:nowrap}
+.tip.on{opacity:1;transform:none}
+.pop{position:fixed;z-index:55;width:320px;padding:16px;background:var(--surface-variant);border:1px solid var(--menu-border);border-radius:12px;box-shadow:0 18px 48px var(--shadow);animation:menuIn .18s var(--ease);transform-origin:top left}
+.pop.confirm{border:1.5px solid var(--error);width:300px}
+.pop h4{font:700 14px var(--font-display);margin-bottom:4px}
+.pop p{color:var(--text-dim);font-size:13px}
+.pop .row2{display:flex;justify-content:flex-end;gap:4px;margin-top:14px}
+.tbtn{height:30px;padding:0 12px;border-radius:7px;font-weight:600;font-size:13px;color:var(--text-dim);transition:background .2s,color .2s}
+.tbtn:hover{background:var(--hover-strong);color:var(--text)}
+.tbtn.danger{color:var(--error)}
+.tbtn.danger:hover{background:var(--error-soft)}
+.tbtn.acc{color:var(--accent)}
+.toast{position:absolute;right:16px;bottom:44px;z-index:40;display:flex;align-items:center;gap:10px;padding:10px 14px 10px 12px;background:var(--surface-variant);border:1px solid var(--line2);border-radius:10px;box-shadow:0 14px 40px var(--shadow);font-size:13px;animation:menuIn .18s var(--ease);transform-origin:bottom right}
+.toast .ic{color:var(--good);width:18px;height:18px}
+
+.rise>*{animation:rise .45s var(--ease) both}
+.rise>*:nth-child(2){animation-delay:.06s} .rise>*:nth-child(3){animation-delay:.12s} .rise>*:nth-child(4){animation-delay:.18s}
+@keyframes rise{from{transform:translateY(8px);opacity:.35}}
+.flow{stroke-dasharray:4 6;animation:flow 1.1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-20}}
+.pulse{animation:pulse 2.2s var(--ease) infinite;transform-origin:center;transform-box:fill-box}
+@keyframes pulse{0%{opacity:.7;transform:scale(.85)}100%{opacity:0;transform:scale(1.35)}}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+
+<div class="preview" role="region" aria-label="Preview controls (not part of the product)">
+  <span class="lbl">Preview state</span>
+  <div class="seg" id="previewSeg">
+    <button data-preview="idle" aria-pressed="true">Idle</button>
+    <button data-preview="pending" aria-pressed="false">Pending request</button>
+    <button data-preview="streaming" aria-pressed="false">Streaming</button>
+    <button data-preview="offline" aria-pressed="false">Offline</button>
+  </div>
+  <div class="hint">
+    <span>Option 1 · Library</span>
+    <span><span class="kbds"><span class="kbd">Ctrl</span><span class="kbd">1</span></span>–<span class="kbd">5</span> sections</span>
+    <span><span class="kbds"><span class="kbd">Ctrl</span><span class="kbd">F</span></span> search</span>
+    <span>Right-click a device</span>
+  </div>
+</div>
+
+<div class="stage" id="stage">
+<div class="win" id="win">
+  <header class="titlebar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="var(--text)"/><g stroke="var(--bg)" stroke-width="1.6" stroke-linecap="round"><path d="M12 4.5v15M4.5 12h15M6.7 6.7l10.6 10.6M17.3 6.7L6.7 17.3"/></g><circle cx="12" cy="12" r="7.5" fill="none" stroke="var(--bg)" stroke-width="1.4"/></svg>
+      ClueHost <small id="tbVersion">Host 2026.12.1</small>
+    </div>
+    <div class="caps">
+      <button aria-label="Minimize" data-tip="Minimize"><i data-ic="minimize"></i></button>
+      <button aria-label="Maximize" data-tip="Maximize"><i data-ic="maximize"></i></button>
+      <button class="x" aria-label="Close" data-tip="Close to tray"><i data-ic="close"></i></button>
+    </div>
+  </header>
+
+  <nav class="nav" aria-label="Sections">
+    <div class="items" id="navItems">
+      <button class="item" data-nav="pair" data-tip="Pair" data-key="Ctrl 1" aria-current="page">Pair <span class="count" id="navCount" hidden>1</span></button>
+      <button class="item" data-nav="apps" data-tip="Apps" data-key="Ctrl 2">Apps</button>
+      <button class="item" data-nav="settings" data-tip="Settings" data-key="Ctrl 3">Settings</button>
+      <button class="item" data-nav="logs" data-tip="Logs" data-key="Ctrl 4">Logs</button>
+      <button class="item" data-nav="maintenance" data-tip="Maintenance" data-key="Ctrl 5">Maintenance</button>
+      <span class="underline" id="navLine"></span>
+    </div>
+    <div class="right">
+      <label class="gsearch" data-tip="Search settings and actions" data-key="Ctrl K">
+        <i data-ic="search"></i>
+        <input id="gsearch" placeholder="Search settings and actions" aria-label="Search settings and actions">
+        <span class="kbds"><span class="kbd">Ctrl</span><span class="kbd">K</span></span>
+      </label>
+      <button class="hostchip" id="hostchip" data-tip="Host status"><span class="dot" id="hostDot"></span><span id="hostChipTxt">PC-DE-PRUEBA</span></button>
+    </div>
+  </nav>
+
+  <div class="main">
+    <!-- PAIR -->
+    <section class="page on" id="page-pair">
+      <aside class="list" aria-label="Devices">
+        <div class="list-head"><label class="filter"><i data-ic="search"></i><input id="devFilter" placeholder="Filter devices" aria-label="Filter devices"></label></div>
+        <div class="list-body scroll" id="devList"></div>
+        <div class="list-foot"><button class="addbtn" data-act="pairpop"><i data-ic="add"></i>Pair a device</button></div>
+      </aside>
+      <div class="detail scroll" id="devDetail"></div>
+    </section>
+
+    <!-- APPS -->
+    <section class="page" id="page-apps">
+      <aside class="list" aria-label="Apps">
+        <div class="list-head"><label class="filter"><i data-ic="search"></i><input id="appFilter" placeholder="Filter apps" aria-label="Filter apps"></label></div>
+        <div class="list-body scroll" id="appList"></div>
+        <div class="list-foot"><button class="addbtn" data-act="addapp"><i data-ic="add"></i>Add app</button></div>
+      </aside>
+      <div class="detail scroll" id="appDetail"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="page" id="page-settings">
+      <aside class="list" aria-label="Settings categories">
+        <div class="list-head"><label class="filter" id="setFilterWrap"><i data-ic="search"></i><input id="setSearch" placeholder="Search all settings" aria-label="Search all settings"><span class="kbds" id="setKbd"><span class="kbd">Ctrl</span><span class="kbd">F</span></span></label></div>
+        <div class="list-body scroll" style="padding:0">
+          <div class="cats" id="cats"></div>
+          <div class="toc" id="toc"></div>
+        </div>
+        <div class="foothint"><i data-ic="info"></i><div><b>Changes apply to the next stream</b>Settings save as you go. A running stream keeps its current values.</div></div>
+      </aside>
+      <div class="detail scroll" id="setDetail"></div>
+    </section>
+  </div>
+
+  <footer class="strip" id="strip"></footer>
+</div>
+</div>
+
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+(function(){
+"use strict";
+var P={
+add:"M11 13H5v-2h6V5h2v6h6v2h-6v6h-2z",
+apps:"M4.588 19.413Q4 18.825 4 18t.588-1.412T6 16t1.413.588T8 18t-.587 1.413T6 20t-1.412-.587m6 0Q10 18.825 10 18t.588-1.412T12 16t1.413.588T14 18t-.587 1.413T12 20t-1.412-.587m6 0Q16 18.825 16 18t.588-1.412T18 16t1.413.588T20 18t-.587 1.413T18 20t-1.412-.587m-12-6Q4 12.825 4 12t.588-1.412T6 10t1.413.588T8 12t-.587 1.413T6 14t-1.412-.587m6 0Q10 12.825 10 12t.588-1.412T12 10t1.413.588T14 12t-.587 1.413T12 14t-1.412-.587m6 0Q16 12.825 16 12t.588-1.412T18 10t1.413.588T20 12t-.587 1.413T18 14t-1.412-.587m-12-6Q4 6.825 4 6t.588-1.412T6 4t1.413.588T8 6t-.587 1.413T6 8t-1.412-.587m6 0Q10 6.825 10 6t.588-1.412T12 4t1.413.588T14 6t-.587 1.413T12 8t-1.412-.587m6 0Q16 6.825 16 6t.588-1.412T18 4t1.413.588T20 6t-.587 1.413T18 8t-1.412-.587",
+build:"m17.15 20.7l-6.05-6.1q-.5.2-1.012.3T9 15q-2.5 0-4.250-1.75T3 9q0-.9.25-1.712t.7-1.538L7.6 9.4l1.8-1.8l-3.65-3.65q.725-.45 1.538-.7T9 3q2.5 0 4.250 1.750T15 9q0 .575-.1 1.088t-.3 1.012l6.1 6.05q.3.3.3.725t-.3.725l-2.1 2.1q-.3.3-.725.3t-.725-.3",
+check:"m10.6 16.6l7.05-7.05l-1.4-1.4l-5.65 5.65l-2.85-2.85l-1.4 1.4zM12 22q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12t-.788 3.9t-2.137 3.175t-3.175 2.138T12 22",
+tick:"M9.55 18l-5.7-5.7l1.425-1.425L9.55 15.15l9.175-9.175L20.15 7.4z",
+close:"M6.4 19L5 17.6l5.6-5.6L5 6.4L6.4 5l5.6 5.6L17.6 5L19 6.4L13.4 12l5.6 5.6l-1.4 1.4l-5.6-5.6z",
+cloudoff:"M19.8 22.6L17.15 20H6.5q-2.3 0-3.9-1.6T1 14.5q0-1.925 1.188-3.425T5.25 9.15q.075-.2.15-.387t.15-.413L1.4 4.2l1.4-1.4l18.4 18.4zm1.8-3.850L8.05 5.225q.875-.6 1.863-.912T12 4q2.925 0 4.963 2.038T19 11q1.725.2 2.863 1.488T23 15.5q0 .975-.375 1.813T21.6 18.75",
+del:"M7 21q-.825 0-1.412-.587T5 19V6H4V4h5V3h6v1h5v2h-1v13q0 .825-.587 1.413T17 21zm2-4h2V8H9zm4 0h2V8h-2z",
+edit:"M3 21v-4.25L16.2 3.575q.3-.275.663-.425t.762-.15t.775.15t.65.45L20.425 5q.3.275.438.65T21 6.4q0 .4-.137.763t-.438.662L7.25 21zM17.6 7.8L19 6.4L17.6 5l-1.4 1.4z",
+esports:"M4.55 19q-1.275 0-1.975-.888T2.05 15.950l1.05-7.5q.225-1.5 1.338-2.475T7.05 5h9.9q1.5 0 2.613.975T20.9 8.45l1.05 7.5q.175 1.275-.525 2.163T19.45 19q-.525 0-.975-.187t-.825-.563L15.4 16H8.6l-2.25 2.250q-.375.375-.825.563T4.55 19m13.163-6.288Q18 12.425 18 12t-.288-.712T17 11t-.712.288T16 12t.288.713T17 13t.713-.288m-2-3Q16 9.426 16 9t-.288-.712T15 8t-.712.288T14 9t.288.713T15 10t.713-.288M7.75 13h1.5v-1.75H11v-1.5H9.25V8h-1.5v1.75H6v1.5h1.75z",
+expand:"M12 15.4l-6-6L7.4 8l4.6 4.6L16.6 8L18 9.4z",
+image:"M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h14q.825 0 1.413.588T21 5v14q0 .825-.587 1.413T19 21zm1-4h12l-3.75-5l-3 4L9 13z",
+info:"M11 17h2v-6h-2zm1-8q.425 0 .713-.288T13 8t-.288-.712T12 7t-.712.288T11 8t.288.713T12 9m0 13q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12t-.788 3.9t-2.137 3.175t-3.175 2.138T12 22",
+link:"M11 17H7q-2.075 0-3.537-1.463T2 12t1.463-3.537T7 7h4v2H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h8v2zm5 4v-2h4q1.25 0 2.125-.875T20 12t-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12t-1.463 3.538T17 17z",
+linkoff:"m19.25 16.45l-1.5-1.55q1-.275 1.625-1.063T20 12q0-1.25-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12q0 1.425-.737 2.625T19.25 16.45M15.85 13l-2-2H16v2zm3.95 9.6L1.4 4.2l1.4-1.4l18.4 18.4zM11 17H7q-2.075 0-3.537-1.463T2 12q0-1.725 1.050-3.075t2.7-1.775L7.6 9H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h1.625l1.975 2z",
+maximize:"M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h14q.825 0 1.413.588T21 5v14q0 .825-.587 1.413T19 21zm0-2h14V5H5z",
+minimize:"M5 13v-2h14v2z",
+monitor:"M6 21v-2l1-1H4q-.825 0-1.412-.587T2 16V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v11q0 .825-.587 1.413T20 18h-3l1 1v2z",
+more:"M6 14q-.825 0-1.412-.587T4 12t.588-1.412T6 10t1.413.588T8 12t-.587 1.413T6 14m6 0q-.825 0-1.412-.587T10 12t.588-1.412T12 10t1.413.588T14 12t-.587 1.413T12 14m6 0q-.825 0-1.412-.587T16 12t.588-1.412T18 10t1.413.588T20 12t-.587 1.413T18 14",
+power:"M11 13V2h2v11zm1 8q-1.875 0-3.512-.712t-2.850-1.925t-1.925-2.850T3 12q0-2.075.888-3.9T6.4 5l1.4 1.4q-1.3 1-2.050 2.475T5 12q0 2.925 2.038 4.963T12 19t4.963-2.037T19 12q0-1.650-.725-3.137T16.2 6.4L17.6 5q1.625 1.275 2.513 3.1T21 12q0 1.875-.712 3.513t-1.925 2.850t-2.850 1.925T12 21",
+refresh:"M12 20q-3.35 0-5.675-2.325T4 12t2.325-5.675T12 4q1.725 0 3.3.712T18 6.75V4h2v7h-7V9h4.2q-.8-1.4-2.187-2.2T12 6Q9.5 6 7.75 7.75T6 12t1.75 4.25T12 18q1.925 0 3.475-1.1T17.65 14h2.1q-.7 2.65-2.85 4.325T12 20",
+search:"M19.6 21l-6.3-6.3q-.75.6-1.725.95T9.5 16q-2.725 0-4.612-1.888T3 9.5t1.888-4.612T9.5 3t4.613 1.888T16 9.5q0 1.1-.35 2.075T14.7 13.3l6.3 6.3zM9.5 14q1.875 0 3.188-1.312T14 9.5t-1.312-3.187T9.5 5T6.313 6.313T5 9.5t1.313 3.188T9.5 14",
+settings:"m9.25 22l-.4-3.2q-.325-.125-.612-.3t-.563-.375L4.7 19.375l-2.75-4.75l2.575-1.95Q4.5 12.5 4.5 12.338v-.675q0-.163.025-.338L1.95 9.375l2.75-4.75l2.975 1.25q.275-.2.575-.375t.6-.3l.4-3.2h5.5l.4 3.2q.325.125.613.3t.562.375l2.975-1.25l2.75 4.75l-2.575 1.95q.025.175.025.338v.674q0 .163-.05.338l2.575 1.95l-2.75 4.75l-2.95-1.25q-.275.2-.575.375t-.6.3l-.4 3.2zm2.8-6.5q1.45 0 2.475-1.025T15.55 12t-1.025-2.475T12.05 8.5q-1.475 0-2.488 1.025T8.55 12t1.013 2.475t2.487 1.025",
+tablet:"M5 23q-.825 0-1.412-.587T3 21V3q0-.825.588-1.412T5 1h14q.825 0 1.413.588T21 3v18q0 .825-.587 1.413T19 23zm5-3h4v-1h-4zm-5-4h14V6H5z",
+tune:"M11 21v-6h2v2h8v2h-8v2zm-8-2v-2h6v2zm4-4v-2H3v-2h4V9h2v6zm4-2v-2h10v2zm4-4V3h2v2h4v2h-4v2zM3 7V5h10v2z",
+warning:"M1 21L12 2l11 19zm11.713-3.287Q13 17.425 13 17t-.288-.712T12 16t-.712.288T11 17t.288.713T12 18t.713-.288M11 15h2v-5h-2z",
+play:"M8 19V5l11 7z",
+videocam:"M4 20q-.825 0-1.412-.587T2 18V6q0-.825.588-1.412T4 4h12q.825 0 1.413.588T18 6v4.5l4-4v11l-4-4V18q0 .825-.587 1.413T16 20z",
+volume:"M14 20.725v-2.05q2.25-.65 3.625-2.5t1.375-4.2t-1.375-4.2T14 5.275v-2.05q3.1.7 5.05 3.138T21 11.975t-1.95 5.613T14 20.725M3 15V9h4l5-5v16l-5-5zm11 1V7.95q1.175.55 1.838 1.65T16.5 12q0 1.275-.663 2.363T14 16",
+keyboard:"M4 19q-.825 0-1.412-.587T2 17V7q0-.825.588-1.412T4 5h16q.825 0 1.413.588T22 7v10q0 .825-.587 1.413T20 19zm4-3h8v-2H8zm-3-3h2v-2H5zm3 0h2v-2H8zm3 0h2v-2h-2zm3 0h2v-2h-2zm3 0h2v-2h-2zM5 10h2V8H5zm3 0h2V8H8zm3 0h2V8h-2zm3 0h2V8h-2zm3 0h2V8h-2z",
+tv:"M8 21v-2H4q-.825 0-1.412-.587T2 17V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v12q0 .825-.587 1.413T20 19h-4v2z",
+laptop:"M0 20v-2h4v-1q-.825 0-1.412-.587T2 15V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v10q0 .825-.587 1.413T20 17v1h4v2z",
+schedule:"m15.3 16.7l1.4-1.4l-3.7-3.7V7h-2v5.4zM12 22q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12t-.788 3.9t-2.137 3.175t-3.175 2.138T12 22",
+speed:"M10.45 15.5q.625.625 1.575.588T13.4 15.4L19 7l-8.4 5.6q-.65.45-.712 1.362t.562 1.538M5.1 20q-.55 0-1.012-.238t-.738-.712q-.65-1.175-1-2.437T2 14q0-2.075.788-3.9t2.137-3.175T8.1 4.788T12 4q2.050 0 3.850.775T19 6.888t2.150 3.125t.825 3.837q.025 1.375-.312 2.688t-1.038 2.512q-.275.475-.737.713T18.874 20z",
+lan:"M3 22v-7h3v-4h5V9H8V2h8v7h-3v2h5v4h3v7h-8v-7h3v-2H8v2h3v7z",
+copy:"M9 18q-.825 0-1.412-.587T7 16V4q0-.825.588-1.412T9 2h9q.825 0 1.413.588T20 4v12q0 .825-.587 1.413T18 18zm-4 4q-.825 0-1.412-.587T3 20V6h2v14h11v2z",
+hourglass:"M8 20h8v-3q0-1.65-1.175-2.825T12 13t-2.825 1.175T8 17zm-4 2v-2h2v-3q0-1.525.713-2.863T8.7 12q-1.275-.8-1.987-2.137T6 7V4H4V2h16v2h-2v3q0 1.525-.712 2.863T15.3 12q1.275.8 1.988 2.138T18 17v3h2v2z",
+description:"M8 18h8v-2H8zm0-4h8v-2H8zm-2 8q-.825 0-1.412-.587T4 20V4q0-.825.588-1.412T6 2h8l6 6v12q0 .825-.587 1.413T18 22zm7-13h5l-5-5z",
+desktop:"M8 21v-2h2v-2H4q-.825 0-1.412-.587T2 15V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v10q0 .825-.587 1.413T20 17h-6v2h2v2z"
+};
+function ic(n,c){return '<svg class="ic '+(c||'')+'" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="'+P[n]+'"/></svg>';}
+function hydrate(root){(root||document).querySelectorAll('i[data-ic]').forEach(function(el){el.outerHTML=ic(el.getAttribute('data-ic'));});}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+var $=function(s,r){return (r||document).querySelector(s);};
+var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------------- State ---------------- */
+var S={page:'pair',preview:'idle',sel:'pc',renaming:false,collapsed:{},filter:'',app:'steam',appEdit:false,cat:'video',q:''};
+var host={name:'PC-DE-PRUEBA',version:'2026.12.1',ip:'192.168.1.40',port:47989};
+var devices=[
+ {id:'tab',name:'Tablet de Daniel',kind:'tablet',seen:'Now',seenLong:'Connected now',paired:'Mar 14, 2026',os:'Android 15 · Clue 2026.11',
+  sessions:[['Cyberpunk 2077','Today, 21:04','1 h 42 min'],['Steam Big Picture','Yesterday, 22:10','38 min'],['Hades','Dec 1, 19:30','2 h 05 min']]},
+ {id:'tv',name:'Tele del living',kind:'tv',seen:'1d',seenLong:'Last seen yesterday',paired:'Jun 2, 2026',os:'Android TV 12 · Clue 2026.11',
+  sessions:[['Hades','Yesterday, 20:12','48 min'],['Desktop','Nov 28, 18:40','12 min']]},
+ {id:'nb',name:'Notebook de la oficina con un nombre bastante largo',kind:'laptop',seen:'12d',seenLong:'Last seen 12 days ago',paired:'Sep 9, 2026',os:'Windows 11 · Moonlight 6.1',
+  sessions:[['Remote Input','Nov 22, 09:15','3 h 10 min']]}
+];
+var pending={id:'req',name:'Galaxy Tab S9',kind:'tablet'};
+var kindIcon={tablet:'tablet',tv:'tv',laptop:'laptop'};
+var apps=[
+ {id:'desktop',name:'Desktop',sys:true,cmd:'',cwd:'',cover:'c-desk',glyph:'desktop',note:'Streams the whole Windows desktop.'},
+ {id:'steam',name:'Steam Big Picture',cmd:'steam://open/bigpicture',cwd:'',cover:'c-steam',glyph:'esports',last:'Yesterday'},
+ {id:'cp',name:'Cyberpunk 2077',cmd:'"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Cyberpunk 2077\\bin\\x64\\Cyberpunk2077.exe"',cwd:'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Cyberpunk 2077\\bin\\x64',cover:'c-cp',letter:'CP',last:'Today'},
+ {id:'hades',name:'Hades',cmd:'C:\\Games\\Hades\\x64\\Hades.exe',cwd:'C:\\Games\\Hades\\x64',cover:'c-hades',letter:'H',last:'Yesterday'},
+ {id:'remote',name:'Remote Input',sys:true,cmd:'',cwd:'',cover:'c-remote',glyph:'keyboard',note:'Sends input only, no video. Use it to drive this PC from the tablet.'}
+];
+
+/* ---------------- Settings data ---------------- */
+var CATS=[
+ {id:'video',name:'Video',icon:'videocam',sections:[
+  {name:'Codecs',rows:[
+   {l:'HEVC support',t:'select',v:'Automatic',o:['Automatic','Disabled','8-bit','8-bit and 10-bit HDR'],d:'Allows the client to request HEVC Main or HEVC Main10 video streams. HEVC is more CPU-intensive to encode, so enabling it may reduce performance when using software encoding.'},
+   {l:'AV1 support',t:'select',v:'8-bit and 10-bit HDR',o:['Automatic','Disabled','8-bit','8-bit and 10-bit HDR'],d:'Allows the client to request AV1 Main 8-bit or 10-bit video streams. AV1 is more CPU-intensive to encode, so enabling it may reduce performance when using software encoding.'}]},
+  {name:'Bitrate',rows:[
+   {l:'Maximum bitrate',t:'int',v:'0',u:'Kbps',d:'The maximum bitrate (in Kbps) that ClueHost will encode the stream at. If set to 0, it will always use the bitrate requested by the client.'}]}]},
+ {id:'display',name:'Display',icon:'monitor',sections:[
+  {name:'Target display',rows:[
+   {l:'Device configuration',t:'select',v:'Verify it is active',o:['Verify it is active','Activate it','Activate and make primary','Use it as the only display'],d:'Choose how ClueHost prepares the selected display before a stream. Verifying leaves your layout untouched and only checks that the display is on.'},
+   {l:'Display ID',t:'select',v:'Automatic',o:['Automatic','DELL U2723QE (\\\\.\\DISPLAY1)','ClueHost Virtual Display'],d:'Leave blank to let ClueHost choose the display. Otherwise use an exact device name from the list of displays detected on this PC.'},
+   {l:'Adapter name',t:'select',v:'Automatic',o:['Automatic','NVIDIA GeForce RTX 4080','Intel UHD Graphics 770'],d:'Choose the GPU used for capture. Automatic selection is recommended. Windows stores per-app GPU preferences, so a manual choice applies from the next stream.'}]},
+  {name:'Resolution, refresh rate and HDR',rows:[
+   {l:'Screen resolution',t:'select',v:'Match the client',o:['Match the client','Keep the current resolution','Use a manual resolution'],d:'Follow the client\u2019s requested resolution, preserve the host display, or use a manual resolution you set below.'},
+   {l:'Manual resolution',t:'text',v:'',ph:'2560x1440',d:'Use WIDTHxHEIGHT, for example 2560x1440. For a new app launch with no app or stream running, this replaces the client\u2019s request.'},
+   {l:'Screen refresh rate',t:'select',v:'Match the client',o:['Match the client','Prefer the highest available','Keep the current refresh rate','Use a manual refresh rate'],d:'Follow the requested stream FPS using ClueHost\u2019s display policy, preserve the host refresh rate, or use the highest one the display offers.'},
+   {l:'HDR',t:'select',v:'Match the client',o:['Match the client','Do not change HDR'],d:'Follow the client HDR request when the selected display supports it. Choose Do not change HDR to leave Windows HDR exactly as it is.'}]},
+  {name:'When the client disconnects',rows:[
+   {l:'Restore as soon as the client disconnects',t:'bool',v:false,d:'Restore the physical desktop immediately instead of keeping the game and virtual display available for a quick reconnect.'}]}]},
+ {id:'input',name:'Input',icon:'esports',sections:[
+  {name:'Devices',rows:[
+   {l:'Enable keyboard input',t:'bool',v:true,d:'Allows guests to control the host system with the keyboard.'},
+   {l:'Enable mouse input',t:'bool',v:true,d:'Allows guests to control the host system with the mouse.'},
+   {l:'Enable gamepad input',t:'bool',v:true,d:'Allows guests to control the host system with a gamepad / controller.'},
+   {l:'Emulated gamepad type',t:'select',v:'Automatic',o:['Automatic','X360 (Xbox 360)','DS4 (PS4)','ClueHost Virtual Gamepad'],d:'Choose which type of gamepad to emulate on the host. The ClueHost Virtual Gamepad supports DualSense haptics and adaptive triggers.'},
+   {l:'Forward controller rumble',t:'bool',v:true,d:'Send rumble from games on this PC back to the controller connected to the client.'},
+   {l:'DualSense haptics strength',t:'text',v:'1',d:'Native waveform strength: 1 preserves the original signal and 0 mutes it. Range: 0 to 2.'},
+   {l:'Native pen/touch support',t:'bool',v:true,d:'When enabled, ClueHost will pass through native pen/touch events from Moonlight clients. Disable this for older apps that only understand mouse input.'},
+   {l:'High resolution scrolling support',t:'bool',v:true,d:'When enabled, ClueHost will pass through high resolution scroll events from Moonlight clients. Disable this if apps scroll too fast.'}]}]},
+ {id:'audio',name:'Audio',icon:'volume',sections:[
+  {name:'Routing',rows:[
+   {l:'Stream audio',t:'bool',v:true,d:'Whether to stream audio or not. Disabling this can be useful for streaming headless displays as second monitors.'},
+   {l:'Audio sink',t:'select',v:'Automatic',o:['Automatic','Speakers (Realtek High Definition Audio)','Steam Streaming Speakers'],d:'Leave blank to select the host audio output automatically.'},
+   {l:'Virtual sink',t:'select',v:'Automatic',o:['Automatic','Steam Streaming Speakers'],d:'Manually specify a virtual audio device to use. If unset, the device is chosen automatically. Leaving this blank is recommended.'},
+   {l:'Keep audio sink as default',t:'bool',v:true,d:'Keep the streaming sink as the Windows default output while a stream is running.'},
+   {l:'High quality audio',t:'bool',v:false,d:'Use a higher bitrate for Dolby audio at the cost of increased network bandwidth.'}]}]},
+ {id:'advanced',name:'Advanced',icon:'tune',sections:[
+  {name:'Virtual display',rows:[
+   {l:'Streaming display',t:'select',v:'Virtual display for each client',o:['Physical display','Virtual display for each client','One shared virtual display'],d:'Choose whether ClueHost captures a physical monitor or creates a display sized for each client that connects.'},
+   {l:'How it joins the desktop',t:'select',v:'Virtual display only',o:['Virtual display only','Extend the desktop','Extend and make virtual primary'],d:'Choose whether physical displays remain part of the host desktop while streaming, or are turned off until the stream ends.'},
+   {l:'Virtual display scale',t:'select',v:'Recommended (resolution-based)',o:['Recommended (resolution-based)','Retain existing (default)','100%','125%','150%'],d:'Retain existing (default) preserves your current scale for future streams. Recommended picks a scale from the client resolution.'},
+   {l:'HDR requested by the client',t:'select',v:'Follow the client',o:['Follow the client','Always enable HDR','Always disable HDR'],d:'Follow the client by default, or override HDR for clients and games that report HDR support incorrectly.'}]},
+  {name:'Virtual-display driver',rows:[
+   {l:'Auto-activate ClueHost virtual display',t:'bool',v:false,d:'When using ClueHost\u2019s virtual display driver, turn the virtual monitor on and tear it down automatically around each stream.'},
+   {l:'Always-available virtual displays',t:'int',v:'0',d:'Keep up to four virtual monitors outside streams. 0 creates them only when needed and removes them afterwards.'},
+   {l:'Vulkan HDR layer for virtual displays',t:'bool',v:true,d:'Registers a system-wide Vulkan layer that exposes HDR surface formats on virtual displays, so Vulkan games can turn on HDR.'},
+   {l:'HDR 10-bit workaround for physical dummy plugs',t:'bool',v:false,d:'Locks physical dummy plugs to 30 Hz and keeps the VSYNC override active so HDR10 output stays stable on plugs that fall back to 8-bit.'}]},
+  {name:'RTX HDR',rows:[
+   {l:'RTX HDR',t:'bool',v:false,d:'Enables RTX HDR when an app or client runtime override opts the stream in.'},
+   {l:'Peak brightness (nits)',t:'int',v:'1000',u:'nits',d:'Client display peak luminance in nits (400\u20132000, default 1000). This value is used to map RTX HDR highlights.'}]},
+  {name:'Access and connectivity',rows:[
+   {l:'UPnP',t:'bool',v:false,d:'Automatically configure port forwarding for streaming over the Internet.'},
+   {l:'Address family',t:'select',v:'IPv4 only',o:['IPv4 only','IPv4 and IPv6'],d:'Set the address family used by ClueHost.'},
+   {l:'Port',t:'int',v:'47989',d:'Choose the base TCP and UDP port that Moonlight connects to.'}]},
+  {name:'Stream security',rows:[
+   {l:'Enable client pairing',t:'bool',v:true,d:'Lets new devices ask to pair with this PC. Turn it off to keep the paired list exactly as it is.'},
+   {l:'LAN encryption mode',t:'select',v:'Disabled',o:['Disabled','Use when supported','Required'],d:'This determines when encryption will be used when streaming over your local network. Encryption can reduce streaming performance.'},
+   {l:'WAN encryption mode',t:'select',v:'Use when supported',o:['Disabled','Use when supported','Required'],d:'This determines when encryption will be used when streaming over the Internet. Encryption can reduce streaming performance.'}]}]}
+];
+CATS.forEach(function(c,ci){c.sections.forEach(function(s,si){s.rows.forEach(function(r,ri){r.key=ci+'.'+si+'.'+ri;});});});
+function rowByKey(k){var a=k.split('.');return CATS[a[0]].sections[a[1]].rows[a[2]];}
+function countRows(c){return c.sections.reduce(function(n,s){return n+s.rows.length;},0);}
+
+/* ---------------- Stream graph data ---------------- */
+var gdata=[];for(var i=0;i<60;i++){gdata.push(36+Math.sin(i/4)*2.2+((i*37)%7)/3);}
+function sparkPath(w,h,data,min,max,close){
+  var n=data.length,d='';
+  data.forEach(function(v,i){var x=(i/(n-1))*w,y=h-((v-min)/(max-min))*h;d+=(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1);});
+  if(close)d+='L'+w+' '+h+'L0 '+h+'Z';
+  return d;
+}
+
+/* ---------------- Hero art (tokens only) ---------------- */
+function heroArt(mode,kind){
+  // mode: ready | pending | streaming | offline | device-on | device-off
+  var acc=mode==='offline'?'var(--line2)':(mode==='pending'?'var(--warning)':'var(--accent)');
+  var screenFill=mode==='offline'?'var(--bg)':'url(#scr)';
+  var s='<svg class="art" viewBox="0 0 560 232" aria-hidden="true"><defs>'+
+   '<linearGradient id="scr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity="'+(mode==='streaming'?'.55':'.28')+'"/><stop offset="1" stop-color="var(--bg)" stop-opacity="1"/></linearGradient>'+
+   '<linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--line2)"/><stop offset="1" stop-color="var(--surface-variant)"/></linearGradient>'+
+   '<linearGradient id="tscr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="'+acc+'" stop-opacity=".5"/><stop offset="1" stop-color="var(--bg)"/></linearGradient>'+
+   '</defs>';
+  if(kind==='host'){
+    s+='<rect x="96" y="34" width="290" height="176" rx="12" fill="url(#body)" stroke="var(--line2)"/>'+
+       '<rect x="108" y="46" width="266" height="148" rx="6" fill="'+screenFill+'"/>';
+    if(mode==='streaming'){s+='<g opacity=".9"><rect x="124" y="150" width="120" height="6" rx="3" fill="var(--text)" opacity=".7"/><rect x="124" y="162" width="70" height="5" rx="2.5" fill="var(--text-dim)" opacity=".7"/><path d="M108 132 L170 104 L220 120 L290 84 L374 110 L374 194 L108 194Z" fill="var(--accent-2)" opacity=".35"/></g>';}
+    else if(mode==='offline'){s+='<g transform="translate(217 96) scale(2)" color="var(--error)">'+'<path fill="currentColor" opacity=".8" d="'+P.cloudoff+'"/></g>';}
+    else{s+='<circle cx="241" cy="120" r="22" fill="none" stroke="var(--accent)" stroke-opacity=".5"/><circle cx="241" cy="120" r="38" fill="none" stroke="var(--accent)" stroke-opacity=".22"/><circle cx="241" cy="120" r="5" fill="var(--accent)"/>';}
+    s+='<path d="M216 210h50l8 14h-66z" fill="var(--surface-variant)" stroke="var(--line2)"/>';
+    // tablet
+    var tx=392,ty=104;
+    if(mode!=='offline'){
+      s+='<path d="M380 120 C 400 120, 404 136, '+(tx+6)+' 140" fill="none" stroke="'+acc+'" stroke-width="2" stroke-linecap="round" class="'+(mode==='streaming'||mode==='pending'?'flow':'')+'" stroke-dasharray="4 6"/>';
+    }
+    if(mode==='pending'){s+='<rect class="pulse" x="'+(tx-8)+'" y="'+(ty-8)+'" width="160" height="116" rx="18" fill="none" stroke="var(--warning)" stroke-width="1.5"/>';}
+    s+='<rect x="'+tx+'" y="'+ty+'" width="144" height="100" rx="12" fill="var(--surface)" stroke="'+(mode==='pending'?'var(--warning)':'var(--line2)')+'" stroke-width="1.5"/>'+
+       '<rect x="'+(tx+8)+'" y="'+(ty+8)+'" width="128" height="84" rx="5" fill="'+(mode==='offline'?'var(--bg)':'url(#tscr)')+'"/>';
+    if(mode==='pending'){
+      for(var k=0;k<4;k++){s+='<rect x="'+(tx+22+k*26)+'" y="'+(ty+38)+'" width="20" height="24" rx="4" fill="var(--bg)" stroke="var(--warning)" stroke-opacity=".7"/><text x="'+(tx+32+k*26)+'" y="'+(ty+55)+'" text-anchor="middle" font-family="Cascadia Mono,Consolas,monospace" font-size="13" font-weight="700" fill="var(--text)">'+'4821'[k]+'</text>';}
+    } else if(mode==='streaming'){
+      s+='<path d="M'+(tx+8)+' '+(ty+70)+' L'+(tx+40)+' '+(ty+54)+' L'+(tx+66)+' '+(ty+62)+' L'+(tx+100)+' '+(ty+42)+' L'+(tx+136)+' '+(ty+58)+' L'+(tx+136)+' '+(ty+92)+' L'+(tx+8)+' '+(ty+92)+'Z" fill="var(--accent-2)" opacity=".45"/>';
+    }
+  } else {
+    // device art: big silhouette
+    var on=mode==='device-on';
+    var stroke=on?'var(--accent)':'var(--line2)';
+    if(on){s+='<circle cx="330" cy="116" r="96" fill="none" stroke="var(--accent)" stroke-opacity=".12"/><circle cx="330" cy="116" r="70" fill="none" stroke="var(--accent)" stroke-opacity=".2"/>';}
+    if(kind==='tablet'){
+      s+='<rect x="222" y="44" width="216" height="146" rx="16" fill="url(#body)" stroke="'+stroke+'" stroke-opacity=".7" stroke-width="1.5"/><rect x="234" y="56" width="192" height="122" rx="7" fill="'+(on?'url(#scr)':'var(--bg)')+'"/>';
+    } else if(kind==='tv'){
+      s+='<rect x="190" y="36" width="280" height="160" rx="10" fill="url(#body)" stroke="'+stroke+'" stroke-opacity=".7" stroke-width="1.5"/><rect x="200" y="46" width="260" height="140" rx="4" fill="'+(on?'url(#scr)':'var(--bg)')+'"/><path d="M290 196h80l6 14h-92z" fill="var(--surface-variant)" stroke="var(--line2)"/>';
+    } else {
+      s+='<rect x="214" y="46" width="232" height="146" rx="10" fill="url(#body)" stroke="'+stroke+'" stroke-opacity=".7" stroke-width="1.5"/><rect x="224" y="56" width="212" height="126" rx="4" fill="var(--bg)"/><path d="M180 192h300l-14 16H194z" fill="var(--surface-variant)" stroke="var(--line2)"/>';
+    }
+    if(on){s+='<path d="M234 150 L290 120 L330 134 L380 100 L426 124 L426 178 L234 178Z" fill="var(--accent-2)" opacity=".35"/>';}
+    else{s+='<g transform="translate(306 92) scale(2)" color="var(--line2)"><path fill="currentColor" d="'+P.schedule+'"/></g>';}
+  }
+  return s+'</svg>';
+}
+
+/* ---------------- Pair: list ---------------- */
+function isOff(){return S.preview==='offline';}
+function devStatus(d){
+  if(isOff())return {txt:'Unknown',cls:'off',meta:'—'};
+  if(d.id==='tab')return S.preview==='streaming'?{txt:'Streaming',cls:'good',meta:'Live'}:{txt:'Connected',cls:'good',meta:'Now'};
+  return {txt:d.seenLong,cls:'off',meta:d.seen};
+}
+function renderDevList(){
+  var f=S.filter.toLowerCase(),h='';
+  function grp(id,label,n,cls){var c=S.collapsed[id];return '<button class="grp '+(c?'closed ':'')+(cls||'')+'" data-grp="'+id+'" aria-expanded="'+!c+'">'+ic('expand')+label+' <span class="n">('+n+')</span></button>';}
+  h+='<div class="selpill" id="devPill"></div>';
+  h+=grp('pc','This PC',1);
+  if(!S.collapsed.pc){
+    var hs=isOff()?'err':'';
+    h+='<button class="row '+(S.sel==='pc'?'sel':'')+'" data-sel="pc" data-ctx="pc"><span class="tile">'+ic('monitor')+'<span class="st" style="background:var(--'+(isOff()?'error':'good')+')"></span></span><span class="nm">'+host.name+'</span><span class="meta '+(isOff()?'':'good')+'" style="'+(isOff()?'color:var(--error)':'')+'">'+(isOff()?'Offline':(S.preview==='streaming'?'Streaming':'Ready'))+'</span></button>';
+  }
+  if(S.preview==='pending'){
+    h+=grp('pend','Pending',1,'warn');
+    if(!S.collapsed.pend)h+='<button class="row pending '+(S.sel==='req'?'sel':'')+'" data-sel="req" data-ctx="req"><span class="tile">'+ic('tablet')+'</span><span class="nm">'+pending.name+'</span><span class="meta" style="color:var(--warning)">Wants to pair</span></button>';
+  }
+  var list=devices.filter(function(d){return !f||d.name.toLowerCase().indexOf(f)>-1;});
+  h+=grp('paired','Paired',devices.length);
+  if(!S.collapsed.paired){
+    list.forEach(function(d){var st=devStatus(d);
+      h+='<button class="row '+(S.sel===d.id?'sel ':'')+(isOff()?'dim':'')+'" data-sel="'+d.id+'" data-ctx="'+d.id+'" title=""><span class="tile">'+ic(kindIcon[d.kind])+(st.cls==='good'?'<span class="st" style="background:var(--good)"></span>':'')+'</span><span class="nm">'+esc(d.name)+'</span><span class="meta '+(st.cls==='good'?'good':'')+'">'+st.meta+'</span></button>';});
+    if(!list.length)h+='<div style="padding:10px 12px;color:var(--text-dim);font-size:12.5px">No devices match "'+esc(S.filter)+'"</div>';
+  }
+  $('#devList').innerHTML=h;
+  placePill('#devList','#devPill','.row.sel');
+}
+function placePill(listSel,pillSel,rowSel){
+  var list=$(listSel),pill=$(pillSel),row=list&&list.querySelector(rowSel);
+  if(!pill)return;
+  if(!row){pill.style.opacity=0;return;}
+  pill.style.opacity=1;pill.style.top=row.offsetTop+'px';pill.style.height=row.offsetHeight+'px';
+}
+
+/* ---------------- Pair: detail ---------------- */
+function statBlock(k,v,cls){return '<div class="stat"><div class="k">'+k+'</div><div class="v '+(cls||'')+'">'+v+'</div></div>';}
+function streamLine(){return 'Streaming to <b>Tablet de Daniel</b> · 1920x1200 · 120 fps · HEVC Main10 · 40 Mbps';}
+function renderDetail(anim){
+  var h='',p=S.preview,el=$('#devDetail');
+  if(S.sel==='req'&&p!=='pending')S.sel='pc';
+  if(S.sel==='pc'){
+    var tone=p==='offline'?'err':(p==='pending'?'warn':(p==='streaming'?'good':''));
+    var eb=p==='offline'?'<span class="eyebrow err">'+ic('cloudoff')+'This PC · Offline</span>':
+          p==='streaming'?'<span class="eyebrow good"><span class="dot live"></span>This PC · Streaming</span>':
+          p==='pending'?'<span class="eyebrow warn"><span class="dot warn"></span>This PC · 1 pairing request</span>':
+          '<span class="eyebrow acc"><span class="dot"></span>This PC · Ready</span>';
+    var title=p==='offline'?'Not connected to the host':host.name;
+    var sub=p==='offline'?'Check that the ClueHost service is running on this PC.':
+            p==='streaming'?streamLine():
+            p==='pending'?'<b>Galaxy Tab S9</b> wants to pair. Select it to enter the PIN.':
+            'Waiting for a request<br>Open Clue on your tablet and pick this PC.';
+    h+='<div class="hero" data-tone="'+tone+'"><div class="glow"></div><div class="grid"></div>'+heroArt(p==='offline'?'offline':p==='streaming'?'streaming':p==='pending'?'pending':'ready','host')+
+       '<div class="copy">'+eb+'<h1 class="h-title">'+title+'</h1><p class="h-sub">'+sub+'</p></div></div>';
+    // play bar
+    h+='<div class="playbar">';
+    if(p==='offline')h+='<button class="play" data-act="retry" data-tip="Try to reach the host" data-key="F5">'+ic('refresh')+'Retry</button>';
+    else if(p==='pending')h+='<button class="play" data-sel="req" style="background:linear-gradient(180deg,var(--warning),var(--warning));">'+ic('tablet')+'Review request</button>';
+    else h+='<button class="play" data-act="pairpop" data-tip="Show how to pair a tablet">'+ic('link')+'Pair a device</button>';
+    h+='<div class="stats">'+
+       statBlock('Paired devices',isOff()?'—':String(devices.length),isOff()?'dim':'')+
+       statBlock('Stream',p==='streaming'?'<span class="dot live"></span>40 Mbps · 120 fps':(isOff()?'Unknown':'Not streaming'),p==='streaming'?'':'dim')+
+       statBlock('Last session',isOff()?'—':'Today, 1 h 42 min')+
+       statBlock('Address','<span class="mono" style="font-size:12.5px">'+host.ip+':'+host.port+'</span>')+
+       '</div><div class="tools"><button class="ibtn" data-act="refresh" data-tip="Refresh" data-key="F5" aria-label="Refresh">'+ic('refresh')+'</button><button class="ibtn" data-act="pcmenu" data-tip="More" aria-label="More">'+ic('more')+'</button></div></div>';
+    // body
+    h+='<div class="body"><div class="col">';
+    if(p==='offline'){
+      h+='<div class="notice">'+ic('warning')+'<div><b>The ClueHost service is not responding</b><p>Paired devices are kept. They will show up again once the service is back. Open Maintenance to restart the host or read the logs.</p></div><button class="btn" data-act="toast:Opening Maintenance" style="margin-left:auto">'+ic('build')+'Maintenance</button></div>';
+    }
+    if(p==='streaming'){
+      h+='<div><div class="sh">Live stream<span class="act chip good"><span class="dot"></span>Tablet de Daniel</span></div><div class="card graphcard"><div class="top"><div class="big" id="bigRate">39.8<small>Mbps</small></div>'+
+         '<div class="metrics"><div class="metric"><div class="k">Resolution</div><div class="v">1920x1200</div></div><div class="metric"><div class="k">Frame rate</div><div class="v">120 fps</div></div><div class="metric"><div class="k">Codec</div><div class="v">HEVC Main10</div></div><div class="metric"><div class="k">App</div><div class="v">Cyberpunk 2077</div></div></div></div>'+
+         '<svg class="graph" id="bigGraph" viewBox="0 0 600 90" preserveAspectRatio="none"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".35"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs><path d="M0 22.5H600M0 45H600M0 67.5H600" stroke="var(--line)" stroke-width="1"/><path id="gArea" fill="url(#ga)"/><path id="gLine" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div></div>';
+    }
+    h+='<div><div class="sh">Paired devices<span class="n">'+devices.length+'</span><button class="act btn danger" data-act="unpairall" '+(isOff()?'disabled':'')+'>'+ic('linkoff')+'Unpair all</button></div><div class="card">';
+    devices.forEach(function(d){var st=devStatus(d);
+      h+='<div class="drow" data-ctx="'+d.id+'" data-open="'+d.id+'"><span class="tile '+(st.cls==='good'?'on':'')+'">'+ic(kindIcon[d.kind])+'</span><div class="txt"><div class="t1">'+esc(d.name)+'</div><div class="t2">'+(d.id==='tab'&&p==='streaming'?'Cyberpunk 2077 · 1920x1200 · 120 fps':d.os)+'</div></div>'+
+         (st.cls==='good'?'<span class="chip good"><span class="dot"></span>'+st.txt+'</span>':'<span class="chip" style="color:var(--text-dim)">'+st.txt+'</span>')+
+         '<div class="acts" style="'+(isOff()?'opacity:.45;pointer-events:none':'')+'"><button class="ibtn" data-act="rename:'+d.id+'" data-tip="Rename" data-key="F2" aria-label="Rename">'+ic('edit')+'</button><button class="ibtn danger" data-act="unpair:'+d.id+'" data-tip="Unpair" data-key="Del" aria-label="Unpair">'+ic('linkoff')+'</button><button class="ibtn" data-act="ctx:'+d.id+'" data-tip="More" aria-label="More">'+ic('more')+'</button></div></div>';});
+    h+='</div></div>';
+    // activity
+    var feed=[];
+    if(p==='pending')feed.push(['tablet','warn','<b>Galaxy Tab S9</b> asked to pair','Just now']);
+    if(p==='streaming')feed.push(['play','good','<b>Tablet de Daniel</b> started streaming Cyberpunk 2077','21:04']);
+    feed.push(['link','','<b>Tablet de Daniel</b> connected','20:58']);
+    feed.push(['tv','','<b>Tele del living</b> ended a stream · Hades · 48 min','Yesterday']);
+    feed.push(['refresh','','Host updated to <b>2026.12.1</b>','Dec 1']);
+    h+='<div><div class="sh">Recent activity</div><div class="card feed">';
+    feed.forEach(function(f){h+='<div class="drow"><span class="tile" style="'+(f[1]==='warn'?'background:var(--warning-soft);color:var(--warning)':f[1]==='good'?'background:var(--good-soft);color:var(--good)':'')+'">'+ic(f[0])+'</span><div class="txt"><div class="t1" style="font-weight:400;font-size:13px">'+f[2]+'</div></div><span class="when">'+f[3]+'</span></div>';});
+    h+='</div></div></div>';
+    // side
+    h+='<div class="col side"><div><div class="sh">How to pair</div><div class="card steps">'+
+       '<div class="step done"><div>Install <b>Clue</b> on the tablet and join the same network.</div></div>'+
+       '<div class="step"><div>Open Clue and pick <b>'+host.name+'</b>.</div></div>'+
+       '<div class="step"><div>Type the 4-digit PIN it shows here, then press <span class="kbd">Enter</span>.</div></div></div></div>'+
+       '<div><div class="sh">This PC</div><div class="card">'+
+       '<div class="kv"><span class="k">Version</span><span class="v">'+host.version+'</span></div>'+
+       '<div class="kv"><span class="k">Address</span><span class="v mono">'+host.ip+'<button class="ibtn" style="width:24px;height:24px" data-act="toast:Address copied" data-tip="Copy address" aria-label="Copy address">'+ic('copy')+'</button></span></div>'+
+       '<div class="kv"><span class="k">Encoder</span><span class="v">NVIDIA NVENC</span></div>'+
+       '<div class="kv"><span class="k">Display</span><span class="v">Virtual, per client</span></div>'+
+       '<div class="kv"><span class="k">Pairing</span><span class="v">'+(isOff()?'<span class="dot err"></span>Unavailable':'<span class="dot"></span>Open')+'</span></div>'+
+       '</div></div></div></div>';
+  }
+  else if(S.sel==='req'){
+    h+='<div class="hero" data-tone="warn"><div class="glow"></div><div class="grid"></div>'+heroArt('pending','host')+
+       '<div class="copy"><span class="eyebrow warn"><span class="dot warn"></span>Pairing request · Just now</span><h1 class="h-title">'+pending.name+'</h1><p class="h-sub">wants to pair with <b>'+host.name+'</b>. Enter the PIN shown on the tablet.</p></div></div>';
+    h+='<div class="playbar" style="min-height:88px"><div class="pinwrap"><div class="pin" id="pin">'+
+       [0,1,2,3].map(function(i){return '<input inputmode="numeric" maxlength="1" aria-label="PIN digit '+(i+1)+'" data-pin="'+i+'">';}).join('')+
+       '</div><button class="play" id="pairBtn" data-act="dopair" disabled>'+ic('link')+'Pair</button><button class="btn lg ghost" data-act="notnow">Not now <span class="kbd">Esc</span></button></div>'+
+       '<div class="pinhint" style="margin-left:24px;padding-left:22px;border-left:1px solid var(--line)"><span>Enter the PIN shown on the tablet</span><span>Sends after the 4th digit, or press <span class="kbd">Enter</span></span></div></div>';
+    h+='<div class="body"><div class="col"><div><div class="sh">Request details</div><div class="card">'+
+       '<div class="kv"><span class="k">Device</span><span class="v">Galaxy Tab S9 · Android 15</span></div>'+
+       '<div class="kv"><span class="k">App</span><span class="v">Clue 2026.11</span></div>'+
+       '<div class="kv"><span class="k">From</span><span class="v mono">192.168.1.57</span></div>'+
+       '<div class="kv"><span class="k">Expires</span><span class="v">in 4 min</span></div></div></div></div>'+
+       '<div class="col side"><div><div class="sh">Not you?</div><div class="card" style="padding:14px 16px;color:var(--text-dim);font-size:13px">If you did not start this on a tablet, choose <b style="color:var(--text)">Not now</b>. Nothing is paired until the PIN matches.</div></div></div></div>';
+  }
+  else {
+    var d=devices.filter(function(x){return x.id===S.sel;})[0];
+    if(!d){S.sel='pc';return renderDetail(anim);}
+    var st=devStatus(d),on=st.cls==='good',stream=d.id==='tab'&&p==='streaming';
+    h+='<div class="hero" data-tone="'+(isOff()?'err':on?'good':'')+'"><div class="glow"></div><div class="grid"></div>'+heroArt(on?'device-on':'device-off',d.kind)+
+       '<div class="copy"><span class="eyebrow '+(on?'good':isOff()?'err':'')+'">'+(on?'<span class="dot live"></span>':'')+'Paired device · '+esc(st.txt)+'</span>';
+    if(S.renaming){h+='<input class="rename-in" id="renameIn" value="'+esc(d.name)+'" aria-label="Device name"><div class="rename-hint"><span class="kbd">Enter</span> save <span class="kbd">Esc</span> cancel</div>';}
+    else h+='<h1 class="h-title '+(d.name.length>30?'long':'')+'">'+esc(d.name)+'</h1><p class="h-sub">'+(stream?'Playing <b>Cyberpunk 2077</b> · 1920x1200 · 120 fps · HEVC Main10 · 40 Mbps':esc(d.os))+'</p>';
+    h+='</div></div>';
+    h+='<div class="playbar">'+(stream?'<button class="play" data-act="toast:Stream ended on Tablet de Daniel">'+ic('power')+'End stream</button><span style="width:10px"></span>':'')+
+       '<button class="btn lg" data-act="rename:'+d.id+'" data-tip="Rename" data-key="F2">'+ic('edit')+'Rename</button><span style="width:8px"></span>'+
+       '<button class="btn lg danger" data-act="unpair:'+d.id+'" data-tip="Unpair" data-key="Del">'+ic('linkoff')+'Unpair</button>'+
+       '<div class="stats">'+statBlock('Status',(on?'<span class="dot live"></span>':'')+esc(st.txt),on?'':'dim')+statBlock('Paired on',d.paired)+statBlock('Sessions',String(d.sessions.length))+'</div>'+
+       '<div class="tools"><button class="ibtn" data-act="ctx:'+d.id+'" data-tip="More" aria-label="More">'+ic('more')+'</button></div></div>';
+    h+='<div class="body"><div class="col">';
+    if(stream){
+      h+='<div><div class="sh">Live stream</div><div class="card graphcard"><div class="top"><div class="big" id="bigRate">39.8<small>Mbps</small></div><div class="metrics"><div class="metric"><div class="k">Resolution</div><div class="v">1920x1200</div></div><div class="metric"><div class="k">Frame rate</div><div class="v">120 fps</div></div><div class="metric"><div class="k">Codec</div><div class="v">HEVC Main10</div></div></div></div>'+
+         '<svg class="graph" id="bigGraph" viewBox="0 0 600 90" preserveAspectRatio="none"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".35"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs><path d="M0 22.5H600M0 45H600M0 67.5H600" stroke="var(--line)"/><path id="gArea" fill="url(#ga)"/><path id="gLine" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div></div>';
+    }
+    h+='<div><div class="sh">Recent sessions<span class="n">'+d.sessions.length+'</span></div><div class="card feed">';
+    d.sessions.forEach(function(s){var a=apps.filter(function(x){return x.name===s[0];})[0]||apps[0];
+      h+='<div class="drow"><span class="cover '+a.cover+'" style="width:30px;height:30px;font-size:11px">'+(a.glyph?ic(a.glyph):a.letter)+'</span><div class="txt"><div class="t1" style="font-size:13.5px">'+s[0]+'</div><div class="t2">'+s[1]+'</div></div><span class="when">'+s[2]+'</span></div>';});
+    h+='</div></div>';
+    h+='<div><div class="sh">Permissions</div><div class="card">'+[['Launch apps','Start and switch apps from the Clue library.',true],['Keyboard and mouse','Control this PC with the client keyboard, mouse and touch.',true],['Gamepad','Forward controllers connected to the client.',d.kind!=='laptop'],['Host stats','See CPU, GPU and network use on the client overlay.',false]].map(function(x){return '<div class="srow"><div class="txt"><div class="lab">'+x[0]+'</div><div class="desc">'+x[1]+'</div></div><div class="ctl" style="min-width:0"><button class="switch" role="switch" aria-checked="'+x[2]+'" aria-label="'+x[0]+'" data-perm="1"></button></div></div>';}).join('')+'</div></div>';
+    h+='</div><div class="col side"><div><div class="sh">Device</div><div class="card">'+
+       '<div class="kv"><span class="k">Type</span><span class="v">'+({tablet:'Tablet',tv:'TV',laptop:'Laptop'})[d.kind]+'</span></div>'+
+       '<div class="kv"><span class="k">Client</span><span class="v">'+esc(d.os.split(' · ')[1])+'</span></div>'+
+       '<div class="kv"><span class="k">Last seen</span><span class="v">'+esc(on?'Now':d.seenLong.replace('Last seen ',''))+'</span></div>'+
+       '<div class="kv"><span class="k">Permissions</span><span class="v">Launch apps, input</span></div></div></div></div></div>';
+  }
+  el.innerHTML=h;
+  if(anim){var b=el.querySelector('.body');if(b){b.classList.add('rise');}}
+  drawGraph();
+  if(S.sel==='req'){var f=el.querySelector('[data-pin="0"]');if(f)setTimeout(function(){f.focus();},30);}
+  if(S.renaming){var r=$('#renameIn');if(r){r.focus();r.select();}}
+}
+function drawGraph(){
+  var a=$('#gArea'),l=$('#gLine');
+  if(a){a.setAttribute('d',sparkPath(600,90,gdata,28,44,true));l.setAttribute('d',sparkPath(600,90,gdata,28,44,false));}
+  var sa=$('#sArea'),sl=$('#sLine');
+  if(sa){var tail=gdata.slice(-30);sa.setAttribute('d',sparkPath(96,18,tail,28,44,true));sl.setAttribute('d',sparkPath(96,18,tail,28,44,false));}
+  var br=$('#bigRate');if(br)br.firstChild.nodeValue=gdata[gdata.length-1].toFixed(1);
+}
+
+/* ---------------- Apps ---------------- */
+function coverHtml(a,size,fs){return '<span class="cover '+a.cover+'" style="width:'+size+'px;height:'+size+'px;font-size:'+fs+'px">'+(a.glyph?ic(a.glyph):a.letter)+'</span>';}
+function renderApps(anim){
+  var f=($('#appFilter').value||'').toLowerCase(),h='<div class="selpill" id="appPill"></div><button class="grp" style="pointer-events:none">'+ic('expand')+'All apps <span class="n">('+apps.length+')</span></button>';
+  apps.filter(function(a){return !f||a.name.toLowerCase().indexOf(f)>-1;}).forEach(function(a){
+    h+='<button class="row '+(S.app===a.id?'sel':'')+'" data-app="'+a.id+'">'+coverHtml(a,26,10)+'<span class="nm">'+a.name+'</span>'+(a.sys?'<span class="badge">System</span>':'<span class="meta">'+(a.last||'')+'</span>')+'</button>';});
+  $('#appList').innerHTML=h;placePill('#appList','#appPill','.row.sel');
+  var a=apps.filter(function(x){return x.id===S.app;})[0]||apps[0];
+  var d='<div class="hero apphero"><div class="glow"></div><div class="grid"></div><span class="cover capsule '+a.cover+'">'+(a.glyph?ic(a.glyph):a.letter)+'</span>'+
+    '<div class="copy"><span class="eyebrow">'+(a.sys?'<span class="badge">System</span> Built-in app':'App · Last played '+(a.last||'never'))+'</span><h1 class="h-title">'+a.name+'</h1><p class="h-sub">'+(a.note||'Launches on this PC when a paired device picks it in Clue.')+'</p></div></div>';
+  d+='<div class="playbar"><button class="play" data-act="appedit" '+(a.sys?'disabled':'')+'>'+ic('edit')+'Edit app</button><span style="width:8px"></span>'+
+    '<button class="btn lg danger" data-act="appdel" '+(a.sys?'disabled':'')+'>'+ic('del')+'Delete</button>'+
+    '<div class="stats">'+statBlock('Type',a.sys?'System':'Custom')+statBlock('Last played',a.last||'—',a.last?'':'dim')+statBlock('Cover',a.sys?'Built-in':'Letter tile')+'</div></div>';
+  d+='<div class="body" style="grid-template-columns:minmax(0,1fr)"><div class="col"><div><div class="sh">Launch</div><div class="card">';
+  if(S.appEdit&&!a.sys){
+    d+='<div class="formrow"><span class="k">Name</span><label class="field"><input value="'+esc(a.name)+'" aria-label="Name"></label></div>'+
+       '<div class="formrow"><span class="k">Command<small>Path or URL</small></span><label class="field"><input class="mono" value="'+esc(a.cmd)+'" aria-label="Command"></label></div>'+
+       '<div class="formrow"><span class="k">Working folder<small>Optional</small></span><label class="field"><input class="mono" value="'+esc(a.cwd)+'" placeholder="Same as the command" aria-label="Working folder"></label></div>'+
+       '<div class="formrow"><span class="k">Cover</span><div style="display:flex;gap:10px;align-items:center">'+coverHtml(a,40,14)+'<button class="btn">'+ic('image')+'Choose image</button></div></div>'+
+       '<div class="formrow" style="justify-content:end;display:flex;gap:8px"><button class="btn ghost" data-act="appcancel">Cancel</button><button class="btn" style="background:var(--accent);color:var(--on-accent);border-color:var(--accent)" data-act="appsave">'+ic('tick')+'Save</button></div>';
+  } else {
+    d+='<div class="formrow"><span class="k">Command</span><span class="val mono">'+(a.cmd?esc(a.cmd):'<span style="color:var(--text-dim);font-family:var(--font-text)">Managed by ClueHost</span>')+'</span></div>'+
+       '<div class="formrow"><span class="k">Working folder</span><span class="val mono">'+(a.cwd?esc(a.cwd):'<span style="color:var(--text-dim);font-family:var(--font-text)">Same as the command</span>')+'</span></div>'+
+       '<div class="formrow"><span class="k">Cover</span><span class="val" style="display:flex;gap:10px;align-items:center">'+coverHtml(a,28,10)+'<span style="color:var(--text-dim)">'+(a.sys?'Built-in icon':'Letter tile, no image set')+'</span></span></div>';
+  }
+  d+='</div></div>';
+  var ses=[];devices.forEach(function(dv){dv.sessions.forEach(function(s){if(s[0]===a.name)ses.push([dv,s]);});});
+  d+='<div><div class="sh">Recent sessions<span class="n">'+ses.length+'</span></div><div class="card feed">';
+  if(!ses.length)d+='<div class="drow"><div class="txt"><div class="t2">No sessions yet. It shows up in Clue on every paired device.</div></div></div>';
+  ses.forEach(function(x){d+='<div class="drow"><span class="tile">'+ic(kindIcon[x[0].kind])+'</span><div class="txt"><div class="t1" style="font-size:13.5px">'+esc(x[0].name)+'</div><div class="t2">'+x[1][1]+'</div></div><span class="when">'+x[1][2]+'</span></div>';});
+  d+='</div></div></div></div>';
+  $('#appDetail').innerHTML=d;
+  if(anim){var b=$('#appDetail .body');if(b)b.classList.add('rise');}
+}
+
+/* ---------------- Settings ---------------- */
+function hl(s,q){if(!q)return esc(s);var i=s.toLowerCase().indexOf(q);if(i<0)return esc(s);return esc(s.slice(0,i))+'<mark>'+esc(s.slice(i,i+q.length))+'</mark>'+esc(s.slice(i+q.length));}
+function ctlHtml(r){
+  if(r.t==='bool')return '<button class="switch" role="switch" aria-checked="'+r.v+'" data-key-r="'+r.key+'" aria-label="'+esc(r.l)+'"></button>';
+  if(r.t==='select')return '<button class="select" data-select="'+r.key+'" aria-haspopup="listbox" aria-expanded="false"><span>'+esc(r.v)+'</span>'+ic('expand')+'</button>';
+  return '<label class="field num"><input value="'+esc(r.v)+'" placeholder="'+esc(r.ph||'')+'" data-input="'+r.key+'" aria-label="'+esc(r.l)+'"'+(r.t==='int'?' inputmode="numeric"':'')+'>'+(r.u?'<span class="suf">'+r.u+'</span>':'')+'</label>';
+}
+function srow(r,q,crumb){return '<div class="srow"><div class="txt">'+(crumb?'<div class="crumb">'+esc(crumb)+'</div>':'')+'<div class="lab">'+hl(r.l,q)+'</div><div class="desc">'+hl(r.d,q)+'</div></div><div class="ctl">'+ctlHtml(r)+'</div></div>';}
+function matches(q){var out={};CATS.forEach(function(c){c.sections.forEach(function(s){s.rows.forEach(function(r){if((r.l+' '+r.d).toLowerCase().indexOf(q)>-1){(out[c.id]=out[c.id]||[]).push({r:r,s:s.name});}});});});return out;}
+function renderSettings(anim){
+  var q=S.q.trim().toLowerCase(),m=q?matches(q):null,h='<div class="selpill" id="catPill"></div>';
+  CATS.forEach(function(c){var n=m?(m[c.id]||[]).length:countRows(c);
+    h+='<button class="cat '+(!m&&S.cat===c.id?'sel ':'')+(m&&!n?'zero':'')+'" data-cat="'+c.id+'" data-tip="'+c.name+'">'+ic(c.icon)+c.name+'<span class="n '+(m&&n?'hit':'')+'">'+n+'</span></button>';});
+  $('#cats').innerHTML=h;placePill('#cats','#catPill','.cat.sel');
+  var cat=CATS.filter(function(c){return c.id===S.cat;})[0];
+  var t='';
+  if(!m){t='<div class="grp" style="pointer-events:none">On this page</div>';cat.sections.forEach(function(s,i){t+='<a href="#sec-'+i+'" data-toc="'+i+'" class="'+(i===0?'on':'')+'">'+esc(s.name)+'<span class="n">'+s.rows.length+'</span></a>';});}
+  $('#toc').innerHTML=t;
+  $('#setKbd').style.display=S.q?'none':'';
+  var d='';
+  if(!m){
+    d+='<div class="sethero"><div class="glow"></div><div class="grid"></div><div class="t"><span class="eyebrow">Settings</span><h1>'+cat.name+'</h1><p>'+countRows(cat)+' settings in '+cat.sections.length+' groups · '+cat.sections.map(function(s){return s.name;}).join(', ')+'</p></div>'+
+       '<div class="acts"><button class="btn" data-act="toast:'+cat.name+' restored to defaults" data-tip="Restore this category to its defaults">'+ic('refresh')+'Restore defaults</button></div></div><div class="setbody">';
+    cat.sections.forEach(function(s,i){d+='<div id="sec-'+i+'"><div class="sh">'+esc(s.name)+'</div><div class="card">'+s.rows.map(function(r){return srow(r,'');}).join('')+'</div></div>';});
+    d+='</div>';
+  } else {
+    var total=0,ncat=0;Object.keys(m).forEach(function(k){total+=m[k].length;ncat++;});
+    d+='<div class="sethero"><div class="glow"></div><div class="grid"></div><div class="t"><span class="eyebrow">Search</span><h1>Results for \u201c'+esc(S.q.trim())+'\u201d</h1><p>'+total+' setting'+(total===1?'':'s')+' in '+ncat+' categor'+(ncat===1?'y':'ies')+'</p></div><div class="acts"><button class="btn ghost" data-act="clearsearch">Clear <span class="kbd">Esc</span></button></div></div><div class="setbody">';
+    if(!total)d+='<div class="empty"><b>No settings match</b>Try a shorter word, like \u201chdr\u201d or \u201cbitrate\u201d.</div>';
+    CATS.forEach(function(c){var list=m[c.id];if(!list)return;
+      d+='<div><div class="sh">'+c.name+'<span class="n">'+list.length+'</span></div><div class="card">'+list.map(function(x){return srow(x.r,q,c.name+' \u203a '+x.s);}).join('')+'</div></div>';});
+    d+='</div>';
+  }
+  $('#setDetail').innerHTML=d;
+  if(anim){var b=$('#setDetail .setbody');if(b)b.classList.add('rise');}
+}
+
+/* ---------------- Status strip ---------------- */
+function renderStrip(){
+  var p=S.preview,h='';
+  if(p==='offline')h+='<div class="seg2"><span class="dot err"></span><b style="color:var(--error)">Not connected</b></div>';
+  else h+='<div class="seg2"><span class="dot"></span><b>Connected</b></div>';
+  h+='<div class="seg2">'+host.name+'</div><div class="seg2">'+host.version+'</div>';
+  if(p==='streaming'){
+    h+='<div class="seg2 live"><span style="color:var(--good);font-weight:700;letter-spacing:1px;font-size:10.5px">LIVE</span><svg class="spark" viewBox="0 0 96 18" preserveAspectRatio="none"><path id="sArea" fill="var(--selected)"/><path id="sLine" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg><span class="txt">Tablet de Daniel · 1920x1200 · 120 fps · HEVC Main10 · 40 Mbps</span></div>';
+  } else h+='<div class="seg2 live"><span class="txt">'+(p==='offline'?'Check that the ClueHost service is running on this PC.':'Not streaming')+'</span></div>';
+  h+='<div class="right">';
+  if(p==='pending')h+='<button class="sbtn warn" data-goreq="1">'+ic('tablet')+'1 pairing request</button>';
+  h+='<button class="sbtn acc" data-act="pairpop" '+(p==='offline'?'disabled style="opacity:.45"':'')+'>'+ic('add')+'Pair a device</button></div>';
+  $('#strip').innerHTML=h;drawGraph();
+}
+
+/* ---------------- Shell ---------------- */
+function placeLine(){var cur=$('#navItems .item[aria-current="page"]'),l=$('#navLine');if(!cur)return;l.style.left=(cur.offsetLeft+16)+'px';l.style.width=(cur.offsetWidth-32)+'px';}
+function setPage(p){
+  if(p==='logs'||p==='maintenance'){toast((p==='logs'?'Logs':'Maintenance')+' is not part of this mockup');return;}
+  S.page=p;closeAll();
+  document.querySelectorAll('#navItems .item').forEach(function(b){if(b.dataset.nav===p)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
+  ['pair','apps','settings'].forEach(function(id){$('#page-'+id).classList.toggle('on',id===p);});
+  placeLine();
+  if(p==='pair'){renderDevList();renderDetail(true);}
+  if(p==='apps')renderApps(true);
+  if(p==='settings')renderSettings(true);
+}
+function setPreview(v){
+  S.preview=v;S.renaming=false;
+  document.querySelectorAll('#previewSeg button').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.preview===v);});
+  if(v==='pending')S.sel='req';else if(S.sel==='req')S.sel='pc';
+  if(v==='streaming'&&S.sel!=='tab')S.sel='pc';
+  $('#navCount').hidden=v!=='pending';
+  $('#hostDot').className='dot'+(v==='offline'?' err':v==='pending'?' warn':'');
+  $('#hostChipTxt').textContent=v==='offline'?'Offline':host.name;
+  closeAll();placeLine();renderStrip();
+  if(v==='pending'&&S.page!=='pair'){setPage('pair');return;}
+  if(S.page==='pair'){renderDevList();renderDetail(true);}
+}
+function selectDev(id){if(S.sel===id)return;S.sel=id;S.renaming=false;renderDevList();renderDetail(true);}
+
+/* ---------------- Floating UI ---------------- */
+var openEl=null,anchorBtn=null;
+function closeAll(){
+  if(openEl){var e=openEl;openEl=null;e.classList.add('closing');setTimeout(function(){e.remove();},140);}
+  if(anchorBtn){anchorBtn.setAttribute('aria-expanded','false');anchorBtn=null;}
+}
+function place(el,x,y){document.body.appendChild(el);var r=el.getBoundingClientRect(),W=innerWidth,H=innerHeight;
+  if(x+r.width>W-8){x=W-r.width-8;el.style.transformOrigin='top right';}
+  if(y+r.height>H-8){y=Math.max(8,y-r.height-(el._ah||0));el.style.transformOrigin=el.style.transformOrigin.replace('top','bottom')||'bottom left';}
+  el.style.left=x+'px';el.style.top=y+'px';openEl=el;}
+function menu(items,x,y,ah){
+  closeAll();var m=document.createElement('div');m.className='menu';m.setAttribute('role','menu');m._ah=ah||0;
+  m.innerHTML=items.map(function(it){
+    if(it==='-')return '<div class="msep"></div>';
+    if(it.head)return '<div class="mhead">'+esc(it.head)+'</div>';
+    return '<button class="mi '+(it.danger?'danger':'')+'" role="menuitem" data-mact="'+esc(it.act)+'" '+(it.disabled?'disabled':'')+'>'+(it.checked!==undefined?(it.checked?ic('tick','chk'):'<span style="width:17px"></span>'):ic(it.icon))+'<span>'+esc(it.label)+'</span>'+(it.key?'<span class="kbds">'+it.key.split(' ').map(function(k){return '<span class="kbd">'+k+'</span>';}).join('')+'</span>':'')+'</button>';}).join('');
+  place(m,x,y);var f=m.querySelector('.mi:not([disabled])');if(f)f.focus({preventScroll:true});return m;
+}
+function devMenu(id,x,y){
+  if(id==='pc'){return menu([{head:host.name},{icon:'refresh',label:'Refresh',act:'refresh',key:'F5'},{icon:'copy',label:'Copy address',act:'toast:Address copied'},{icon:'settings',label:'Open settings',act:'go:settings',key:'Ctrl 3'},'-',{icon:'power',label:'Restart host',act:'confirm-restart',danger:true}],x,y);}
+  if(id==='req'){return menu([{head:pending.name},{icon:'link',label:'Enter PIN',act:'sel:req',key:'Enter'},'-',{icon:'close',label:'Not now',act:'notnow',key:'Esc'}],x,y);}
+  var d=devices.filter(function(v){return v.id===id;})[0];if(!d)return;
+  var stream=d.id==='tab'&&S.preview==='streaming';
+  return menu([{head:d.name},{icon:'info',label:'View details',act:'sel:'+id,key:'Enter'},{icon:'edit',label:'Rename',act:'rename:'+id,key:'F2'},{icon:'power',label:'End stream',act:'toast:Stream ended on '+d.name,disabled:!stream},'-',{icon:'linkoff',label:'Unpair',act:'unpair:'+id,danger:true,key:'Del'}],x,y);
+}
+function popAt(btn,html,cls){
+  closeAll();var p=document.createElement('div');p.className='pop '+(cls||'');p.innerHTML=html;
+  var r=btn.getBoundingClientRect();p._ah=r.height+12;place(p,r.left,r.bottom+6);
+  var f=p.querySelector('[data-autofocus]');if(f)f.focus({preventScroll:true});return p;
+}
+function confirmPop(btn,title,body,label,act){
+  popAt(btn,'<h4>'+esc(title)+'</h4><p>'+esc(body)+'</p><div class="row2"><button class="tbtn" data-mact="close">Cancel</button><button class="tbtn danger" data-mact="'+act+'" data-autofocus>'+esc(label)+'</button></div>','confirm');
+}
+var toastT;
+function toast(msg){var w=$('#win'),old=w.querySelector('.toast');if(old)old.remove();var t=document.createElement('div');t.className='toast';t.setAttribute('role','status');t.innerHTML=ic('check')+esc(msg);w.appendChild(t);clearTimeout(toastT);toastT=setTimeout(function(){t.remove();},2400);}
+
+/* tooltips */
+var tip=$('#tip'),tipT,tipFor=null;
+document.addEventListener('mouseover',function(e){
+  var el=e.target.closest('[data-tip]');if(el===tipFor)return;tipFor=el;clearTimeout(tipT);tip.classList.remove('on');
+  if(!el||openEl)return;
+  tipT=setTimeout(function(){
+    var k=el.getAttribute('data-key');
+    tip.innerHTML=esc(el.getAttribute('data-tip'))+(k?'<span class="kbds">'+k.split(' ').map(function(x){return '<span class="kbd">'+x+'</span>';}).join('')+'</span>':'');
+    var r=el.getBoundingClientRect();tip.style.left='0px';tip.style.top='0px';var tr=tip.getBoundingClientRect();
+    var x=Math.min(Math.max(8,r.left+r.width/2-tr.width/2),innerWidth-tr.width-8),y=r.bottom+8;if(y+tr.height>innerHeight-8)y=r.top-tr.height-8;
+    tip.style.left=x+'px';tip.style.top=y+'px';tip.classList.add('on');},450);
+});
+document.addEventListener('mousedown',function(){clearTimeout(tipT);tip.classList.remove('on');});
+
+/* ---------------- Actions ---------------- */
+function act(a,btn){
+  var p=a.split(':'),k=p[0],v=p.slice(1).join(':');
+  if(k==='close'){closeAll();return;}
+  if(k==='toast'){closeAll();toast(v);return;}
+  if(k==='go'){closeAll();setPage(v);return;}
+  if(k==='sel'){closeAll();if(S.page!=='pair')setPage('pair');selectDev(v);return;}
+  if(k==='refresh'||k==='retry'){closeAll();var b=document.querySelector('[data-act="refresh"]')||btn;if(b){b.classList.remove('spin');void b.offsetWidth;b.classList.add('spin');}toast(k==='retry'?'Still not connected to the host':'Refreshed');return;}
+  if(k==='pcmenu'){var r=btn.getBoundingClientRect();devMenu('pc',r.left,r.bottom+6);return;}
+  if(k==='ctx'){var r2=btn.getBoundingClientRect();devMenu(v,r2.right-220,r2.bottom+6);return;}
+  if(k==='rename'){closeAll();if(S.page!=='pair')setPage('pair');S.sel=v;S.renaming=true;renderDevList();renderDetail(false);return;}
+  if(k==='unpair'){var d=devices.filter(function(x){return x.id===v;})[0];if(!d)return;
+    var target=btn&&btn.closest('.win')?btn:document.querySelector('[data-act="unpair:'+v+'"]');
+    if(!target||!target.getBoundingClientRect().width)target=document.querySelector('#devList [data-sel="'+v+'"]');
+    confirmPop(target,'Unpair '+d.name+'?','It will need to pair again before it can stream.','Unpair','dounpair:'+v);return;}
+  if(k==='dounpair'){var d2=devices.filter(function(x){return x.id===v;})[0];devices=devices.filter(function(x){return x.id!==v;});closeAll();if(S.sel===v)S.sel='pc';renderDevList();renderDetail(false);toast(d2.name+' unpaired');return;}
+  if(k==='unpairall'){confirmPop(btn,'Unpair all devices?','They will need to pair again.','Unpair all','dounpairall');return;}
+  if(k==='dounpairall'){var n=devices.length;devices=[];closeAll();S.sel='pc';renderDevList();renderDetail(false);toast(n+' devices unpaired');return;}
+  if(k==='confirm-restart'){var t=document.querySelector('[data-act="pcmenu"]');confirmPop(t,'Restart the host?','Any stream will end.','Restart','toast:Host restarting');return;}
+  if(k==='pairpop'){
+    if(S.preview==='offline'){toast('Not connected to the host');return;}
+    popAt(btn,'<h4>Waiting for a request</h4><p>Open Clue on your tablet and pick this PC. The request shows up here, ready for the PIN.</p>'+
+      '<div class="card" style="margin-top:12px;background:var(--bg)"><div class="kv"><span class="k">This PC</span><span class="v">'+host.name+'</span></div><div class="kv"><span class="k">Address</span><span class="v mono">'+host.ip+'</span></div></div>'+
+      '<div class="row2"><button class="tbtn" data-mact="close" data-autofocus>Close</button></div>');return;}
+  if(k==='dopair'){var pin=Array.prototype.map.call(document.querySelectorAll('#pin input'),function(i){return i.value;}).join('');if(pin.length<4)return;
+    devices.unshift({id:'s9',name:'Galaxy Tab S9',kind:'tablet',seen:'Now',seenLong:'Paired just now',paired:'Today',os:'Android 15 · Clue 2026.11',sessions:[]});
+    setPreview('idle');S.sel='s9';renderDevList();renderDetail(true);toast('Galaxy Tab S9 paired');return;}
+  if(k==='notnow'){closeAll();setPreview('idle');toast('Request dismissed');return;}
+  if(k==='clearsearch'){S.q='';$('#setSearch').value='';$('#gsearch').value='';renderSettings(false);return;}
+  if(k==='appedit'){S.appEdit=true;renderApps(false);var i=$('#appDetail .field input');if(i)i.focus();return;}
+  if(k==='appcancel'){S.appEdit=false;renderApps(false);return;}
+  if(k==='appsave'){S.appEdit=false;renderApps(false);toast('App saved');return;}
+  if(k==='appdel'){var a=apps.filter(function(x){return x.id===S.app;})[0];confirmPop(btn,'Delete '+a.name+'?','It disappears from Clue on every device. The game itself stays installed.','Delete','doappdel');return;}
+  if(k==='doappdel'){var nm=apps.filter(function(x){return x.id===S.app;})[0].name;apps=apps.filter(function(x){return x.id!==S.app;});S.app=apps[0].id;closeAll();renderApps(false);toast(nm+' deleted');return;}
+  if(k==='addapp'){var id='new'+Date.now();apps.push({id:id,name:'New app',cmd:'',cwd:'',cover:'c-hades',letter:'N'});S.app=id;S.appEdit=true;renderApps(true);var i2=$('#appDetail .field input');if(i2){i2.focus();i2.select();}return;}
+  if(k==='setval'){var parts=v.split('|');var r=rowByKey(parts[0]);r.v=parts.slice(1).join('|');closeAll();renderSettings(false);toast(r.l+' set to '+r.v);return;}
+}
+
+document.addEventListener('click',function(e){
+  var t=e.target;
+  var m=t.closest('[data-mact]');if(m){act(m.getAttribute('data-mact'),m);return;}
+  if(openEl&&!openEl.contains(t)&&!t.closest('[data-select]'))closeAll();
+  var pv=t.closest('[data-preview]');if(pv){setPreview(pv.dataset.preview);return;}
+  var nv=t.closest('[data-nav]');if(nv){setPage(nv.dataset.nav);return;}
+  if(t.closest('#hostchip')){setPage('pair');selectDev('pc');return;}
+  var a=t.closest('[data-act]');if(a){if(a.disabled)return;act(a.getAttribute('data-act'),a);return;}
+  if(t.closest('[data-goreq]')){setPage('pair');selectDev('req');return;}
+  var g=t.closest('[data-grp]');if(g){S.collapsed[g.dataset.grp]=!S.collapsed[g.dataset.grp];renderDevList();return;}
+  var s=t.closest('[data-sel]');if(s){if(S.page!=='pair')setPage('pair');selectDev(s.dataset.sel);return;}
+  var o=t.closest('[data-open]');if(o){selectDev(o.dataset.open);return;}
+  var ap=t.closest('[data-app]');if(ap){if(S.app!==ap.dataset.app){S.app=ap.dataset.app;S.appEdit=false;renderApps(true);}return;}
+  var c=t.closest('[data-cat]');if(c){S.cat=c.dataset.cat;if(S.q){S.q='';$('#setSearch').value='';$('#gsearch').value='';}renderSettings(true);$('#setDetail').scrollTop=0;return;}
+  var pm=t.closest('[data-perm]');if(pm){pm.setAttribute('aria-checked',pm.getAttribute('aria-checked')!=='true');return;}
+  var sw=t.closest('.switch');if(sw){var r=rowByKey(sw.dataset.keyR);r.v=!r.v;sw.setAttribute('aria-checked',r.v);return;}
+  var sel=t.closest('[data-select]');if(sel){
+    if(anchorBtn===sel){closeAll();return;}
+    var rr=rowByKey(sel.dataset.select),b=sel.getBoundingClientRect();
+    var mm=menu(rr.o.map(function(o){return {label:o,checked:o===rr.v,act:'setval:'+rr.key+'|'+o};}),b.left,b.bottom+4,b.height+8);
+    mm.style.minWidth=b.width+'px';anchorBtn=sel;sel.setAttribute('aria-expanded','true');return;}
+  var tc=t.closest('[data-toc]');if(tc){e.preventDefault();var sec=$('#sec-'+tc.dataset.toc);if(sec)$('#setDetail').scrollTo({top:sec.offsetTop-12,behavior:reduce?'auto':'smooth'});document.querySelectorAll('#toc a').forEach(function(x){x.classList.toggle('on',x===tc);});return;}
+});
+document.addEventListener('contextmenu',function(e){
+  var r=e.target.closest('[data-ctx]');
+  if(r&&$('#win').contains(r)){e.preventDefault();devMenu(r.dataset.ctx,e.clientX,e.clientY);}
+});
+document.addEventListener('input',function(e){
+  var t=e.target;
+  if(t.id==='devFilter'){S.filter=t.value;renderDevList();}
+  if(t.id==='appFilter'){renderApps(false);}
+  if(t.id==='setSearch'){S.q=t.value;$('#gsearch').value=t.value;renderSettings(false);}
+  if(t.id==='gsearch'){S.q=t.value;$('#setSearch').value=t.value;if(S.page!=='settings')setPage('settings');else renderSettings(false);}
+  if(t.dataset.pin!==undefined){
+    t.value=t.value.replace(/\D/g,'').slice(-1);t.classList.toggle('filled',!!t.value);
+    var all=document.querySelectorAll('#pin input'),full=Array.prototype.every.call(all,function(i){return i.value;});
+    $('#pairBtn').disabled=!full;
+    if(t.value&&+t.dataset.pin<3)all[+t.dataset.pin+1].focus();
+    if(full)$('#pairBtn').focus();
+  }
+  if(t.dataset.input){rowByKey(t.dataset.input).v=t.value;}
+});
+document.addEventListener('keydown',function(e){
+  var t=e.target;
+  if(t.dataset&&t.dataset.pin!==undefined&&e.key==='Backspace'&&!t.value&&+t.dataset.pin>0){document.querySelectorAll('#pin input')[+t.dataset.pin-1].focus();}
+  if(t.id==='renameIn'){
+    if(e.key==='Enter'){var d=devices.filter(function(x){return x.id===S.sel;})[0];var nv=t.value.trim();if(d&&nv){d.name=nv;}S.renaming=false;renderDevList();renderDetail(false);toast('Renamed to '+(nv||d.name));return;}
+    if(e.key==='Escape'){S.renaming=false;renderDetail(false);return;}
+  }
+  if(openEl&&(e.key==='ArrowDown'||e.key==='ArrowUp')){var items=[].slice.call(openEl.querySelectorAll('.mi:not([disabled])'));if(items.length){e.preventDefault();var i=items.indexOf(document.activeElement);i=(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;items[i].focus();}return;}
+  if(e.ctrlKey&&/^[1-5]$/.test(e.key)){e.preventDefault();setPage(['pair','apps','settings','logs','maintenance'][+e.key-1]);return;}
+  if(e.ctrlKey&&(e.key==='f'||e.key==='F')){e.preventDefault();if(S.page==='settings')$('#setSearch').focus();else if(S.page==='apps')$('#appFilter').focus();else $('#devFilter').focus();return;}
+  if(e.ctrlKey&&(e.key==='k'||e.key==='K')){e.preventDefault();$('#gsearch').focus();return;}
+  if(e.key==='F5'){e.preventDefault();act('refresh',null);return;}
+  if(e.key==='Escape'){
+    if(openEl){closeAll();return;}
+    if(S.q&&(t.id==='setSearch'||t.id==='gsearch'||S.page==='settings')){act('clearsearch');return;}
+    if(S.page==='pair'&&S.sel==='req'){act('notnow');return;}
+    if(S.page==='pair'&&S.sel!=='pc'){selectDev('pc');return;}
+  }
+  if(e.key==='Enter'&&S.sel==='req'&&t.dataset&&t.dataset.pin!==undefined){act('dopair');return;}
+  var inField=t.tagName==='INPUT';
+  if(!inField&&S.page==='pair'&&S.sel!=='pc'&&S.sel!=='req'){
+    if(e.key==='F2'){e.preventDefault();act('rename:'+S.sel);return;}
+    if(e.key==='Delete'){var b=document.querySelector('.playbar [data-act="unpair:'+S.sel+'"]');act('unpair:'+S.sel,b);return;}
+  }
+  if(!inField&&S.page==='pair'&&(e.key==='ArrowDown'||e.key==='ArrowUp')&&!openEl){
+    var ids=[].map.call(document.querySelectorAll('#devList [data-sel]'),function(x){return x.dataset.sel;});
+    var ix=ids.indexOf(S.sel);ix=Math.max(0,Math.min(ids.length-1,ix+(e.key==='ArrowDown'?1:-1)));e.preventDefault();selectDev(ids[ix]);
+  }
+});
+$('#setDetail').addEventListener('scroll',function(){
+  if(S.q)return;var secs=document.querySelectorAll('#setDetail [id^="sec-"]'),top=this.scrollTop+40,on=0;
+  secs.forEach(function(s,i){if(s.offsetTop<=top)on=i;});
+  document.querySelectorAll('#toc a').forEach(function(a,i){a.classList.toggle('on',i===on);});
+});
+
+/* live stream ticker */
+setInterval(function(){
+  if(S.preview!=='streaming'||reduce)return;
+  var last=gdata[gdata.length-1],nx=Math.max(32,Math.min(42,last+(Math.random()-.5)*2.2));
+  gdata.push(nx);gdata.shift();drawGraph();
+},1000);
+
+/* fit small viewports by zooming the window */
+function fit(){var w=innerWidth-32,need=1280;var z=w<need?Math.max(.3,w/need):1;$('#stage').style.zoom=z;$('#stage').style.inset=z<1?(52/z)+'px '+(16/z)+'px '+(16/z)+'px '+(16/z)+'px':'';placeLine();}
+window.addEventListener('resize',function(){fit();if(S.page==='pair')placePill('#devList','#devPill','.row.sel');});
+
+hydrate();
+fit();
+setPreview('idle');
+renderSettings(false);
+renderApps(false);
+setPage('pair');
+/* deep links for review: #pending, #streaming:tab, #settings, #settings:display, #search:hdr, #apps */
+(function(){var h=decodeURIComponent(location.hash.slice(1));if(!h)return;var a=h.split(':');
+  if(['idle','pending','streaming','offline'].indexOf(a[0])>-1){setPreview(a[0]);if(a[1]){selectDev(a[1]);}}
+  else if(a[0]==='settings'){setPage('settings');if(a[1]){S.cat=a[1];renderSettings(false);}}
+  else if(a[0]==='search'){setPage('settings');S.q=a[1]||'';$('#setSearch').value=S.q;$('#gsearch').value=S.q;renderSettings(false);}
+  else if(a[0]==='apps'){setPage('apps');}
+  else if(a[0]==='device'){selectDev(a[1]);}
+})();
+})();
+</script>
+</body>
+</html>

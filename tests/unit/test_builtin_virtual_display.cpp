@@ -18,7 +18,9 @@ namespace {
     const auto app =
       proc::make_builtin_virtual_display(config::sunshine_t {}, identity);
     EXPECT_EQ(app.uuid, VIRTUAL_DISPLAY_UUID);
-    EXPECT_EQ(app.name, "Virtual Display");
+    EXPECT_EQ(app.name, "Desktop");
+    EXPECT_EQ(app.id, "2147483620");
+    EXPECT_EQ(app.virtual_display_layout_override, config::video_t::virtual_display_layout_e::exclusive);
     EXPECT_EQ(app.image_path, "virtual_desktop.png");
     EXPECT_TRUE(app.virtual_display);
     EXPECT_TRUE(app.virtual_screen);
@@ -194,5 +196,91 @@ namespace {
     first_cleanup.join();
     second_cleanup.join();
     EXPECT_EQ(ran, (std::vector<std::string> {"prepare", "undo"}));
+  }
+  TEST(BuiltinVirtualDisplay, SecondScreenAddsAScreenBesideTheMonitorWithItsFixedId) {
+    const auto app = proc::make_builtin_launch_mode(proc::launch_modes::mode_e::second_screen, config::sunshine_t {}, identity);
+    EXPECT_EQ(app.uuid, SECOND_SCREEN_MODE_UUID);
+    EXPECT_EQ(app.name, "Second screen");
+    EXPECT_EQ(app.id, "2147483621");
+    EXPECT_EQ(app.virtual_display_layout_override, config::video_t::virtual_display_layout_e::extended);
+    EXPECT_TRUE(app.virtual_display);
+    EXPECT_TRUE(app.virtual_screen);
+    EXPECT_EQ(app.output_name_override, "sunshine:virtual_display");
+  }
+
+  TEST(BuiltinVirtualDisplay, MirrorStreamsTheMonitorWithItsFixedId) {
+    const auto app = proc::make_builtin_launch_mode(proc::launch_modes::mode_e::mirror, config::sunshine_t {}, identity);
+    EXPECT_EQ(app.uuid, MIRROR_MODE_UUID);
+    EXPECT_EQ(app.name, "Mirror");
+    EXPECT_EQ(app.id, "2147483622");
+    EXPECT_FALSE(app.virtual_display);
+    EXPECT_FALSE(app.virtual_screen);
+    EXPECT_FALSE(app.output_name_override);
+    EXPECT_FALSE(app.virtual_display_layout_override);
+  }
+
+  TEST(BuiltinVirtualDisplay, XboxModeIsDesktopsScreenWithItsFixedId) {
+    const auto app = proc::make_builtin_launch_mode(proc::launch_modes::mode_e::xbox, config::sunshine_t {}, identity, R"(C:\ClueHost\cluehost-xbox-mode.exe)");
+    EXPECT_EQ(app.uuid, XBOX_MODE_UUID);
+    EXPECT_EQ(app.name, "Xbox mode");
+    EXPECT_EQ(app.id, "2147483623");
+    EXPECT_EQ(app.virtual_display_layout_override, config::video_t::virtual_display_layout_e::exclusive);
+    EXPECT_TRUE(app.virtual_display);
+    EXPECT_TRUE(app.virtual_screen);
+    EXPECT_EQ(app.output_name_override, "sunshine:virtual_display");
+    EXPECT_TRUE(app.auto_detach);
+    EXPECT_TRUE(app.cmd.empty());
+  }
+
+  TEST(BuiltinVirtualDisplay, XboxModeEntersLastAndLeavesFirstAsTheUser) {
+    config::sunshine_t global {};
+    global.prep_cmds.emplace_back("prepare", "undo", true);
+    const auto app = proc::make_builtin_launch_mode(proc::launch_modes::mode_e::xbox, global, identity, R"(C:\Clue Host\cluehost-xbox-mode.exe)");
+    ASSERT_EQ(app.prep_cmds.size(), 2u);
+    EXPECT_EQ(app.prep_cmds[0].do_cmd, "prepare");
+    EXPECT_EQ(app.prep_cmds[1].do_cmd, R"("C:\Clue Host\cluehost-xbox-mode.exe" enter)");
+    EXPECT_EQ(app.prep_cmds[1].undo_cmd, R"("C:\Clue Host\cluehost-xbox-mode.exe" exit)");
+    EXPECT_FALSE(app.prep_cmds[1].elevated);
+
+    // Undo runs backwards, so Windows leaves its Xbox mode before the user's own undo commands.
+    auto next = app.prep_cmds.cbegin();
+    std::vector<std::string> ran;
+    ASSERT_TRUE(proc::command_lifetime::prepare(next, app.prep_cmds.cend(), [&](const auto &cmd) {
+      ran.push_back(cmd.do_cmd);
+      return true;
+    }));
+    proc::command_lifetime::undo(next, app.prep_cmds.cbegin(), [&](const auto &cmd) {
+      ran.push_back(cmd.undo_cmd);
+    });
+    EXPECT_EQ(ran, (std::vector<std::string> {
+                     "prepare",
+                     R"("C:\Clue Host\cluehost-xbox-mode.exe" enter)",
+                     R"("C:\Clue Host\cluehost-xbox-mode.exe" exit)",
+                     "undo",
+                   }));
+  }
+
+  TEST(BuiltinVirtualDisplay, OnlyXboxModeUsesTheXboxHelper) {
+    for (const auto mode : {proc::launch_modes::mode_e::desktop, proc::launch_modes::mode_e::second_screen, proc::launch_modes::mode_e::mirror}) {
+      EXPECT_TRUE(proc::make_builtin_launch_mode(mode, config::sunshine_t {}, identity, "helper.exe").prep_cmds.empty());
+    }
+    EXPECT_TRUE(proc::make_builtin_launch_mode(proc::launch_modes::mode_e::xbox, config::sunshine_t {}, identity).prep_cmds.empty());
+  }
+
+  TEST(BuiltinVirtualDisplay, LaunchModesAreFoundByUuidAndReserveTheirIds) {
+    using proc::launch_modes::mode_e;
+    EXPECT_EQ(proc::launch_modes::from_uuid(VIRTUAL_DISPLAY_UUID), mode_e::desktop);
+    EXPECT_EQ(proc::launch_modes::from_uuid(SECOND_SCREEN_MODE_UUID), mode_e::second_screen);
+    EXPECT_EQ(proc::launch_modes::from_uuid("game"), mode_e::none);
+    EXPECT_TRUE(proc::launch_modes::is_mode_id(2147483620));
+    EXPECT_TRUE(proc::launch_modes::is_mode_id(2147483621));
+    EXPECT_EQ(proc::launch_modes::from_uuid(MIRROR_MODE_UUID), mode_e::mirror);
+    EXPECT_TRUE(proc::launch_modes::is_mode_id(2147483622));
+    EXPECT_FALSE(proc::launch_modes::uses_virtual_screen(mode_e::mirror));
+    EXPECT_EQ(proc::launch_modes::from_uuid(XBOX_MODE_UUID), mode_e::xbox);
+    EXPECT_TRUE(proc::launch_modes::is_mode_id(2147483623));
+    EXPECT_TRUE(proc::launch_modes::uses_virtual_screen(mode_e::xbox));
+    EXPECT_FALSE(proc::launch_modes::is_mode_id(2147483619));
+    EXPECT_FALSE(proc::launch_modes::is_mode_id(2147483624));
   }
 }  // namespace

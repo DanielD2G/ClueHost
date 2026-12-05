@@ -380,7 +380,11 @@ int main() {
  }
  if (config::video.dd.configuration_option != Prep::verify_only) return 2;
  config::video.dd.configuration_option = Prep::disabled;
+ // Apps always replace the monitor (ClueHost launch modes), so a global extended layout is
+ // forced to an explicit exclusive one for them; the implicit case is the exclusive default.
+ config::video.virtual_display_layout = Layout::exclusive;
  check("implicit virtual layout leaves disabled preparation alone", {}, {}, Prep::disabled);
+ config::video.virtual_display_layout = Layout::extended;
  app = {}; app.virtual_display_layout_override = Layout::extended_primary;
  check("explicit Windows app layout applies when global preparation is disabled", {}, app, Prep::disabled, {}, true, Prep::ensure_active);
  client = {}; client.virtual_display_layout_override = "extended_primary";
