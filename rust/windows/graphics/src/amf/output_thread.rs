@@ -540,11 +540,17 @@ mod tests {
     fn parked_idle_output_thread_wakes_immediately_on_want_and_drop() -> Result<()> {
         let queried = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = queried.clone();
+        let (answers, script) = mpsc::channel::<(AMF_RESULT, usize)>();
         let thread = OutputThread::start(move |data| {
             count.fetch_add(1, Ordering::SeqCst);
-            // SAFETY: `data` is the thread's own out pointer.
-            unsafe { *data = FRAME as *mut AMFData };
-            AMF_RESULT_AMF_OK
+            match script.recv_timeout(Duration::from_millis(2)) {
+                Ok((code, buffer)) => {
+                    // SAFETY: `data` is the thread's own out pointer.
+                    unsafe { *data = buffer as *mut AMFData };
+                    code
+                }
+                Err(_) => AMF_RESULT_AMF_REPEAT,
+            }
         })?;
         // Thread parks indefinitely while idle without polling the driver.
         std::thread::sleep(Duration::from_millis(25));
@@ -552,6 +558,7 @@ mod tests {
 
         // Rapid idle -> active -> idle toggles must never lose an unpark wakeup.
         for _ in 0..5 {
+            answers.send((AMF_RESULT_AMF_OK, FRAME)).unwrap();
             thread.want(true);
             thread.wait(Duration::from_secs(1));
             let (code, ptr) = thread.take().expect("woken worker must produce output");
@@ -559,6 +566,15 @@ mod tests {
             assert_eq!(ptr as usize, FRAME);
             thread.want(false);
         }
+        // Let the worker finish its current poll and re-enter `std::thread::park()`.
+        std::thread::sleep(Duration::from_millis(10));
+        let idle_queries = queried.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(25));
+        assert_eq!(
+            queried.load(Ordering::SeqCst),
+            idle_queries,
+            "re-parked output thread must not poll while idle"
+        );
         // Dropping while parked must unpark and join promptly.
         let before_drop = Instant::now();
         drop(thread);

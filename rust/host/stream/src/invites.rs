@@ -514,7 +514,7 @@ mod tests {
                 [1u8; 32],
                 "1234".into(),
                 Permission::ControllerKeyboardMouse,
-                Duration::from_secs(60),
+                DEFAULT_LIFETIME,
                 None,
                 unix_now(),
             )
