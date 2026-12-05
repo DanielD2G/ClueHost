@@ -383,6 +383,14 @@ final class ControllerRumbleRouter {
         submitAudioHapticsRumble((short) 0, (short) 0, nowMs);
     }
 
+    /** Clears secondary and priority tracking for one released controller slot. */
+    void resetSlot(short controllerNumber) {
+        synchronized (handler.rumbleLock) {
+            priority.resetSlot(controllerNumber);
+            lastSecondarySent.remove(controllerNumber);
+        }
+    }
+
     /** Clears all secondary rumble bookkeeping (on stream teardown / Quick Suspend). */
     void clearSecondaryState() {
         synchronized (handler.rumbleLock) {
@@ -429,7 +437,8 @@ final class ControllerRumbleRouter {
     private void applySecondaryToSlotLocked(short controllerNumber, short low, short high) {
         long packed = (((long) low & 0xFFFFL) << 16) | ((long) high & 0xFFFFL);
         Long previous = lastSecondarySent.get(controllerNumber);
-        if (previous != null && previous == packed) {
+        long prevVal = previous != null ? previous : 0L;
+        if (prevVal == packed) {
             return;
         }
         if (packed == 0L) {

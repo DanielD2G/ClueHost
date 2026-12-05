@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.hardware.input.InputManager;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
@@ -40,6 +41,7 @@ public final class UsbWaveformCompanion {
 
     private final Context appContext;
     private final UsbManager usbManager;
+    private final InputManager inputManager;
     private final ControllerHandler controllerHandler;
     private final Predicate<UsbDevice> isForwarded;
     private final WaveformBackendRegistry registry = new WaveformBackendRegistry();
@@ -81,12 +83,19 @@ public final class UsbWaveformCompanion {
         }
     };
 
+    private final InputManager.InputDeviceListener inputDeviceListener = new InputManager.InputDeviceListener() {
+        @Override public void onInputDeviceAdded(int deviceId) { refresh(); }
+        @Override public void onInputDeviceRemoved(int deviceId) { refresh(); }
+        @Override public void onInputDeviceChanged(int deviceId) { refresh(); }
+    };
+
     public UsbWaveformCompanion(
             Context context,
             ControllerHandler controllerHandler,
             Predicate<UsbDevice> isForwarded) {
         this.appContext = context.getApplicationContext();
         this.usbManager = (UsbManager) this.appContext.getSystemService(Context.USB_SERVICE);
+        this.inputManager = (InputManager) this.appContext.getSystemService(Context.INPUT_SERVICE);
         this.controllerHandler = controllerHandler;
         this.isForwarded = isForwarded != null ? isForwarded : dev -> false;
     }
@@ -139,6 +148,12 @@ public final class UsbWaveformCompanion {
         filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         filter.addAction(ACTION_WAVEFORM_USB_PERMISSION);
         ContextCompat.registerReceiver(appContext, usbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        if (inputManager != null) {
+            inputManager.registerInputDeviceListener(inputDeviceListener, mainHandler);
+        }
+        if (controllerHandler != null) {
+            controllerHandler.setSlotTopologyListener(() -> mainHandler.post(this::refresh));
+        }
         refresh();
     }
 
@@ -147,11 +162,20 @@ public final class UsbWaveformCompanion {
             return;
         }
         stopped = true;
+        if (controllerHandler != null) {
+            controllerHandler.setSlotTopologyListener(null);
+        }
         if (started) {
             started = false;
             try {
                 appContext.unregisterReceiver(usbReceiver);
             } catch (RuntimeException ignored) {
+            }
+            if (inputManager != null) {
+                try {
+                    inputManager.unregisterInputDeviceListener(inputDeviceListener);
+                } catch (RuntimeException ignored) {
+                }
             }
         }
         for (CompanionBinding binding : new ArrayList<>(activeCompanions.values())) {

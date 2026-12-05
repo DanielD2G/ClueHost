@@ -185,7 +185,9 @@ final class ControllerSlotRouter {
         if ((rumbleRelease & 2) != 0) {
             // The next pad in this slot must not play the old pad's levels when rumble resumes.
             handler.rumbleLevels.remove(context.controllerNumber);
+            handler.rumble.resetSlot(context.controllerNumber);
         }
+        handler.notifySlotTopologyChanged();
     }
 
     /** Whether another pad still plays as this controller slot, after {@code released} goes. */
@@ -333,6 +335,7 @@ final class ControllerSlotRouter {
 
         LimeLog.info("Assigned as controller " + context.controllerNumber);
         context.assignedControllerNumber = true;
+        handler.notifySlotTopologyChanged();
         return true;
     }
 

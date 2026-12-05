@@ -181,6 +181,11 @@ public final class RumblePriorityTracker {
         }
     }
 
+    /** Clears host and secondary state for a single released controller slot. */
+    public void resetSlot(short controllerNumber) {
+        slots.remove(controllerNumber);
+    }
+
     /** Clears all host and secondary state across all slots. */
     public void clearAll() {
         slots.clear();

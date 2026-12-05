@@ -237,6 +237,11 @@ public class AudioHapticsEngineTest {
         }
 
         @Override
+        public int pushPcm(short[] pcm, int length, int channels, int sampleRate) {
+            return length / Math.max(1, channels);
+        }
+
+        @Override
         public int step(int[] outInts) {
             int p = nextProcessed;
             if (p > 0) {

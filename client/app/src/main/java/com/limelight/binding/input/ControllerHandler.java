@@ -170,6 +170,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     ModelListener modelListener;
     java.util.List<String[]> controllerModels = java.util.Collections.emptyList();
     Runnable controllerAddedListener;
+    private volatile Runnable slotTopologyListener;
     volatile PadCapture padCapture;
     final AtomicInteger captureGeneration = new AtomicInteger();
 
@@ -433,6 +434,18 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     /** Clears authored waveform-to-rumble fallback state (e.g. when toggled off live). */
     public void resetWaveformFallback() {
         usb.resetWaveformFallback();
+    }
+
+    /** Registers a listener notified asynchronously when controller slot assignments change. */
+    public void setSlotTopologyListener(Runnable listener) {
+        slotTopologyListener = listener;
+    }
+
+    void notifySlotTopologyChanged() {
+        Runnable listener = slotTopologyListener;
+        if (listener != null) {
+            listener.run();
+        }
     }
 
     public void disableSensors() {

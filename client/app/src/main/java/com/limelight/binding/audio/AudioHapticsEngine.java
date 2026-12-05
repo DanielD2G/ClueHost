@@ -107,6 +107,7 @@ public final class AudioHapticsEngine {
     public interface NativeBridge {
         void configure(boolean enabled, int sceneOrdinal, int targetOrdinal, int intensityPct, int noiseGatePct);
         void reset();
+        int pushPcm(short[] pcm, int length, int channels, int sampleRate);
         int step(int[] outInts);
         long droppedFrames();
     }
@@ -130,6 +131,11 @@ public final class AudioHapticsEngine {
         @Override
         public void reset() {
             NightjarInputJni.audioHapticsReset();
+        }
+
+        @Override
+        public int pushPcm(short[] pcm, int length, int channels, int sampleRate) {
+            return NightjarInputJni.audioHapticsPushPcm(pcm, length, channels, sampleRate);
         }
 
         @Override
@@ -231,6 +237,14 @@ public final class AudioHapticsEngine {
         return nativeBridge.droppedFrames();
     }
 
+    /** Submits interleaved PCM samples into the lock-free native tap when enabled. */
+    public int pushPcm(short[] pcm, int length, int channels, int sampleRate) {
+        if (stopped || paused || !config.enabled || pcm == null || length <= 0 || channels <= 0) {
+            return 0;
+        }
+        return nativeBridge.pushPcm(pcm, length, channels, sampleRate);
+    }
+
     /** Applies a new live configuration, starting or stopping the analyzer thread as needed. */
     public void updateConfig(Config newConfig) {
         Config normalized = newConfig != null ? newConfig : Config.disabled();
@@ -262,10 +276,14 @@ public final class AudioHapticsEngine {
                 ensureWorkerStartedLocked();
             } else {
                 toJoin = detachWorkerLocked();
-                cancelOutputsLocked();
             }
         }
         joinQuietly(toJoin);
+        synchronized (lock) {
+            if (!stopped && (!config.enabled || paused)) {
+                cancelOutputsLocked();
+            }
+        }
     }
 
     /** Pauses or resumes audio-to-haptics on focus loss, PiP, or stream pause. */
@@ -288,10 +306,14 @@ public final class AudioHapticsEngine {
                 ensureWorkerStartedLocked();
             } else {
                 toJoin = detachWorkerLocked();
-                cancelOutputsLocked();
             }
         }
         joinQuietly(toJoin);
+        synchronized (lock) {
+            if (!stopped && (!config.enabled || paused)) {
+                cancelOutputsLocked();
+            }
+        }
     }
 
     /** Permanently stops the engine, joins its thread boundedly, and cancels all motor outputs. */
