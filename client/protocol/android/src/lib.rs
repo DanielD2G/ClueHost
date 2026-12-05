@@ -20,6 +20,7 @@ pub mod extras;
 pub mod files;
 mod frame_warp;
 pub mod game_info;
+pub mod hdr_calibration;
 pub mod hosts;
 pub mod hosts_meta;
 pub mod http;

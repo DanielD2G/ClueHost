@@ -583,3 +583,43 @@ fn hdr10_only_asks_a_host_that_offers_it_to_leave_out_the_dynamic_metadata() {
     };
     assert!(!sdr.query(&offering, false).contains("rlHdrDynamic"));
 }
+
+#[test]
+fn hdr_calibration_parameters_are_capability_gated_for_stock_compatibility() {
+    use rubylight_protocol::hdr_calibration::HdrCalibrationVolume;
+    let offering = ServerInfo::parse(
+        &RUBYLIGHT.replace(
+            "</root>",
+            "<HdrCalibrationVersion>1</HdrCalibrationVersion></root>",
+        ),
+        47989,
+    )
+    .unwrap()
+    .capabilities;
+    assert!(offering.has(Feature::HdrCalibration));
+    assert!(!rubylight().has(Feature::HdrCalibration));
+    assert!(!HostCapabilities::UNKNOWN.has(Feature::HdrCalibration));
+
+    let calibrated = HdrCalibrationVolume {
+        min_millinits: 5,
+        peak_nits: 1450,
+        max_fall_nits: 520,
+    };
+    let req = LaunchRequest {
+        hdr: true,
+        hdr_calibration: Some(calibrated),
+        ..request()
+    };
+    let query = req.query(&offering, false);
+    assert!(query.contains("&rlHdrMinMillinits=5&rlHdrPeakNits=1450&rlHdrMaxFallNits=520&"));
+
+    // Hosts without HdrCalibrationVersion (including stock Moonlight/GFE/older Rubylight)
+    // receive zero rlHdr* calibration parameters.
+    assert!(!req.query(&rubylight(), false).contains("rlHdrPeakNits"));
+    assert!(!req.query(&HostCapabilities::UNKNOWN, false).contains("rlHdrPeakNits"));
+    let input_only = LaunchRequest {
+        role: AppRole::InputOnly,
+        ..req
+    };
+    assert!(!input_only.query(&offering, false).contains("rlHdrPeakNits"));
+}

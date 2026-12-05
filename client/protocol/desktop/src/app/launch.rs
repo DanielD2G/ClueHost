@@ -68,6 +68,15 @@ impl App {
         }
     }
 
+    /// Calibrated HDR display volume saved for the monitor the window currently sits on.
+    pub(crate) fn current_hdr_calibration(
+        &self,
+    ) -> Option<nightjar_policy::hdr_calibration::HdrCalibrationVolume> {
+        self.launcher
+            .hdr_calibration_store
+            .get(&self.launcher.current_display_id)
+    }
+
     /// A plan made earlier, with this moment's display and controllers.
     pub(crate) fn refresh_plan(&mut self, plan: &mut LaunchPlan) {
         plan.display = display_of(self.window);
@@ -77,7 +86,11 @@ impl App {
         plan.gpu_decoder = plan.gpu_decoder.and(self.gpu_device());
         plan.metal_renderer = sdl::renderer_is(self.renderer, "metal");
         plan.device = media::DeviceRef::of_device(self.renderer_device());
-        plan.display_luminance = sdl::launch_luminance(self.renderer);
+        plan.display_luminance = self
+            .current_hdr_calibration()
+            .map(nightjar_policy::hdr_calibration::to_display_luminance)
+            .or_else(|| sdl::launch_luminance(self.renderer));
+        plan.hdr_calibration = self.current_hdr_calibration();
         let mask = self.pads.launch_mask(&plan.settings);
         if mask != plan.gamepad_mask {
             let pads: Vec<&str> = self.pads.pads.iter().map(|pad| pad.name.as_str()).collect();
@@ -678,7 +691,11 @@ impl App {
             recovery: None,
             video_shown: false,
             confirm_replace: false,
-            display_luminance: sdl::launch_luminance(self.renderer),
+            display_luminance: self
+                .current_hdr_calibration()
+                .map(nightjar_policy::hdr_calibration::to_display_luminance)
+                .or_else(|| sdl::launch_luminance(self.renderer)),
+            hdr_calibration: self.current_hdr_calibration(),
             bitrate_before_manual: None,
             resume_bitrate_kbps: None,
             resume_quality: None,

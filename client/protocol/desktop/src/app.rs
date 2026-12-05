@@ -112,6 +112,7 @@ impl App {
         }
         self.save_hosts_and_place();
         self.pads.close_all();
+        self.hdr_cal_painter.release();
         self.gui.destroy();
         let teardowns_pending = self.teardowns_busy();
         let quits_pending = self.hosts.has_pending_quits();

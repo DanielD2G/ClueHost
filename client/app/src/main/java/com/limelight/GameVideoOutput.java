@@ -16,6 +16,7 @@ import com.limelight.ui.PictureInPicturePolicy;
 import com.limelight.ui.StreamOrientation;
 import com.limelight.ui.VideoScaling;
 import com.limelight.utils.HdrBrightness;
+import com.limelight.utils.HdrCalibrationStore;
 import android.annotation.TargetApi;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -123,8 +124,12 @@ final class GameVideoOutput {
         // without reacting to brightness, rotation, or an automatic refresh-rate change.
         output += ":" + Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) + "x" +
                 Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight());
-        DisplayCapsReporter.Caps sent = game.displayCapsReporter.update(output, game.streamHdr && displayHdr,
-                maxNits, maxAverageNits, minNits, hdrSdrRatio(display));
+        HdrCalibrationStore.Volume calibrated = HdrCalibrationStore.getForCurrentDisplay(game);
+        DisplayCapsReporter.Caps sent = calibrated != null
+                ? game.displayCapsReporter.updateCalibrated(output, game.streamHdr && displayHdr,
+                        calibrated.peakNits, calibrated.maxFallNits, calibrated.minNits())
+                : game.displayCapsReporter.update(output, game.streamHdr && displayHdr,
+                        maxNits, maxAverageNits, minNits, hdrSdrRatio(display));
         if (sent != null) {
             LimeLog.info("Display luminance sent to host: " + sent);
         }

@@ -170,6 +170,7 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         pake_pairing: config.boolean("enable_pairing", true),
         session_ciphers: session_ciphers(config),
         ltr_ack: true,
+        hdr_calibration: true,
     }
 }
 

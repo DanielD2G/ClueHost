@@ -825,7 +825,12 @@ impl Streaming {
         (self.held_anchor, self.held_clock, self.held_stats) = Default::default();
         self.display_change = Some(Instant::now());
         if self.facts.display_caps && self.facts.role != AppRole::InputOnly {
-            let _ = self.session.send(ClientMessage::DisplayCaps(crate::sdl::display_caps(renderer)));
+            let caps = self
+                .plan
+                .hdr_calibration
+                .map(rubylight_protocol::hdr_calibration::HdrCalibrationVolume::to_display_caps)
+                .unwrap_or_else(|| crate::sdl::display_caps(renderer));
+            let _ = self.session.send(ClientMessage::DisplayCaps(caps));
         }
     }
 

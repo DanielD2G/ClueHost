@@ -114,6 +114,7 @@ impl Evidence {
             pairing_pake_version: -1,
             session_ciphers: -1,
             ltr_ack_version: -1,
+            hdr_calibration_version: -1,
             ..Default::default()
         };
         let (mut encoder, mut initial_encoder) = (false, false);
@@ -208,6 +209,9 @@ impl Evidence {
                 }
                 rubylight_protocol::session_cipher::LTR_ACK_SERVERINFO_FIELD => {
                     e.ltr_ack_version = unsigned(&text, 0xFFFF) as i32
+                }
+                rubylight_protocol::hdr_calibration::SERVERINFO_FIELD => {
+                    e.hdr_calibration_version = unsigned(&text, 0xFFFF) as i32
                 }
                 "NativeApiVersion" => e.native_api_version = unsigned(&text, 0xFFFF) as i32,
                 "PowerActionVersion" => e.power_action_version = unsigned(&text, 0xFFFF) as i32,

@@ -638,6 +638,38 @@ public class NvHTTPLaunchParityTest {
     }
 
     @Test
+    public void hdrCalibrationLaunchParamsAreCapabilityGated() throws Exception {
+        com.limelight.utils.HdrCalibrationStore.Volume volume =
+                new com.limelight.utils.HdrCalibrationStore.Volume(5, 1400, 500);
+
+        // Host advertising HdrCalibrationVersion=1 receives the calibrated volume params.
+        ConnectionContext capable = context("rubylight-30-serverinfo.xml");
+        capable.hostCaps = TestHosts.caps(TestHosts.serverInfo("rubylight-30-serverinfo.xml")
+                .replace("</root>", "<HdrCalibrationVersion>1</HdrCalibrationVersion></root>"));
+        capable.streamConfig = new StreamConfiguration.Builder()
+                .setLaunchRefreshRate(60)
+                .setHdrCalibration(volume)
+                .build();
+        Query capableQuery = query(capable, true);
+        assertEquals("5", capableQuery.queryParameter("rlHdrMinMillinits"));
+        assertEquals("1400", capableQuery.queryParameter("rlHdrPeakNits"));
+        assertEquals("500", capableQuery.queryParameter("rlHdrMaxFallNits"));
+
+        // Stock Sunshine, GameStream, and older Rubylight hosts without HdrCalibrationVersion never receive them.
+        for (String server : new String[] {"sunshine-serverinfo.xml", "gamestream-serverinfo.xml", "rubylight-serverinfo.xml"}) {
+            ConnectionContext legacy = context(server);
+            legacy.streamConfig = new StreamConfiguration.Builder()
+                    .setLaunchRefreshRate(60)
+                    .setHdrCalibration(volume)
+                    .build();
+            Query legacyQuery = query(legacy, true);
+            assertNull(server, legacyQuery.queryParameter("rlHdrMinMillinits"));
+            assertNull(server, legacyQuery.queryParameter("rlHdrPeakNits"));
+            assertNull(server, legacyQuery.queryParameter("rlHdrMaxFallNits"));
+        }
+    }
+
+    @Test
     public void emptyAppListAllowsRootWhitespaceAndExtensionText() throws Exception {
         assertTrue(NvHTTP.getAppListByReader(new StringReader(
                 "<root status_code=\"200\">\n<Extension>host data</Extension>\n</root>\n")).isEmpty());

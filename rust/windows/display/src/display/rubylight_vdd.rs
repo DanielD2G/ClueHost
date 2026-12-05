@@ -320,7 +320,36 @@ pub fn hardware_cursor_supported() -> bool {
 /// 0.05-nit black, the proportions of the EDID's built-in ~1000 / 400 / 0.05
 /// nits, so DXGI never reports zero for either.
 pub(super) fn add_request(id: u64, mode: (u32, u32, u32), peak_nits: u32) -> AddRequest {
-    let peak = peak_nits.clamp(400, 2000);
+    add_request_with_volume(id, mode, peak_nits, None)
+}
+
+/// [`add_request`] using an explicit client-calibrated HDR luminance volume when supplied.
+///
+/// Calibrated peak (`200..=4000` nits), full-frame sustained luminance (`100..=2000` nits,
+/// `<= peak`), and black floor (`0..=500` millinits; clamped to at least 1 millinit for the
+/// CTA-861.3 EDID block because code 0 means "unknown") populate the virtual display's HDR
+/// Static Metadata block directly.
+pub(super) fn add_request_with_volume(
+    id: u64,
+    mode: (u32, u32, u32),
+    peak_nits: u32,
+    hdr_volume: Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume>,
+) -> AddRequest {
+    let (max_luminance_nits, max_frame_avg_nits, min_luminance_millinits) =
+        if let Some(volume) = hdr_volume {
+            let v = volume.normalized();
+            (
+                u32::from(v.peak_nits),
+                u32::from(v.max_fall_nits),
+                // CTA-861.3 encodes 0 as "unknown"; clamp OLED 0.000-nit calibration to
+                // 1 millinit (~0.001 nits) so DXGI sees a non-zero near-black floor instead
+                // of falling back to Windows' 0.05-nit default.
+                u32::from(v.min_millinits).max(1),
+            )
+        } else {
+            let peak = peak_nits.clamp(400, 2000);
+            (peak, peak * 2 / 5, 50)
+        };
     AddRequest {
         session_id: id,
         width: mode.0,
@@ -328,9 +357,9 @@ pub(super) fn add_request(id: u64, mode: (u32, u32, u32), peak_nits: u32) -> Add
         refresh_mhz: mode.2,
         preferred_monitor_id: modes::preferred_id(id),
         flags: ADD_FLAG_EXACT_ID,
-        max_luminance_nits: peak,
-        max_frame_avg_nits: peak * 2 / 5,
-        min_luminance_millinits: 50,
+        max_luminance_nits,
+        max_frame_avg_nits,
+        min_luminance_millinits,
     }
 }
 
@@ -526,6 +555,48 @@ mod tests {
             assert!(codes.iter().all(|code| *code != 0), "{peak}: {codes:?}");
             assert!(codes[1] < codes[0], "{peak}: {codes:?}");
         }
+    }
+
+    #[test]
+    fn calibrated_hdr_volume_populates_edid_peak_fall_and_black_floor() {
+        use butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume;
+        use rubylight_vdisplay_proto::edid;
+        // OLED TV calibrated to 0.000 / 1600 / 300 nits.
+        let oled = HdrCalibrationVolume {
+            min_millinits: 0,
+            peak_nits: 1600,
+            max_fall_nits: 300,
+        };
+        let req = add_request_with_volume(9, (3840, 2160, 120_000), 1000, Some(oled));
+        assert_eq!(req.max_luminance_nits, 1600);
+        assert_eq!(req.max_frame_avg_nits, 300);
+        assert_eq!(req.min_luminance_millinits, 1);
+        assert!(req.validate().is_ok());
+        let edid_bytes = edid::generate(
+            1,
+            edid::ClientLuminance {
+                max_nits: req.max_luminance_nits,
+                max_frame_avg_nits: req.max_frame_avg_nits,
+                min_millinits: req.min_luminance_millinits,
+            },
+            None,
+        );
+        // Max, MaxFALL, and Min CTA-861.3 codes are all non-zero and ordered.
+        assert!(edid_bytes[140] > edid_bytes[141]);
+        assert!(edid_bytes[141] > 0);
+        assert!(edid_bytes[142] > 0);
+
+        // High-nit mini-LED TV calibrated above 2000 nits preserves full calibrated peak (3500 nits).
+        let miniled = HdrCalibrationVolume {
+            min_millinits: 25,
+            peak_nits: 3500,
+            max_fall_nits: 1200,
+        };
+        let req_hi = add_request_with_volume(10, (3840, 2160, 120_000), 1000, Some(miniled));
+        assert_eq!(req_hi.max_luminance_nits, 3500);
+        assert_eq!(req_hi.max_frame_avg_nits, 1200);
+        assert_eq!(req_hi.min_luminance_millinits, 25);
+        assert!(req_hi.validate().is_ok());
     }
 
     #[test]

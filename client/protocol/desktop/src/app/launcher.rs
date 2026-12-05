@@ -117,6 +117,17 @@ impl App {
                                 None
                             }
                             Some(action @ (Action::PreviousTab | Action::NextTab)) => {
+                                if self.streaming.is_none() && self.launcher.screen == Screen::HdrCalibration {
+                                    return {
+                                        let key = if action == Action::NextTab {
+                                            egui::Key::PageUp
+                                        } else {
+                                            egui::Key::PageDown
+                                        };
+                                        self.push_nav(key);
+                                        true
+                                    };
+                                }
                                 if self.streaming.is_none() && !self.attempts.is_connecting() && self.probe.is_none() {
                                     let mut commands = Vec::new();
                                     self.launcher.step_destination(&self.gui.ctx, action == Action::NextTab, &mut commands);
@@ -884,6 +895,19 @@ impl App {
             self.refresh_hdr_display();
             self.hdr_probed_for_settings = true;
         }
+        #[cfg(windows)]
+        self.sync_hdr_calibration_swapchain();
+        if let Some(screen) = screen_of(self.window) {
+            if self.launcher.current_display_id != screen.id {
+                self.launcher.current_display_id = screen.id.clone();
+                self.launcher.current_display_name = screen.name.clone();
+                self.launcher.profiles.screen = Some(screen);
+            }
+        }
+        let calibrating = self.launcher.screen == Screen::HdrCalibration;
+        if calibrating {
+            self.launcher.hdr_calibration_output_hdr = sdl::hdr_available(self.renderer);
+        }
         // Before the frame's commands, so a cover it asks for is sized for this window.
         self.hosts.covers_shown(&self.gui.ctx, &self.store);
         self.gui.platform(self.window, &output.platform_output);
@@ -899,7 +923,7 @@ impl App {
         let rescaled = false;
         // The latency benchmark's frames each reach the screen, paced by V-Sync, as Android's
         // Choreographer frames are.
-        let must_draw = std::mem::take(&mut self.window_changed) || self.screenshot_requested || rescaled || self.latency_bench.timing();
+        let must_draw = std::mem::take(&mut self.window_changed) || self.screenshot_requested || rescaled || self.latency_bench.timing() || calibrating;
         // A screenshot or capture reads the frame back, and so does live glass's timed chain: the
         // frame stays in the GPU renderer's back buffer.
         #[cfg(feature = "demo-library")]
@@ -907,10 +931,18 @@ impl App {
         #[cfg(not(feature = "demo-library"))]
         let read_back = self.screenshot_requested || self.gui.glass_timing();
         sdl::read_back_frames(renderer, read_back);
+        let pattern = calibrating.then(|| self.launcher.hdr_calibration.pattern());
+        let painter = &mut self.hdr_cal_painter;
         // SAFETY: drawing on the live renderer.
-        let drew = self.gui.paint_if_changed(renderer, output, must_draw, || unsafe {
-            SDL_SetRenderDrawColor(renderer, 0x14, 0x16, 0x1F, 255);
-            SDL_RenderClear(renderer);
+        let drew = self.gui.paint_if_changed(renderer, output, must_draw, || {
+            if let Some(pattern) = &pattern {
+                painter.paint(renderer, pattern);
+            } else {
+                unsafe {
+                    SDL_SetRenderDrawColor(renderer, 0x14, 0x16, 0x1F, 255);
+                    SDL_RenderClear(renderer);
+                }
+            }
         });
         let mut present_failed = false;
         if drew && !self.is_renderer_lost() {

@@ -97,7 +97,8 @@ public final class HostCapabilities {
         PAKE_PAIRING(0),
         CHACHA_CIPHER(0),
         AEAD_AUDIO(0),
-        ACKED_LTR(0);
+        ACKED_LTR(0),
+        HDR_CALIBRATION(0);
 
         @StringRes public final int label;
 

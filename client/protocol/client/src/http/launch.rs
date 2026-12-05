@@ -87,6 +87,9 @@ pub struct LaunchRequest {
     /// The display's luminance, sent at launch to hosts other than Rubylight (which gets it in
     /// the DisplayCaps control message); `None` leaves it to the host.
     pub display_luminance: Option<DisplayLuminance>,
+    /// Per-display HDR calibration volume (`rlHdrMinMillinits`, `rlHdrPeakNits`, `rlHdrMaxFallNits`),
+    /// sent only when the host advertises [`Feature::HdrCalibration`].
+    pub hdr_calibration: Option<rubylight_protocol::hdr_calibration::HdrCalibrationVolume>,
     /// RTX HDR for this stream (`rlRtxHdr`): `Some` turns it on or off over the app's choice,
     /// `None` follows the app. Sent only for an enhancement the host offers
     /// ([`HostCapabilities::nvidia_enhancements`]).
@@ -134,6 +137,7 @@ impl Default for LaunchRequest {
             launch_curtain: false,
             party_audio: false,
             display_luminance: None,
+            hdr_calibration: None,
             rtx_hdr: None,
             rtx_video: None,
             hdr_static_only: false,
@@ -506,6 +510,14 @@ impl LaunchRequest {
                 "&{}=0",
                 rubylight_protocol::hdr::DYNAMIC_LAUNCH_PARAMETER
             ));
+        }
+        if let Some(calibrated) = self
+            .hdr_calibration
+            .filter(|_| !input_only && caps.has(Feature::HdrCalibration))
+        {
+            for (name, value) in calibrated.launch_parameters() {
+                q.push_str(&format!("&{name}={value}"));
+            }
         }
         q.push_str(CORE_LAUNCH_PARAMETERS);
         q

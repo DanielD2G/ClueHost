@@ -335,6 +335,26 @@ pub(super) fn draw_video_sections(
         }).response
     });
     rows.always();
+    if !ctx.layered {
+        rows.action("hdr_calibration");
+        let summary = ctx.hdr_calibration_summary.clone();
+        setting_row(ui, s, rows, &[], "HDR display calibration", "Measure this display's black floor, peak brightness, and full-frame brightness so Rubylight matches virtual display HDR metadata and tone mapping.", |ui, _| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(&summary)
+                        .font(regular(text::CAPTION))
+                        .color(*ON_SURFACE_VARIANT),
+                );
+                let button = quiet_button(ui, "Calibrate");
+                if button.clicked() {
+                    ctx.open_hdr_calibration = true;
+                }
+                ctx.links.push(("hdr-calibration-link", button.clone()));
+                button
+            })
+            .inner
+        });
+    }
     // PyroWave's 4:4:4 is a codec of its own.
     rows.when(!s.codec.is_pyrowave());
     setting_row(ui, s, rows, &["prefer_yuv444"], "4:4:4 full color", "Uses full 4:4:4 color detail so colored text and thin UI lines stay crisp. Needs more decoding power and PC support.", |ui, s| {

@@ -116,6 +116,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <PairingPakeVersion>1</PairingPakeVersion>\
              <SessionCiphers>7</SessionCiphers>\
              <LtrAckVersion>1</LtrAckVersion>\
+             <HdrCalibrationVersion>1</HdrCalibrationVersion>\
              </root>"
         ),
         "{paired}"
@@ -189,6 +190,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <PairingPakeVersion>1</PairingPakeVersion>\
              <SessionCiphers>7</SessionCiphers>\
              <LtrAckVersion>1</LtrAckVersion>\
+             <HdrCalibrationVersion>1</HdrCalibrationVersion>\
              </root>"
         ),
         "{unpaired}"

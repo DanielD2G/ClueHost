@@ -105,6 +105,10 @@ pub(super) fn problem_text(error: &anyhow::Error, recorded: Option<String>) -> S
 pub struct VirtualOptions {
     /// The peak brightness the display's EDID advertises for HDR.
     pub peak_nits: u32,
+    /// Optional client-calibrated HDR luminance volume (`min_millinits`, `peak_nits`,
+    /// `max_fall_nits`); when present, overrides the proportional defaults derived from
+    /// `peak_nits` in the virtual monitor's CTA-861.3 HDR Static Metadata block.
+    pub hdr_volume: Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume>,
     /// The GPU to render the display on; None leaves the choice to Windows.
     pub render_adapter: Option<RenderAdapter>,
     /// Finds `render_adapter` again after a driver restart or a GPU reset.
@@ -127,6 +131,7 @@ impl Default for VirtualOptions {
     fn default() -> Self {
         Self {
             peak_nits: 1000,
+            hdr_volume: None,
             render_adapter: None,
             render_resolver: None,
             joins: false,

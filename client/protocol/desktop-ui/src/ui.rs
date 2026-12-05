@@ -19,6 +19,7 @@ pub mod viewport_scale;
 pub mod feedback_hook;
 mod first_run;
 mod game;
+mod hdr_calibration;
 mod help;
 mod hero_stage;
 mod home;
@@ -242,6 +243,16 @@ pub struct Launcher {
     pub files: files::Files,
     /// The latency benchmark page's test and results (`crate::latency_bench`); app/launcher.rs feeds it.
     pub latency_bench: crate::latency_bench_state::Bench,
+    /// Per-display HDR calibration store (`hdr-calibration.json`).
+    pub hdr_calibration_store: nightjar_policy::hdr_calibration::CalibrationStore,
+    /// Active 3-step interactive HDR calibration wizard state.
+    pub hdr_calibration: nightjar_policy::hdr_calibration::CalibrationSession,
+    /// Normalized display id (`DisplayMatcher::id`) for the window's active monitor.
+    pub current_display_id: String,
+    /// Human-readable display name for the window's active monitor.
+    pub current_display_name: String,
+    /// True while SDL is presenting an active HDR swapchain for `Screen::HdrCalibration`.
+    pub hdr_calibration_output_hdr: bool,
     /// A short notice over the launcher, such as the game quitting after leaving its stream.
     toast: Option<(String, std::time::Instant)>,
     /// The PIN lock; None in tests that do not look at it.
@@ -364,6 +375,11 @@ impl Launcher {
             neural: Default::default(),
             files: Default::default(),
             latency_bench: Default::default(),
+            hdr_calibration_store: Default::default(),
+            hdr_calibration: Default::default(),
+            current_display_id: "default".into(),
+            current_display_name: String::new(),
+            hdr_calibration_output_hdr: false,
             toast: None,
             pin: None,
             wake_relay: WakeRelayView::default(),
@@ -377,6 +393,11 @@ impl Launcher {
             commands.push(Command::SaveSettings);
         }
         self.sync_look(&ctx, view.hosts);
+        if self.screen == Screen::HdrCalibration {
+            self.hdr_calibration_overlay(&ctx, &mut commands);
+            self.draw_toast(&ctx);
+            return commands;
+        }
         #[cfg(any(test, feature = "demo-library"))]
         if let Some(menu) = self.demo_menu {
             self.demo_stream_menu(ui, menu);
@@ -521,7 +542,7 @@ impl Launcher {
                             Screen::Help => self.help_page(ui, &view, &mut commands),
                             Screen::About => self.about_page(ui, &mut commands),
                             Screen::LatencyBenchmark => self.latency_benchmark_page(ui, &view, &mut commands),
-                            Screen::Home | Screen::Settings | Screen::HostSettings(_) | Screen::AppSettings(_) | Screen::ProfileSettings(_) => {}
+                            Screen::Home | Screen::Settings | Screen::HostSettings(_) | Screen::AppSettings(_) | Screen::ProfileSettings(_) | Screen::HdrCalibration => {}
                         }
                     });
                 }
@@ -625,6 +646,7 @@ impl Launcher {
             Screen::StreamHotkeys => tr("Stream hotkeys").to_owned(),
             Screen::About => tr("About").to_owned(),
             Screen::LatencyBenchmark => tr("Latency benchmark").to_owned(),
+            Screen::HdrCalibration => tr("HDR display calibration").to_owned(),
         };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
@@ -633,7 +655,7 @@ impl Launcher {
             // it from the destination of the same name in the row above.
             let said = match self.screen {
                 Screen::Apps(_) if self.trail.last().is_none_or(|(s, _)| *s == Screen::Hosts) => en("Back to PCs"),
-                Screen::Profiles | Screen::Controllers | Screen::Shortcuts | Screen::StreamHotkeys | Screen::About | Screen::LatencyBenchmark => en("Back to Settings"),
+                Screen::Profiles | Screen::Controllers | Screen::Shortcuts | Screen::StreamHotkeys | Screen::About | Screen::LatencyBenchmark | Screen::HdrCalibration => en("Back to Settings"),
                 _ => en("Back"),
             };
             let (slot, _) = ui.allocate_exact_size(Vec2::splat(chrome::BACK_SIZE), Sense::hover());

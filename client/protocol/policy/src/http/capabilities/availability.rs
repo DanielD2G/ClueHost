@@ -456,6 +456,7 @@ impl Evidence {
                 rubylight_protocol::session_cipher::MASK_AEAD_AUDIO_MIC,
             ),
             Feature::AckedLtr => self.serverinfo_version(self.ltr_ack_version),
+            Feature::HdrCalibration => self.serverinfo_version(self.hdr_calibration_version),
         }
     }
 

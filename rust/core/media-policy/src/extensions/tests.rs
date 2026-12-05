@@ -37,6 +37,7 @@ const ALL_ON: Offered = Offered {
     pake_pairing: true,
     session_ciphers: session_cipher::MASK_ALL,
     ltr_ack: true,
+    hdr_calibration: true,
 };
 
 #[test]
@@ -88,6 +89,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("PairingPakeVersion", "1"),
             ("SessionCiphers", "7"),
             ("LtrAckVersion", "1"),
+            ("HdrCalibrationVersion", "1"),
         ]
     );
     assert_eq!(

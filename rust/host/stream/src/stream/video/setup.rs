@@ -98,6 +98,11 @@ impl SessionThread<'_> {
         let SessionThread { h, s, .. } = *self;
         let config_version = h.config_version.load(Ordering::Acquire);
         let c = effective_config(&h, &s.launch)?;
+        if let Some(calibrated) = crate::stream::config::launch_hdr_calibration(&s.launch) {
+            // Seed the session's target display peak from the client's calibrated volume so
+            // HDR10+/dynamic metadata uses the calibrated display volume from frame 1.
+            s.record_display_caps(&calibrated.to_display_caps().encode());
+        }
         let timer = butterpollo_win_graphics::timing::Timer::new()?;
         let output = s
             .launch

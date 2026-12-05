@@ -258,6 +258,7 @@ pub fn activate(
             })
             .unwrap_or(1000)
             .clamp(400, 2000),
+        hdr_volume: None,
         render_adapter: crate::win_bridge::configured_render_adapter(&device_config),
         render_resolver: Some(crate::win_bridge::render_resolver(&device_config, None)),
         joins: false,

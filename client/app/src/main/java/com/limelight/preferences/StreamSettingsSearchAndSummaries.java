@@ -22,6 +22,7 @@ import com.limelight.binding.video.GpuDriverStore;
 import com.limelight.binding.video.PyroWaveDecoderRenderer;
 import com.limelight.ui.AppTheme;
 import com.limelight.ui.VideoScaling;
+import com.limelight.utils.HdrCalibrationStore;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -242,6 +243,11 @@ final class StreamSettingsSearchAndSummaries {
             } else if ("gpu_driver".equals(pref.getKey())) {
                 GpuDriverStore.Driver driver = GpuDriverStore.selected(activity);
                 value = driver == null ? fragment.getString(R.string.gpu_driver_system) : driver.name;
+            } else if (StreamSettings.HDR_CALIBRATION_KEY.equals(pref.getKey())) {
+                HdrCalibrationStore.Volume calibrated = HdrCalibrationStore.getForCurrentDisplay(activity);
+                value = calibrated == null
+                        ? fragment.getString(R.string.hdr_calibration_not_calibrated)
+                        : calibrated.summary();
             } else {
                 continue;
             }

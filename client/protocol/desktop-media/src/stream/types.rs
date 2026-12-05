@@ -94,6 +94,9 @@ pub struct LaunchPlan {
     pub confirm_replace: bool,
     /// The display's luminance for hosts other than Rubylight (`sdl::launch_luminance`).
     pub display_luminance: Option<nightjar_core::http::DisplayLuminance>,
+    /// Per-display HDR calibration volume (`rlHdrMinMillinits`, `rlHdrPeakNits`, `rlHdrMaxFallNits`),
+    /// sent when the host advertises `Feature::HdrCalibration` and used for `DisplayCaps` (0x5531).
+    pub hdr_calibration: Option<nightjar_policy::hdr_calibration::HdrCalibrationVolume>,
     /// The player set the bitrate in the stream menu: `settings` start at it with automatic
     /// bitrate off, and automatic quality does not turn automatic bitrate on for itself
     /// ([`Streaming::keep_manual_bitrate`]). Holds the settings' bitrate from before, which

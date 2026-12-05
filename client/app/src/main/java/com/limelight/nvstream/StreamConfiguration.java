@@ -5,6 +5,7 @@ import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.HostDisplayChoice;
 import com.limelight.utils.HdrBrightness;
+import com.limelight.utils.HdrCalibrationStore;
 
 public class StreamConfiguration {
     public static final int INVALID_APP_ID = 0;
@@ -46,6 +47,7 @@ public class StreamConfiguration {
     private boolean hdrStaticOnly;
     private boolean rateChange;
     private HdrBrightness displayLuminance;
+    private HdrCalibrationStore.Volume hdrCalibration;
     private int bitrate;
     // The bitrate is the automatic one: a new stream may time the link and start lower.
     private boolean probeFirstBitrate;
@@ -192,6 +194,12 @@ public class StreamConfiguration {
         /** The output's luminance for hosts that read it at launch; null leaves it to the host. */
         public StreamConfiguration.Builder setDisplayLuminance(HdrBrightness luminance) {
             config.displayLuminance = luminance;
+            return this;
+        }
+
+        /** Calibrated per-display HDR volume sent to capability-advertising hosts at launch. */
+        public StreamConfiguration.Builder setHdrCalibration(HdrCalibrationStore.Volume volume) {
+            config.hdrCalibration = volume;
             return this;
         }
 
@@ -373,6 +381,10 @@ public class StreamConfiguration {
 
     public HdrBrightness getDisplayLuminance() {
         return displayLuminance;
+    }
+
+    public HdrCalibrationStore.Volume getHdrCalibration() {
+        return hdrCalibration;
     }
 
     public int getMaxPacketSize() {

@@ -454,6 +454,7 @@ impl App {
         // And for the latency benchmark's decoders, which may decode on the old device.
         self.latency_bench.finish();
         self.launcher.latency_bench = self.latency_bench.state();
+        self.hdr_cal_painter.release();
         self.gui.release_renderer();
         // SAFETY: the renderer run() made, its textures freed, with no stream or launch using it.
         unsafe { crate::sdl::destroy_renderer(self.renderer) };
@@ -668,6 +669,7 @@ impl App {
         stream::pyrowave_mode::settings_probe_reset();
         self.latency_bench.finish();
         self.launcher.latency_bench = self.latency_bench.state();
+        self.hdr_cal_painter.release();
         self.gui.release_renderer();
         let old = self.renderer;
         let kind = sdl::renderer_name(old);
