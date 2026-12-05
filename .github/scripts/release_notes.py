@@ -37,11 +37,6 @@ def downloads(dist: Path, version: str) -> list[tuple[str, str]]:
         name = path.name
         if name == f'ClueHostSetup-{version}.exe':
             use = 'Install or update ClueHost on a Windows 10 or 11 PC with an NVIDIA GPU.'
-        elif name.endswith('.msi'):
-            use = ('Interim installer, the one inherited from Vibepollo. '
-                   'Install it only if you know you need it.')
-        elif name.startswith('ClueHost-app-') and name.endswith('.zip'):
-            use = 'The desktop app (`cluehost-app.exe`, `cluehostctl.exe`) for the interim installer.'
         elif name == 'SHA256SUMS.txt':
             use = 'SHA-256 of every file here, to check your download.'
         else:
@@ -52,8 +47,6 @@ def downloads(dist: Path, version: str) -> list[tuple[str, str]]:
 
 def compose(version: str, dist: Path, sums: Path, generated: str, signed: bool) -> str:
     rows = downloads(dist, version)
-    names = {name for name, _ in rows}
-    new_installer = f'ClueHostSetup-{version}.exe' in names
     lines = [
         f'ClueHost {version} is the Windows host for [Clue]({CLIENT_REPO}), the Android '
         f'game-streaming client. Based on {UPSTREAM}.',
@@ -71,30 +64,16 @@ def compose(version: str, dist: Path, sums: Path, generated: str, signed: bool) 
     lines += ['## Downloads', '', '| File | Use it for |', '|---|---|']
     lines += [f'| `{name}` | {use} |' for name, use in rows]
     lines += ['']
-    if new_installer:
-        lines += [
-            'Installs over earlier ClueHost releases and over a `tools/clue/install.sh` install in '
-            '`C:\\ClueHost`, keeping your settings and paired devices. Vibepollo can stay installed '
-            'next to it.',
-        ]
-    else:
-        lines += [
-            'This release ships the interim installer inherited from Vibepollo; ClueHost\'s own '
-            'installer replaces it in a later release.',
-        ]
-    lines += ['', '## Install', '']
-    if new_installer:
-        lines += [
-            f'1. Download `ClueHostSetup-{version}.exe` and run it. It asks for administrator rights '
-            'once, installs the host, the desktop app and the drivers, and starts `ClueHostService`.',
-            '2. Open **ClueHost** from the Start menu (it also waits in the tray).',
-        ]
-    else:
-        lines += [
-            '1. Run the `.msi`, then unzip the desktop app next to the installed host.',
-            '2. Open `cluehost-app.exe`.',
-        ]
     lines += [
+        'Installs over earlier ClueHost releases and over a `tools/clue/install.sh` install in '
+        '`C:\\ClueHost`, keeping your settings and paired devices. Vibepollo can stay installed '
+        'next to it.',
+        '',
+        '## Install',
+        '',
+        f'1. Download `ClueHostSetup-{version}.exe` and run it. It asks for administrator rights '
+        'once, installs the host, the desktop app and the drivers, and starts `ClueHostService`.',
+        '2. Open **ClueHost** from the Start menu (it also waits in the tray).',
         f'3. Pair: open [Clue]({CLIENT_REPO}) on the tablet (same network, which Windows must see '
         'as Private) and pick **ClueHost**. Clue shows a 4-digit PIN: type it on the app\'s '
         '**Pair** page with a name for the device.',

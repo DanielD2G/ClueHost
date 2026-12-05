@@ -16,7 +16,7 @@ How ClueHost is versioned, built and released. The same rules as the Clue client
   | Piece | How |
   |---|---|
   | Host (`sunshine.exe --version`, the web UI, the control pipe, and `ClueHostVersion` in `/serverinfo` for paired clients over HTTPS; `appversion` there is the GameStream protocol version and does not change) | [`cmake/prep/build_version.cmake`](../../cmake/prep/build_version.cmake) reads `VERSION.txt`; `BUILD_VERSION` overrides it |
-  | Windows file versions and the interim MSI | the numeric part, `X.Y.Z` |
+  | Windows file versions | the numeric part, `X.Y.Z` |
   | Desktop app and tools (`ui/`) | the `version` in each `ui/*/Cargo.toml`, kept equal to `VERSION.txt` (CI checks it); `cluehost-app.exe`'s file version shows the build version (`CLUEHOST_VERSION`, set by CI), and the app shows the host's version |
   | Installer (`ClueHostSetup-<version>.exe`) | `build.ps1 -Version`, which CI passes from the build version |
 
@@ -69,7 +69,8 @@ A published release is never replaced. To fix one, release the next version.
 The notes follow Clue's order:
 
 1. An intro line, with a link to Clue and the Vibepollo version ClueHost is based on.
-2. **Downloads**: a `File | Use it for` table.
+2. **Downloads**: a `File | Use it for` table with the two files a release ships,
+   `ClueHostSetup-<version>.exe` and `SHA256SUMS.txt`.
 3. One line on upgrading over earlier releases.
 4. **Install**: the steps, including pairing with Clue.
 5. **SHA-256**: the contents of `SHA256SUMS.txt`, which is also attached.
@@ -82,12 +83,10 @@ build gets a warning about SmartScreen at the top.
 
 ## The installer
 
-The release ships `ClueHostSetup-<version>.exe`, built by
-`packaging/windows/clue-setup/build.ps1` ([docs/clue/installer.md](installer.md)). Until that
-script is on `master`, the build falls back to the MSI inherited from Vibepollo
-(`ClueHost-<version>.msi`) plus the desktop app in `ClueHost-app-<version>-windows-x64.zip`.
-The choice is made in one place, the installer steps of `ci-windows.yml`; once ClueHostSetup is
-merged, delete the three "interim" steps there.
+A release ships one installer, `ClueHostSetup-<version>.exe`, built by
+`packaging/windows/clue-setup/build.ps1` ([docs/clue/installer.md](installer.md)) in the
+installer steps of `ci-windows.yml`, plus `SHA256SUMS.txt`. The MSI inherited from Vibepollo is
+no longer built or shipped.
 
 New binaries from the Rust workspace in `ui/` (for example `cluehost-xbox-mode.exe`) are built by
 `cargo build --workspace` with no CI change; the installer script decides what goes in the
@@ -104,8 +103,7 @@ Three places tell a user about a new release, all reading `DanielD2G/ClueHost`:
 | Desktop app, Maintenance page | `GET /releases/latest`, [`maintenance/releases.rs`](../../ui/cluehost-app/src/maintenance/releases.rs) | the latest final release when newer |
 
 Drafts are never announced. `0.1.0-rc.1 < 0.1.0-rc.2 < 0.1.0 < 0.1.1`. A release without the
-installer (for example one shipping only the interim MSI) is not announced by the host or the web
-UI. Updating the host from the client is studied separately (`docs/clue/host-update-study.md`).
+installer is not announced by the host or the web UI. Updating the host from the client is studied separately (`docs/clue/host-update-study.md`).
 
 ## Signing
 
