@@ -193,8 +193,10 @@ fn read_multi_sz(subkey: &str, value_name: &str) -> Option<Vec<String>> {
         .ok()
         .ok()?;
         let words: Vec<u16> = buf[..(size as usize).min(buf.len())]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         let list: Vec<String> = words
             .split(|c| *c == 0)
