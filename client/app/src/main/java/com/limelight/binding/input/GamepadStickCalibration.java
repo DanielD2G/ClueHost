@@ -161,7 +161,7 @@ public final class GamepadStickCalibration {
         return parseJson(raw);
     }
 
-    /** Persists calibration for the controller (and updates model fallback key). */
+    /** Persists calibration for the controller (writes shared model key only when descriptor is absent). */
     public void save(Context context, int vendorId, int productId, String name, String descriptor) {
         if (context == null) {
             return;
@@ -171,19 +171,25 @@ public final class GamepadStickCalibration {
             return;
         }
         SharedPreferences.Editor editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
-        editor.putString(storageKey(vendorId, productId, name, descriptor), json);
-        editor.putString(ControllerButtonMap.deviceKey(vendorId, productId, name), json);
+        if (descriptor != null && !descriptor.trim().isEmpty()) {
+            editor.putString(storageKey(vendorId, productId, name, descriptor), json);
+        } else {
+            editor.putString(ControllerButtonMap.deviceKey(vendorId, productId, name), json);
+        }
         editor.apply();
     }
 
-    /** Clears saved calibration for the controller. */
+    /** Clears saved calibration for the controller (clears shared model key only when descriptor is absent). */
     public static void clear(Context context, int vendorId, int productId, String name, String descriptor) {
         if (context == null) {
             return;
         }
         SharedPreferences.Editor editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
-        editor.remove(storageKey(vendorId, productId, name, descriptor));
-        editor.remove(ControllerButtonMap.deviceKey(vendorId, productId, name));
+        if (descriptor != null && !descriptor.trim().isEmpty()) {
+            editor.remove(storageKey(vendorId, productId, name, descriptor));
+        } else {
+            editor.remove(ControllerButtonMap.deviceKey(vendorId, productId, name));
+        }
         editor.apply();
     }
 
@@ -218,12 +224,22 @@ public final class GamepadStickCalibration {
     }
 
     /**
-     * Stateful sampler used by the calibration wizard to average rest-center readings and record
-     * full-circle outer min/max bounds for both analog sticks.
+     * Stateful sampler used by the calibration wizard to average a bounded settled resting window
+     * and record full-circle outer min/max bounds for both analog sticks.
      */
     public static final class Sampler {
-        private double sumLx, sumLy, sumRx, sumRy;
+        private static final int CENTER_WINDOW_SIZE = 16;
+        /** Motion jump above this resets the resting window so wake-up/nudge movement never poisons center. */
+        private static final float SETTLE_DELTA_THRESHOLD = 0.08f;
+
+        private final float[] winLx = new float[CENTER_WINDOW_SIZE];
+        private final float[] winLy = new float[CENTER_WINDOW_SIZE];
+        private final float[] winRx = new float[CENTER_WINDOW_SIZE];
+        private final float[] winRy = new float[CENTER_WINDOW_SIZE];
+        private int windowHead;
         private int centerSamples;
+        private float lastRestLx, lastRestLy, lastRestRx, lastRestRy;
+        private boolean hasLastRest;
         private float centerLx, centerLy, centerRx, centerRy;
         private boolean centerCaptured;
 
@@ -234,8 +250,8 @@ public final class GamepadStickCalibration {
         private boolean rangeSampled;
 
         public void reset() {
-            sumLx = sumLy = sumRx = sumRy = 0.0;
-            centerSamples = 0;
+            resetCenterWindow();
+            hasLastRest = false;
             centerLx = centerLy = centerRx = centerRy = 0f;
             centerCaptured = false;
             minLx = maxLx = minLy = maxLy = 0f;
@@ -243,16 +259,56 @@ public final class GamepadStickCalibration {
             rangeSampled = false;
         }
 
-        /** Adds a rest-position sample during Step 1. */
+        private void resetCenterWindow() {
+            windowHead = 0;
+            centerSamples = 0;
+        }
+
+        /**
+         * Adds a rest-position sample during Step 1 into a bounded settled window. Large stick
+         * deflections or sudden movement reset the window so wake-up nudges never skew center.
+         */
         public void addCenterSample(float lx, float ly, float rx, float ry) {
             if (!Float.isFinite(lx) || !Float.isFinite(ly) || !Float.isFinite(rx) || !Float.isFinite(ry)) {
                 return;
             }
-            sumLx += clampUnit(lx);
-            sumLy += clampUnit(ly);
-            sumRx += clampUnit(rx);
-            sumRy += clampUnit(ry);
-            centerSamples++;
+            float clx = clampUnit(lx);
+            float cly = clampUnit(ly);
+            float crx = clampUnit(rx);
+            float cry = clampUnit(ry);
+            if (Math.abs(clx) > MAX_CENTER_ABS || Math.abs(cly) > MAX_CENTER_ABS
+                    || Math.abs(crx) > MAX_CENTER_ABS || Math.abs(cry) > MAX_CENTER_ABS) {
+                resetCenterWindow();
+                hasLastRest = false;
+                return;
+            }
+            if (hasLastRest && (Math.abs(clx - lastRestLx) > SETTLE_DELTA_THRESHOLD
+                    || Math.abs(cly - lastRestLy) > SETTLE_DELTA_THRESHOLD
+                    || Math.abs(crx - lastRestRx) > SETTLE_DELTA_THRESHOLD
+                    || Math.abs(cry - lastRestRy) > SETTLE_DELTA_THRESHOLD)) {
+                resetCenterWindow();
+            }
+            lastRestLx = clx;
+            lastRestLy = cly;
+            lastRestRx = crx;
+            lastRestRy = cry;
+            hasLastRest = true;
+
+            winLx[windowHead] = clx;
+            winLy[windowHead] = cly;
+            winRx[windowHead] = crx;
+            winRy[windowHead] = cry;
+            windowHead = (windowHead + 1) % CENTER_WINDOW_SIZE;
+            if (centerSamples < CENTER_WINDOW_SIZE) {
+                centerSamples++;
+            }
+            double sumLx = 0.0, sumLy = 0.0, sumRx = 0.0, sumRy = 0.0;
+            for (int i = 0; i < centerSamples; i++) {
+                sumLx += winLx[i];
+                sumLy += winLy[i];
+                sumRx += winRx[i];
+                sumRy += winRy[i];
+            }
             centerLx = clampCenter((float) (sumLx / centerSamples));
             centerLy = clampCenter((float) (sumLy / centerSamples));
             centerRx = clampCenter((float) (sumRx / centerSamples));
@@ -262,7 +318,10 @@ public final class GamepadStickCalibration {
         /** Locks the averaged rest center and seeds outer range tracking at that center. */
         public void commitCenter(float fallbackLx, float fallbackLy, float fallbackRx, float fallbackRy) {
             if (centerSamples == 0) {
-                addCenterSample(fallbackLx, fallbackLy, fallbackRx, fallbackRy);
+                centerLx = clampCenter(fallbackLx);
+                centerLy = clampCenter(fallbackLy);
+                centerRx = clampCenter(fallbackRx);
+                centerRy = clampCenter(fallbackRy);
             }
             centerCaptured = true;
             minLx = maxLx = centerLx;

@@ -90,6 +90,7 @@ public final class StartRadialWheelState {
     private Sector lastCommittedSector;
     private long disconnectDeadlineMs;
     private int dpadMask;
+    private boolean countdownCanceledByStart;
 
     private static final int DPAD_UP = 1;
     private static final int DPAD_DOWN = 1 << 1;
@@ -132,6 +133,7 @@ public final class StartRadialWheelState {
         if (phase == Phase.DISCONNECT_COUNTDOWN) {
             if (!repeat) {
                 cancelDisconnectCountdown();
+                countdownCanceledByStart = true;
                 phase = Phase.SWALLOW_UNTIL_UP;
                 owner = candidate;
             }
@@ -228,6 +230,13 @@ public final class StartRadialWheelState {
         return StartUpAction.PASS;
     }
 
+    /** Returns true once if the most recent Start press canceled an active disconnect countdown. */
+    public synchronized boolean consumeCountdownCanceledByStart() {
+        boolean canceled = countdownCanceledByStart;
+        countdownCanceledByStart = false;
+        return canceled;
+    }
+
     /**
      * Updates the highlighted sector from raw joystick coordinates ({@code x} right positive,
      * {@code y} down positive as in Android {@link android.view.MotionEvent}).
@@ -235,7 +244,7 @@ public final class StartRadialWheelState {
      * @return true if the selected sector changed.
      */
     public synchronized boolean updateFromStick(float x, float y) {
-        if (phase != Phase.WHEEL_OPEN) {
+        if (phase != Phase.WHEEL_OPEN || dpadMask != 0) {
             return false;
         }
         int next = sectorForStick(x, y, selectedSector);

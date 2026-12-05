@@ -113,6 +113,11 @@ public final class StreamMenuDvrSection {
         return known && state == RECORDING;
     }
 
+    /** Whether Stream DVR is actively armed, recording, or saving on the host (can accept Save Clip). */
+    public boolean isActive() {
+        return known && (state == ARMED || state == RECORDING || state == SAVING);
+    }
+
     /** A card was chosen: what it asks the host, or why the host cannot take it now. UI thread. */
     public void choose(StreamMenu.Item item) {
         Row[] rows = rows();

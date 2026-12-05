@@ -581,6 +581,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         KeyEvent startHeldDown;
         boolean usbStartDown;
         boolean usbStartTapping;
+        boolean usbWheelSwallowB;
         Runnable usbStartTapEnd;
         public int mouseEmulationLastInputMap;
         public boolean mouseEmulationFixedStepHeld;
@@ -635,6 +636,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             }
             usbStartDown = false;
             usbStartTapping = false;
+            usbWheelSwallowB = false;
         }
 
         public void sendControllerArrival() {}

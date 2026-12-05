@@ -10,9 +10,17 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.preference.PreferenceManager;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.FrameLayout;
 
 import com.limelight.nvstream.http.HardwareMetrics;
+import com.limelight.ui.OverlayDragController;
 import com.limelight.ui.OverlayDragMath;
+import com.limelight.ui.OverlayPlacement;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import org.junit.After;
 import org.junit.Test;
@@ -203,5 +211,102 @@ public class PerformanceHudConfigTest {
         int[] projected = OverlayDragMath.toPixels(free.normX, free.normY, portraitSafe, overlayW, overlayH);
         assertTrue(projected[0] >= portraitSafe.left && projected[0] + overlayW <= portraitSafe.right);
         assertTrue(projected[1] >= portraitSafe.top && projected[1] + overlayH <= portraitSafe.bottom);
+    }
+
+    @Test
+    public void explicitStandardStyleOverridesLegacyPresetAndPersistsFlag() {
+        PerformanceHudConfig def = PerformanceHudConfig.defaults();
+        assertTrue(def.isDefaultContentPresentation());
+        assertFalse(def.styleCustomized);
+
+        PerformanceHudConfig explicitStd = def.withStyle(PerformanceHudConfig.Style.STANDARD);
+        assertTrue(explicitStd.styleCustomized);
+        assertFalse("Explicit Standard selection must not fall back to legacy preset",
+                explicitStd.isDefaultContentPresentation());
+
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context());
+        SharedPreferences.Editor editor = prefs.edit();
+        explicitStd.save(editor);
+        editor.commit();
+
+        PerformanceHudConfig reloaded = PerformanceHudConfig.load(prefs);
+        assertEquals(PerformanceHudConfig.Style.STANDARD, reloaded.style);
+        assertTrue(reloaded.styleCustomized);
+        assertFalse(reloaded.isDefaultContentPresentation());
+
+        PerformanceHudConfig backToLegacy = reloaded.withoutStyleCustomization();
+        assertFalse(backToLegacy.styleCustomized);
+        assertTrue(backToLegacy.isDefaultContentPresentation());
+    }
+
+    @Test
+    public void dragControllerPreservesCustomPositionHandlesRtlAndReplaysDownBeforeUpOnTap() {
+        FrameLayout parent = new FrameLayout(context());
+        View overlay = new View(context());
+        parent.addView(overlay, new FrameLayout.LayoutParams(200, 60));
+        parent.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY));
+        parent.layout(0, 0, 1000, 600);
+        overlay.layout(10, 10, 210, 70);
+
+        List<Integer> untrackedActions = new ArrayList<>();
+        float[] committed = { -1f, -1f };
+        boolean[] customActive = { false };
+
+        OverlayDragController controller = new OverlayDragController(overlay, parent, null,
+                new OverlayDragController.Callback() {
+                    @Override public boolean allowVerticalScrollFirst() { return false; }
+                    @Override public void onDragCommitted(float normX, float normY) {
+                        committed[0] = normX;
+                        committed[1] = normY;
+                        customActive[0] = true;
+                    }
+                    @Override public boolean onUntrackedTouch(View view, MotionEvent event) {
+                        untrackedActions.add(event.getActionMasked());
+                        return true;
+                    }
+                });
+
+        // 1. Non-drag tap replays matched ACTION_DOWN + ACTION_UP (never orphan ACTION_UP)
+        MotionEvent tapDown = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 50f, 30f, 0);
+        MotionEvent tapUp = MotionEvent.obtain(0, 20, MotionEvent.ACTION_UP, 51f, 31f, 0);
+        assertTrue(controller.onTouch(overlay, tapDown));
+        assertTrue(controller.onTouch(overlay, tapUp));
+        tapDown.recycle();
+        tapUp.recycle();
+        assertEquals(java.util.Arrays.asList(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), untrackedActions);
+
+        // 2. Real drag engages isDragging(), skips OverlayPlacement, commits normalized coords cleanly
+        Runnable detach = OverlayPlacement.attach(overlay, parent, null, () -> OverlayPlacement.Corner.TOP_LEFT,
+                null, () -> controller.isDragging() || customActive[0]);
+        MotionEvent dragDown = MotionEvent.obtain(100, 100, MotionEvent.ACTION_DOWN, 50f, 30f, 0);
+        MotionEvent dragMove = MotionEvent.obtain(100, 120, MotionEvent.ACTION_MOVE, 350f, 230f, 0);
+        MotionEvent dragUp = MotionEvent.obtain(100, 140, MotionEvent.ACTION_UP, 350f, 230f, 0);
+        assertTrue(controller.onTouch(overlay, dragDown));
+        assertTrue(controller.onTouch(overlay, dragMove));
+        assertTrue(controller.isDragging());
+        int draggedLeft = ((FrameLayout.LayoutParams) overlay.getLayoutParams()).leftMargin;
+        assertTrue("Overlay moved horizontally during drag", draggedLeft > 100);
+        // Global layout during drag must not snap back to corner
+        parent.getViewTreeObserver().dispatchOnGlobalLayout();
+        assertEquals(draggedLeft, ((FrameLayout.LayoutParams) overlay.getLayoutParams()).leftMargin);
+        assertTrue(controller.onTouch(overlay, dragUp));
+        assertFalse(controller.isDragging());
+        assertTrue(customActive[0]);
+        assertTrue(committed[0] > 0.2f);
+        // Global layout after commit must keep custom position without fighting corner placement
+        parent.getViewTreeObserver().dispatchOnGlobalLayout();
+        assertEquals(draggedLeft, ((FrameLayout.LayoutParams) overlay.getLayoutParams()).leftMargin);
+        dragDown.recycle();
+        dragMove.recycle();
+        dragUp.recycle();
+        detach.run();
+
+        // 3. RTL layout maps physical left offset to marginEnd so left edge stays at physical X
+        parent.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        assertTrue(OverlayDragController.applyNormalizedPosition(overlay, parent, 0.5f, 0.5f, 10));
+        FrameLayout.LayoutParams rtlParams = (FrameLayout.LayoutParams) overlay.getLayoutParams();
+        assertEquals(0, rtlParams.getMarginStart());
+        assertEquals(rtlParams.leftMargin, rtlParams.getMarginEnd());
     }
 }

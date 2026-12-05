@@ -33,6 +33,7 @@ import com.limelight.binding.input.GamepadStickCalibration;
 import com.limelight.binding.input.driver.AbstractController;
 import com.limelight.binding.input.driver.UsbDriverListener;
 import com.limelight.binding.input.driver.UsbDriverService;
+import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.ui.NightjarActivity;
 import com.limelight.ui.StickCalibrationView;
 import com.limelight.ui.TopAppBar;
@@ -68,6 +69,7 @@ public class StickCalibrationActivity extends NightjarActivity
 
     private int currentStep = STEP_CENTER;
     private float rawLx, rawLy, rawRx, rawRy;
+    private int lastHat;
     private boolean hasSignal;
 
     private boolean usbBound;
@@ -325,10 +327,14 @@ public class StickCalibrationActivity extends NightjarActivity
         float calRx = preview.normalizeRightX(rawRx);
         float calRy = preview.normalizeRightY(rawRy);
 
-        float cLx = currentStep == STEP_RANGE ? sampler.centerLx() : savedCalibration.leftX.center;
-        float cLy = currentStep == STEP_RANGE ? sampler.centerLy() : savedCalibration.leftY.center;
-        float cRx = currentStep == STEP_RANGE ? sampler.centerRx() : savedCalibration.rightX.center;
-        float cRy = currentStep == STEP_RANGE ? sampler.centerRy() : savedCalibration.rightY.center;
+        float cLx = currentStep == STEP_RANGE ? sampler.centerLx()
+                : (sampler.centerSampleCount() > 0 ? sampler.centerLx() : savedCalibration.leftX.center);
+        float cLy = currentStep == STEP_RANGE ? sampler.centerLy()
+                : (sampler.centerSampleCount() > 0 ? sampler.centerLy() : savedCalibration.leftY.center);
+        float cRx = currentStep == STEP_RANGE ? sampler.centerRx()
+                : (sampler.centerSampleCount() > 0 ? sampler.centerRx() : savedCalibration.rightX.center);
+        float cRy = currentStep == STEP_RANGE ? sampler.centerRy()
+                : (sampler.centerSampleCount() > 0 ? sampler.centerRy() : savedCalibration.rightY.center);
 
         float minLx = currentStep == STEP_RANGE ? sampler.minLx() : savedCalibration.leftX.min;
         float maxLx = currentStep == STEP_RANGE ? sampler.maxLx() : savedCalibration.leftX.max;
@@ -368,12 +374,51 @@ public class StickCalibrationActivity extends NightjarActivity
             return super.dispatchGenericMotionEvent(event);
         }
         selectInputDevice(dev);
+        int hat = ControllerTestModel.hatFlags(event.getAxisValue(MotionEvent.AXIS_HAT_X),
+                event.getAxisValue(MotionEvent.AXIS_HAT_Y));
+        if (hat != lastHat) {
+            moveFocusForHat(hat & ~lastHat);
+            lastHat = hat;
+        }
         float lx = event.getAxisValue(MotionEvent.AXIS_X);
         float ly = event.getAxisValue(MotionEvent.AXIS_Y);
         float rx = layout.rightStickX != -1 ? event.getAxisValue(layout.rightStickX) : 0f;
         float ry = layout.rightStickY != -1 ? event.getAxisValue(layout.rightStickY) : 0f;
         recordSample(lx, ly, rx, ry);
         return true;
+    }
+
+    private void moveFocusForHat(int newlyPressed) {
+        int direction;
+        if ((newlyPressed & ControllerPacket.UP_FLAG) != 0) direction = View.FOCUS_UP;
+        else if ((newlyPressed & ControllerPacket.DOWN_FLAG) != 0) direction = View.FOCUS_DOWN;
+        else if ((newlyPressed & ControllerPacket.LEFT_FLAG) != 0) direction = View.FOCUS_LEFT;
+        else if ((newlyPressed & ControllerPacket.RIGHT_FLAG) != 0) direction = View.FOCUS_RIGHT;
+        else return;
+        View focused = getCurrentFocus();
+        if (focused == null) {
+            getWindow().getDecorView().requestFocus(direction);
+            return;
+        }
+        View next = focused.focusSearch(direction);
+        if (next != null) {
+            next.requestFocus(direction);
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getRepeatCount() == 0
+                && (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_A
+                || event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER)) {
+            View focused = getCurrentFocus();
+            if (focused != null && focused.isClickable()) {
+                focused.performClick();
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
@@ -396,6 +441,9 @@ public class StickCalibrationActivity extends NightjarActivity
                                       float leftTrigger, float rightTrigger) {
         handler.post(() -> {
             if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            if (usbController == null || usbController.getControllerId() != controllerId) {
                 return;
             }
             recordSample(leftStickX, leftStickY, rightStickX, rightStickY);

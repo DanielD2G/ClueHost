@@ -39,12 +39,17 @@ public final class OverlayDragController {
 
     private boolean tracking;
     private boolean dragging;
+    private MotionEvent pendingDown;
     private float downRawX;
     private float downRawY;
     private float startViewX;
     private float startViewY;
     private float lastNormX;
     private float lastNormY;
+
+    public boolean isDragging() {
+        return dragging;
+    }
 
     public OverlayDragController(View overlay, ViewGroup parent,
                                  OverlaySnapGuideView guideView, Callback callback) {
@@ -65,13 +70,18 @@ public final class OverlayDragController {
         }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                recyclePendingDown();
                 tracking = true;
                 dragging = false;
                 downRawX = event.getRawX();
                 downRawY = event.getRawY();
                 startViewX = overlay.getLeft();
                 startViewY = overlay.getTop();
-                return !(callback != null && callback.allowVerticalScrollFirst());
+                if (callback != null && callback.allowVerticalScrollFirst()) {
+                    return false;
+                }
+                pendingDown = MotionEvent.obtain(event);
+                return true;
             case MotionEvent.ACTION_MOVE: {
                 if (!tracking) {
                     return false;
@@ -85,12 +95,14 @@ public final class OverlayDragController {
                         // so vertical scrolling remains natural.
                         if (Math.abs(dx) > touchSlop * 1.5f && Math.abs(dx) > Math.abs(dy) * 1.25f) {
                             dragging = true;
+                            recyclePendingDown();
                             overlay.getParent().requestDisallowInterceptTouchEvent(true);
                         } else {
                             return false;
                         }
                     } else if (Math.hypot(dx, dy) > touchSlop) {
                         dragging = true;
+                        recyclePendingDown();
                     } else {
                         return true;
                     }
@@ -110,21 +122,44 @@ public final class OverlayDragController {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
                 boolean wasDragging = dragging;
+                boolean isUp = event.getActionMasked() == MotionEvent.ACTION_UP;
+                MotionEvent savedDown = pendingDown;
+                pendingDown = null;
                 tracking = false;
                 dragging = false;
                 if (guideView != null) {
                     guideView.hideGuides();
                 }
                 if (wasDragging) {
+                    if (savedDown != null) savedDown.recycle();
                     if (callback != null) {
                         callback.onDragCommitted(lastNormX, lastNormY);
                     }
                     return true;
                 }
+                if (savedDown != null) {
+                    boolean handled = false;
+                    try {
+                        if (isUp && callback != null) {
+                            callback.onUntrackedTouch(v, savedDown);
+                            handled = callback.onUntrackedTouch(v, event);
+                        }
+                    } finally {
+                        savedDown.recycle();
+                    }
+                    return handled;
+                }
                 return callback != null && callback.onUntrackedTouch(v, event);
             }
             default:
                 return dragging;
+        }
+    }
+
+    private void recyclePendingDown() {
+        if (pendingDown != null) {
+            pendingDown.recycle();
+            pendingDown = null;
         }
     }
 
@@ -153,18 +188,22 @@ public final class OverlayDragController {
             return;
         }
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) overlay.getLayoutParams();
+        boolean rtl = ViewCompat.getLayoutDirection(parent) == ViewCompat.LAYOUT_DIRECTION_RTL;
         int leftMargin = Math.max(0, x - parent.getPaddingLeft());
         int topMargin = Math.max(0, y - parent.getPaddingTop());
+        int start = rtl ? 0 : leftMargin;
+        int end = rtl ? leftMargin : 0;
         int gravity = Gravity.TOP | Gravity.LEFT;
         if (params.gravity != gravity || params.leftMargin != leftMargin || params.topMargin != topMargin
+                || params.getMarginStart() != start || params.getMarginEnd() != end
                 || params.rightMargin != 0 || params.bottomMargin != 0) {
             params.gravity = gravity;
+            params.setMarginStart(start);
+            params.setMarginEnd(end);
             params.leftMargin = leftMargin;
             params.topMargin = topMargin;
             params.rightMargin = 0;
             params.bottomMargin = 0;
-            params.setMarginStart(leftMargin);
-            params.setMarginEnd(0);
             overlay.setLayoutParams(params);
         }
     }

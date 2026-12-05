@@ -24,6 +24,7 @@ final class GameRadialWheel implements ControllerHandler.RadialWheelHost {
     private final Game game;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final StartRadialWheelState state = new StartRadialWheelState();
+    private final Object holdTimerLock = new Object();
     private RadialQuickWheelView view;
     private Runnable pendingHoldRunnable;
 
@@ -112,22 +113,33 @@ final class GameRadialWheel implements ControllerHandler.RadialWheelHost {
     public StartRadialWheelState.StartDownAction onStartDown(Object owner, boolean repeat) {
         StartRadialWheelState.StartDownAction action = state.onStartDown(isEnabled(), owner, repeat);
         if (action == StartRadialWheelState.StartDownAction.HOLD_START) {
-            cancelHoldTimer();
-            Runnable hold = () -> {
-                pendingHoldRunnable = null;
-                if (!isEnabled()) {
-                    state.dismiss(true);
-                    return;
-                }
-                if (state.onHoldExpired(owner)) {
-                    openWheelUi();
+            Runnable hold = new Runnable() {
+                @Override
+                public void run() {
+                    synchronized (holdTimerLock) {
+                        if (pendingHoldRunnable != this) {
+                            return;
+                        }
+                        pendingHoldRunnable = null;
+                    }
+                    if (!isEnabled()) {
+                        state.dismiss(true);
+                        return;
+                    }
+                    if (state.onHoldExpired(owner)) {
+                        openWheelUi();
+                    }
                 }
             };
-            pendingHoldRunnable = hold;
-            mainHandler.postDelayed(hold, StartRadialWheelState.HOLD_DELAY_MS);
-        } else if (state.phase() == StartRadialWheelState.Phase.SWALLOW_UNTIL_UP && view != null
-                && view.getVisibility() == View.VISIBLE) {
-            // Start press canceled an active disconnect countdown.
+            synchronized (holdTimerLock) {
+                if (pendingHoldRunnable != null) {
+                    mainHandler.removeCallbacks(pendingHoldRunnable);
+                }
+                pendingHoldRunnable = hold;
+                mainHandler.postDelayed(hold, StartRadialWheelState.HOLD_DELAY_MS);
+            }
+        } else if (state.consumeCountdownCanceledByStart()) {
+            // Start press canceled an active disconnect countdown (safe from any controller thread).
             cancelDisconnectTimer();
             hideView();
         }
@@ -240,7 +252,7 @@ final class GameRadialWheel implements ControllerHandler.RadialWheelHost {
             if (view == null || !state.isWheelOpen()) {
                 return;
             }
-            boolean dvrActive = game.streamDvr != null;
+            boolean dvrActive = game.streamDvr != null && game.streamDvr.isActive();
             boolean micMuted = game.conn != null && game.conn.isMicrophoneMuted();
             view.refreshDefaultLabels(dvrActive, micMuted);
             view.setSelectedSector(state.selectedSector());
@@ -291,7 +303,7 @@ final class GameRadialWheel implements ControllerHandler.RadialWheelHost {
                     game.keyboardInput.sendMenuShortcut(KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_G);
                     break;
                 case MIC_OR_CLIP:
-                    if (game.streamDvr != null) {
+                    if (game.streamDvr != null && game.streamDvr.isActive()) {
                         game.streamDvr.choose(StreamMenu.Item.SAVE_CLIP);
                     } else {
                         game.menuActions.toggleMicrophoneMuteFromWheel();
@@ -322,10 +334,12 @@ final class GameRadialWheel implements ControllerHandler.RadialWheelHost {
     }
 
     private void cancelHoldTimer() {
-        Runnable hold = pendingHoldRunnable;
-        if (hold != null) {
-            mainHandler.removeCallbacks(hold);
-            pendingHoldRunnable = null;
+        synchronized (holdTimerLock) {
+            Runnable hold = pendingHoldRunnable;
+            if (hold != null) {
+                mainHandler.removeCallbacks(hold);
+                pendingHoldRunnable = null;
+            }
         }
     }
 

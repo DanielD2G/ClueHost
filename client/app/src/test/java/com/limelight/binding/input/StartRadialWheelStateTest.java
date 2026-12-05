@@ -140,6 +140,35 @@ public class StartRadialWheelStateTest {
     }
 
     @Test
+    public void stickJitterDoesNotWipeActiveDigitalDpadSelection() {
+        StartRadialWheelState state = new StartRadialWheelState();
+        Object pad = new Object();
+        state.onStartDown(true, pad, false);
+        state.onHoldExpired(pad);
+
+        assertTrue(state.updateFromDpadKey(true, false, false, false, true));
+        assertEquals(StartRadialWheelState.Sector.CONTROL_CENTER.index, state.selectedSector());
+        // Analog stick resting at (0, 0) or jittering must not overwrite held digital D-pad selection.
+        assertFalse(state.updateFromStick(0f, 0f));
+        assertFalse(state.updateFromStick(0.05f, 0.03f));
+        assertEquals(StartRadialWheelState.Sector.CONTROL_CENTER.index, state.selectedSector());
+    }
+
+    @Test
+    public void startPressCancelingDisconnectCountdownSetsAtomicConsumeFlag() {
+        StartRadialWheelState state = new StartRadialWheelState();
+        Object pad = new Object();
+        state.startDisconnectCountdown(5000L);
+
+        assertEquals(StartRadialWheelState.StartDownAction.SWALLOW, state.onStartDown(true, pad, false));
+        assertFalse(state.isDisconnectCountdownActive());
+        assertTrue(state.consumeCountdownCanceledByStart());
+        assertFalse(state.consumeCountdownCanceledByStart());
+        assertEquals(StartRadialWheelState.StartUpAction.SWALLOW, state.onStartUp(pad));
+        assertEquals(StartRadialWheelState.Phase.IDLE, state.phase());
+    }
+
+    @Test
     public void disconnectCountdownTracksRemainingTimeCanCancelAndCompletesAtTwoSeconds() {
         StartRadialWheelState state = new StartRadialWheelState();
         long t0 = 10_000L;

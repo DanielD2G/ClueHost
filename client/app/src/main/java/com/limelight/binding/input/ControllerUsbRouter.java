@@ -346,12 +346,21 @@ final class ControllerUsbRouter {
                             }
                         }
                         if ((buttons & ControllerPacket.B_FLAG) != 0) {
+                            context.usbWheelSwallowB = true;
                             wheel.onButtonWhileOverlayVisible(android.view.KeyEvent.KEYCODE_BUTTON_B, true);
                         }
                     } else if ((buttons & ControllerPacket.B_FLAG) != 0) {
+                        context.usbWheelSwallowB = true;
                         wheel.onButtonWhileOverlayVisible(android.view.KeyEvent.KEYCODE_BUTTON_B, true);
                     }
                     return;
+                }
+                if (context.usbWheelSwallowB) {
+                    if ((buttons & ControllerPacket.B_FLAG) != 0) {
+                        buttons &= ~ControllerPacket.B_FLAG;
+                    } else {
+                        context.usbWheelSwallowB = false;
+                    }
                 }
                 if (context.usbStartTapping) {
                     buttons |= ControllerPacket.PLAY_FLAG;
@@ -359,15 +368,28 @@ final class ControllerUsbRouter {
                         Runnable endTap = new Runnable() {
                             @Override
                             public void run() {
-                                synchronized (context) {
-                                    if (context.usbStartTapEnd != this) return;
-                                    context.usbStartTapEnd = null;
-                                    context.usbStartTapping = false;
+                                synchronized (context.usbSendLock) {
+                                    int rawButtons;
+                                    float lsX, lsY, rsX, rsY, lt, rt;
+                                    synchronized (context) {
+                                        if (context.usbStartTapEnd != this) {
+                                            return;
+                                        }
+                                        context.usbStartTapEnd = null;
+                                        context.usbStartTapping = false;
+                                        if (handler.stopped || handler.usbDeviceContexts.get(controllerId) != context) {
+                                            return;
+                                        }
+                                        rawButtons = context.lastRawButtons;
+                                        lsX = context.lastRawLeftStickX;
+                                        lsY = context.lastRawLeftStickY;
+                                        rsX = context.lastRawRightStickX;
+                                        rsY = context.lastRawRightStickY;
+                                        lt = context.lastRawLeftTrigger;
+                                        rt = context.lastRawRightTrigger;
+                                    }
+                                    reportUsbControllerState(controllerId, rawButtons, lsX, lsY, rsX, rsY, lt, rt);
                                 }
-                                reportUsbControllerState(controllerId, context.lastRawButtons,
-                                        context.lastRawLeftStickX, context.lastRawLeftStickY,
-                                        context.lastRawRightStickX, context.lastRawRightStickY,
-                                        context.lastRawLeftTrigger, context.lastRawRightTrigger);
                             }
                         };
                         context.usbStartTapEnd = endTap;

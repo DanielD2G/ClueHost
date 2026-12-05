@@ -100,7 +100,23 @@ public class GamepadStickCalibrationTest {
     }
 
     @Test
-    public void persistenceSavesLoadsByDescriptorFallsBackByModelAndResets() {
+    public void wakeUpMotionBeforeCaptureDoesNotPoisonSettledRestCenter() {
+        GamepadStickCalibration.Sampler sampler = new GamepadStickCalibration.Sampler();
+        // User nudges stick hard to wake the controller during Step 1, then lets go to rest at (+0.05, -0.04)
+        sampler.addCenterSample(0.92f, -0.80f, 0f, 0f);
+        sampler.addCenterSample(0.45f, -0.35f, 0f, 0f);
+        sampler.addCenterSample(0.18f, -0.14f, 0f, 0f);
+        sampler.addCenterSample(0.05f, -0.04f, 0f, 0f);
+        sampler.addCenterSample(0.06f, -0.04f, 0f, 0f);
+        sampler.addCenterSample(0.04f, -0.04f, 0f, 0f);
+
+        sampler.commitCenter(0f, 0f, 0f, 0f);
+        assertEquals(0.05f, sampler.centerLx(), 0.005f);
+        assertEquals(-0.04f, sampler.centerLy(), 0.005f);
+    }
+
+    @Test
+    public void persistenceIsolatesPerDescriptorUnitsAndSupportsModelKeyForUsb() {
         GamepadStickCalibration cal = new GamepadStickCalibration(
                 new GamepadStickCalibration.Axis(0.06f, -0.88f, 0.92f),
                 new GamepadStickCalibration.Axis(-0.04f, -0.90f, 0.86f),
@@ -116,15 +132,23 @@ public class GamepadStickCalibrationTest {
         assertEquals(-0.88f, exact.leftX.min, 1e-4f);
         assertEquals(0.92f, exact.leftX.max, 1e-4f);
 
-        // USB/model fallback when descriptor is null
-        GamepadStickCalibration modelFallback = GamepadStickCalibration.load(
-                context(), 0x054c, 0x0ce6, "DualSense Wireless Controller", null);
-        assertTrue(modelFallback.isCalibrated());
-        assertEquals(-0.04f, modelFallback.leftY.center, 1e-4f);
+        // Second physical unit of the same model ("desc-b") must NOT inherit unit A's drift offset
+        GamepadStickCalibration otherUnit = GamepadStickCalibration.load(
+                context(), 0x054c, 0x0ce6, "DualSense Wireless Controller", "desc-b");
+        assertFalse(otherUnit.isCalibrated());
+
+        // Descriptor-less USB driver calibration saves and loads via model key cleanly
+        cal.save(context(), 0x054c, 0x0ce6, null, null);
+        GamepadStickCalibration usbLoaded = GamepadStickCalibration.load(
+                context(), 0x054c, 0x0ce6, null, null);
+        assertTrue(usbLoaded.isCalibrated());
+        assertEquals(-0.04f, usbLoaded.leftY.center, 1e-4f);
 
         GamepadStickCalibration.clear(context(), 0x054c, 0x0ce6, "DualSense Wireless Controller", "desc-a");
-        GamepadStickCalibration afterReset = GamepadStickCalibration.load(
-                context(), 0x054c, 0x0ce6, "DualSense Wireless Controller", "desc-a");
-        assertFalse(afterReset.isCalibrated());
+        GamepadStickCalibration.clear(context(), 0x054c, 0x0ce6, null, null);
+        assertFalse(GamepadStickCalibration.load(
+                context(), 0x054c, 0x0ce6, "DualSense Wireless Controller", "desc-a").isCalibrated());
+        assertFalse(GamepadStickCalibration.load(
+                context(), 0x054c, 0x0ce6, null, null).isCalibrated());
     }
 }

@@ -31,6 +31,7 @@ import java.util.Map;
  */
 public final class PerformanceHudConfig {
     public static final String PREF_STYLE = "performance_overlay_style";
+    public static final String PREF_STYLE_CUSTOMIZED = "performance_overlay_style_customized";
     public static final String PREF_METRICS_MASK = "performance_overlay_metrics_mask";
     public static final String PREF_HDR_CONTRAST = "performance_overlay_hdr_contrast";
     public static final String PREF_CUSTOM_POS_ENABLED = "performance_overlay_custom_pos_enabled";
@@ -124,6 +125,7 @@ public final class PerformanceHudConfig {
     }
 
     public final Style style;
+    public final boolean styleCustomized;
     public final int metricsMask;
     public final boolean hdrContrast;
     public final boolean customPositionEnabled;
@@ -132,7 +134,14 @@ public final class PerformanceHudConfig {
 
     public PerformanceHudConfig(Style style, int metricsMask, boolean hdrContrast,
                                 boolean customPositionEnabled, float customNormX, float customNormY) {
+        this(style, style != null && style != Style.STANDARD, metricsMask, hdrContrast,
+                customPositionEnabled, customNormX, customNormY);
+    }
+
+    public PerformanceHudConfig(Style style, boolean styleCustomized, int metricsMask, boolean hdrContrast,
+                                boolean customPositionEnabled, float customNormX, float customNormY) {
         this.style = style != null ? style : Style.STANDARD;
+        this.styleCustomized = styleCustomized || this.style != Style.STANDARD;
         this.metricsMask = sanitizeMask(metricsMask);
         this.hdrContrast = hdrContrast;
         this.customPositionEnabled = customPositionEnabled;
@@ -141,7 +150,7 @@ public final class PerformanceHudConfig {
     }
 
     public static PerformanceHudConfig defaults() {
-        return new PerformanceHudConfig(Style.STANDARD, ALL_METRICS, false, false, 0f, 0f);
+        return new PerformanceHudConfig(Style.STANDARD, false, ALL_METRICS, false, false, 0f, 0f);
     }
 
     public static PerformanceHudConfig load(Context context) {
@@ -150,16 +159,18 @@ public final class PerformanceHudConfig {
 
     public static PerformanceHudConfig load(SharedPreferences prefs) {
         Style style = Style.parse(prefs.getString(PREF_STYLE, Style.STANDARD.key));
+        boolean styleCustomized = prefs.getBoolean(PREF_STYLE_CUSTOMIZED, style != Style.STANDARD);
         int mask = sanitizeMask(prefs.getInt(PREF_METRICS_MASK, ALL_METRICS));
         boolean hdr = prefs.getBoolean(PREF_HDR_CONTRAST, false);
         boolean customPos = prefs.getBoolean(PREF_CUSTOM_POS_ENABLED, false);
         float nx = clamp01(prefs.getFloat(PREF_CUSTOM_POS_X, 0f));
         float ny = clamp01(prefs.getFloat(PREF_CUSTOM_POS_Y, 0f));
-        return new PerformanceHudConfig(style, mask, hdr, customPos, nx, ny);
+        return new PerformanceHudConfig(style, styleCustomized, mask, hdr, customPos, nx, ny);
     }
 
     public void save(SharedPreferences.Editor editor) {
         editor.putString(PREF_STYLE, style.key);
+        editor.putBoolean(PREF_STYLE_CUSTOMIZED, styleCustomized);
         editor.putInt(PREF_METRICS_MASK, metricsMask);
         editor.putBoolean(PREF_HDR_CONTRAST, hdrContrast);
         editor.putBoolean(PREF_CUSTOM_POS_ENABLED, customPositionEnabled);
@@ -182,31 +193,36 @@ public final class PerformanceHudConfig {
     }
 
     public boolean isDefaultContentPresentation() {
-        return style == Style.STANDARD && metricsMask == ALL_METRICS;
+        return !styleCustomized && metricsMask == ALL_METRICS;
     }
 
     public PerformanceHudConfig withStyle(Style nextStyle) {
-        return new PerformanceHudConfig(nextStyle, metricsMask, hdrContrast,
+        return new PerformanceHudConfig(nextStyle, true, metricsMask, hdrContrast,
+                customPositionEnabled, customNormX, customNormY);
+    }
+
+    public PerformanceHudConfig withoutStyleCustomization() {
+        return new PerformanceHudConfig(Style.STANDARD, false, metricsMask, hdrContrast,
                 customPositionEnabled, customNormX, customNormY);
     }
 
     public PerformanceHudConfig withMetric(int flag, boolean enabled) {
         int next = enabled ? (metricsMask | flag) : (metricsMask & ~flag);
-        return new PerformanceHudConfig(style, next, hdrContrast,
+        return new PerformanceHudConfig(style, styleCustomized, next, hdrContrast,
                 customPositionEnabled, customNormX, customNormY);
     }
 
     public PerformanceHudConfig withHdrContrast(boolean enabled) {
-        return new PerformanceHudConfig(style, metricsMask, enabled,
+        return new PerformanceHudConfig(style, styleCustomized, metricsMask, enabled,
                 customPositionEnabled, customNormX, customNormY);
     }
 
     public PerformanceHudConfig withCustomPosition(float normX, float normY) {
-        return new PerformanceHudConfig(style, metricsMask, hdrContrast, true, normX, normY);
+        return new PerformanceHudConfig(style, styleCustomized, metricsMask, hdrContrast, true, normX, normY);
     }
 
     public PerformanceHudConfig withoutCustomPosition() {
-        return new PerformanceHudConfig(style, metricsMask, hdrContrast, false, 0f, 0f);
+        return new PerformanceHudConfig(style, styleCustomized, metricsMask, hdrContrast, false, 0f, 0f);
     }
 
     /**

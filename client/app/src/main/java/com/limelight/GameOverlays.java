@@ -311,7 +311,15 @@ final class GameOverlays {
         }
         boolean positionReset = hudConfig.customPositionEnabled && !next.customPositionEnabled;
         hudConfig = next;
-        DualScreen.saveSettings(game, next::save);
+        if (next.styleCustomized && isDebugOverlay()) {
+            game.overlayMode = PerformanceOverlay.MODE_COMPACT;
+            DualScreen.saveSettings(game, editor -> {
+                next.save(editor);
+                editor.putString("performance_overlay_mode", game.overlayMode);
+            });
+        } else {
+            DualScreen.saveSettings(game, next::save);
+        }
         styledMicro = null;
         styledHudStyle = null;
         styledHdrContrast = null;
@@ -365,7 +373,16 @@ final class GameOverlays {
     private void setPerformanceOverlayMode(String mode) {
         game.overlayMode = PerformanceOverlay.normalizeMode(mode);
         String saved = game.overlayMode;
-        DualScreen.saveSettings(game, editor -> editor.putString("performance_overlay_mode", saved));
+        if (hudConfig != null && hudConfig.styleCustomized) {
+            hudConfig = hudConfig.withoutStyleCustomization();
+            PerformanceHudConfig cleared = hudConfig;
+            DualScreen.saveSettings(game, editor -> {
+                editor.putString("performance_overlay_mode", saved);
+                cleared.save(editor);
+            });
+        } else {
+            DualScreen.saveSettings(game, editor -> editor.putString("performance_overlay_mode", saved));
+        }
         game.performanceOverlayScroll.scrollTo(0, 0);
         updatePerformanceOverlay();
         // The compact line leaves the host's hardware readings out; the other modes poll them.
@@ -377,17 +394,19 @@ final class GameOverlays {
         int opacity = Math.max(PerformanceOverlay.OPACITY_MIN, Math.min(100, percent));
         game.prefConfig.overlayOpacity = opacity;
         DualScreen.saveSettings(game, editor -> editor.putInt("performance_overlay_opacity", opacity));
-        styleOverlay(PerformanceOverlay.MODE_MICRO.equals(game.overlayMode));
+        boolean customHud = hudConfig != null && !hudConfig.isDefaultContentPresentation() && !isDebugOverlay();
+        styleOverlay(PerformanceOverlay.MODE_MICRO.equals(game.overlayMode), customHud);
     }
 
     /**
      * Micro's smaller box (tighter padding, tabular figures) and the opacity: the panel's alpha scaled by it, the text by
      * less (PerformanceOverlay.textAlpha). The corner, its margin and the cutout insets stay as they are.
      */
-    private void styleOverlay(boolean micro) {
+    private void styleOverlay(boolean micro, boolean customHud) {
         if (game.performanceOverlayScroll == null || game.performanceOverlayView == null) return;
         int opacity = game.prefConfig != null ? game.prefConfig.overlayOpacity : PerformanceOverlay.OPACITY_DEFAULT;
-        PerformanceHudConfig.Style hudStyle = hudConfig != null ? hudConfig.style : PerformanceHudConfig.Style.STANDARD;
+        PerformanceHudConfig.Style hudStyle = customHud && hudConfig != null
+                ? hudConfig.style : PerformanceHudConfig.Style.STANDARD;
         boolean hdrContrast = hudConfig != null && hudConfig.hdrContrast;
         if (Boolean.valueOf(micro).equals(styledMicro) && hudStyle == styledHudStyle
                 && Boolean.valueOf(hdrContrast).equals(styledHdrContrast) && opacity == styledOpacity) {
@@ -471,37 +490,45 @@ final class GameOverlays {
     void attachOverlayPlacement(android.view.ViewGroup parent) {
         detachPerformanceOverlay();
         int customMargin = Math.round(10f * game.performanceOverlayScroll.getResources().getDisplayMetrics().density);
+        java.util.function.BooleanSupplier customOrDragging = () ->
+                (dragController != null && dragController.isDragging())
+                        || (hudConfig != null && hudConfig.customPositionEnabled && game.externalPresentation == null);
         detachOverlayPlacement = com.limelight.ui.OverlayPlacement.attach(game.performanceOverlayScroll, parent,
-                this::collectOverlayObstacles, () -> game.overlayCorner, spot -> {
-                    if (hudConfig != null && hudConfig.customPositionEnabled && game.externalPresentation == null) {
-                        com.limelight.ui.OverlayDragController.applyNormalizedPosition(
-                                game.performanceOverlayScroll, parent, hudConfig.customNormX, hudConfig.customNormY, customMargin);
-                        alignOverlayText(hudConfig.customNormX > 0.65f
-                                ? com.limelight.ui.OverlayPlacement.Spot.TOP_END
-                                : com.limelight.ui.OverlayPlacement.Spot.TOP_START);
-                    } else {
-                        alignOverlayText(spot);
-                    }
-                });
+                this::collectOverlayObstacles, () -> game.overlayCorner, this::alignOverlayText, customOrDragging);
         customPosParent = parent;
         customPosParentLayoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
-            if (hudConfig != null && hudConfig.customPositionEnabled && game.externalPresentation == null) {
-                com.limelight.ui.OverlayDragController.applyNormalizedPosition(
-                        game.performanceOverlayScroll, parent, hudConfig.customNormX, hudConfig.customNormY, customMargin);
+            if ((r - l) == (or - ol) && (b - t) == (ob - ot)) {
+                return;
             }
+            applyCustomOverlayPositionIfNeeded(parent, customMargin);
         };
         parent.addOnLayoutChangeListener(customPosParentLayoutListener);
         // New statistics change the overlay's size, and its corner moves it; the hint follows both after the
         // layout that says where the overlay went, so the two never sit on each other.
         attachedOverlayScroll = game.performanceOverlayScroll;
         overlayLayoutListener = (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            if (hudConfig != null && hudConfig.customPositionEnabled && game.externalPresentation == null) {
-                com.limelight.ui.OverlayDragController.applyNormalizedPosition(
-                        game.performanceOverlayScroll, parent, hudConfig.customNormX, hudConfig.customNormY, customMargin);
+            if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                applyCustomOverlayPositionIfNeeded(parent, customMargin);
             }
             placeStreamMenuHint();
         };
         game.performanceOverlayScroll.addOnLayoutChangeListener(overlayLayoutListener);
+        applyCustomOverlayPositionIfNeeded(parent, customMargin);
+    }
+
+    private void applyCustomOverlayPositionIfNeeded(android.view.ViewGroup parent, int marginPx) {
+        if (hudConfig == null || !hudConfig.customPositionEnabled || game.externalPresentation != null) {
+            return;
+        }
+        if (dragController != null && dragController.isDragging()) {
+            return;
+        }
+        if (com.limelight.ui.OverlayDragController.applyNormalizedPosition(
+                game.performanceOverlayScroll, parent, hudConfig.customNormX, hudConfig.customNormY, marginPx)) {
+            alignOverlayText(hudConfig.customNormX > 0.65f
+                    ? com.limelight.ui.OverlayPlacement.Spot.TOP_END
+                    : com.limelight.ui.OverlayPlacement.Spot.TOP_START);
+        }
     }
 
     // Lines of different widths hug the side the overlay sits on. Set only when the side changes.
@@ -518,10 +545,9 @@ final class GameOverlays {
         // Micro is Compact's line without its labels: it shows, waits and is described as Compact does.
         boolean micro = PerformanceOverlay.MODE_MICRO.equals(game.overlayMode);
         boolean compact = micro || PerformanceOverlay.MODE_COMPACT.equals(game.overlayMode);
-        styleOverlay(micro);
-        boolean customHud = hudConfig != null && !hudConfig.isDefaultContentPresentation()
-                && latestSnapshot != null && !isDebugOverlay();
-        if (customHud) {
+        boolean customHud = hudConfig != null && !hudConfig.isDefaultContentPresentation() && !isDebugOverlay();
+        styleOverlay(micro, customHud);
+        if (customHud && latestSnapshot != null) {
             HardwareMetrics fresh = SystemClock.uptimeMillis() < hardwareMetricsFreshUntil ? hardwareMetrics : null;
             boolean deviceInfo = hudConfig.style == PerformanceHudConfig.Style.STANDARD
                     && game.prefConfig != null && game.prefConfig.compactOverlayDeviceInfo;
