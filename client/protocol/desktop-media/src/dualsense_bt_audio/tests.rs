@@ -293,14 +293,24 @@ fn macos_bt_hid_selection_filters_bus_serial_pid_and_collection() {
 
     // Never selects USB endpoints.
     assert_eq!(
-        select_bt_hid_path(&[usb_ds.clone()], SONY_VENDOR_ID, DUALSENSE_PRODUCT_ID, Some("AA:BB:CC:DD:EE:FF")),
+        select_bt_hid_path(
+            &[usb_ds.clone()],
+            SONY_VENDOR_ID,
+            DUALSENSE_PRODUCT_ID,
+            Some("AA:BB:CC:DD:EE:FF"),
+        ),
         None
     );
 
     // Prefers Generic Desktop Gamepad collection and matches normalized serial across punctuation/case.
     assert_eq!(
         select_bt_hid_path(
-            &[usb_ds.clone(), bt_ds_vendor.clone(), bt_ds_pad.clone(), bt_edge.clone()],
+            &[
+                usb_ds.clone(),
+                bt_ds_vendor.clone(),
+                bt_ds_pad.clone(),
+                bt_edge.clone(),
+            ],
             SONY_VENDOR_ID,
             DUALSENSE_PRODUCT_ID,
             Some("AA:BB:CC:DD:EE:FF"),
@@ -380,7 +390,10 @@ fn prepare_runs_before_probe_on_worker_and_failure_aborts_without_probing() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!failed.alive(), "failed prepare stops the worker cleanly");
-    assert!(rx.try_recv().is_err(), "failed prepare must not send probe write");
+    assert!(
+        rx.try_recv().is_err(),
+        "failed prepare must not send probe write"
+    );
     assert_eq!(drains.load(Ordering::Relaxed), 0);
 
     // Successful prepare runs before probe and drains even while idle.

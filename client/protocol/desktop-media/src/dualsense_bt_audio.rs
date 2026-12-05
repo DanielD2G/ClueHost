@@ -527,9 +527,7 @@ impl Output for Hid {
         let mut scratch = [0u8; 128];
         for _ in 0..MAX_DRAIN {
             // SAFETY: an open `SDL_hid_device`; `timeout_ms = 0` is strictly non-blocking.
-            let n = unsafe {
-                SDL_hid_read_timeout(self.0, scratch.as_mut_ptr(), scratch.len(), 0)
-            };
+            let n = unsafe { SDL_hid_read_timeout(self.0, scratch.as_mut_ptr(), scratch.len(), 0) };
             if n <= 0 {
                 break;
             }
@@ -616,8 +614,12 @@ unsafe fn open_macos_bt_fallback(pad: *mut SDL_Gamepad) -> *mut SDL_hid_device {
         }
     }
 
-    let Some(path) = select_bt_hid_path(&candidates, target_vid, target_pid, target_serial.as_deref())
-    else {
+    let Some(path) = select_bt_hid_path(
+        &candidates,
+        target_vid,
+        target_pid,
+        target_serial.as_deref(),
+    ) else {
         return std::ptr::null_mut();
     };
     let Ok(c_path) = CString::new(path) else {
@@ -735,7 +737,9 @@ fn run(mut output: impl Output, mut player: Player, probe: [u8; REPORT_BYTES], s
         return;
     }
     if !output.write(&probe) {
-        eprintln!("nightjar: controller speaker over Bluetooth: the controller took no audio report");
+        eprintln!(
+            "nightjar: controller speaker over Bluetooth: the controller took no audio report"
+        );
         return;
     }
     output.drain();
