@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClueHost · Option 0 (current)</title>
+<!--
+Option 0: faithful rebuild of the CURRENT ClueHost native app (DroidDeck-style layout).
+Structure: 92px icon-only rail (logo, Pair/Apps/Settings/Logs/Maintenance, status dot), caption glyphs top-right.
+Pair = status chip + big hero title + subtitle + device glyph, PAIRED DEVICES section, grouped rows, Unpair all.
+Settings = big title + pill tabs + search button, section headers + grouped rows.
+Deviations: pending-request state is shown inline in the hero (the real app uses a full-screen PIN view).
+Emojis: none. Tokens: only identity.md variables. Fonts: system Segoe UI Variable (Segoe UI fallback).
+-->
+<style>
+:root{
+ --bg:#0A0B0D;--surface:#121417;--surface-variant:#1A1D22;--line:#262A31;--line2:#343A43;
+ --text:#F2F4F7;--text-dim:#9AA3AF;--accent:#1A9FFF;--accent-2:#1487DB;--on-accent:#03111F;
+ --good:#4CD37F;--warning:#FFB547;--error:#FF8A80;
+ --selected:rgba(26,159,255,.14);--highlight:rgba(26,159,255,.10);--tab-hover:rgba(26,159,255,.16);
+ --menu-border:rgba(26,159,255,.22);--danger-line:rgba(255,138,128,.45);--hover:rgba(255,255,255,.05);
+ --hover-strong:rgba(255,255,255,.07);--shadow:rgba(0,0,0,.55);
+ --font-display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+ --font-text:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+ --ease:cubic-bezier(.2,.8,.2,1);
+}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font-family:var(--font-text);min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:16px;gap:14px;overflow-x:hidden}
+svg{fill:currentColor;display:block}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
+.preview{width:min(1440px,100%);display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-dim);background:var(--surface);border:1px dashed var(--line2);border-radius:10px;padding:8px 12px}
+.preview b{letter-spacing:1.5px;text-transform:uppercase;font-size:11px}
+.preview button{border:1px solid var(--line2);background:var(--surface-variant);border-radius:8px;padding:5px 12px;font-size:12px;color:var(--text);transition:all .2s var(--ease)}
+.preview button.on{border-color:var(--accent);background:var(--selected)}
+.frame{width:min(1440px,100%);height:900px;background:var(--bg);border:1px solid var(--line);border-radius:10px;display:flex;overflow:hidden;position:relative}
+.rail{width:92px;flex:none;background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:16px 0 28px}
+.logo{width:42px;height:42px;border-radius:50%;background:#e8eaed;color:#2a2e35;display:grid;place-items:center;box-shadow:0 0 0 3px #6b7078;margin-bottom:26px}
+.logo svg{width:30px;height:30px}
+.rail-item{width:74px;height:74px;border-radius:14px;display:grid;place-items:center;color:var(--text-dim);margin-bottom:13px;transition:background .2s var(--ease),color .2s var(--ease)}
+.rail-item:hover{background:var(--hover)}
+.rail-item.sel{background:var(--selected);color:var(--accent)}
+.rail-item svg{width:30px;height:30px}
+.rail-sp{flex:1}
+.dot{width:14px;height:14px;border-radius:50%;background:var(--good);display:inline-block;flex:none}
+.dot.err{background:var(--error)}.dot.warn{background:var(--warning)}
+.main{flex:1;min-width:0;position:relative;overflow:hidden}
+.caps{position:absolute;top:0;right:0;display:flex;z-index:5}
+.caps button{width:68px;height:56px;display:grid;place-items:center;color:var(--text);transition:background .2s}
+.caps button:hover{background:var(--hover-strong)}
+.caps svg{width:20px;height:20px}
+.page{position:absolute;inset:0;padding:48px 60px 32px 62px;overflow:auto;display:none}
+.page.show{display:block}
+.chip{display:inline-flex;align-items:center;gap:10px;height:40px;padding:0 16px;background:var(--surface-variant);border:1px solid var(--line2);border-radius:10px;font-size:17px;font-weight:500}
+.chip .dot{width:12px;height:12px}
+.hero{display:flex;justify-content:space-between;align-items:flex-start;margin-top:22px;gap:24px}
+.hero h1{font-family:var(--font-display);font-size:50px;line-height:1.1;font-weight:700;letter-spacing:-.5px}
+.hero p{font-size:23px;color:var(--text-dim);margin-top:14px;font-weight:300}
+.glyph{width:108px;height:108px;border-radius:50%;background:var(--surface-variant);border:1px solid var(--line2);display:grid;place-items:center;color:var(--text-dim);flex:none;margin-top:-4px;position:relative}
+.glyph svg{width:50px;height:50px}
+.glyph.pend{color:var(--accent);border-color:var(--accent)}
+.glyph.pend::after{content:"";position:absolute;inset:-18px;border-radius:50%;border:1px solid var(--menu-border);animation:pulse 2s ease-out infinite}
+@keyframes pulse{from{transform:scale(.85);opacity:1}to{transform:scale(1.15);opacity:0}}
+.glyph.live{color:var(--good)}
+.pin{display:flex;gap:14px;margin-top:22px;align-items:center;flex-wrap:wrap}
+.pin input{width:64px;height:64px;border-radius:12px;background:var(--surface-variant);border:1px solid var(--line2);color:var(--text);font:600 28px var(--font-display);text-align:center;outline:none}
+.pin input:focus{border:2px solid var(--accent)}
+.btn{height:46px;padding:0 22px;border-radius:12px;display:inline-flex;align-items:center;gap:10px;font-size:17px;font-weight:700;border:1px solid var(--line2);background:var(--surface-variant);transition:all .2s var(--ease)}
+.btn svg{width:22px;height:22px}
+.btn:hover{background:var(--hover-strong)}
+.btn.pri{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.pri:hover{background:var(--accent-2)}
+.btn.danger{color:var(--error);border-color:var(--danger-line)}
+.btn.danger:hover{background:var(--hover)}
+.section{display:flex;align-items:center;gap:16px;margin:56px 0 12px;font-size:15px;font-weight:600;letter-spacing:2px;text-transform:uppercase;color:var(--text-dim)}
+.section.tight{margin-top:30px}
+.section i{flex:1;height:1px;background:var(--line)}
+.section span.c{letter-spacing:0;font-size:15px}
+.group{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.row{display:flex;align-items:center;gap:16px;padding:16px 22px;min-height:78px;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.tile{width:56px;height:56px;border-radius:12px;background:var(--surface-variant);display:grid;place-items:center;color:var(--text-dim);flex:none}
+.tile.on{background:var(--selected);color:var(--accent)}
+.tile svg{width:30px;height:30px}
+.dname{flex:1;min-width:0;font-size:21px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip.s{height:36px;font-size:16px;padding:0 14px;gap:9px;border-radius:10px}
+.chip.s .dot{width:11px;height:11px}
+.ibtn{width:56px;height:56px;border-radius:12px;border:1px solid var(--line2);background:var(--surface-variant);display:grid;place-items:center;transition:background .2s}
+.ibtn:hover{background:var(--hover-strong)}
+.ibtn svg{width:26px;height:26px}
+.menu{position:absolute;right:0;top:62px;min-width:190px;background:var(--surface-variant);border:1px solid var(--menu-border);border-radius:12px;padding:6px;box-shadow:0 18px 48px var(--shadow);z-index:20;display:none;text-align:left}
+.menu.open{display:block;animation:mo .18s var(--ease)}
+@keyframes mo{from{transform:scale(.94);opacity:0}to{transform:none;opacity:1}}
+.mi{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border-radius:8px;font-size:15px;white-space:nowrap;text-align:left}
+.mi:hover{background:var(--hover-strong)}.mi.dg{color:var(--error)}.mi svg{width:20px;height:20px}
+.mi .ck{margin-left:auto;color:var(--accent);width:18px;height:18px}
+.relw{position:relative}
+.foot{display:flex;justify-content:flex-end;margin-top:20px;position:relative}
+.pop{position:absolute;right:0;bottom:60px;width:340px;background:var(--surface-variant);border:1.5px solid var(--error);border-radius:12px;padding:16px;box-shadow:0 18px 48px var(--shadow);display:none;z-index:20}
+.pop.open{display:block;animation:mo .18s var(--ease)}
+.pop p{font-size:15px;margin-bottom:12px}
+.pop div{display:flex;justify-content:flex-end;gap:6px}
+.pop button{padding:8px 14px;border-radius:8px;font-weight:700;font-size:15px}
+.pop button:hover{background:var(--hover-strong)}.pop .d{color:var(--error)}
+.empty{display:none;flex-direction:column;align-items:center;margin-top:70px}
+.empty .glyph{margin:0 0 30px}
+.empty h3{font:700 27px var(--font-display)}
+.empty p{color:var(--text-dim);font-size:19px;margin-top:14px;font-weight:300}
+.offline .devs{display:none}.offline .empty{display:flex}
+.shead{display:flex;align-items:center;gap:16px;margin-top:-4px}
+.shead h1{font:700 40px var(--font-display);margin-right:6px}
+.tabs{display:flex;gap:16px;flex:1;flex-wrap:wrap}
+.tab{height:62px;padding:0 38px;border-radius:31px;background:var(--surface-variant);border:1px solid var(--line2);font-size:20px;font-weight:600;color:var(--text-dim);position:relative;transition:all .2s var(--ease)}
+.tab:hover{color:var(--text);background:var(--tab-hover)}
+.tab.sel{border-color:var(--accent);background:var(--selected);color:var(--text)}
+.tab.sel::after{content:"";position:absolute;left:50%;bottom:7px;width:34px;height:3px;border-radius:2px;background:var(--accent);transform:translateX(-50%)}
+.sbtn{width:78px;height:78px;border-radius:14px;background:var(--surface-variant);border:1px solid var(--line2);display:grid;place-items:center;flex:none}
+.sbtn svg{width:32px;height:32px}
+.sbtn:hover{background:var(--hover-strong)}
+.sfield{display:none;align-items:center;gap:12px;height:62px;padding:0 18px;border-radius:14px;background:var(--surface-variant);border:2px solid var(--accent);flex:1}
+.sfield input{flex:1;background:none;border:0;outline:0;color:var(--text);font:inherit;font-size:19px;min-width:0}
+.sfield svg{width:26px;height:26px;color:var(--text-dim)}
+.searching .tabs{display:none}.searching .sfield{display:flex}
+.srow{align-items:center}
+.sl{flex:1;min-width:0}
+.sl b{display:block;font-size:20px;font-weight:600}
+.sl span{display:block;font-size:15.5px;color:var(--text-dim);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sel-f{min-width:224px;height:66px;padding:0 20px;border-radius:12px;background:var(--surface-variant);border:1px solid var(--line2);display:flex;align-items:center;justify-content:space-between;gap:14px;font-size:18px;font-weight:600;position:relative;flex:none;transition:border-color .2s;cursor:pointer}
+.sel-f:hover{border-color:var(--accent)}
+.sel-f>svg{width:24px;height:24px;color:var(--text-dim)}
+.sel-f .menu{top:72px;left:0;right:auto;font-weight:500;min-width:100%}
+.txt{width:246px;height:66px;border-radius:12px;background:var(--surface-variant);border:1px solid var(--line2);color:var(--text);font:500 18px var(--font-text);padding:0 20px;text-align:right;outline:0;flex:none}
+.txt.l{text-align:left;width:360px}
+.txt:focus{border:2px solid var(--accent)}
+.tg{width:78px;height:46px;border-radius:23px;background:var(--surface-variant);border:1px solid var(--line2);position:relative;flex:none;transition:background .2s var(--ease)}
+.tg::after{content:"";position:absolute;top:6px;left:7px;width:32px;height:32px;border-radius:50%;background:var(--text-dim);transition:all .2s var(--ease)}
+.tg.on{background:var(--accent);border-color:var(--accent)}
+.tg.on::after{left:35px;background:var(--bg)}
+.nomatch{color:var(--text-dim);font-size:18px;text-align:center;margin-top:60px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:900px){.rail{width:64px}.rail-item{width:50px;height:50px}.page{padding:48px 20px}.hero h1{font-size:32px}.tab{padding:0 16px;height:46px}.shead{flex-wrap:wrap}.sel-f,.txt,.txt.l{min-width:0;width:150px}.glyph{display:none}.caps{display:none}}
+</style></head><body>
+
+<div class="preview"><b>Preview state</b>
+<button data-s="idle" class="on">Idle</button><button data-s="pending">Pending request</button><button data-s="stream">Streaming</button><button data-s="offline">Offline</button>
+<span style="margin-left:auto">Outside the product UI. Rail clicks switch Pair / Settings.</span></div>
+
+<div class="frame" id="frame">
+ <nav class="rail">
+  <div class="logo"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm-1 2.1V11L6 6.2A8 8 0 0111 4.1zM4.1 11h6.8L6.200 6A8 8 0 004.100 11zM13 4.1A8 8 0 0117.800 6L13 11zM19.900 11H13l4.800-4.800A8 8 0 0119.900 11zM4.100 13h6.800L6.200 18A8 8 0 014.100 13zM13 13h6.900A8 8 0 0118 17.800zM11 13v6.900A8 8 0 016.200 18zM13 13l4.800 4.800A8 8 0 0113 19.900z"/></svg></div>
+  <button class="rail-item sel" data-p="pair" title="Pair"><svg viewBox="0 0 24 24"><path d="M11 17H7q-2.075 0-3.537-1.463T2 12t1.463-3.537T7 7h4v2H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h8v2zm5 4v-2h4q1.25 0 2.125-.875T20 12t-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12t-1.463 3.538T17 17z"/></svg></button>
+  <button class="rail-item" title="Apps"><svg viewBox="0 0 24 24"><path d="M4.588 19.413Q4 18.825 4 18t.588-1.412T6 16t1.413.588T8 18t-.587 1.413T6 20t-1.412-.587m6 0Q10 18.825 10 18t.588-1.412T12 16t1.413.588T14 18t-.587 1.413T12 20t-1.412-.587m6 0Q16 18.825 16 18t.588-1.412T18 16t1.413.588T20 18t-.587 1.413T18 20t-1.412-.587m-12-6Q4 12.825 4 12t.588-1.412T6 10t1.413.588T8 12t-.587 1.413T6 14t-1.412-.587m6 0Q10 12.825 10 12t.588-1.412T12 10t1.413.588T14 12t-.587 1.413T12 14t-1.412-.587m6 0Q16 12.825 16 12t.588-1.412T18 10t1.413.588T20 12t-.587 1.413T18 14t-1.412-.587m-12-6Q4 6.825 4 6t.588-1.412T6 4t1.413.588T8 6t-.587 1.413T6 8t-1.412-.587m6 0Q10 6.825 10 6t.588-1.412T12 4t1.413.588T14 6t-.587 1.413T12 8t-1.412-.587m6 0Q16 6.825 16 6t.588-1.412T18 4t1.413.588T20 6t-.587 1.413T18 8t-1.412-.587"/></svg></button>
+  <button class="rail-item" data-p="settings" title="Settings"><svg viewBox="0 0 24 24"><path d="m9.25 22l-.4-3.2q-.325-.125-.612-.3t-.563-.375L4.7 19.375l-2.75-4.75l2.575-1.95Q4.5 12.5 4.5 12.338v-.675q0-.163.025-.338L1.95 9.375l2.75-4.75l2.975 1.25q.275-.2.575-.375t.6-.3l.4-3.2h5.5l.4 3.2q.325.125.613.3t.562.375l2.975-1.25l2.75 4.75l-2.575 1.95q.025.175.025.338v.674q0 .163-.05.338l2.575 1.95l-2.75 4.75l-2.95-1.25q-.275.2-.575.375t-.6.3l-.4 3.2zm2.8-6.5q1.45 0 2.475-1.025T15.55 12t-1.025-2.475T12.05 8.5q-1.475 0-2.488 1.025T8.55 12t1.013 2.475t2.487 1.025"/></svg></button>
+  <button class="rail-item" title="Logs"><svg viewBox="0 0 24 24"><path d="M8 18h8v-2H8zm0-4h8v-2H8zm-2 8q-.825 0-1.412-.587T4 20V4q0-.825.588-1.412T6 2h8l6 6v12q0 .825-.587 1.413T18 22zm7-13h5l-5-5z"/></svg></button>
+  <button class="rail-item" title="Maintenance"><svg viewBox="0 0 24 24"><path d="m17.15 20.7l-6.05-6.1q-.5.2-1.012.3T9 15q-2.5 0-4.25-1.75T3 9q0-.9.25-1.712t.7-1.538L7.6 9.4l1.8-1.8l-3.65-3.65q.725-.45 1.538-.7T9 3q2.5 0 4.25 1.75T15 9q0 .575-.1 1.088t-.3 1.012l6.1 6.05q.3.3.3.725t-.3.725l-2.1 2.1q-.3.3-.725.3t-.725-.3"/></svg></button>
+  <div class="rail-sp"></div><span class="dot" id="rdot"></span>
+ </nav>
+ <div class="main">
+  <div class="caps">
+   <button title="Minimize"><svg viewBox="0 0 24 24"><path d="M5 13v-2h14v2z"/></svg></button>
+   <button title="Maximize"><svg viewBox="0 0 24 24"><path d="M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h14q.825 0 1.413.588T21 5v14q0 .825-.587 1.413T19 21zm0-2h14V5H5z"/></svg></button>
+   <button title="Close"><svg viewBox="0 0 24 24"><path d="M6.4 19L5 17.6l5.6-5.6L5 6.4L6.4 5l5.6 5.6L17.6 5L19 6.4L13.4 12l5.6 5.6l-1.4 1.4l-5.6-5.6z"/></svg></button>
+  </div>
+
+  <section class="page show" id="pair">
+   <span class="chip"><span class="dot" id="cdot"></span><span id="clabel">PC-DE-PRUEBA</span></span>
+   <div class="hero"><div><h1 id="ht">Waiting for a request</h1><p id="hs">Open Clue on your tablet and pick this PC.</p>
+     <div class="pin" id="pinrow" style="display:none"><input maxlength="1" inputmode="numeric"><input maxlength="1" inputmode="numeric"><input maxlength="1" inputmode="numeric"><input maxlength="1" inputmode="numeric">
+      <button class="btn pri" id="pairbtn"><svg viewBox="0 0 24 24"><path d="M11 17H7q-2.075 0-3.537-1.463T2 12t1.463-3.537T7 7h4v2H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h8v2zm5 4v-2h4q1.25 0 2.125-.875T20 12t-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12t-1.463 3.538T17 17z"/></svg>Pair</button>
+      <button class="btn" id="notnow">Not now</button></div></div>
+    <div class="glyph" id="glyph"><svg id="gsvg" viewBox="0 0 24 24"></svg></div></div>
+   <div class="section"><span>Paired devices</span><i></i><span class="c" id="cnt">3</span></div>
+   <div class="devs">
+    <div class="group" id="devlist"></div>
+    <div class="foot"><div class="pop" id="pop"><p>Unpair all devices? They will need to pair again.</p><div><button id="pc">Cancel</button><button class="d" id="pu">Unpair all</button></div></div>
+     <button class="btn danger" id="unall"><svg viewBox="0 0 24 24"><path d="m19.25 16.45l-1.5-1.55q1-.275 1.625-1.063T20 12q0-1.25-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12q0 1.425-.737 2.625T19.25 16.45M15.85 13l-2-2H16v2zm3.95 9.6L1.4 4.2l1.4-1.4l18.4 18.4zM11 17H7q-2.075 0-3.537-1.463T2 12q0-1.725 1.05-3.075t2.7-1.775L7.6 9H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h1.625l1.975 2z"/></svg>Unpair all</button></div>
+   </div>
+   <div class="empty"><div class="glyph"><svg viewBox="0 0 24 24"><path d="M5 23q-.825 0-1.412-.587T3 21V3q0-.825.588-1.412T5 1h14q.825 0 1.413.588T21 3v18q0 .825-.587 1.413T19 23zm5-3h4v-1h-4zm-5-4h14V6H5z"/></svg></div><h3>No paired devices.</h3><p>Open Clue on your tablet and pick this PC.</p></div>
+  </section>
+
+  <section class="page" id="settings">
+   <div class="shead" id="shead"><h1>Settings</h1>
+    <div class="tabs" id="tabs"></div>
+    <label class="sfield"><svg viewBox="0 0 24 24"><path d="M19.6 21l-6.3-6.3q-.75.6-1.725.95T9.5 16q-2.725 0-4.612-1.888T3 9.5t1.888-4.612T9.5 3t4.613 1.888T16 9.5q0 1.1-.35 2.075T14.7 13.3l6.3 6.3zM9.5 14q1.875 0 3.188-1.312T14 9.5t-1.312-3.187T9.5 5T6.313 6.313T5 9.5t1.313 3.188T9.5 14"/></svg><input id="q" placeholder="Search settings, e.g. hdr"></label>
+    <button class="sbtn" id="sbtn" title="Search"><svg id="sico" viewBox="0 0 24 24"></svg></button>
+   </div>
+   <div id="sbody"></div>
+  </section>
+ </div>
+</div>
+
+<script>
+var P={
+tab:'M5 23q-.825 0-1.412-.587T3 21V3q0-.825.588-1.412T5 1h14q.825 0 1.413.588T21 3v18q0 .825-.587 1.413T19 23zm5-3h4v-1h-4zm-5-4h14V6H5z',
+more:'M6 14q-.825 0-1.412-.587T4 12t.588-1.412T6 10t1.413.588T8 12t-.587 1.413T6 14m6 0q-.825 0-1.412-.587T10 12t.588-1.412T12 10t1.413.588T14 12t-.587 1.413T12 14t-1.412-.587m6 0q-.825 0-1.412-.587T16 12t.588-1.412T18 10t1.413.588T20 12t-.587 1.413T18 14',
+edit:'M3 21v-4.25L16.2 3.575q.3-.275.663-.425t.762-.15t.775.15t.65.45L20.425 5q.3.275.438.65T21 6.4q0 .4-.137.763t-.438.662L7.25 21zM17.6 7.8L19 6.4L17.6 5l-1.4 1.4z',
+del:'M7 21q-.825 0-1.412-.587T5 19V6H4V4h5V3h6v1h5v2h-1v13q0 .825-.587 1.413T17 21zm2-4h2V8H9zm4 0h2V8h-2z',
+exp:'M12 15.4l-6-6L7.4 8l4.6 4.6L16.6 8L18 9.4z',
+check:'m9.55 18l-5.7-5.7l1.425-1.425L9.55 15.15l9.175-9.175L20.15 7.4z',
+search:'M19.6 21l-6.3-6.3q-.75.6-1.725.95T9.5 16q-2.725 0-4.612-1.888T3 9.5t1.888-4.612T9.5 3t4.613 1.888T16 9.5q0 1.1-.35 2.075T14.7 13.3l6.3 6.3zM9.5 14q1.875 0 3.188-1.312T14 9.5t-1.312-3.187T9.5 5T6.313 6.313T5 9.5t1.313 3.188T9.5 14',
+close:'M6.4 19L5 17.6l5.6-5.6L5 6.4L6.4 5l5.6 5.6L17.6 5L19 6.4L13.4 12l5.6 5.6l-1.4 1.4l-5.6-5.6z',
+cloud:'M19.8 22.6L17.15 20H6.5q-2.3 0-3.9-1.6T1 14.5q0-1.925 1.188-3.425T5.25 9.15q.075-.2.15-.387t.15-.413L1.4 4.2l1.4-1.4l18.4 18.4zm1.8-3.85L8.05 5.225q.875-.6 1.863-.912T12 4q2.925 0 4.963 2.038T19 11q1.725.2 2.863 1.488T23 15.5q0 .975-.375 1.813T21.6 18.75'};
+function ic(k,c){return '<svg'+(c?' class="'+c+'"':'')+' viewBox="0 0 24 24"><path d="'+P[k]+'"/></svg>'}
+var state='idle',devices=[{n:'Tablet de Daniel',live:true},{n:'Tele del living'},{n:'Notebook de la oficina con un nombre bastante largo'}];
+function $(s){return document.querySelector(s)}function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
+function closeMenus(){$$('.menu.open,.pop.open').forEach(function(m){m.classList.remove('open')})}
+document.addEventListener('click',function(e){if(!e.target.closest('.menu,.ibtn,.sel-f,.pop,#unall'))closeMenus()});
+
+function renderDevs(){
+ $('#devlist').innerHTML=devices.map(function(d,i){var on=d.live&&state!=='offline';
+  return '<div class="row"><div class="tile'+(on?' on':'')+'">'+ic('tab')+'</div><div class="dname">'+d.n+'</div>'+(on?'<span class="chip s"><span class="dot"></span>'+(state==='stream'?'Streaming':'Connected')+'</span>':'')+'<div class="relw"><button class="ibtn" data-i="'+i+'">'+ic('more')+'</button><div class="menu" id="m'+i+'"><button class="mi">'+ic('edit')+'Rename</button><button class="mi dg" data-del="'+i+'">'+ic('del')+'Unpair</button></div></div></div>'}).join('');
+ $('#cnt').textContent=devices.length;
+ $$('.ibtn[data-i]').forEach(function(b){b.onclick=function(e){e.stopPropagation();var m=$('#m'+b.dataset.i),o=m.classList.contains('open');closeMenus();if(!o)m.classList.add('open')}});
+ $$('[data-del]').forEach(function(b){b.onclick=function(){devices.splice(+b.dataset.del,1);renderDevs()}});
+ $('.foot').style.display=devices.length?'flex':'none';
+}
+function setState(s){state=s;
+ $$('.preview button').forEach(function(b){b.classList.toggle('on',b.dataset.s===s)});
+ $('#frame').classList.toggle('offline',s==='offline');
+ var dot=s==='offline'?'err':s==='pending'?'warn':'';
+ $('#cdot').className='dot '+dot;$('#rdot').className='dot '+dot;
+ $('#glyph').className='glyph'+(s==='pending'?' pend':s==='stream'?' live':'');
+ $('#pinrow').style.display=s==='pending'?'flex':'none';
+ var T={idle:['PC-DE-PRUEBA','Waiting for a request','Open Clue on your tablet and pick this PC.'],
+  pending:['Galaxy Tab S9','Enter the PIN shown on your tablet','Galaxy Tab S9 wants to pair'],
+  stream:['PC-DE-PRUEBA','Streaming to Tablet de Daniel','1920x1200 · 120 fps · HEVC Main10 · 40 Mbps'],
+  offline:['Offline','Not connected to the host','Check that the ClueHost service is running on this PC.']}[s];
+ $('#clabel').textContent=T[0];$('#ht').textContent=T[1];$('#hs').textContent=T[2];
+ $('#gsvg').innerHTML='<path d="'+(s==='offline'?P.cloud:P.tab)+'"/>';
+ renderDevs();
+}
+$$('.preview button').forEach(function(b){b.onclick=function(){setState(b.dataset.s)}});
+$('#notnow').onclick=function(){setState('idle')};
+$('#pairbtn').onclick=function(){devices.push({n:'Galaxy Tab S9'});setState('idle')};
+$$('.pin input').forEach(function(i,k,a){i.oninput=function(){if(i.value&&a[k+1])a[k+1].focus()}});
+$('#unall').onclick=function(e){e.stopPropagation();$('#pop').classList.toggle('open')};
+$('#pc').onclick=closeMenus;$('#pu').onclick=function(){devices=[];renderDevs();closeMenus()};
+$$('.rail-item[data-p]').forEach(function(b){b.onclick=function(){$$('.rail-item').forEach(function(x){x.classList.toggle('sel',x===b)});$$('.page').forEach(function(p){p.classList.toggle('show',p.id===b.dataset.p)})}});
+
+/* [label, type, value, options, desc] */
+var HE=['Automatic','Disabled','8-bit','8-bit and 10-bit HDR'];
+var S={
+Video:{Codecs:[['HEVC support','select','Automatic',HE,'Allows the client to request HEVC Main or HEVC Main10 video streams. HEVC is more CPU-intensive to encode, so enabling it may reduce performance on low-end CPUs.'],['AV1 support','select','8-bit and 10-bit HDR',HE,'Allows the client to request AV1 Main 8-bit or 10-bit video streams. AV1 is more CPU-intensive to encode, so enabling it may reduce performance on low-end CPUs.']],
+ Bitrate:[['Maximum bitrate','text','0',null,'The maximum bitrate (in Kbps) that ClueHost will encode the stream at. If set to 0, it will always use the bitrate requested by the client.']]},
+Display:{'Target display':[['Device configuration','select','Verify it is active',['Verify it is active','Activate it','Activate and make primary'],'Choose how ClueHost prepares the selected display before a stream.'],['Display ID','text','',null,'Leave blank to let ClueHost choose the display. Otherwise use an exact device name.'],['Adapter name','text','',null,'Choose the GPU used for capture. Automatic selection is recommended.']],
+ 'Resolution, refresh rate and HDR':[['Screen resolution','select','Match the client',['Match the client','Keep the current resolution','Use a manual resolution'],'Follow the client’s requested resolution, preserve the host display, or use a manual value.'],['Manual resolution','text','',null,'Use WIDTHxHEIGHT, for example 2560x1440.'],['Screen refresh rate','select','Match the client',['Match the client','Prefer the highest available','Keep the current rate'],'Follow the requested stream FPS using ClueHost’s display policy.'],['HDR','select','Match the client',['Match the client','Do not change HDR'],'Follow the client HDR request when the selected display supports it.']],
+ 'When the client disconnects':[['Restore as soon as the client disconnects','bool',false,null,'Restore the physical desktop immediately instead of keeping the game and virtual display alive.']]},
+Input:{Devices:[['Enable keyboard input','bool',true,null,'Allows guests to control the host system with the keyboard'],['Enable mouse input','bool',true,null,'Allows guests to control the host system with the mouse'],['Enable gamepad input','bool',true,null,'Allows guests to control the host system with a gamepad / controller'],['Emulated gamepad type','select','Automatic',['Automatic','X360 (Xbox 360)','DS4 (PS4)','ClueHost Virtual Gamepad'],'Choose which type of gamepad to emulate on the host. The ClueHost Virtual Gamepad options use ClueHost’s own driver.'],['Forward controller rumble','bool',true,null,''],['DualSense haptics strength','text','1',null,'Native waveform strength: 1 preserves the original signal and 0 mutes it. Range: 0 to 4. Above 1, both amplify.'],['Native pen/touch support','bool',true,null,'When enabled, ClueHost will pass through native pen/touch events from Moonlight clients. This can be useful to disable for older applications.'],['High resolution scrolling support','bool',true,null,'When enabled, ClueHost will pass through high resolution scroll events from Moonlight clients. This can be useful to disable for older applications.']]},
+Audio:{Routing:[['Stream audio','bool',true,null,'Whether to stream audio or not. Disabling this can be useful for streaming headless displays as second monitors.'],['Audio sink','text','',null,'Leave blank to select the host audio output automatically.'],['Virtual sink','text','',null,'Manually specify a virtual audio device to use. If unset, the device is chosen automatically.'],['Keep audio sink as default','bool',true,null,''],['High quality audio','bool',false,null,'Use a higher bitrate for Dolby audio at the cost of increased network bandwidth.']]},
+Advanced:{'Virtual display':[['Streaming display','select','Virtual display for each client',['Physical display','Virtual display for each client','One shared virtual display'],'Choose whether ClueHost captures a physical monitor or creates a display sized for each client.'],['How it joins the desktop','select','Virtual display only',['Virtual display only','Extend the desktop','Extend and make virtual primary'],'Choose whether physical displays remain part of the host desktop while streaming.'],['HDR requested by the client','select','Follow the client',['Follow the client','Always enable HDR','Always disable HDR'],'Follow the client by default, or override HDR for clients and games that report it incorrectly.']],
+ 'Remote Monitor':[['Virtual screen limit','text','4',null,'Allow 1 to 8 managed virtual screens (default 4). Each additional Remote Monitor uses GPU resources.'],['Confirm before replacing a running app','bool',true,null,'Reject the first request to replace a running app, then advertise it as resumable.'],['Mute audio on Remote Monitor','bool',false,null,'Send picture and input without sending game or desktop audio to the Remote Monitor.']],
+ 'Virtual-display driver':[['Vulkan HDR layer for virtual displays','bool',true,null,'Registers a system-wide Vulkan layer that exposes HDR surface formats on virtual displays.'],['HDR 10-bit workaround for physical dummy plugs','bool',false,null,'Locks physical dummy plugs to 30 Hz and keeps the VSYNC override active so HDR10 works.']],
+ 'Stream security':[['Enable client pairing','bool',true,null,''],['LAN encryption mode','select','Disabled',['Disabled','Use when supported','Required'],'This determines when encryption will be used when streaming over your local network.'],['WAN encryption mode','select','Use when supported',['Disabled','Use when supported','Required'],'This determines when encryption will be used when streaming over the Internet.']]}};
+var tab='Video',srch=false,qv='';
+function ctl(f){var v=f[2];
+ if(f[1]==='bool')return '<button class="tg'+(v?' on':'')+'" data-tg></button>';
+ if(f[1]==='select')return '<div class="sel-f" data-sel><span>'+v+'</span>'+ic('exp')+'<div class="menu">'+f[3].map(function(x){return '<button class="mi" data-opt="'+x+'">'+x+(x===v?ic('check','ck'):'')+'</button>'}).join('')+'</div></div>';
+ return '<input class="txt'+(v.length>3?' l':'')+'" value="'+v+'">'}
+function grp(h,fs,cat){return '<div class="section" style="margin-top:30px"><span>'+(cat?cat+' › ':'')+h+'</span><i></i></div><div class="group">'+fs.map(function(f){return '<div class="row srow"><div class="sl"><b>'+f[0]+'</b>'+(f[4]?'<span>'+f[4]+'</span>':'')+'</div>'+ctl(f)+'</div>'}).join('')+'</div>'}
+function render(){
+ $('#tabs').innerHTML=Object.keys(S).map(function(k){return '<button class="tab'+(k===tab?' sel':'')+'" data-t="'+k+'">'+k+'</button>'}).join('');
+ $$('.tab').forEach(function(b){b.onclick=function(){tab=b.dataset.t;render()}});
+ var h='',c,g;
+ if(srch&&qv.trim()){var q=qv.toLowerCase();
+  for(c in S)for(g in S[c]){var fs=S[c][g].filter(function(f){return (f[0]+' '+f[4]).toLowerCase().indexOf(q)>-1});if(fs.length)h+=grp(g,fs,c)}
+  if(!h)h='<div class="nomatch">No settings match your search.</div>';
+ }else for(g in S[tab])h+=grp(g,S[tab][g]);
+ $('#sbody').innerHTML=h;
+ $$('[data-tg]').forEach(function(t){t.onclick=function(){t.classList.toggle('on')}});
+ $$('[data-sel]').forEach(function(s){s.onclick=function(e){var m=$('.menu',s),o=m.classList.contains('open'),op=e.target.closest('[data-opt]');
+  if(op){$('span',s).textContent=op.dataset.opt;$$('.ck',s).forEach(function(x){x.remove()});op.insertAdjacentHTML('beforeend',ic('check','ck'));m.classList.remove('open');return}
+  closeMenus();if(!o)m.classList.add('open')}});
+}
+$('#sbtn').onclick=function(){srch=!srch;$('#shead').classList.toggle('searching',srch);$('#sico').innerHTML='<path d="'+(srch?P.close:P.search)+'"/>';if(srch)$('#q').focus();else{qv='';$('#q').value=''}render()};
+$('#q').oninput=function(e){qv=e.target.value;render()};
+$('#sico').innerHTML='<path d="'+P.search+'"/>';
+setState('idle');render();
+</script></body></html>
