@@ -4240,6 +4240,13 @@ scope = "global"
 override_allowed = false
 
 [[desktop_setting]]
+key = "steamos_dock_vrr_recovery"
+rust_type = "bool"
+default_expr = "false"
+scope = "global"
+override_allowed = false
+
+[[desktop_setting]]
 key = "microphone"
 rust_type = "bool"
 default_expr = "false"

@@ -330,6 +330,27 @@ fn a_start_under_way_covers_the_launcher_with_its_scene() {
     assert!(commands.iter().any(|c| matches!(c, Command::CancelConnect)), "so does B");
 }
 
+/// A pre-launch VRR advisory appears inside the launch scene without blocking the launch or
+/// moving focus off Cancel.
+#[test]
+fn a_launch_notice_renders_non_blockingly_without_stealing_cancel_focus() {
+    let (mut f, mut launch) = launching();
+    launch.notice = Some(
+        "Steam Performance Overlay is off; set it to level 1 or higher for smooth VRR under Gamescope."
+            .into(),
+    );
+    f.connecting = Some(launch);
+    f.settle();
+    assert!(
+        f.drawn.iter().any(|t| t.contains("Steam Performance Overlay is off")),
+        "launch notice must be rendered: {:?}",
+        f.drawn
+    );
+    assert_eq!(f.ctx.memory(|m| m.focused()), Some(Id::unique("launch-cancel")));
+    let commands = f.press(Key::Enter);
+    assert!(commands.iter().any(|c| matches!(c, Command::CancelConnect)));
+}
+
 /// A failed start keeps its scene and turns it into a card: Try again (focused), the stream's
 /// settings in a line, a network test and Back, never a bare OK.
 #[test]

@@ -572,11 +572,15 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
                 if let Some(cli) = self.cli.as_mut() { cli.cancel(); }
                 self.network_launch = None;
                 self.hdr_wait = None;
+                self.dock_vrr_checked = false;
+                self.dock_vrr_note = None;
+                self.steamos_vrr_overlay_note = None;
                 if self.base_probed.as_ref().is_some_and(|entry| !entry.sticky) {
                     self.base_probed = None;
                 }
                 if let Some(probe) = self.probe.take() {
-                    eprintln!("nightjar: the start was cancelled while its decoder checks ran; they finish on their own");
+                    probe.cancel();
+                    eprintln!("nightjar: the start was cancelled while its pre-launch checks ran; they finish on their own");
                     self.ending_probes.push(probe);
                 }
                 if self.attempts.cancel() {

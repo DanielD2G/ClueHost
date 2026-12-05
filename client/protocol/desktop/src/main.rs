@@ -162,6 +162,12 @@ struct App {
     packed_note: Option<String>,
     /// macOS: why PyroWave decodes on the processor for the stream starting, for its start notices.
     pyrowave_note: Option<String>,
+    /// SteamOS Gamescope: non-blocking VRR warning when Steam's Performance Overlay is off.
+    steamos_vrr_overlay_note: Option<String>,
+    /// SteamOS BenQ GR10 dock VRR preflight already ran for the launch currently in progress.
+    dock_vrr_checked: bool,
+    /// SteamOS BenQ GR10 dock VRR preflight warning (permission or failure), shown non-blockingly.
+    dock_vrr_note: Option<String>,
     /// The PC (by id) refused full chroma after this start's launch: the start made again for it
     /// runs without it (`full_chroma::decide`).
     full_chroma_off: Option<u64>,
@@ -657,6 +663,9 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         kms_notes: Vec::new(),
         packed_note: None,
         pyrowave_note: None,
+        steamos_vrr_overlay_note: None,
+        dock_vrr_checked: false,
+        dock_vrr_note: None,
         full_chroma_off: None,
         running: true,
         autostream: autostream::Autostream::from_env(),

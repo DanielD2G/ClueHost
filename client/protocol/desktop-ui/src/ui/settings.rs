@@ -83,7 +83,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["compact_overlay_device_info"], &["dual_screen"], &["second_screen_width", "second_screen_height"], &["input_only_any_host"], &["wake_relay"]],
     &[&["theme"], &["language"], &["open_on_start", "console_home"], &["quick_resume"], &["check_updates"], &["windowed_launcher"], &["home_card_size"],
         &["show_debug_settings"], &["ui_zoom"], &["high_contrast"], &["reduce_motion"]],
-    &[&["graphics_card"], &["renderer"], &["display_output"]],
+    &[&["graphics_card"], &["renderer"], &["display_output"], &["steamos_dock_vrr_recovery"]],
     &[&["error_correction"],
         &["pyrowave_decoder"],
         &["decoder"], &["cursor_shapes"]],

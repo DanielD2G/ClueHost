@@ -539,7 +539,7 @@ pub(super) fn cover_texture(f: &Frames, name: &str) -> egui::TextureHandle {
 /// A PC with one game in its list, and the launch of that game as app/launch.rs hands it to the scene.
 pub(super) fn launching() -> (Frames, ConnectingView) {
     let mut f = Frames::with(record("Living Room PC", true, true), Reach::Online, Some(answer(true, 0)), vec![nightjar_policy::http::App { name: "Racing Game".into(), ..game(7) }]);
-    let launch = ConnectingView { app: "Racing Game".into(), host: "Living Room PC".into(), stage: "Checking network profile".into(), host_id: f.hosts.list[0].id, app_id: 7 };
+    let launch = ConnectingView { app: "Racing Game".into(), host: "Living Room PC".into(), stage: "Checking network profile".into(), host_id: f.hosts.list[0].id, app_id: 7, notice: None };
     f.connecting = Some(launch.clone());
     f.settle();
     (f, launch)

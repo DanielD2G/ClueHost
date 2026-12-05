@@ -822,21 +822,29 @@ impl App {
         }
         LAUNCHER_DRAWN_ONCE.with(|drawn| drawn.set(true));
 
+        let launch_notice = match (&self.steamos_vrr_overlay_note, &self.dock_vrr_note) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (Some(a), None) => Some(a.clone()),
+            (None, Some(b)) => Some(b.clone()),
+            (None, None) => None,
+        };
         let connecting = self.attempts.current().map(|c| ConnectingView {
             app: c.app_name.clone(),
             host: c.host_name.clone(),
             stage: c.stage.clone(),
             host_id: c.host_id,
             app_id: c.plan().app.id,
+            notice: launch_notice.clone(),
         }).or_else(|| self.probe.as_ref().map(|probe| {
             let (host, app, ..) = probe.launch();
             let pc = self.hosts.get(host);
             ConnectingView {
                 app: pc.and_then(|h| app_name_of(h, app)).unwrap_or_else(|| probe.app_name().to_owned()),
                 host: pc.map_or(String::new(), |h| h.display_name().to_owned()),
-                stage: strings::en("Connecting").into(),
+                stage: probe.stage().into(),
                 host_id: host,
                 app_id: app,
+                notice: launch_notice.clone(),
             }
         })).or_else(|| self.network_launch.map(|(host, app, ..)| {
             let pc = self.hosts.get(host);
@@ -847,6 +855,7 @@ impl App {
                 stage: strings::en("Connecting").into(),
                 host_id: host,
                 app_id: app,
+                notice: launch_notice,
             }
         }));
         let waking = self.waking.host().and_then(|id| self.hosts.get(id)).map(|h| ui::WakingView {

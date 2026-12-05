@@ -210,6 +210,7 @@ settings_fields!(
     bool show_debug_settings,
     bool check_updates,
     bool wake_relay,
+    bool steamos_dock_vrr_recovery,
     ;
 );
 
