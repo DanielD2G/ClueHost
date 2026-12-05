@@ -113,6 +113,7 @@ fn a_failed_launch_shows_while_its_app_still_runs() {
         app: app.map(str::to_owned),
         summary: None,
         failed: failed.map(str::to_owned),
+        bitrate: None,
     };
     assert_eq!(shown(Some("Game"), Some("Game")).status(), Status::Error);
     assert_eq!(

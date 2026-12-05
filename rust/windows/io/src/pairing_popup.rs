@@ -19,7 +19,7 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,
     },
-    core::{PCWSTR, w},
+    core::w,
 };
 
 /// Timer polling connected XInput gamepads (~30 Hz) and auto-dismiss countdown.
@@ -589,7 +589,7 @@ unsafe fn make_font(height: i32, weight: i32) -> HFONT {
             0,
             0,
             0,
-            FONT_CHARSET(DEFAULT_CHARSET.0 as u32),
+            DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,
             CLIP_DEFAULT_PRECIS,
             CLEARTYPE_QUALITY,
