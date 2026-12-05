@@ -428,7 +428,7 @@ pub(super) async fn pake_finish(
         tracing::info!(client = %active.pake.name, "Client paired via SPAKE2 and saved");
         let mut paired = serde_json::json!({
             "device": crate::webhooks::device(&uuid, &active.pake.name),
-            "transport": "spake2"
+            "transport": "moonlight"
         });
         if let Some(approver) = &approver {
             crate::pairing_approvals::paired(
