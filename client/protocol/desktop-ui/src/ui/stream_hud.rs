@@ -208,6 +208,9 @@ pub struct FloatingOrbState {
     pub norm_y: f32,
     /// True while the user is actively dragging the orb.
     pub dragging: bool,
+    /// True from mouse-down on the orb until mouse-up (or focus loss) so fast same-frame drags
+    /// never leak motion events to the stream before the next egui frame runs.
+    pub pointer_down: bool,
     /// Accumulated pointer movement during the current press.
     pub drag_distance: f32,
     /// Last rendered screen-space rect for mouse hit-testing in the stream event loop.
@@ -221,6 +224,7 @@ impl Default for FloatingOrbState {
             norm_x: 1.0,
             norm_y: 0.18,
             dragging: false,
+            pointer_down: false,
             drag_distance: 0.0,
             last_rect: None,
         }
@@ -269,9 +273,9 @@ impl FloatingOrbState {
     }
 
     /// Returns whether window point `(x, y)` (in egui points) lies over the orb (with a small
-    /// tolerance pad) or a drag is currently active.
+    /// tolerance pad) or a drag/press is currently active.
     pub fn captures_pointer(&self, point: egui::Pos2) -> bool {
-        self.dragging || self.last_rect.is_some_and(|r| r.expand(4.0).contains(point))
+        self.dragging || self.pointer_down || self.last_rect.is_some_and(|r| r.expand(4.0).contains(point))
     }
 }
 

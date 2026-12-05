@@ -153,6 +153,9 @@ impl Updates {
     fn skip(&mut self) {
         let Some(release) = self.found.take() else { return };
         self.failure = None;
+        if matches!(self.last_check_status, crate::ui::UpdateCheckStatus::Available(_)) {
+            self.last_check_status = crate::ui::UpdateCheckStatus::Idle;
+        }
         if let Some(file) = &self.skip_file
             && let Err(e) = std::fs::write(file, &release.version) { eprintln!("nightjar: update: {}: {e}", file.display()); }
         eprintln!("nightjar: update: Nightjar {} skipped", release.version);
@@ -229,10 +232,13 @@ impl Updates {
         if self.asked.is_some() {
             return crate::ui::UpdateCheckStatus::Checking;
         }
+        if !matches!(self.last_check_status, crate::ui::UpdateCheckStatus::Idle) {
+            return self.last_check_status.clone();
+        }
         if let Some(release) = &self.found {
             return crate::ui::UpdateCheckStatus::Available(release.version.clone());
         }
-        self.last_check_status.clone()
+        crate::ui::UpdateCheckStatus::Idle
     }
 
     /// Check for updates now's answer, once.

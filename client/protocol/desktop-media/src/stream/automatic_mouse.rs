@@ -112,6 +112,9 @@ impl Streaming {
             if let Some(auto) = self.mouse_auto.as_mut() {
                 auto.pending.clear();
             }
+            if self.settings.pointer_region_lock || self.confined_rect.is_some() {
+                self.sync_confinement(window);
+            }
             return;
         }
         // SAFETY: a live window.

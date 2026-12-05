@@ -982,6 +982,9 @@ impl App {
             streaming.curtain_down(),
             streaming.mic_only(),
         );
+        if !orb_visible || matches!(kind, SDL_EVENT_WINDOW_FOCUS_LOST | SDL_EVENT_WINDOW_MOUSE_LEAVE) {
+            self.overlay.floating_orb.pointer_down = false;
+        }
         if orb_visible
             && matches!(
                 kind,
@@ -1001,6 +1004,11 @@ impl App {
             let p = scale.point(mx, my);
             let pt = egui::Pos2::new(p.x / zoom, p.y / zoom);
             if self.overlay.floating_orb.captures_pointer(pt) {
+                if kind == SDL_EVENT_MOUSE_BUTTON_DOWN {
+                    self.overlay.floating_orb.pointer_down = true;
+                } else if kind == SDL_EVENT_MOUSE_BUTTON_UP {
+                    self.overlay.floating_orb.pointer_down = false;
+                }
                 self.gui.handle(event, scale);
                 streaming.needs_redraw = true;
                 return;

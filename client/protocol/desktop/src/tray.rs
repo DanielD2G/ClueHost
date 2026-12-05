@@ -552,15 +552,15 @@ mod platform {
         show_entry: *mut SDL_TrayEntry,
         wake_entry: *mut SDL_TrayEntry,
         quit_entry: *mut SDL_TrayEntry,
-        callbacks: Vec<Box<CallbackData>>,
+        callbacks: Vec<*mut CallbackData>,
     }
 
     unsafe extern "C" fn on_entry(userdata: *mut c_void, _entry: *mut SDL_TrayEntry) {
         if userdata.is_null() {
             return;
         }
-        // SAFETY: `userdata` points to a `Box<CallbackData>` owned by `PlatformTray` for the
-        // entire lifetime of `self.tray` (destroyed before `callbacks` drops).
+        // SAFETY: `userdata` is a raw `Box::into_raw` pointer owned by `PlatformTray::callbacks`
+        // for the entire lifetime of `self.tray` (destroyed before `callbacks` are reclaimed).
         let data = unsafe { &*(userdata as *const CallbackData) };
         let _ = data.tx.send(data.event);
         (data.waker)();
@@ -588,14 +588,13 @@ mod platform {
             let show_entry =
                 unsafe { SDL_InsertTrayEntryAt(menu, -1, show_c.as_ptr(), SDL_TRAYENTRY_BUTTON) };
             if !show_entry.is_null() {
-                let mut cb = Box::new(CallbackData {
+                let ptr = Box::into_raw(Box::new(CallbackData {
                     event: TrayEvent::Show,
                     tx: tx.clone(),
                     waker: waker.clone(),
-                });
-                let ptr = (&mut *cb as *mut CallbackData).cast::<c_void>();
-                unsafe { SDL_SetTrayEntryCallback(show_entry, Some(on_entry), ptr) };
-                callbacks.push(cb);
+                }));
+                unsafe { SDL_SetTrayEntryCallback(show_entry, Some(on_entry), ptr.cast::<c_void>()) };
+                callbacks.push(ptr);
             }
             let wake_entry = if let Some(wake) = &copy.wake_relay {
                 let wake_c = CString::new(wake.as_str()).unwrap_or_default();
@@ -617,14 +616,13 @@ mod platform {
             let quit_entry =
                 unsafe { SDL_InsertTrayEntryAt(menu, -1, quit_c.as_ptr(), SDL_TRAYENTRY_BUTTON) };
             if !quit_entry.is_null() {
-                let mut cb = Box::new(CallbackData {
+                let ptr = Box::into_raw(Box::new(CallbackData {
                     event: TrayEvent::Quit,
                     tx,
                     waker,
-                });
-                let ptr = (&mut *cb as *mut CallbackData).cast::<c_void>();
-                unsafe { SDL_SetTrayEntryCallback(quit_entry, Some(on_entry), ptr) };
-                callbacks.push(cb);
+                }));
+                unsafe { SDL_SetTrayEntryCallback(quit_entry, Some(on_entry), ptr.cast::<c_void>()) };
+                callbacks.push(ptr);
             }
             Ok(Self {
                 tray,
@@ -678,7 +676,7 @@ mod platform {
 
         fn destroy_inner(&mut self) {
             if !self.tray.is_null() {
-                // SAFETY: main-thread SDL tray destroy before `callbacks` drops and before `SDL_Quit`.
+                // SAFETY: main-thread SDL tray destroy before `callbacks` are reclaimed and before `SDL_Quit`.
                 unsafe { SDL_DestroyTray(self.tray) };
                 self.tray = std::ptr::null_mut();
                 self.menu = std::ptr::null_mut();
@@ -686,7 +684,10 @@ mod platform {
                 self.wake_entry = std::ptr::null_mut();
                 self.quit_entry = std::ptr::null_mut();
             }
-            self.callbacks.clear();
+            for ptr in self.callbacks.drain(..) {
+                // SAFETY: every pointer came from `Box::into_raw` in `create` and `self.tray` is gone.
+                unsafe { drop(Box::from_raw(ptr)) };
+            }
         }
     }
 
