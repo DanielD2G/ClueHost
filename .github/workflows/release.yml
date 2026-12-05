@@ -9,7 +9,8 @@
 # the existing draft; a published release is never touched. Signing runs only when SignPath is
 # configured (docs/clue/releasing.md); without it the installer ships unsigned and the notes say so.
 # The build reads the compiler and Rust caches that master's CI saved, so a release of a commit CI
-# already built takes minutes; the cold_build input builds everything from scratch instead.
+# already built takes minutes, and it skips the tests when master's CI passed on the same commit.
+# The cold_build input builds everything from scratch and runs every test instead.
 name: Release
 permissions: {}
 
@@ -24,7 +25,7 @@ on:
         required: true
         type: string
       cold_build:
-        description: Build from scratch, without the compiler and Rust caches master saved.
+        description: Build from scratch, without the caches master saved, and run every test.
         type: boolean
         default: false
 
@@ -40,12 +41,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
       prerelease: ${{ steps.resolve.outputs.prerelease }}
       build: ${{ steps.resolve.outputs.build }}
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
@@ -103,6 +106,41 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
           echo "Release ${tag} (prerelease: ${prerelease}) from ${GITHUB_SHA}" >> "${GITHUB_STEP_SUMMARY}"
 
+      # The tests depend only on the source, not on the version: when master's CI already built
+      # and tested this exact commit, the release builds without them. Only runs of CI on master
+      # (pushes and manual runs, never pull requests) count, every one of their jobs must have
+      # succeeded, and the Windows build must have run, not been skipped as docs-only.
+      - name: Look for a passing CI run of this commit on master
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COLD: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_build }}
+        run: |
+          set -euo pipefail
+          tested=false
+          if [[ "${COLD}" == "true" ]]; then
+            echo "Cold build requested: the release runs every test."
+          else
+            for id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=master&head_sha=${GITHUB_SHA}&status=success&per_page=20" \
+                --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .id'); do
+              passed="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs?per_page=100" --jq '.jobs | (
+                  all(.[]; .conclusion == "success" or .name == "Keep only the newest master caches")
+                  and any(.[]; .name == "Windows / Build host, app and installer")
+                  and any(.[]; .name == "Windows / Driver packaging and install safety"))')"
+              if [[ "${passed}" == "true" ]]; then
+                tested=true
+                url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${id}"
+                echo "Tests: master's CI already passed on this commit (${url}); the release skips them." >> "${GITHUB_STEP_SUMMARY}"
+                echo "::notice::CI run ${id} passed on ${GITHUB_SHA}: the release skips the tests."
+                break
+              fi
+            done
+          fi
+          if [[ "${tested}" == "false" ]]; then
+            echo "Tests: no passing master CI run of this commit; the release runs them." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          echo "tested=${tested}" >> "${GITHUB_OUTPUT}"
+
   build:
     name: Build
     needs: prepare
@@ -112,7 +150,7 @@ jobs:
     uses: ./.github/workflows/ci-windows.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
-      build_tests: true
+      build_tests: ${{ needs.prepare.outputs.tested != 'true' }}
       retention_days: 30
       upload_for_signing: true
       cold: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_build }}
