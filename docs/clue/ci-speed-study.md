@@ -550,7 +550,7 @@ run is not counted.
 
 | Case | Before | After | Run |
 | --- | ---: | ---: | --- |
-| Docs-only change | 62 min | **DOCS_ONLY** | DOCS_RUN |
+| Docs-only change | 62 min | **12 s** (builds skipped) | [47500421379](https://github.com/DanielD2G/ClueHost/actions/runs/47500421379) |
 | Small C++ change (one line in one `.cpp`) | 62 min | **6 min 52 s** | [47498050815](https://github.com/DanielD2G/ClueHost/actions/runs/47498050815) |
 | Rust-only change (one line in `cluehost-app`), before #26 | 62 min | 7 min 44 s | [47498054432](https://github.com/DanielD2G/ClueHost/actions/runs/47498054432) |
 | Rust-only change, after #26 | 62 min | **4 min 24 s** | [47499911644](https://github.com/DanielD2G/ClueHost/actions/runs/47499911644) |
