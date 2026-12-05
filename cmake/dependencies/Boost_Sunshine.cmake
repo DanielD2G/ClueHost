@@ -19,21 +19,19 @@ if(NOT WIN32)
     list(APPEND BOOST_COMPONENTS locale)
 endif()
 
-if(BUILD_TESTS)
-    list(APPEND BOOST_COMPONENTS
-            algorithm
-            asio
-            crc
-            format
-            function
-            log_setup
-            property_tree
-    )
-    # Linux component tests link Boost.UUID directly.
-    if(NOT WIN32)
-        list(APPEND BOOST_COMPONENTS uuid)
-    endif()
-endif()
+# What the tests use, found whether or not they are built: linking Boost::log_setup adds
+# compile definitions (BOOST_SERIALIZATION_*) to every sunshine source, so a build without the
+# tests would otherwise compile with other flags and miss every ccache entry a build with them
+# saved. Releases build without the tests when CI already ran them on the same commit.
+list(APPEND BOOST_COMPONENTS
+        algorithm
+        asio
+        crc
+        format
+        function
+        log_setup
+        property_tree
+)
 
 # algorithm, preprocessor, scope, and uuid are not used by Sunshine, but by libdisplaydevice, added here for convenience
 if(WIN32)
