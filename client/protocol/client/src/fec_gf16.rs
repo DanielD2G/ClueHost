@@ -178,9 +178,8 @@ impl Block {
             .parity_have
             .iter()
             .enumerate()
-            .filter_map(|(j, present)| {
-                present.then(|| (j, &self.parity_data[j * shard_bytes..(j + 1) * shard_bytes]))
-            })
+            .filter(|&(_, &present)| present)
+            .map(|(j, _)| (j, &self.parity_data[j * shard_bytes..(j + 1) * shard_bytes]))
             .collect();
         let mut slots: Vec<&mut [u8]> = self.data.chunks_mut(shard_bytes).collect();
         decoder.reconstruct(self.parity_shards, &mut slots, &self.have, &recovery)?;
