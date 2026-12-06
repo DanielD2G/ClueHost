@@ -84,24 +84,32 @@ public class HostStreamSettingsTest {
 
             click(rtxHdr);
             AlertDialog hdrDialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            assertEquals(4, hdrDialog.getListView().getAdapter().getCount());
             assertEquals(app.getString(R.string.layers_not_set_value, app.getString(R.string.host_profile_on)),
                     hdrDialog.getListView().getAdapter().getItem(0).toString());
-            hdrDialog.getListView().performItemClick(null, 2, 2);
+            assertEquals(app.getString(R.string.fec_choice_host),
+                    hdrDialog.getListView().getAdapter().getItem(1).toString());
+            assertEquals(app.getString(R.string.host_profile_on),
+                    hdrDialog.getListView().getAdapter().getItem(2).toString());
+            assertEquals(app.getString(R.string.host_profile_off),
+                    hdrDialog.getListView().getAdapter().getItem(3).toString());
+            hdrDialog.getListView().performItemClick(null, 3, 3);
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertTrue(summary(rtxHdr), summary(rtxHdr).startsWith(app.getString(R.string.host_profile_off) + "\n"));
 
             click(rtxVideo);
             AlertDialog videoDialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            assertEquals(4, videoDialog.getListView().getAdapter().getCount());
             assertEquals(app.getString(R.string.layers_not_set_value, app.getString(R.string.fec_choice_host)),
                     videoDialog.getListView().getAdapter().getItem(0).toString());
-            videoDialog.getListView().performItemClick(null, 1, 1);
+            videoDialog.getListView().performItemClick(null, 2, 2);
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertTrue(summary(rtxVideo), summary(rtxVideo).startsWith(app.getString(R.string.host_profile_on) + "\n"));
 
             screen.findViewById(R.id.host_profile_save).performClick();
             HostStreamProfile saved = AppStreamSettings.load(app, "nvidia-pc", "game-uuid", 7);
-            assertEquals(Boolean.FALSE, saved.rtxHdr);
-            assertEquals(Boolean.TRUE, saved.rtxVideo);
+            assertEquals(HostStreamProfile.RTX_ENHANCE_OFF, saved.rtxHdr);
+            assertEquals(HostStreamProfile.RTX_ENHANCE_ON, saved.rtxVideo);
         } finally {
             controller.pause().stop().destroy();
         }
@@ -218,6 +226,117 @@ public class HostStreamSettingsTest {
             assertEquals("other games keep global default", false, otherGame.playHostAudio);
         } finally {
             controller.pause().stop().destroy();
+        }
+    }
+
+    @Test
+    public void enhancementDialogAllowsOverridingOuterOnLayerBackToHostSetting() {
+        android.content.SharedPreferences main = android.preference.PreferenceManager.getDefaultSharedPreferences(app);
+        HostCapabilities rtxCaps = rubylightWithNvidiaEnhancements();
+        main.edit().putString(PreferenceConfiguration.RTX_HDR_PREF_STRING, HostStreamProfile.RTX_ENHANCE_ON).commit();
+        HostCapabilityCache.save(app, "host-override-pc", rtxCaps);
+        Intent intent = new Intent(app, HostStreamSettings.class)
+                .putExtra("host_uuid", "host-override-pc")
+                .putExtra("host_name", "RTX PC");
+        ActivityController<HostStreamSettings> controller = Robolectric.buildActivity(HostStreamSettings.class, intent).setup();
+        try {
+            HostStreamSettings screen = controller.get();
+            HostStreamSettings.SettingsFragment fragment = (HostStreamSettings.SettingsFragment)
+                    screen.getFragmentManager().findFragmentById(R.id.host_profile_settings);
+            Preference rtxHdr = fragment.findPreference("rtx_hdr");
+            assertNotNull(rtxHdr);
+            assertTrue(summary(rtxHdr), summary(rtxHdr).startsWith(
+                    app.getString(R.string.host_profile_follows, app.getString(R.string.host_profile_on)) + "\n"));
+
+            click(rtxHdr);
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            dialog.getListView().performItemClick(null, 1, 1);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(summary(rtxHdr), summary(rtxHdr).startsWith(app.getString(R.string.fec_choice_host) + "\n"));
+
+            screen.findViewById(R.id.host_profile_save).performClick();
+            HostStreamProfile saved = HostStreamProfile.load(app, "host-override-pc");
+            assertNotNull(saved);
+            assertEquals(HostStreamProfile.RTX_ENHANCE_HOST, saved.rtxHdr);
+            PreferenceConfiguration resolved = PreferenceConfiguration.readPreferences(app, "host-override-pc", rtxCaps);
+            assertNull("PC host override overrides global On back to PC's setting", resolved.rtxHdr);
+        } finally {
+            controller.pause().stop().destroy();
+            HostCapabilityCache.forget(app, "host-override-pc");
+            main.edit().clear().commit();
+        }
+    }
+
+    @Test
+    public void profileModeShowsRtxRowsWhenAnySavedPcSupportsThemOrOverrideIsSet() {
+        String emptyProfile = StreamProfiles.create(app, "Plain", HostStreamProfile.deserialize("v2;bitrate=20000"));
+        String stuckProfile = StreamProfiles.create(app, "Stuck", HostStreamProfile.deserialize("v2;rtx_hdr=on"));
+        Intent plainIntent = new Intent(app, HostStreamSettings.class)
+                .putExtra(HostStreamSettings.EXTRA_MODE, "PROFILE")
+                .putExtra(HostStreamSettings.EXTRA_PROFILE_ID, emptyProfile);
+        Intent stuckIntent = new Intent(app, HostStreamSettings.class)
+                .putExtra(HostStreamSettings.EXTRA_MODE, "PROFILE")
+                .putExtra(HostStreamSettings.EXTRA_PROFILE_ID, stuckProfile);
+
+        // Without any saved RTX PC, plain profile hides RTX rows while a profile with an existing override shows it.
+        ActivityController<HostStreamSettings> plainCtrl = Robolectric.buildActivity(HostStreamSettings.class, plainIntent).setup();
+        try {
+            HostStreamSettings.SettingsFragment fragment = (HostStreamSettings.SettingsFragment)
+                    plainCtrl.get().getFragmentManager().findFragmentById(R.id.host_profile_settings);
+            assertNull(fragment.findPreference("rtx_hdr"));
+            assertNull(fragment.findPreference("rtx_video"));
+        } finally {
+            plainCtrl.pause().stop().destroy();
+        }
+
+        ActivityController<HostStreamSettings> stuckCtrl = Robolectric.buildActivity(HostStreamSettings.class, stuckIntent).setup();
+        try {
+            HostStreamSettings screen = stuckCtrl.get();
+            HostStreamSettings.SettingsFragment fragment = (HostStreamSettings.SettingsFragment)
+                    screen.getFragmentManager().findFragmentById(R.id.host_profile_settings);
+            Preference rtxHdr = fragment.findPreference("rtx_hdr");
+            assertNotNull("profile with existing rtx_hdr override must always show rtx_hdr row", rtxHdr);
+            assertNull(fragment.findPreference("rtx_video"));
+            click(rtxHdr);
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            dialog.getListView().performItemClick(null, 0, 0);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            screen.findViewById(R.id.host_profile_save).performClick();
+            assertNull(HostStreamProfile.deserialize(StreamProfiles.load(app).rawValues(stuckProfile)).rtxHdr);
+        } finally {
+            stuckCtrl.pause().stop().destroy();
+        }
+
+        // Once any saved PC advertises RTX enhancements, profile mode offers both rows even when unset.
+        com.limelight.nvstream.http.ComputerDetails pc = new com.limelight.nvstream.http.ComputerDetails();
+        pc.uuid = "profile-rtx-pc";
+        pc.name = "RTX Desktop";
+        com.limelight.computers.ComputerDatabaseManager db = new com.limelight.computers.ComputerDatabaseManager(app);
+        try {
+            assertTrue(db.updateComputer(pc));
+            HostCapabilityCache.save(app, pc.uuid, rubylightWithNvidiaEnhancements());
+            ActivityController<HostStreamSettings> withPcCtrl = Robolectric.buildActivity(HostStreamSettings.class, plainIntent).setup();
+            try {
+                HostStreamSettings screen = withPcCtrl.get();
+                HostStreamSettings.SettingsFragment fragment = (HostStreamSettings.SettingsFragment)
+                        screen.getFragmentManager().findFragmentById(R.id.host_profile_settings);
+                Preference rtxHdr = fragment.findPreference("rtx_hdr");
+                Preference rtxVideo = fragment.findPreference("rtx_video");
+                assertNotNull(rtxHdr);
+                assertNotNull(rtxVideo);
+                click(rtxHdr);
+                ((AlertDialog) ShadowDialog.getLatestDialog()).getListView().performItemClick(null, 1, 1);
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                screen.findViewById(R.id.host_profile_save).performClick();
+                assertEquals(HostStreamProfile.RTX_ENHANCE_HOST,
+                        HostStreamProfile.deserialize(StreamProfiles.load(app).rawValues(emptyProfile)).rtxHdr);
+            } finally {
+                withPcCtrl.pause().stop().destroy();
+            }
+        } finally {
+            HostCapabilityCache.forget(app, pc.uuid);
+            db.deleteComputer(pc);
+            db.close();
         }
     }
 }

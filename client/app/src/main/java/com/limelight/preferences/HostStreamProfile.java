@@ -22,6 +22,10 @@ public final class HostStreamProfile {
     static final int PYROWAVE_MAX_BITRATE_KBPS = StreamConfiguration.PYROWAVE_MAX_BITRATE_KBPS;
     static final String FORMAT = "v2";
     private static final String NATIVE = "native";
+    /** Tri-state values for {@link #rtxHdr} and {@link #rtxVideo}; null inherits from the layer below. */
+    public static final String RTX_ENHANCE_HOST = "host";
+    public static final String RTX_ENHANCE_ON = "on";
+    public static final String RTX_ENHANCE_OFF = "off";
 
     /** True: the size of the screen the stream starts on; false: width × height; null: all PCs. */
     public Boolean nativeResolution;
@@ -35,8 +39,11 @@ public final class HostStreamProfile {
     public Integer upscalingSharpness;
     /** A frame pacing choice as the global setting stores it, e.g. "balanced". */
     public String pacing;
-    /** RTX HDR and RTX Video enhancement turned on or off for this PC's streams; null follows its app setting. */
-    public Boolean rtxHdr, rtxVideo;
+    /**
+     * RTX HDR and RTX Video enhancement override ({@link #RTX_ENHANCE_HOST}, {@link #RTX_ENHANCE_ON},
+     * or {@link #RTX_ENHANCE_OFF}); null inherits from the layer below.
+     */
+    public String rtxHdr, rtxVideo;
     /** The "HDR format" row; null follows the layers below. */
     public HdrFormatChoice hdrFormat;
     /** Play audio on the PC too; null follows the layers below. */
@@ -187,6 +194,31 @@ public final class HostStreamProfile {
         throw new IllegalArgumentException("Invalid frame pacing");
     }
 
+    static String parseEnhancement(String value) {
+        if (RTX_ENHANCE_ON.equals(value) || "true".equals(value) || "1".equals(value)) {
+            return RTX_ENHANCE_ON;
+        }
+        if (RTX_ENHANCE_OFF.equals(value) || "false".equals(value) || "0".equals(value)) {
+            return RTX_ENHANCE_OFF;
+        }
+        if (RTX_ENHANCE_HOST.equals(value)) {
+            return RTX_ENHANCE_HOST;
+        }
+        throw new IllegalArgumentException("Invalid enhancement value");
+    }
+
+    static Boolean enhancementToBoolean(String value) {
+        if (RTX_ENHANCE_ON.equals(value)) return Boolean.TRUE;
+        if (RTX_ENHANCE_OFF.equals(value)) return Boolean.FALSE;
+        return null;
+    }
+
+    static String enhancementFromBoolean(Boolean value) {
+        if (Boolean.TRUE.equals(value)) return RTX_ENHANCE_ON;
+        if (Boolean.FALSE.equals(value)) return RTX_ENHANCE_OFF;
+        return RTX_ENHANCE_HOST;
+    }
+
     public boolean setsResolution() {
         return nativeResolution != null;
     }
@@ -221,8 +253,8 @@ public final class HostStreamProfile {
         if (upscalingMode != null) config.upscalingMode = upscalingMode;
         if (upscalingSharpness != null) config.upscalingSharpness = upscalingSharpness;
         if (pacing != null) config.framePacing = PreferenceConfiguration.framePacingValue(pacing);
-        if (rtxHdr != null) config.rtxHdr = rtxHdr;
-        if (rtxVideo != null) config.rtxVideo = rtxVideo;
+        if (rtxHdr != null) config.rtxHdr = enhancementToBoolean(rtxHdr);
+        if (rtxVideo != null) config.rtxVideo = enhancementToBoolean(rtxVideo);
         if (playHostAudio != null) config.playHostAudio = playHostAudio;
     }
 
@@ -252,6 +284,8 @@ public final class HostStreamProfile {
         if (vrr != null && vrr == global.vrr) vrr = null;
         if (upscalingMode == global.upscalingMode) upscalingMode = null;
         if (upscalingSharpness != null && upscalingSharpness == global.upscalingSharpness) upscalingSharpness = null;
+        if (rtxHdr != null && rtxHdr.equals(enhancementFromBoolean(global.rtxHdr))) rtxHdr = null;
+        if (rtxVideo != null && rtxVideo.equals(enhancementFromBoolean(global.rtxVideo))) rtxVideo = null;
         if (playHostAudio != null && playHostAudio == global.playHostAudio) playHostAudio = null;
         return this;
     }
@@ -391,10 +425,10 @@ public final class HostStreamProfile {
                 parseBoolean(field);
                 break;
             case "rtx_hdr":
-                profile.rtxHdr = parseBoolean(field);
+                profile.rtxHdr = parseEnhancement(field);
                 break;
             case "rtx_video":
-                profile.rtxVideo = parseBoolean(field);
+                profile.rtxVideo = parseEnhancement(field);
                 break;
             case "host_audio":
                 profile.playHostAudio = parseBoolean(field);

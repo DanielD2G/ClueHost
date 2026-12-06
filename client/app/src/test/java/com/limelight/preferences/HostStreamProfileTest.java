@@ -314,19 +314,68 @@ public class HostStreamProfileTest {
 
     @Test
     public void aPcsImageEnhancementChoicesRoundTripAndOverrideTheAppSetting() {
-        HostStreamProfile profile = HostStreamProfile.deserialize("v2;rtx_hdr=true;rtx_video=false");
-        assertEquals(Boolean.TRUE, profile.rtxHdr);
-        assertEquals(Boolean.FALSE, profile.rtxVideo);
-        assertEquals("v2;rtx_hdr=true;rtx_video=false", profile.serialize());
+        HostStreamProfile profile = HostStreamProfile.deserialize("v2;rtx_hdr=on;rtx_video=off");
+        assertEquals(HostStreamProfile.RTX_ENHANCE_ON, profile.rtxHdr);
+        assertEquals(HostStreamProfile.RTX_ENHANCE_OFF, profile.rtxVideo);
+        assertEquals("v2;rtx_hdr=on;rtx_video=off", profile.serialize());
         PreferenceConfiguration config = new PreferenceConfiguration();
         assertNull(config.rtxHdr);
         assertNull(config.rtxVideo);
         profile.applyTo(config);
         assertEquals(Boolean.TRUE, config.rtxHdr);
         assertEquals(Boolean.FALSE, config.rtxVideo);
-        // Unset, they follow the PC's app setting.
+
+        // Explicit "host" overrides an outer "on"/"off" layer back to the PC's own setting (null).
+        HostStreamProfile hostOverride = HostStreamProfile.deserialize("v2;rtx_hdr=host;rtx_video=host");
+        assertEquals(HostStreamProfile.RTX_ENHANCE_HOST, hostOverride.rtxHdr);
+        assertEquals(HostStreamProfile.RTX_ENHANCE_HOST, hostOverride.rtxVideo);
+        assertEquals("v2;rtx_hdr=host;rtx_video=host", hostOverride.serialize());
+        hostOverride.applyTo(config);
+        assertNull(config.rtxHdr);
+        assertNull(config.rtxVideo);
+
+        // Legacy persisted true/false/1/0 tokens remain readable and normalize to on/off.
+        HostStreamProfile legacyBool = HostStreamProfile.deserialize("v2;rtx_hdr=true;rtx_video=false");
+        assertEquals(HostStreamProfile.RTX_ENHANCE_ON, legacyBool.rtxHdr);
+        assertEquals(HostStreamProfile.RTX_ENHANCE_OFF, legacyBool.rtxVideo);
+        assertEquals("v2;rtx_hdr=on;rtx_video=off", legacyBool.serialize());
+
+        HostStreamProfile legacyNum = HostStreamProfile.deserialize("v2;rtx_hdr=1;rtx_video=0");
+        assertEquals(HostStreamProfile.RTX_ENHANCE_ON, legacyNum.rtxHdr);
+        assertEquals(HostStreamProfile.RTX_ENHANCE_OFF, legacyNum.rtxVideo);
+
+        assertThrows(IllegalArgumentException.class, () -> HostStreamProfile.deserialize("v2;rtx_hdr=maybe"));
+        assertThrows(IllegalArgumentException.class, () -> HostStreamProfile.deserialize("v2;rtx_video=2"));
+
+        // Unset, they inherit from the layer below.
         assertTrue(HostStreamProfile.deserialize("v2").isEmpty());
         assertFalse(HostStreamProfile.deserialize("v2;rtx_video=true").isEmpty());
+        assertFalse(HostStreamProfile.deserialize("v2;rtx_hdr=host").isEmpty());
+    }
+
+    @Test
+    public void keepOnlyDifferencesFromPrunesMatchingRtxEnhancementsAndKeepsOverrides() {
+        PreferenceConfiguration global = new PreferenceConfiguration();
+        global.rtxHdr = null; // host
+        global.rtxVideo = Boolean.TRUE; // on
+
+        HostStreamProfile matching = HostStreamProfile.deserialize("v2;rtx_hdr=host;rtx_video=on");
+        matching.keepOnlyDifferencesFrom(global);
+        assertNull(matching.rtxHdr);
+        assertNull(matching.rtxVideo);
+        assertTrue(matching.isEmpty());
+
+        HostStreamProfile differing = HostStreamProfile.deserialize("v2;rtx_hdr=on;rtx_video=host");
+        differing.keepOnlyDifferencesFrom(global);
+        assertEquals(HostStreamProfile.RTX_ENHANCE_ON, differing.rtxHdr);
+        assertEquals(HostStreamProfile.RTX_ENHANCE_HOST, differing.rtxVideo);
+
+        global.rtxHdr = Boolean.TRUE;
+        global.rtxVideo = Boolean.FALSE;
+        HostStreamProfile mixed = HostStreamProfile.deserialize("v2;rtx_hdr=host;rtx_video=off");
+        mixed.keepOnlyDifferencesFrom(global);
+        assertEquals(HostStreamProfile.RTX_ENHANCE_HOST, mixed.rtxHdr);
+        assertNull(mixed.rtxVideo);
     }
 
     @Test

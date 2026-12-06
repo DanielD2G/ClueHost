@@ -91,10 +91,12 @@ pub struct LaunchRequest {
     /// sent only when the host advertises [`Feature::HdrCalibration`].
     pub hdr_calibration: Option<rubylight_protocol::hdr_calibration::HdrCalibrationVolume>,
     /// RTX HDR for this stream (`rlRtxHdr`): `Some` turns it on or off over the app's choice,
-    /// `None` follows the app. Sent only for an enhancement the host offers
+    /// `None` follows the app. Sent only on HDR streams for an enhancement the host offers
     /// ([`HostCapabilities::nvidia_enhancements`]).
     pub rtx_hdr: Option<bool>,
-    /// RTX Video enhancement for this stream (`rlRtxVideo`), as `rtx_hdr`.
+    /// RTX Video enhancement for this stream (`rlRtxVideo`): `Some` turns it on or off over the
+    /// app's choice, `None` follows the app. Sent only for an enhancement the host offers
+    /// ([`HostCapabilities::nvidia_enhancements`]).
     pub rtx_video: Option<bool>,
     /// "HDR10 only": asks an HDR stream without HDR10+ and HDR Vivid (`rlHdrDynamic=0`). Sent
     /// only to hosts with [`HostCapabilities::hdr_dynamic_control`].
@@ -499,7 +501,7 @@ impl LaunchRequest {
         if !input_only {
             for (name, value) in rubylight_protocol::nvidia_enhance::launch_parameters(
                 caps.nvidia_enhancements(),
-                self.rtx_hdr,
+                self.rtx_hdr.filter(|_| self.hdr),
                 self.rtx_video,
             ) {
                 q.push_str(&format!("&{name}={value}"));
@@ -511,11 +513,10 @@ impl LaunchRequest {
                 rubylight_protocol::hdr::DYNAMIC_LAUNCH_PARAMETER
             ));
         }
-        if let Some(calibrated) = self.hdr_calibration.filter(|_| {
-            (self.hdr || self.rtx_hdr == Some(true))
-                && !input_only
-                && caps.has(Feature::HdrCalibration)
-        }) {
+        if let Some(calibrated) = self
+            .hdr_calibration
+            .filter(|_| self.hdr && !input_only && caps.has(Feature::HdrCalibration))
+        {
             for (name, value) in calibrated.launch_parameters() {
                 q.push_str(&format!("&{name}={value}"));
             }

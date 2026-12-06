@@ -383,6 +383,10 @@ public final class SimpleProfile {
                 writeHdr ? values.hdr
                         : prefs.getBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING,
                                 PreferenceConfiguration.DEFAULT_ENABLE_HDR));
+        if (full) {
+            editor.putString(PreferenceConfiguration.RTX_HDR_PREF_STRING, HostStreamProfile.RTX_ENHANCE_HOST)
+                    .putString(PreferenceConfiguration.RTX_VIDEO_PREF_STRING, HostStreamProfile.RTX_ENHANCE_HOST);
+        }
 
         if (!editor.commit()) {
             com.limelight.LimeLog.warning("Simple settings: the profile could not be saved");

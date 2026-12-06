@@ -264,4 +264,34 @@ public class StreamLayersTest {
         assertEquals("network home_wifi, profile #1 (for network)", text);
         assertFalse(text.contains("Grandma"));
     }
+
+    @Test
+    public void rtxEnhancementHostOverrideClearsAnOuterOnLayer() {
+        profile("1", "HDR Profile", "v2;rtx_hdr=on;rtx_video=true");
+        stored.put(StreamProfiles.ACTIVE, "1");
+        StreamLayers.Input in = input(Network.OTHER);
+        in.pcValues = "v2;rtx_hdr=host";
+        StreamLayers.Result resolved = StreamLayers.resolve(in);
+        assertEquals(HostStreamProfile.RTX_ENHANCE_HOST, resolved.values.rtxHdr);
+        assertEquals(Source.PC, resolved.source(Field.RTX_HDR));
+        assertEquals(HostStreamProfile.RTX_ENHANCE_ON, resolved.values.rtxVideo);
+        assertEquals(Source.PROFILE, resolved.source(Field.RTX_VIDEO));
+
+        PreferenceConfiguration config = new PreferenceConfiguration();
+        config.rtxHdr = Boolean.TRUE;
+        config.rtxVideo = null;
+        resolved.values.applyTo(config);
+        assertNull("PC host override resets RTX HDR back to PC's setting", config.rtxHdr);
+        assertEquals(Boolean.TRUE, config.rtxVideo);
+
+        // A game-level host override clears a PC-level legacy "1" override too.
+        in.pcValues = "v2;rtx_hdr=1";
+        in.gameValues = "v2;rtx_hdr=host";
+        StreamLayers.Result gameResolved = StreamLayers.resolve(in);
+        assertEquals(HostStreamProfile.RTX_ENHANCE_HOST, gameResolved.values.rtxHdr);
+        assertEquals(Source.GAME, gameResolved.source(Field.RTX_HDR));
+        config.rtxHdr = Boolean.TRUE;
+        gameResolved.values.applyTo(config);
+        assertNull("Game host override resets RTX HDR back to PC's setting", config.rtxHdr);
+    }
 }

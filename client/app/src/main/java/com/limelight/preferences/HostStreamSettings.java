@@ -37,6 +37,7 @@ import com.limelight.computers.HostNames;
 import com.limelight.computers.IdentityManager;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.HostCapabilities;
+import com.limelight.nvstream.wol.WakeOnLanSender;
 import com.limelight.nvstream.wol.WakeTargets;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.ui.NightjarActivity;
@@ -86,6 +87,8 @@ public class HostStreamSettings extends NightjarActivity {
     HostStreamProfile overrides;
     String hostUuid;
     HostCapabilities caps = HostCapabilities.UNKNOWN;
+    private int profileEnhancements;
+    private boolean hadRtxHdrOverride, hadRtxVideoOverride;
     ComputerDetails computer;
     private boolean managerBound;
     private ComputerManagerService.ComputerManagerBinder manager;
@@ -185,6 +188,7 @@ public class HostStreamSettings extends NightjarActivity {
             return;
         }
         caps = mode == Mode.PROFILE ? HostCapabilities.UNKNOWN : HostCapabilityCache.load(this, hostUuid);
+        profileEnhancements = mode == Mode.PROFILE ? HostStreamProfileSummary.savedPcEnhancements(this) : 0;
         computer = new ComputerDetails();
         computer.uuid = hostUuid;
         computer.name = getIntent().getStringExtra("host_name");
@@ -204,6 +208,8 @@ public class HostStreamSettings extends NightjarActivity {
         below = StreamLayers.resolve(input);
         global = baseConfig();
         overrides = loadOwn(profiles);
+        hadRtxHdrOverride = overrides.rtxHdr != null;
+        hadRtxVideoOverride = overrides.rtxVideo != null;
         savedProfile = overrides.serialize();
         if (state != null && state.getString("draft") != null) {
             overrides = HostStreamProfile.deserializeLenient(state.getString("draft"));
@@ -258,8 +264,20 @@ public class HostStreamSettings extends NightjarActivity {
 
     void reloadOverrides() {
         overrides = loadOwn(StreamProfiles.load(this));
+        hadRtxHdrOverride = overrides.rtxHdr != null;
+        hadRtxVideoOverride = overrides.rtxVideo != null;
         savedProfile = overrides.serialize();
         updateSaveState();
+    }
+
+    boolean showsEnhancement(int bit) {
+        boolean hasOverride = bit == HostCapabilities.RTX_HDR
+                ? (overrides.rtxHdr != null || hadRtxHdrOverride)
+                : (overrides.rtxVideo != null || hadRtxVideoOverride);
+        if (hasOverride) return true;
+        return mode == Mode.PROFILE
+                ? (profileEnhancements & bit) == bit
+                : caps.offersEnhancement(bit);
     }
 
     void saveVirtualDisplay(Boolean value) {
@@ -434,7 +452,9 @@ public class HostStreamSettings extends NightjarActivity {
     void showWakeHelp() {
         MaterialAlertDialogBuilder dialog = new NavigationDialogBuilder(this).setTitle(R.string.wol_help_title)
                 .setMessage(R.string.wol_help_text);
-        if (computer.state != ComputerDetails.State.ONLINE && WakeTargets.hasMac(this, computer)) {
+        if (WakeOnLanSender.isEnabled(this)
+                && computer.state != ComputerDetails.State.ONLINE
+                && WakeTargets.hasMac(this, computer)) {
             dialog.setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(R.string.pcview_menu_send_wol, (prompt, which) -> hostActions.wake(computer));
         } else {
@@ -629,10 +649,10 @@ public class HostStreamSettings extends NightjarActivity {
             row(stream, "pacing", R.string.title_frame_pacing, this::showPacing);
             row(stream, "yuv444", R.string.title_sharp_color, () -> showSwitch("yuv444", R.string.title_sharp_color));
             row(stream, "full_range", R.string.title_full_range, () -> showSwitch("full_range", R.string.title_full_range));
-            if ((activity.mode == Mode.PC || activity.mode == Mode.GAME) && activity.caps.offersEnhancement(HostCapabilities.RTX_HDR)) {
+            if (activity.showsEnhancement(HostCapabilities.RTX_HDR)) {
                 row(stream, "rtx_hdr", R.string.title_rtx_hdr, () -> showEnhancement(HostStreamProfile.Field.RTX_HDR, R.string.title_rtx_hdr));
             }
-            if ((activity.mode == Mode.PC || activity.mode == Mode.GAME) && activity.caps.offersEnhancement(HostCapabilities.RTX_VIDEO)) {
+            if (activity.showsEnhancement(HostCapabilities.RTX_VIDEO)) {
                 row(stream, "rtx_video", R.string.title_rtx_video, () -> showEnhancement(HostStreamProfile.Field.RTX_VIDEO, R.string.title_rtx_video));
             }
             boolean pc = activity.mode == Mode.PC;

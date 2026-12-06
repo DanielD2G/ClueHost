@@ -293,6 +293,29 @@ public class PcSettingsTest {
     }
 
     @Test
+    public void wakeHelpHidesWakeButtonAndShowsDisabledWhenWolIsTurnedOff() {
+        android.content.SharedPreferences main = android.preference.PreferenceManager.getDefaultSharedPreferences(app);
+        main.edit().putBoolean(PreferenceConfiguration.WAKE_ON_LAN_PREF_STRING, false).commit();
+        ActivityController<HostStreamSettings> controller = open("asleep-disabled-pc", TestHosts.rubylight());
+        try {
+            HostStreamSettings screen = controller.get();
+            ComputerDetails computer = pc("asleep-disabled-pc", TestHosts.rubylight(), false);
+            computer.macAddress = "02:00:00:00:00:01";
+            screen.showComputer(computer);
+            Preference wake = row(screen, "wake");
+            assertEquals(app.getString(R.string.wol_disabled), summary(wake));
+            click(wake);
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            assertEquals(app.getString(android.R.string.ok),
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+            dialog.dismiss();
+        } finally {
+            controller.pause().stop().destroy();
+            main.edit().remove(PreferenceConfiguration.WAKE_ON_LAN_PREF_STRING).commit();
+        }
+    }
+
+    @Test
     public void wakeHelpCountsTheMacsAnOfflinePcsWakeListed() throws Exception {
         ActivityController<HostStreamSettings> controller = open("asleep-pc", TestHosts.rubylight());
         try {

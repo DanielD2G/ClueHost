@@ -588,6 +588,31 @@ public class SimpleProfileTest {
         assertNull("NJ#147: must not land in display section", shown.findPreference("checkbox_vrr"));
     }
 
+    @Test
+    public void applyRecommendedResetsRtxEnhancementsToHostWhileRowPicksKeepThem() {
+        prefs.edit()
+                .putString(PreferenceConfiguration.RTX_HDR_PREF_STRING, HostStreamProfile.RTX_ENHANCE_ON)
+                .putString(PreferenceConfiguration.RTX_VIDEO_PREF_STRING, HostStreamProfile.RTX_ENHANCE_OFF)
+                .commit();
+
+        // Single-row picks leave RTX HDR and RTX Video alone.
+        assertTrue(SimpleProfile.apply(context, SimpleProfile.SMOOTHNESS, "balanced"));
+        assertEquals(HostStreamProfile.RTX_ENHANCE_ON,
+                prefs.getString(PreferenceConfiguration.RTX_HDR_PREF_STRING, null));
+        assertEquals(HostStreamProfile.RTX_ENHANCE_OFF,
+                prefs.getString(PreferenceConfiguration.RTX_VIDEO_PREF_STRING, null));
+
+        // "Back to recommended" resets both back to "host" so RTX HDR cannot remain stuck on.
+        assertTrue(SimpleProfile.applyRecommended(context));
+        assertEquals(HostStreamProfile.RTX_ENHANCE_HOST,
+                prefs.getString(PreferenceConfiguration.RTX_HDR_PREF_STRING, null));
+        assertEquals(HostStreamProfile.RTX_ENHANCE_HOST,
+                prefs.getString(PreferenceConfiguration.RTX_VIDEO_PREF_STRING, null));
+        PreferenceConfiguration config = PreferenceConfiguration.readPreferences(context);
+        assertNull(config.rtxHdr);
+        assertNull(config.rtxVideo);
+    }
+
     private static void settleConsole(StreamSettings screen) {
         org.robolectric.shadows.ShadowLooper.idleMainLooper();
         screen.getFragmentManager().executePendingTransactions();

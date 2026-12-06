@@ -272,19 +272,23 @@ fn party_audio_is_asked_when_serverinfo_advertises_version_even_without_native_c
 
 #[test]
 fn image_enhancement_choices_go_only_for_what_the_host_offers() {
+    let hdr_request = LaunchRequest {
+        hdr: true,
+        ..request()
+    };
     let chosen = LaunchRequest {
         rtx_hdr: Some(true),
         rtx_video: Some(false),
-        ..request()
+        ..hdr_request.clone()
     };
     // A host without the field, and other hosts, get exactly today's query.
     assert_eq!(rubylight().nvidia_enhancements(), 0);
     assert_eq!(
         chosen.query(&rubylight(), false),
-        request().query(&rubylight(), false)
+        hdr_request.query(&rubylight(), false)
     );
     let caps = HostCapabilities::UNKNOWN;
-    assert_eq!(chosen.query(&caps, false), request().query(&caps, false));
+    assert_eq!(chosen.query(&caps, false), hdr_request.query(&caps, false));
     // A host offering only RTX Video gets only that choice.
     let video_only = ServerInfo::parse(
         &RUBYLIGHT.replace(
@@ -314,9 +318,23 @@ fn image_enhancement_choices_go_only_for_what_the_host_offers() {
     let query = chosen.query(&both, false);
     assert!(query.contains("&rlRtxHdr=1&rlRtxVideo=0&"), "{query}");
     assert_eq!(
-        request().query(&both, false),
-        request().query(&rubylight(), false)
+        hdr_request.query(&both, false),
+        hdr_request.query(&rubylight(), false)
     );
+    // SDR streams never send rlRtxHdr, while rlRtxVideo still goes.
+    for rtx_hdr in [Some(true), Some(false)] {
+        let sdr = LaunchRequest {
+            hdr: false,
+            rtx_hdr,
+            rtx_video: Some(false),
+            ..request()
+        };
+        let query = sdr.query(&both, false);
+        assert!(
+            query.contains("&rlRtxVideo=0&") && !query.contains("rlRtxHdr"),
+            "{rtx_hdr:?}: {query}"
+        );
+    }
     // An input-only session encodes no picture.
     let input_only = LaunchRequest {
         role: AppRole::InputOnly,
@@ -623,24 +641,16 @@ fn hdr_calibration_parameters_are_capability_gated_for_stock_compatibility() {
     };
     assert!(!input_only.query(&offering, false).contains("rlHdrPeakNits"));
 
-    // Plain SDR launches omit rlHdr* calibration parameters, while RTX HDR launches retain them.
-    let sdr = LaunchRequest {
-        hdr: false,
-        rtx_hdr: None,
-        ..req.clone()
-    };
-    assert!(!sdr.query(&offering, false).contains("rlHdrPeakNits"));
-    assert!(!sdr.query(&offering, false).contains("rlHdrMinMillinits"));
-    assert!(!sdr.query(&offering, false).contains("rlHdrMaxFallNits"));
-
-    let rtx_hdr_sdr = LaunchRequest {
-        hdr: false,
-        rtx_hdr: Some(true),
-        ..req
-    };
-    assert!(
-        rtx_hdr_sdr
-            .query(&offering, false)
-            .contains("&rlHdrMinMillinits=5&rlHdrPeakNits=1450&rlHdrMaxFallNits=520&")
-    );
+    // SDR launches omit rlHdr* calibration parameters even when rtx_hdr is enabled.
+    for rtx_hdr in [None, Some(true)] {
+        let sdr = LaunchRequest {
+            hdr: false,
+            rtx_hdr,
+            ..req.clone()
+        };
+        let sdr_query = sdr.query(&offering, false);
+        assert!(!sdr_query.contains("rlHdrPeakNits"), "{rtx_hdr:?}: {sdr_query}");
+        assert!(!sdr_query.contains("rlHdrMinMillinits"), "{rtx_hdr:?}: {sdr_query}");
+        assert!(!sdr_query.contains("rlHdrMaxFallNits"), "{rtx_hdr:?}: {sdr_query}");
+    }
 }
