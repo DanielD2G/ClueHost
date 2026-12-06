@@ -91,12 +91,10 @@ public class GameHdrFormatTest {
             // Host reporting HDR disabled mid-stream (or an SDR stream with HDR requested) restores normal brightness.
             assertNotNull(game.decoderRenderer);
             game.setHdrMode(false, null);
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertEquals(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE,
                     game.getWindow().getAttributes().screenBrightness, 0.001f);
 
             game.setHdrMode(true, null);
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertEquals(1.0f, game.getWindow().getAttributes().screenBrightness, 0.001f);
 
             // Leaving foreground restores system brightness.
