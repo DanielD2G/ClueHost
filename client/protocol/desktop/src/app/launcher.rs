@@ -971,12 +971,12 @@ impl App {
             self.refresh_hdr_display();
             self.hdr_probed_for_settings = true;
         }
-        if let Some(screen) = screen_of(self.window) {
-            if self.launcher.current_display_id != screen.id {
-                self.launcher.current_display_id = screen.id.clone();
-                self.launcher.current_display_name = screen.name.clone();
-                self.launcher.profiles.screen = Some(screen);
-            }
+        if let Some(screen) = screen_of(self.window)
+            && self.launcher.current_display_id != screen.id
+        {
+            self.launcher.current_display_id = screen.id.clone();
+            self.launcher.current_display_name = screen.name.clone();
+            self.launcher.profiles.screen = Some(screen);
         }
         let calibrating_after = self.launcher.screen == Screen::HdrCalibration;
         // Before the frame's commands, so a cover it asks for is sized for this window.
