@@ -88,6 +88,7 @@ public class HostStreamSettings extends NightjarActivity {
     String hostUuid;
     HostCapabilities caps = HostCapabilities.UNKNOWN;
     private int profileEnhancements;
+    private boolean profileGamepadOverride;
     private boolean hadRtxHdrOverride, hadRtxVideoOverride;
     ComputerDetails computer;
     private boolean managerBound;
@@ -189,6 +190,7 @@ public class HostStreamSettings extends NightjarActivity {
         }
         caps = mode == Mode.PROFILE ? HostCapabilities.UNKNOWN : HostCapabilityCache.load(this, hostUuid);
         profileEnhancements = mode == Mode.PROFILE ? HostStreamProfileSummary.savedPcEnhancements(this) : 0;
+        profileGamepadOverride = mode == Mode.PROFILE && HostStreamProfileSummary.anySavedPcSupportsGamepadOverride(this);
         computer = new ComputerDetails();
         computer.uuid = hostUuid;
         computer.name = getIntent().getStringExtra("host_name");
@@ -278,6 +280,12 @@ public class HostStreamSettings extends NightjarActivity {
         return mode == Mode.PROFILE
                 ? (profileEnhancements & bit) == bit
                 : caps.offersEnhancement(bit);
+    }
+
+    boolean supportsExtendedEmulatedControllers() {
+        return mode == Mode.PROFILE
+                ? profileGamepadOverride
+                : caps.has(HostCapabilities.Feature.GAMEPAD_OVERRIDE);
     }
 
     void saveVirtualDisplay(Boolean value) {
@@ -688,6 +696,8 @@ public class HostStreamSettings extends NightjarActivity {
             PreferenceCategory audio = category(screen, R.string.settings_section_audio);
             row(audio, "host_audio", R.string.title_checkbox_host_audio,
                     () -> showSwitch("host_audio", R.string.title_checkbox_host_audio));
+            PreferenceCategory controller = category(screen, R.string.settings_section_controller);
+            row(controller, "emulated_controller", R.string.title_list_emulated_controller, this::showEmulatedController);
             if (pc) {
                 connection = category(screen, R.string.pc_settings_connection);
                 host = category(screen, R.string.pc_settings_host);
@@ -764,6 +774,7 @@ public class HostStreamSettings extends NightjarActivity {
         private void showPreset() { HostStreamSettingDialogs.showPreset(this, activity); }
         private void showPacing() { HostStreamSettingDialogs.showPacing(this, activity); }
         private void showEnhancement(HostStreamProfile.Field field, int title) { HostStreamSettingDialogs.showEnhancement(this, activity, field, title); }
+        private void showEmulatedController() { HostStreamSettingDialogs.showEmulatedController(this, activity); }
         private void showDisplayScale() { HostStreamSettingDialogs.showDisplayScale(this, activity); }
         private void showCodec() { HostStreamSettingDialogs.showCodec(this, activity); }
         private void showHdrFormat() { HostStreamSettingDialogs.showHdrFormat(this, activity); }

@@ -35,6 +35,10 @@ public class SettingsCatalogGen {
     public static final String AUDIO_HAPTICS_PREF_STRING = "checkbox_audio_haptics";
     public static final String AUDIO_HAPTICS_SCENE_PREF_STRING = "list_audio_haptics_scene";
     public static final String AUDIO_HAPTICS_TARGET_PREF_STRING = "list_audio_haptics_target";
+    public static final String STEAM_HAPTICS_TARGET_PREF_STRING = "list_steam_haptics_target";
+    public static final String DEFAULT_STEAM_HAPTICS_TARGET = "controller";
+    public static final String EMULATED_CONTROLLER_PREF_STRING = "list_emulated_controller";
+    public static final String DEFAULT_EMULATED_CONTROLLER = "auto";
     public static final String AUDIO_HAPTICS_INTENSITY_PREF_STRING = "seekbar_audio_haptics_intensity";
     public static final String AUDIO_HAPTICS_NOISE_GATE_PREF_STRING = "seekbar_audio_haptics_noise_gate";
     public static final String WAVEFORM_RUMBLE_FALLBACK_PREF_STRING = "checkbox_waveform_rumble_fallback";

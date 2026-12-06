@@ -597,7 +597,7 @@ final class ControllerUsbRouter {
     void reportControllerMotion(int controllerId, byte motionType, float x, float y, float z) {
         ControllerHandler.UsbDeviceContext context = handler.usbDeviceContexts.get(controllerId);
         if (!handler.stopped && handler.inputEnabled && handler.sensorsEnabled && handler.prefConfig.sendControllers && handler.prefConfig.gamepadMotionSensors && context != null &&
-                context.assignedControllerNumber && !ControllerHandler.dropsMotionAndTouchpad(context.buttonMap)) {
+                context.assignedControllerNumber && !handler.dropsMotionAndTouchpadFor(context.buttonMap)) {
             if (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) {
                 GyroAxisTransformer mapping = GyroDiagnosticOverlay.isFlydigiForced()
                         ? GyroMappingPreferences.FLYDIGI_TRANSFORM : context.gyroMapping;

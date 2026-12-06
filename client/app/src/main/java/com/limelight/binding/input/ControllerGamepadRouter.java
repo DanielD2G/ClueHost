@@ -463,7 +463,7 @@ final class ControllerGamepadRouter {
         }
 
         // A pad pinned as Xbox told the host it has no touchpad
-        if (ControllerHandler.dropsMotionAndTouchpad(context.buttonMap) || !handler.prefConfig.sendControllers) {
+        if (handler.dropsMotionAndTouchpadFor(context.buttonMap) || !handler.prefConfig.sendControllers) {
             return true;
         }
 

@@ -339,6 +339,8 @@ final class PreferenceReader {
         config.vibrateFallbackToDeviceStrength = prefs.getInt(VIBRATE_FALLBACK_STRENGTH_PREF_STRING, DEFAULT_VIBRATE_FALLBACK_STRENGTH);
         config.steamHapticsTarget = PreferenceConfiguration.normalizeSteamHapticsTarget(
                 prefs.getString(STEAM_HAPTICS_TARGET_PREF_STRING, DEFAULT_STEAM_HAPTICS_TARGET));
+        config.emulatedController = EmulatedControllerPolicy.normalize(
+                prefs.getString(EMULATED_CONTROLLER_PREF_STRING, DEFAULT_EMULATED_CONTROLLER));
         config.flipFaceButtons = prefs.getBoolean(FLIP_FACE_BUTTONS_PREF_STRING, DEFAULT_FLIP_FACE_BUTTONS);
         config.touchMode = TouchMode.resolve(
                 prefs.getString(TouchMode.PREF, null),

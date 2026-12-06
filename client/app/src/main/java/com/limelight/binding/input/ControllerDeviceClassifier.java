@@ -626,7 +626,7 @@ final class ControllerDeviceClassifier {
         // https://cs.android.com/android/_/android/platform/frameworks/base/+/8970010a5e9f3dc5c069f56b4147552accfcbbeb
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU || context.vendorId == 0x054c || context.vendorId == 0x057e) && // Sony or Nintendo
-                    handler.prefConfig.gamepadMotionSensors && !ControllerHandler.dropsMotionAndTouchpad(context.buttonMap)) {
+                    handler.prefConfig.gamepadMotionSensors && !handler.dropsMotionAndTouchpadFor(context.buttonMap)) {
                 if (dev.getSensorManager().getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null || dev.getSensorManager().getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null) {
                     context.sensorManager = dev.getSensorManager();
                 }

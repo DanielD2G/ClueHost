@@ -743,6 +743,30 @@ type = "String"
 value = "list_audio_haptics_target"
 
 [[android_const]]
+name = "STEAM_HAPTICS_TARGET_PREF_STRING"
+vis = "public"
+type = "String"
+value = "list_steam_haptics_target"
+
+[[android_const]]
+name = "DEFAULT_STEAM_HAPTICS_TARGET"
+vis = "public"
+type = "String"
+value = "controller"
+
+[[android_const]]
+name = "EMULATED_CONTROLLER_PREF_STRING"
+vis = "public"
+type = "String"
+value = "list_emulated_controller"
+
+[[android_const]]
+name = "DEFAULT_EMULATED_CONTROLLER"
+vis = "public"
+type = "String"
+value = "auto"
+
+[[android_const]]
 name = "AUDIO_HAPTICS_INTENSITY_PREF_STRING"
 vis = "public"
 type = "String"
@@ -2698,6 +2722,25 @@ scope = "global"
 advice = "Off by default. Enable on handhelds, USB-C telescopic grips or on-screen controls to report this Android device's battery level and charging status as the controller's battery so Steam Big Picture and games can display it. Controllers that already report their own battery are unaffected."
 
 [[android_setting]]
+key = "list_steam_haptics_target"
+category = "category_gamepad_settings"
+tier = "more"
+kind = "list"
+xml_default = "controller"
+scope = "global"
+advice = "Selects where Steam Controller haptics play: the controller itself, this Android device's motor, or both simultaneously."
+
+[[android_setting]]
+key = "list_emulated_controller"
+category = "category_gamepad_settings"
+tier = "more"
+kind = "list"
+xml_default = "auto"
+scope = "global"
+desktop_key = "emulated_controller"
+advice = "Overrides the virtual controller type the PC emulates for this stream (including Steam Controller and per-game overrides). Automatic follows the PC's own controller setting and per-controller mapping."
+
+[[android_setting]]
 key = "list_gamepad_menu_combo"
 category = "category_stream_menu"
 tier = "more"
@@ -4239,6 +4282,13 @@ override_allowed = true
 android_key = "checkbox_right_alt_as_meta"
 
 [[desktop_setting]]
+key = "swap_macos_modifiers"
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
 key = "capture_system_keys"
 rust_type = "bool"
 default_expr = "true"
@@ -4260,6 +4310,14 @@ default_expr = "true"
 scope = "layer"
 override_allowed = true
 android_key = "controllers"
+
+[[desktop_setting]]
+key = "emulated_controller"
+rust_type = "String"
+default_expr = "String::from(\"auto\")"
+scope = "layer"
+override_allowed = true
+android_key = "list_emulated_controller"
 
 [[desktop_setting]]
 key = "multi_controller"

@@ -37,6 +37,8 @@ public class StreamConfiguration {
     // RTX HDR and RTX Video enhancement for this stream (rlRtxHdr, rlRtxVideo); null follows the PC's app setting.
     private Boolean rtxHdr;
     private Boolean rtxVideo;
+    // Emulated controller profile for this stream (list_emulated_controller); null/"auto" follows the PC's setting.
+    private String emulatedController;
     private boolean vrr;
     // Asks a Rubylight PC for clipboard sync (0x5508).
     private boolean clipboardSync;
@@ -253,6 +255,11 @@ public class StreamConfiguration {
         public StreamConfiguration.Builder setImageEnhancements(Boolean rtxHdr, Boolean rtxVideo) {
             config.rtxHdr = rtxHdr;
             config.rtxVideo = rtxVideo;
+            return this;
+        }
+
+        public StreamConfiguration.Builder setEmulatedController(String emulatedController) {
+            config.emulatedController = emulatedController;
             return this;
         }
 
@@ -501,6 +508,10 @@ public class StreamConfiguration {
 
     public Boolean getRtxVideo() {
         return rtxVideo;
+    }
+
+    public String getEmulatedController() {
+        return emulatedController;
     }
 
     public boolean getVrr() {

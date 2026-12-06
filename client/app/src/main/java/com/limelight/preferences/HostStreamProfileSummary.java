@@ -194,6 +194,12 @@ final class HostStreamProfileSummary {
                     own.playHostAudio != null, onOff(activity, config.playHostAudio))
                     + "\n" + activity.getString(R.string.hint_host_audio));
         }
+        Preference emulatedController = fragment.findPreference("emulated_controller");
+        if (emulatedController != null) {
+            emulatedController.setSummary(summary(activity, HostStreamProfile.Field.EMULATED_CONTROLLER,
+                    own.emulatedController != null, emulatedControllerText(activity, config.emulatedController))
+                    + "\n" + activity.getString(R.string.summary_list_emulated_controller));
+        }
         Preference display = fragment.findPreference("host_display");
         HostDisplayChoice displayChoice = pc && activity.caps.mayHave(HostCapabilities.Feature.HOST_DISPLAY_MODES) ?
                 HostDisplayChoice.load(activity, activity.hostUuid) : HostDisplayChoice.HOST_DEFAULT;
@@ -347,6 +353,27 @@ final class HostStreamProfileSummary {
 
     static String enhancementText(HostStreamSettings activity, Boolean choice) {
         return choice == null ? activity.getString(R.string.fec_choice_host) : onOff(activity, choice);
+    }
+
+    static String emulatedControllerText(HostStreamSettings activity, String value) {
+        return activity.getString(EmulatedControllerPolicy.labelRes(value));
+    }
+
+    static boolean anySavedPcSupportsGamepadOverride(Context context) {
+        ComputerDatabaseManager db = new ComputerDatabaseManager(context);
+        try {
+            for (ComputerDetails pc : db.getAllComputers()) {
+                if (pc != null && pc.uuid != null
+                        && HostCapabilityCache.load(context, pc.uuid).has(HostCapabilities.Feature.GAMEPAD_OVERRIDE)) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException e) {
+            LimeLog.warning("PC settings could not read saved PCs: " + e);
+        } finally {
+            db.close();
+        }
+        return false;
     }
 
     static boolean ownDisplay(HostStreamSettings activity) {

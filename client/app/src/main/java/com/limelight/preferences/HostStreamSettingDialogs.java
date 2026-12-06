@@ -127,6 +127,28 @@ final class HostStreamSettingDialogs {
                 }).setNegativeButton(android.R.string.cancel, null).show();
     }
 
+    static void showEmulatedController(HostStreamSettings.SettingsFragment fragment, HostStreamSettings activity) {
+        String own = activity.overrides.emulatedController;
+        String below = EmulatedControllerPolicy.normalize(activity.global.emulatedController);
+        List<String> values = EmulatedControllerPolicy.offeredValues(
+                activity.supportsExtendedEmulatedControllers(), own, below);
+        CharSequence[] items = new CharSequence[values.size() + 1];
+        items[0] = sameAs(activity, emulatedControllerText(activity, below));
+        int checked = 0;
+        String ownNormalized = own == null ? null : EmulatedControllerPolicy.normalize(own);
+        for (int i = 0; i < values.size(); i++) {
+            String value = values.get(i);
+            items[i + 1] = emulatedControllerText(activity, value);
+            if (value.equals(ownNormalized)) checked = i + 1;
+        }
+        new NavigationDialogBuilder(activity).setTitle(R.string.title_list_emulated_controller)
+                .setSingleChoiceItems(items, checked, (dialog, which) -> {
+                    activity.overrides.emulatedController = which == 0 ? null : values.get(which - 1);
+                    fragment.updateSummaries();
+                    dialog.dismiss();
+                }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
     static void showHdrFormat(HostStreamSettings.SettingsFragment fragment, HostStreamSettings activity) {
         List<HdrFormatChoice> values = HdrFormatChoice.offered(activity, activity.overrides.hdrFormat);
         String[] names = activity.getResources().getStringArray(R.array.hdr_format_names);

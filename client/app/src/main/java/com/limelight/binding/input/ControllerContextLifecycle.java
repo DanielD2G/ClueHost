@@ -415,7 +415,7 @@ final class ControllerContextLifecycle {
         boolean hasMotionSensors = context.sensorManager != null || joyConContrib.peerHasSensors;
         NightjarInputJni.computeInputDeviceArrival(
                 type, baseSupportedButtons, capabilities, hasMotionSensors,
-                context.buttonMap.connectAs(), context.buttonMap.targetButtonFlags(),
+                handler.effectiveConnectAs(context.buttonMap), context.buttonMap.targetButtonFlags(),
                 handler.slots.carriesTouchpadButton(context), handler.steamControlsSession, handler.onscreenOwnPlayerSession,
                 context.controllerNumber, arrivalOut);
         context.reportedType = (byte) arrivalOut[0];
@@ -595,7 +595,7 @@ final class ControllerContextLifecycle {
     }
 
     short usbCapabilities(ControllerHandler.UsbDeviceContext context) {
-        short capabilities = ControllerHandler.arrivalCapabilities(context.device.getCapabilities(), context.buttonMap);
+        short capabilities = handler.arrivalCapabilitiesFor(context.device.getCapabilities(), context.buttonMap);
         if (context.deviceSensors != null && context.deviceSensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null) {
             capabilities |= MoonBridge.LI_CCAP_ACCEL;
         }

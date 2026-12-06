@@ -327,6 +327,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_vibrate_fallback", new Read(false, true, c -> c.vibrateFallbackToDevice));
         reads.put("seekbar_vibrate_fallback_strength", new Read(100, 150, c -> c.vibrateFallbackToDeviceStrength));
         reads.put("list_steam_haptics_target", new Read("controller", "device", c -> c.steamHapticsTarget));
+        reads.put("list_emulated_controller", new Read("auto", "steam", c -> c.emulatedController));
         reads.put("checkbox_usb_driver", new Read(true, false, c -> c.usbDriver));
         reads.put("checkbox_usb_bind_all", new Read(false, true, c -> c.bindAllUsb));
         reads.put("checkbox_usb_dualsense", new Read(false, true, c -> c.usbDualSense));
@@ -568,6 +569,24 @@ public class SettingsKeysTest {
         }
         prefs().edit().putString(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING, "bogus").commit();
         assertEquals("controller", PreferenceConfiguration.readPreferences(app).steamHapticsTarget);
+    }
+
+    @Test
+    public void emulatedControllerDefaultsToAutoAndNormalizesAliasesAndUnknownValues() {
+        Application app = RuntimeEnvironment.getApplication();
+        String[] values = app.getResources().getStringArray(R.array.emulated_controller_values);
+        String[] names = app.getResources().getStringArray(R.array.emulated_controller_names);
+        assertArrayEquals(EmulatedControllerPolicy.ALL_VALUES, values);
+        assertEquals(values.length, names.length);
+        assertEquals("auto", PreferenceConfiguration.readPreferences(app).emulatedController);
+        for (String value : values) {
+            prefs().edit().putString(PreferenceConfiguration.EMULATED_CONTROLLER_PREF_STRING, value).commit();
+            assertEquals(value, PreferenceConfiguration.readPreferences(app).emulatedController);
+        }
+        prefs().edit().putString(PreferenceConfiguration.EMULATED_CONTROLLER_PREF_STRING, "vhf_steam").commit();
+        assertEquals("steam", PreferenceConfiguration.readPreferences(app).emulatedController);
+        prefs().edit().putString(PreferenceConfiguration.EMULATED_CONTROLLER_PREF_STRING, "bogus").commit();
+        assertEquals("auto", PreferenceConfiguration.readPreferences(app).emulatedController);
     }
 
     @Test

@@ -61,11 +61,11 @@ public final class ControllerButtonMap {
      * detected type and the rules that change it.
      */
     public static final byte CONNECT_AS_AUTOMATIC = 0, CONNECT_AS_XBOX = 1, CONNECT_AS_PLAYSTATION = 2,
-            CONNECT_AS_NINTENDO = 3;
+            CONNECT_AS_NINTENDO = 3, CONNECT_AS_STEAM = 4;
 
     /** Display order of the connect-as choices. */
     public static final byte[] CONNECT_AS_CHOICES = {
-            CONNECT_AS_AUTOMATIC, CONNECT_AS_XBOX, CONNECT_AS_PLAYSTATION, CONNECT_AS_NINTENDO
+            CONNECT_AS_AUTOMATIC, CONNECT_AS_XBOX, CONNECT_AS_PLAYSTATION, CONNECT_AS_NINTENDO, CONNECT_AS_STEAM
     };
 
     /**

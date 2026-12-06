@@ -857,4 +857,101 @@ public class ControllerPreparationTest {
             }
         }
     }
+
+    @Test public void emulatedControllerOverridesPerControllerConnectAsWhileAutoPreservesIt() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            addInputDevice(activity.get(), 2, true, InputDevice.SOURCE_JOYSTICK | InputDevice.SOURCE_GAMEPAD,
+                    "DualSense", 0x054c, 0x0ce6);
+            ControllerButtonMap stored = new ControllerButtonMap();
+            stored.setConnectAs(ControllerButtonMap.CONNECT_AS_XBOX);
+            stored.save(activity.get(), ControllerButtonMap.deviceKey(0x054c, 0x0ce6, "DualSense"));
+            try {
+                // With emulatedController = "auto", per-controller Connect as (Xbox) is preserved.
+                Connection autoConn = new Connection(73);
+                PreferenceConfiguration autoPrefs = new PreferenceConfiguration();
+                autoPrefs.multiController = true;
+                autoPrefs.emulatedController = "auto";
+                ControllerHandler autoHandler = new ControllerHandler(activity.get(), autoConn, null, autoPrefs);
+                try {
+                    String prepared = autoHandler.prepareControllersForLaunch();
+                    assertTrue(prepared, prepared.startsWith("0:" + MoonBridge.LI_CTYPE_XBOX + ":"));
+                    assertEquals(MoonBridge.LI_CTYPE_XBOX, autoConn.arrivalType);
+                } finally {
+                    autoHandler.destroy();
+                }
+
+                // With emulatedController = "steam", the session override beats per-controller Connect as (Xbox).
+                Connection steamConn = new Connection(73);
+                PreferenceConfiguration steamPrefs = new PreferenceConfiguration();
+                steamPrefs.multiController = true;
+                steamPrefs.emulatedController = "steam";
+                ControllerHandler steamHandler = new ControllerHandler(activity.get(), steamConn, null, steamPrefs);
+                try {
+                    String prepared = steamHandler.prepareControllersForLaunch();
+                    assertTrue(prepared, prepared.startsWith("0:" + MoonBridge.LI_CTYPE_STEAM + ":"));
+                    assertEquals(MoonBridge.LI_CTYPE_STEAM, steamConn.arrivalType);
+                    assertTrue((steamConn.arrivalCaps & SteamControls.LI_CCAP_STEAM_HAPTIC) != 0);
+                } finally {
+                    steamHandler.destroy();
+                }
+
+                // USB pad also follows emulatedController (overriding its stored Connect as Xbox).
+                Connection usbConn = new Connection(73);
+                PreferenceConfiguration usbPrefs = new PreferenceConfiguration();
+                usbPrefs.multiController = true;
+                usbPrefs.emulatedController = "steam";
+                ControllerHandler usbHandler = new ControllerHandler(activity.get(), usbConn, null, usbPrefs);
+                try {
+                    usbHandler.deviceAdded(new Pad());
+                    String prepared = usbHandler.prepareControllersForLaunch();
+                    assertTrue(prepared, prepared.contains("0:" + MoonBridge.LI_CTYPE_STEAM + ":"));
+                    assertTrue(prepared, prepared.contains("1:" + MoonBridge.LI_CTYPE_STEAM + ":"));
+                    assertEquals(Byte.valueOf(MoonBridge.LI_CTYPE_STEAM), usbConn.typeBySlot.get((byte) 0));
+                    assertEquals(Byte.valueOf(MoonBridge.LI_CTYPE_STEAM), usbConn.typeBySlot.get((byte) 1));
+                    assertTrue((usbConn.arrivalCaps & SteamControls.LI_CCAP_STEAM_HAPTIC) != 0);
+                } finally {
+                    usbHandler.destroy();
+                }
+            } finally {
+                activity.get().getSharedPreferences("ControllerButtonMaps", Context.MODE_PRIVATE).edit().clear().commit();
+            }
+        }
+    }
+
+    @Test public void emulatedControllerOverridesOnscreenPadArrivalTypeAndCapabilities() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            Connection steamConn = new Connection(73);
+            PreferenceConfiguration steamPrefs = new PreferenceConfiguration();
+            steamPrefs.multiController = true;
+            steamPrefs.onscreenController = true;
+            steamPrefs.emulatedController = "steam";
+            ControllerHandler steamHandler = new ControllerHandler(activity.get(), steamConn, null, steamPrefs);
+            try {
+                String prepared = steamHandler.prepareControllersForLaunch();
+                assertTrue(prepared, prepared.startsWith("0:" + MoonBridge.LI_CTYPE_STEAM + ":"));
+                steamHandler.resendControllerArrivals();
+                assertEquals(MoonBridge.LI_CTYPE_STEAM, steamConn.arrivalType);
+                assertTrue((steamConn.arrivalCaps & SteamControls.LI_CCAP_STEAM_HAPTIC) != 0);
+            } finally {
+                steamHandler.destroy();
+            }
+
+            Connection xboxConn = new Connection(73);
+            PreferenceConfiguration xboxPrefs = new PreferenceConfiguration();
+            xboxPrefs.multiController = true;
+            xboxPrefs.onscreenController = true;
+            xboxPrefs.showTouchpadButton = true;
+            xboxPrefs.emulatedController = "xbox";
+            ControllerHandler xboxHandler = new ControllerHandler(activity.get(), xboxConn, null, xboxPrefs);
+            try {
+                String prepared = xboxHandler.prepareControllersForLaunch();
+                assertTrue(prepared, prepared.startsWith("0:" + MoonBridge.LI_CTYPE_XBOX + ":"));
+                xboxHandler.resendControllerArrivals();
+                assertEquals(MoonBridge.LI_CTYPE_XBOX, xboxConn.arrivalType);
+                assertEquals(0, xboxConn.arrivalCaps & (MoonBridge.LI_CCAP_ACCEL | MoonBridge.LI_CCAP_GYRO | MoonBridge.LI_CCAP_TOUCHPAD));
+            } finally {
+                xboxHandler.destroy();
+            }
+        }
+    }
 }

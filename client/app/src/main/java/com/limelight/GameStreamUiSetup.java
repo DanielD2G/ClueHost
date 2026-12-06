@@ -55,6 +55,7 @@ import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
+import com.limelight.preferences.EmulatedControllerPolicy;
 import com.limelight.preferences.HdrFormatChoice;
 import com.limelight.preferences.ControllersChoice;
 import com.limelight.preferences.GlPreferences;
@@ -413,6 +414,13 @@ final class GameStreamUiSetup {
         game.streamFps = chosenFrameRate;
         game.streamPanelHz = game.vrrRefreshRate;
 
+        byte forcedControllerType = EmulatedControllerPolicy.forcedControllerType(game.prefConfig.emulatedController);
+        int playStationGamepadMask = forcedControllerType == MoonBridge.LI_CTYPE_PS
+                ? gamepadMask
+                : forcedControllerType != MoonBridge.LI_CTYPE_UNKNOWN
+                ? 0
+                : ControllerHandler.getAttachedPlayStationMask(game);
+
         boolean smallStream = game.app.isSmallStreamInputOnly();
         int launchRefreshRateX100 = smallStream ? 0 : game.prefConfig.launchRefreshRateX100;
         int streamRefreshRate = smallStream ? NightjarPolicyJni.INPUT_ONLY_SMALL_FPS : chosenFrameRate;
@@ -444,7 +452,8 @@ final class GameStreamUiSetup {
                 .setSharpColor(mediaStream && game.prefConfig.enableYuv444,
                         game.prefConfig.videoFormat == PreferenceConfiguration.FormatOption.FORCE_PYROWAVE)
                 .setAttachedGamepadMask(gamepadMask)
-                .setPlayStationGamepadMask(ControllerHandler.getAttachedPlayStationMask(game))
+                .setPlayStationGamepadMask(playStationGamepadMask)
+                .setEmulatedController(game.prefConfig.emulatedController)
                 .setClientRefreshRateX100(clientRefreshRateX100(launchRefreshRateX100, streamRefreshRate, game.desiredRefreshRate))
                 .setVirtualDisplay(!smallStream && game.prefConfig.virtualDisplay, game.prefConfig.virtualDisplayScale)
                 .setVirtualDisplayDpi(game.prefConfig.virtualDisplayDpi)

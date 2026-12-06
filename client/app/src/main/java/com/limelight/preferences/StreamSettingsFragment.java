@@ -200,6 +200,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         }
         setShown(PreferenceConfiguration.AUDIO_PASSTHROUGH_PREF_STRING,
                 SettingRules.audioPassthroughApplies(Build.VERSION.SDK_INT));
+        StreamSettingsRowBindings.updateEmulatedControllerEntries(this, activity.anyGamepadOverridePc);
         placeRows();
     }
 

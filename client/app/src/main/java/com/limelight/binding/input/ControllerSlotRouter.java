@@ -277,12 +277,12 @@ final class ControllerSlotRouter {
                     if (context instanceof ControllerHandler.UsbDeviceContext) {
                         ControllerHandler.UsbDeviceContext usbContext = (ControllerHandler.UsbDeviceContext) context;
                         if (handler.deviceSensorManager != null && !handler.motion.deviceSensorsInUse() &&
-                                ControllerHandler.takesDeviceMotion(handler.prefConfig.gamepadMotionSensorsFallbackToDevice,
+                                handler.takesDeviceMotionFor(handler.prefConfig.gamepadMotionSensorsFallbackToDevice,
                                         (short) (context.controllerNumber - handler.deviceFallbackSlot),
                                         usbContext.device.getCapabilities(), usbContext.buttonMap)) {
                             handler.motion.stopOnscreenSensors(false);
                             usbContext.deviceSensors = handler.deviceSensorManager;
-                            notifyTypeChanged = ControllerHandler.motionOverridesType(usbContext.device.getType(), true, usbContext.buttonMap);
+                            notifyTypeChanged = handler.motionOverridesTypeFor(usbContext.device.getType(), true, usbContext.buttonMap);
                         }
                     } else if (context instanceof ControllerHandler.InputDeviceContext) {
                         ControllerHandler.InputDeviceContext devContext = (ControllerHandler.InputDeviceContext) context;
@@ -388,7 +388,7 @@ final class ControllerSlotRouter {
 
             // If the gamepad doesn't have motion sensors, use the on-device sensors as a fallback for player 1
             if (handler.prefConfig.gamepadMotionSensorsFallbackToDevice && context.controllerNumber == handler.deviceFallbackSlot && devContext.sensorManager == null &&
-                    !ControllerHandler.dropsMotionAndTouchpad(devContext.buttonMap) && !handler.motion.deviceSensorsInUse()) {
+                    !handler.dropsMotionAndTouchpadFor(devContext.buttonMap) && !handler.motion.deviceSensorsInUse()) {
                 handler.motion.stopOnscreenSensors(false);
                 devContext.sensorManager = handler.deviceSensorManager;
             }
@@ -444,7 +444,7 @@ final class ControllerSlotRouter {
     }
 
     boolean carriesTouchpadButton(ControllerHandler.InputDeviceContext context) {
-        if (!handler.touchpadButtonSession || context.controllerNumber != 0 || context.buttonMap.isConnectAsPinned()) return false;
+        if (!handler.touchpadButtonSession || context.controllerNumber != 0 || handler.isConnectAsForcedOrPinned(context.buttonMap)) return false;
         if (!context.external) return true;
         // Decided once, so the pad's type does not flip when another pad joins later.
         if (context.handheldControls == null) context.handheldControls = handler.classifier.isHandheldControls(context.inputDevice);
@@ -469,7 +469,8 @@ final class ControllerSlotRouter {
                 }
             }
         }
-        if ((onscreenDeviceMotionCapabilities() != 0
+        if ((handler.forcedControllerType != MoonBridge.LI_CTYPE_UNKNOWN
+                || onscreenDeviceMotionCapabilities() != 0
                 || (handler.prefConfig.reportDeviceBattery && handler.lifecycle.hasDeviceBattery()))
                 && handler.prefConfig.sendControllers
                 && (handler.prefConfig.onscreenController || handler.layoutGamepadUsed)
@@ -495,6 +496,7 @@ final class ControllerSlotRouter {
     short onscreenDeviceMotionCapabilities() {
         if (!handler.prefConfig.gamepadMotionSensors
                 || !handler.prefConfig.gamepadMotionSensorsFallbackToDevice
+                || NightjarInputJni.dropsMotionAndTouchpad(handler.forcedControllerType)
                 || handler.deviceSensorManager == null
                 || handler.motion.deviceSensorsInUse()) {
             return 0;
@@ -512,6 +514,9 @@ final class ControllerSlotRouter {
     short onscreenPadCapabilities() {
         short caps = (short) (ControllerHandler.onscreenPadCapabilities(handler.steamControlsSession)
                 | onscreenDeviceMotionCapabilities());
+        if (handler.forcedControllerType != MoonBridge.LI_CTYPE_UNKNOWN) {
+            caps = NightjarInputJni.arrivalCapabilities(caps, handler.forcedControllerType);
+        }
         if (onscreenPadType() == MoonBridge.LI_CTYPE_STEAM) {
             caps |= SteamControls.LI_CCAP_STEAM_HAPTIC;
         }
@@ -523,6 +528,9 @@ final class ControllerSlotRouter {
 
     // Its own player without the Touchpad button or motion: the host's default pad, announced for its number.
     byte onscreenPadType() {
+        if (handler.forcedControllerType != MoonBridge.LI_CTYPE_UNKNOWN) {
+            return handler.forcedControllerType;
+        }
         if (onscreenDeviceMotionCapabilities() != 0) {
             return MoonBridge.LI_CTYPE_PS;
         }
@@ -536,7 +544,8 @@ final class ControllerSlotRouter {
     /** A pad's arrival capabilities with the on-screen Steam Controller controls it carries; a pin to Xbox still drops the touchpad. */
     short withSteamControls(short controllerNumber, short capabilities, ControllerButtonMap map) {
         return NightjarInputJni.withSteamControlsCapabilities(
-                handler.steamControlsSession, handler.onscreenOwnPlayerSession, controllerNumber, capabilities, map.connectAs());
+                handler.steamControlsSession, handler.onscreenOwnPlayerSession, controllerNumber, capabilities,
+                handler.effectiveConnectAs(map));
     }
 
     int withSteamControlButtons(short controllerNumber, int buttons) {

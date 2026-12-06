@@ -216,7 +216,7 @@ final class ControllerMotionBridge {
             if (context.assignedControllerNumber && context.controllerNumber == controllerNumber) {
                 short rate = (short) NightjarInputJni.usbMotionRateHz(
                         reportRateHz, handler.prefConfig.gamepadMotionSensors,
-                        ControllerHandler.dropsMotionAndTouchpad(context.buttonMap), context.deviceSensors != null);
+                        handler.dropsMotionAndTouchpadFor(context.buttonMap), context.deviceSensors != null);
                 if (context.deviceSensors != null) {
                     setUsbDeviceMotion(context, motionType, rate);
                 }

@@ -339,4 +339,73 @@ public class HostStreamSettingsTest {
             db.close();
         }
     }
+
+    @Test
+    public void emulatedControllerShowsBaseChoicesWithoutCapabilityAndExtendedChoicesWithGamepadOverride() {
+        // Sunshine (without GamepadOverrideVersion) offers only Same-as + 5 base choices.
+        HostCapabilityCache.save(app, "sunshine-pad-pc", TestHosts.fixture("sunshine-serverinfo.xml"));
+        Intent sunshineIntent = HostStreamSettings.intentForGame(app, "sunshine-pad-pc", "Living Room", "game-1", 10, "Hades");
+        ActivityController<HostStreamSettings> sunshineCtrl = Robolectric.buildActivity(HostStreamSettings.class, sunshineIntent).setup();
+        try {
+            HostStreamSettings screen = sunshineCtrl.get();
+            HostStreamSettings.SettingsFragment fragment = (HostStreamSettings.SettingsFragment)
+                    screen.getFragmentManager().findFragmentById(R.id.host_profile_settings);
+            Preference row = fragment.findPreference("emulated_controller");
+            assertNotNull("Emulated controller row must be visible on every host", row);
+            click(row);
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            assertEquals("Same as + 5 base choices", 6, dialog.getListView().getAdapter().getCount());
+            assertEquals(app.getString(R.string.emulated_controller_steam),
+                    dialog.getListView().getAdapter().getItem(5).toString());
+            dialog.getListView().performItemClick(null, 5, 5);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(summary(row), summary(row).startsWith(app.getString(R.string.emulated_controller_steam) + "\n"));
+            screen.findViewById(R.id.host_profile_save).performClick();
+            HostStreamProfile saved = AppStreamSettings.load(app, "sunshine-pad-pc", "game-1", 10);
+            assertEquals("steam", saved.emulatedController);
+        } finally {
+            sunshineCtrl.pause().stop().destroy();
+            HostCapabilityCache.forget(app, "sunshine-pad-pc");
+        }
+
+        // Host advertising GamepadOverrideVersion=1 offers Same-as + 5 base + 6 extended models, and supports explicit Automatic over PC Xbox.
+        HostCapabilities overrideCaps = TestHosts.caps(TestHosts.serverInfo("rubylight-serverinfo.xml")
+                .replace("</root>", "<GamepadOverrideVersion>1</GamepadOverrideVersion></root>"));
+        HostCapabilityCache.save(app, "rl-pad-pc", overrideCaps);
+        HostStreamProfile.deserialize("v2;gamepad=xbox").save(app, "rl-pad-pc");
+        Intent rlIntent = HostStreamSettings.intentForGame(app, "rl-pad-pc", "Den PC", "game-2", 20, "Aperture");
+        ActivityController<HostStreamSettings> rlCtrl = Robolectric.buildActivity(HostStreamSettings.class, rlIntent).setup();
+        try {
+            HostStreamSettings screen = rlCtrl.get();
+            HostStreamSettings.SettingsFragment fragment = (HostStreamSettings.SettingsFragment)
+                    screen.getFragmentManager().findFragmentById(R.id.host_profile_settings);
+            Preference row = fragment.findPreference("emulated_controller");
+            assertNotNull(row);
+            String expectedFromPc = app.getString(R.string.layers_value_from,
+                    app.getString(R.string.emulated_controller_xbox), app.getString(R.string.layers_from_pc));
+            assertTrue(summary(row), summary(row).startsWith(expectedFromPc + "\n"));
+
+            click(row);
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            assertEquals("Same as + 11 choices", 12, dialog.getListView().getAdapter().getCount());
+            assertEquals(app.getString(R.string.emulated_controller_auto),
+                    dialog.getListView().getAdapter().getItem(1).toString());
+            assertEquals(app.getString(R.string.emulated_controller_vhf_ds4),
+                    dialog.getListView().getAdapter().getItem(8).toString());
+            // Pick explicit Automatic to clear the outer PC Xbox override for this game.
+            dialog.getListView().performItemClick(null, 1, 1);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(summary(row), summary(row).startsWith(app.getString(R.string.emulated_controller_auto) + "\n"));
+            screen.findViewById(R.id.host_profile_save).performClick();
+
+            HostStreamProfile saved = AppStreamSettings.load(app, "rl-pad-pc", "game-2", 20);
+            assertEquals("auto", saved.emulatedController);
+            PreferenceConfiguration resolved = PreferenceConfiguration.readPreferences(
+                    app, "rl-pad-pc", overrideCaps, "game-2", 20, StreamLayers.Network.OTHER);
+            assertEquals("auto", resolved.emulatedController);
+        } finally {
+            rlCtrl.pause().stop().destroy();
+            HostCapabilityCache.forget(app, "rl-pad-pc");
+        }
+    }
 }

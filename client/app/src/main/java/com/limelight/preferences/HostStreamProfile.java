@@ -48,11 +48,17 @@ public final class HostStreamProfile {
     public HdrFormatChoice hdrFormat;
     /** Play audio on the PC too; null follows the layers below. */
     public Boolean playHostAudio;
+    /**
+     * Emulated controller override (e.g. "auto", "steam", "vhf_ds4"); null inherits from the
+     * layer below, while "auto" explicitly restores automatic / PC's setting over an outer layer.
+     */
+    public String emulatedController;
 
     /** The values a set can hold; each one falls through on its own. */
     public enum Field {
         RESOLUTION, REFRESH, BITRATE, CODEC, UPSCALING, SHARPNESS, HDR, VRR, YUV444, FULL_RANGE, PACING,
-        VIRTUAL_DISPLAY, RENDER_SCALE, DISPLAY_SCALE, RTX_HDR, RTX_VIDEO, HDR_FORMAT, PLAY_HOST_AUDIO
+        VIRTUAL_DISPLAY, RENDER_SCALE, DISPLAY_SCALE, RTX_HDR, RTX_VIDEO, HDR_FORMAT, PLAY_HOST_AUDIO,
+        EMULATED_CONTROLLER
     }
 
     static final String[] PACING_VALUES = {"latency", "balanced", "cap-fps", "smoothness"};
@@ -124,7 +130,7 @@ public final class HostStreamProfile {
                 displayScale == null && codec == null && virtualDisplay == null && hdr == null && fullRange == null &&
                 yuv444 == null && vrr == null && upscalingMode == null && upscalingSharpness == null && pacing == null &&
                 rtxHdr == null && rtxVideo == null && hdrFormat == null &&
-                playHostAudio == null;
+                playHostAudio == null && emulatedController == null;
     }
 
     public boolean has(Field field) {
@@ -146,6 +152,7 @@ public final class HostStreamProfile {
             case RTX_VIDEO: return rtxVideo != null;
             case HDR_FORMAT: return hdrFormat != null;
             case PLAY_HOST_AUDIO: return playHostAudio != null;
+            case EMULATED_CONTROLLER: return emulatedController != null;
             default: return renderScale != null;
         }
     }
@@ -174,6 +181,7 @@ public final class HostStreamProfile {
             case RTX_VIDEO: rtxVideo = from.rtxVideo; break;
             case HDR_FORMAT: hdrFormat = from.hdrFormat; break;
             case PLAY_HOST_AUDIO: playHostAudio = from.playHostAudio; break;
+            case EMULATED_CONTROLLER: emulatedController = from.emulatedController; break;
             default: renderScale = from.renderScale; break;
         }
     }
@@ -256,6 +264,7 @@ public final class HostStreamProfile {
         if (rtxHdr != null) config.rtxHdr = enhancementToBoolean(rtxHdr);
         if (rtxVideo != null) config.rtxVideo = enhancementToBoolean(rtxVideo);
         if (playHostAudio != null) config.playHostAudio = playHostAudio;
+        if (emulatedController != null) config.emulatedController = EmulatedControllerPolicy.normalize(emulatedController);
     }
 
     /**
@@ -287,6 +296,10 @@ public final class HostStreamProfile {
         if (rtxHdr != null && rtxHdr.equals(enhancementFromBoolean(global.rtxHdr))) rtxHdr = null;
         if (rtxVideo != null && rtxVideo.equals(enhancementFromBoolean(global.rtxVideo))) rtxVideo = null;
         if (playHostAudio != null && playHostAudio == global.playHostAudio) playHostAudio = null;
+        if (emulatedController != null && EmulatedControllerPolicy.normalize(emulatedController)
+                .equals(EmulatedControllerPolicy.normalize(global.emulatedController))) {
+            emulatedController = null;
+        }
         return this;
     }
 
@@ -312,6 +325,7 @@ public final class HostStreamProfile {
         if (rtxHdr != null) out.append(";rtx_hdr=").append(rtxHdr);
         if (rtxVideo != null) out.append(";rtx_video=").append(rtxVideo);
         if (playHostAudio != null) out.append(";host_audio=").append(playHostAudio);
+        if (emulatedController != null) out.append(";gamepad=").append(EmulatedControllerPolicy.normalize(emulatedController));
         return out.toString();
     }
 
@@ -432,6 +446,9 @@ public final class HostStreamProfile {
                 break;
             case "host_audio":
                 profile.playHostAudio = parseBoolean(field);
+                break;
+            case "gamepad":
+                profile.emulatedController = EmulatedControllerPolicy.requireStored(field);
                 break;
             default:
                 // A value a newer build added; this build leaves it to the global settings.

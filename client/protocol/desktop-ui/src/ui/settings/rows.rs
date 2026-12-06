@@ -245,7 +245,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("mouse_mode", "checkbox_absolute_mouse_mode"),
     ("keyboard_follows_text_fields", "checkbox_keyboard_follows_text_fields"), ("clipboard_sync", "checkbox_clipboard_sync"),
     // Controller
-    ("controllers", "controllers"), ("controller_buttons", "controller_button_mapping"),
+    ("controllers", "controllers"), ("emulated_controller", "list_emulated_controller"), ("controller_buttons", "controller_button_mapping"),
     ("controller_test", "controller_test"), ("swap_face_buttons", "checkbox_flip_face_buttons"),
     ("gamepad_quit_combo", "list_gamepad_quit_combo"), ("gamepad_menu_combo", "list_gamepad_menu_combo"), ("deadzone", "seekbar_deadzone"),
     ("stick_outer_deadzone", "seekbar_stick_outer_deadzone"), ("trigger_deadzone", "seekbar_trigger_deadzone"),

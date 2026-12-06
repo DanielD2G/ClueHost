@@ -113,6 +113,7 @@ fn parse_launch_request(v: &Value) -> Result<LaunchRequest, Error> {
         rtx_hdr: v["rtx_hdr"].as_bool(),
         rtx_video: v["rtx_video"].as_bool(),
         hdr_static_only: v["hdr_static_only"].as_bool().unwrap_or(false),
+        gamepad: v["gamepad"].as_str().map(str::to_owned),
     })
 }
 
@@ -283,5 +284,11 @@ mod tests {
         assert!(!parse_launch_request(&older).unwrap().party_audio);
         let party = json!({"ri_key_hex": key, "party_audio": true});
         assert!(parse_launch_request(&party).unwrap().party_audio);
+        assert_eq!(parse_launch_request(&older).unwrap().gamepad, None);
+        let gamepad = json!({"ri_key_hex": key, "gamepad": "vhf_steam"});
+        assert_eq!(
+            parse_launch_request(&gamepad).unwrap().gamepad.as_deref(),
+            Some("vhf_steam")
+        );
     }
 }

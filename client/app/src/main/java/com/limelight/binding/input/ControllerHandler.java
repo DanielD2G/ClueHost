@@ -30,6 +30,7 @@ import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarInputJni;
+import com.limelight.preferences.EmulatedControllerPolicy;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.GameGestures;
 import com.limelight.utils.Vector2d;
@@ -158,6 +159,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     private boolean sensorsOffForFocus;
 
     final PreferenceConfiguration prefConfig;
+    /** Session-wide LI_CTYPE_* override from {@code list_emulated_controller}; 0 keeps per-controller connectAs. */
+    final byte forcedControllerType;
     /** The chosen "Buttons to show/hide the Control Center" as button flags; 0 when Unset. */
     final int menuComboMask;
     final boolean touchpadButtonSession, onscreenOwnPlayerSession, steamControlsSession;
@@ -193,6 +196,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         this.conn = conn;
         this.gestures = gestures;
         this.prefConfig = prefConfig;
+        this.forcedControllerType = EmulatedControllerPolicy.forcedControllerType(prefConfig.emulatedController);
         this.menuComboMask = NightjarInputJni.menuComboMask(prefConfig.gamepadMenuCombo, prefConfig.gamepadQuitCombo);
         this.touchpadButtonSession = prefConfig.showTouchpadButton && !prefConfig.onlyL3R3;
         this.onscreenOwnPlayerSession = onscreenOwnsPlayerOne(prefConfig);
@@ -661,6 +665,39 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     static boolean motionOverridesType(byte detected, boolean hasMotion, ControllerButtonMap map) { return NightjarInputJni.motionOverridesType(detected, hasMotion, map.connectAs()); }
     static boolean needsClickpadEmulation(ControllerButtonMap map) { return NightjarInputJni.needsClickpadEmulation(map.targetButtonFlags()); }
 
+    /** Effective connect-as type for a controller: session emulated-controller override beats per-controller connectAs. */
+    byte effectiveConnectAs(ControllerButtonMap map) {
+        if (forcedControllerType != MoonBridge.LI_CTYPE_UNKNOWN) {
+            return forcedControllerType;
+        }
+        return map == null ? ControllerButtonMap.CONNECT_AS_AUTOMATIC : map.connectAs();
+    }
+
+    boolean isConnectAsForcedOrPinned(ControllerButtonMap map) {
+        return effectiveConnectAs(map) != ControllerButtonMap.CONNECT_AS_AUTOMATIC;
+    }
+
+    boolean dropsMotionAndTouchpadFor(ControllerButtonMap map) {
+        return NightjarInputJni.dropsMotionAndTouchpad(effectiveConnectAs(map));
+    }
+
+    short arrivalCapabilitiesFor(short capabilities, ControllerButtonMap map) {
+        return NightjarInputJni.arrivalCapabilities(capabilities, effectiveConnectAs(map));
+    }
+
+    byte inputDeviceArrivalTypeFor(byte detected, boolean hasMotion, ControllerButtonMap map) {
+        return NightjarInputJni.inputDeviceArrivalType(detected, hasMotion, effectiveConnectAs(map),
+                map == null ? 0 : map.targetButtonFlags());
+    }
+
+    boolean takesDeviceMotionFor(boolean fallbackToDevice, short controllerNumber, short padCapabilities, ControllerButtonMap map) {
+        return NightjarInputJni.takesDeviceMotion(fallbackToDevice, controllerNumber, padCapabilities, effectiveConnectAs(map));
+    }
+
+    boolean motionOverridesTypeFor(byte detected, boolean hasMotion, ControllerButtonMap map) {
+        return NightjarInputJni.motionOverridesType(detected, hasMotion, effectiveConnectAs(map));
+    }
+
     static boolean updateMappedButton(Map<Integer, Integer> pressedButtons, int physicalKey, int target, boolean down) {
         int normalized = NightjarInputJni.normalizeMappedTarget(target);
         if (normalized == 0) return true;
@@ -883,11 +920,11 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             @Override public void run() { lifecycle.runUsbBatteryStateUpdate(UsbDeviceContext.this, this); }
         };
 
-        byte arrivalType() { return inputDeviceArrivalType(device.getType(), deviceSensors != null, buttonMap); }
+        byte arrivalType() { return inputDeviceArrivalTypeFor(device.getType(), deviceSensors != null, buttonMap); }
 
         int clickpadButtons(int buttons) {
             NightjarInputJni.applyUsbClickpad(
-                    buttons, clickpadSwallowed, device.getType(), buttonMap.connectAs(),
+                    buttons, clickpadSwallowed, device.getType(), effectiveConnectAs(buttonMap),
                     deviceSensors != null, needsClickpadEmulation(buttonMap), clickpadOut);
             clickpadSwallowed = clickpadOut[1];
             return clickpadOut[0];

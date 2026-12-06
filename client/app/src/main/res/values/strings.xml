@@ -183,6 +183,19 @@
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
     <string name="title_list_steam_haptics_target">Steam haptics output</string>
     <string name="summary_list_steam_haptics_target">Choose where Steam Controller haptics play: the controller itself, this device\'s vibration motor, or both at once.</string>
+    <string name="title_list_emulated_controller">Emulated controller</string>
+    <string name="summary_list_emulated_controller">Choose which controller type games see on the PC. Automatic uses the PC\'s setting and each controller\'s own type.</string>
+    <string name="emulated_controller_auto">Automatic</string>
+    <string name="emulated_controller_xbox" translatable="false">Xbox</string>
+    <string name="emulated_controller_playstation" translatable="false">PlayStation</string>
+    <string name="emulated_controller_nintendo" translatable="false">Nintendo</string>
+    <string name="emulated_controller_steam" translatable="false">Steam Controller</string>
+    <string name="emulated_controller_vhf_xbox_one" translatable="false">Xbox One</string>
+    <string name="emulated_controller_vigem_x360" translatable="false">Xbox 360 (ViGEmBus)</string>
+    <string name="emulated_controller_vhf_ds4" translatable="false">DualShock 4</string>
+    <string name="emulated_controller_usbip_ds5" translatable="false">DualSense (USB/IP)</string>
+    <string name="emulated_controller_usbip_switch2" translatable="false">Switch 2 Pro (USB/IP)</string>
+    <string name="emulated_controller_vigem_ds4" translatable="false">DualShock 4 (ViGEmBus)</string>
     <string name="title_seekbar_deadzone">Stick dead zone</string>
     <string name="summary_seekbar_deadzone">Ignores small stick movement near the center. Raise to fix stick drift; games may still apply their own dead zone.</string>
     <string name="suffix_seekbar_deadzone">%</string>

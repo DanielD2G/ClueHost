@@ -294,4 +294,29 @@ public class StreamLayersTest {
         gameResolved.values.applyTo(config);
         assertNull("Game host override resets RTX HDR back to PC's setting", config.rtxHdr);
     }
+
+    @Test
+    public void emulatedControllerGameOverrideBeatsPcAndExplicitAutoClearsOuterLayer() {
+        StreamLayers.Input in = input(Network.OTHER);
+        in.gameValues = "v2;gamepad=steam";
+        StreamLayers.Result steamResolved = StreamLayers.resolve(in);
+        assertEquals("steam", steamResolved.values.emulatedController);
+        assertEquals(Source.GAME, steamResolved.source(Field.EMULATED_CONTROLLER));
+
+        PreferenceConfiguration config = new PreferenceConfiguration();
+        config.emulatedController = "auto";
+        steamResolved.values.applyTo(config);
+        assertEquals("steam", config.emulatedController);
+
+        // Explicit "auto" game override clears an outer PC "xbox" layer back to Automatic.
+        in.pcValues = "v2;gamepad=xbox";
+        in.gameValues = "v2;gamepad=auto";
+        StreamLayers.Result autoResolved = StreamLayers.resolve(in);
+        assertEquals("auto", autoResolved.values.emulatedController);
+        assertEquals(Source.GAME, autoResolved.source(Field.EMULATED_CONTROLLER));
+
+        config.emulatedController = "xbox";
+        autoResolved.values.applyTo(config);
+        assertEquals("auto", config.emulatedController);
+    }
 }

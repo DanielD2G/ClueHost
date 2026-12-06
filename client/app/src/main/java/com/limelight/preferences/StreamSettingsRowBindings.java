@@ -82,10 +82,15 @@ final class StreamSettingsRowBindings {
             activity.anyJumboPc = anyJumboPc(pcs);
             activity.anyRtxHdrPc = anyEnhancementPc(pcs, com.limelight.nvstream.http.HostCapabilities.RTX_HDR);
             activity.anyRtxVideoPc = anyEnhancementPc(pcs, com.limelight.nvstream.http.HostCapabilities.RTX_VIDEO);
-            if (showKnownPcRows(fragment)) {
+            activity.anyGamepadOverridePc = anyGamepadOverridePc(pcs);
+            boolean rowsChanged = showKnownPcRows(fragment);
+            if (rowsChanged) {
                 fragment.placeRows();
                 // Results already on screen were found without the rows' new state.
                 if (!activity.searchQuery.isEmpty()) fragment.filterPreferences();
+            }
+            if (fragment.getPreferenceScreen() != null) {
+                StreamSettingsSearchAndSummaries.updateValueSummaries(fragment, fragment.getPreferenceScreen());
             }
         });
     }
@@ -108,6 +113,7 @@ final class StreamSettingsRowBindings {
         // RTX HDR / RTX Video only where a saved PC advertises them.
         fragment.setShown(PreferenceConfiguration.RTX_HDR_PREF_STRING, activity.anyRtxHdrPc);
         fragment.setShown(PreferenceConfiguration.RTX_VIDEO_PREF_STRING, activity.anyRtxVideoPc);
+        updateEmulatedControllerEntries(fragment, activity.anyGamepadOverridePc);
         return testsHidden != fragment.hidden.contains(StreamSettings.NETWORK_TESTS_KEY)
                 || paceHidden != fragment.hidden.contains(StreamSettings.PACE_CALIBRATION_KEY)
                 || jumboHidden != fragment.hidden.contains(PreferenceConfiguration.JUMBO_FRAMES_PREF_STRING)
@@ -129,6 +135,41 @@ final class StreamSettingsRowBindings {
             if (pc.caps != null && pc.caps.offersEnhancement(bit)) return true;
         }
         return false;
+    }
+
+    /** Whether any saved PC advertises per-game emulated controller overrides. */
+    private static boolean anyGamepadOverridePc(List<com.limelight.nvstream.http.ComputerDetails> pcs) {
+        for (com.limelight.nvstream.http.ComputerDetails pc : pcs) {
+            if (pc.caps != null && pc.caps.has(com.limelight.nvstream.http.HostCapabilities.Feature.GAMEPAD_OVERRIDE)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Offers the 5 base choices on every host and adds extended models when a saved PC supports them or one is already chosen. */
+    static void updateEmulatedControllerEntries(StreamSettingsFragment fragment, boolean supportsGamepadOverride) {
+        Preference pref = fragment.findPreference(PreferenceConfiguration.EMULATED_CONTROLLER_PREF_STRING);
+        if (!(pref instanceof ListPreference)) return;
+        Context context = fragment.getActivity();
+        if (context == null) return;
+        ListPreference list = (ListPreference) pref;
+        SharedPreferences prefs = fragment.getPreferenceManager() == null
+                ? null : fragment.getPreferenceManager().getSharedPreferences();
+        String current = prefs != null
+                ? prefs.getString(PreferenceConfiguration.EMULATED_CONTROLLER_PREF_STRING,
+                        PreferenceConfiguration.DEFAULT_EMULATED_CONTROLLER)
+                : list.getValue();
+        List<String> offered = EmulatedControllerPolicy.offeredValues(supportsGamepadOverride, current);
+        CharSequence[] entries = new CharSequence[offered.size()];
+        CharSequence[] values = new CharSequence[offered.size()];
+        for (int i = 0; i < offered.size(); i++) {
+            String value = offered.get(i);
+            values[i] = value;
+            entries[i] = context.getString(EmulatedControllerPolicy.labelRes(value));
+        }
+        list.setEntries(entries);
+        list.setEntryValues(values);
     }
 
     /**

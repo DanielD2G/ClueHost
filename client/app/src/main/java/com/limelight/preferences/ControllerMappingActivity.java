@@ -246,6 +246,7 @@ public class ControllerMappingActivity extends NightjarActivity {
             case ControllerButtonMap.CONNECT_AS_XBOX: return getString(R.string.controller_connect_as_xbox_summary);
             case ControllerButtonMap.CONNECT_AS_PLAYSTATION: return getString(R.string.controller_connect_as_playstation);
             case ControllerButtonMap.CONNECT_AS_NINTENDO: return getString(R.string.controller_connect_as_nintendo);
+            case ControllerButtonMap.CONNECT_AS_STEAM: return getString(R.string.controller_connect_as_steam);
             default: return getString(R.string.controller_connect_as_automatic);
         }
     }

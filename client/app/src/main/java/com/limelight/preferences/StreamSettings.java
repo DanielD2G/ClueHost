@@ -150,6 +150,8 @@ public class StreamSettings extends NightjarActivity {
     /** A saved PC advertises NVIDIA RTX HDR or RTX Video enhancement. */
     boolean anyRtxHdrPc;
     boolean anyRtxVideoPc;
+    /** A saved PC advertises per-game emulated controller overrides (GamepadOverrideVersion). */
+    boolean anyGamepadOverridePc;
     MaterialToolbar toolbar;
     String searchQuery = "";
     SearchView searchView;

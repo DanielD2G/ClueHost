@@ -676,6 +676,49 @@ public class NvHTTPLaunchParityTest {
     }
 
     @Test
+    public void emulatedControllerEmitsRlGamepadOnlyWhenHostAdvertisesGamepadOverride() throws Exception {
+        ConnectionContext capable = context("rubylight-30-serverinfo.xml");
+        capable.hostCaps = TestHosts.caps(TestHosts.serverInfo("rubylight-30-serverinfo.xml")
+                .replace("</root>", "<GamepadOverrideVersion>1</GamepadOverrideVersion></root>"));
+        assertTrue(capable.hostCaps.has(HostCapabilities.Feature.GAMEPAD_OVERRIDE));
+
+        // Canonical choice maps to canonical rlGamepad wire token when GamepadOverrideVersion >= 1.
+        capable.streamConfig = new StreamConfiguration.Builder()
+                .setLaunchRefreshRate(60).setEmulatedController("steam").build();
+        assertEquals("vhf_steam", query(capable, false).queryParameter("rlGamepad"));
+
+        capable.streamConfig = new StreamConfiguration.Builder()
+                .setLaunchRefreshRate(60).setEmulatedController("usbip_ds5").build();
+        assertEquals("usbip_ds5", query(capable, false).queryParameter("rlGamepad"));
+
+        // "auto" omits rlGamepad so the host uses its own setting.
+        capable.streamConfig = new StreamConfiguration.Builder()
+                .setLaunchRefreshRate(60).setEmulatedController("auto").build();
+        assertNull(query(capable, false).queryParameter("rlGamepad"));
+
+        // Remote Monitor sessions never emit rlGamepad.
+        NvApp monitor = new NvApp("Remote Monitor", 99, false);
+        monitor.setRole(NvApp.Role.REMOTE_MONITOR);
+        capable.streamConfig = new StreamConfiguration.Builder()
+                .setApp(monitor).setLaunchRefreshRate(60).setEmulatedController("steam").build();
+        assertNull(query(capable, false).queryParameter("rlGamepad"));
+
+        // Hosts without GamepadOverrideVersion never receive rlGamepad.
+        for (String server : new String[] {"sunshine-serverinfo.xml", "apollo-serverinfo.xml",
+                "vibepollo-serverinfo.xml", "rubylight-serverinfo.xml", "rubylight-30-serverinfo.xml"}) {
+            ConnectionContext legacy = context(server);
+            assertFalse(server, legacy.hostCaps.has(HostCapabilities.Feature.GAMEPAD_OVERRIDE));
+            String plain = NvHTTP.getLaunchQuery(legacy, 42, false);
+            legacy.streamConfig = new StreamConfiguration.Builder()
+                    .setResolution(1968, 2184).setRefreshRate(120).setLaunchRefreshRate(120)
+                    .setClientRefreshRateX100(11988).setVirtualDisplay(true, 100)
+                    .setEmulatedController("steam").build();
+            assertNull(server, query(legacy, false).queryParameter("rlGamepad"));
+            assertEquals(server, plain, NvHTTP.getLaunchQuery(legacy, 42, false));
+        }
+    }
+
+    @Test
     public void emptyAppListAllowsRootWhitespaceAndExtensionText() throws Exception {
         assertTrue(NvHTTP.getAppListByReader(new StringReader(
                 "<root status_code=\"200\">\n<Extension>host data</Extension>\n</root>\n")).isEmpty());

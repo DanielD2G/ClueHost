@@ -185,6 +185,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public int vibrateFallbackToDeviceStrength;
     /** Where Steam Controller haptics ({@code 0x5504}) play: "controller", "device", or "both". */
     public String steamHapticsTarget = DEFAULT_STEAM_HAPTICS_TARGET;
+    /** Emulated controller profile for streams ({@code list_emulated_controller}); "auto" follows the PC's setting. */
+    public String emulatedController = DEFAULT_EMULATED_CONTROLLER;
     public boolean touchscreenTrackpad;
     public int touchMode;
     public int trackpadSpeed, mouseSpeed, localCursorSpeed;
