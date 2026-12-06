@@ -34,6 +34,8 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.limelight.nativeapi.KnownCapabilities;
+import com.limelight.nativeapi.NativeCapabilities;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.ui.NightjarActivity;
@@ -56,16 +58,28 @@ public class HostWebUiActivity extends NightjarActivity {
     public static final String EXTRA_URL = "com.limelight.HostWebUi.URL";
     public static final String EXTRA_TITLE = "com.limelight.HostWebUi.TITLE";
     public static final String EXTRA_SERVER_CERT_DER = "com.limelight.HostWebUi.SERVER_CERT_DER";
+    public static final String EXTRA_CONSOLE_CERT_SHA256 = "com.limelight.HostWebUi.CONSOLE_CERT_SHA256";
+    public static final String EXTRA_HOST_UUID = "com.limelight.HostWebUi.HOST_UUID";
 
     private WebView webView;
     private ProgressBar progressBar;
     private TextView titleView;
     private String initialUrl;
     private byte[] pinnedCertSha256;
+    private byte[] pinnedConsoleCertSha256;
     private boolean certMismatchAlertShown;
 
     /** Creates an intent to open {@code url} pinned to {@code serverCert}'s DER encoding. */
     public static Intent createIntent(Context context, String url, String hostTitle, X509Certificate serverCert) {
+        return createIntent(context, url, hostTitle, serverCert, null);
+    }
+
+    /**
+     * Creates an intent to open {@code url} pinned to {@code serverCert}'s DER encoding and/or an
+     * optional mTLS-advertised Web Console leaf certificate SHA-256 hex fingerprint.
+     */
+    public static Intent createIntent(Context context, String url, String hostTitle,
+                                      X509Certificate serverCert, String consoleCertSha256) {
         byte[] der = null;
         if (serverCert != null) {
             try {
@@ -74,11 +88,20 @@ public class HostWebUiActivity extends NightjarActivity {
                 LimeLog.warning("HostWebUiActivity: could not encode paired server cert: " + e.getMessage());
             }
         }
-        return createIntent(context, url, hostTitle, der);
+        return createIntent(context, url, hostTitle, der, consoleCertSha256);
     }
 
     /** Creates an intent to open {@code url} pinned to {@code serverCertDer}. */
     public static Intent createIntent(Context context, String url, String hostTitle, byte[] serverCertDer) {
+        return createIntent(context, url, hostTitle, serverCertDer, null);
+    }
+
+    /**
+     * Creates an intent to open {@code url} pinned to {@code serverCertDer} and/or an optional
+     * mTLS-advertised Web Console leaf certificate SHA-256 hex fingerprint.
+     */
+    public static Intent createIntent(Context context, String url, String hostTitle,
+                                      byte[] serverCertDer, String consoleCertSha256) {
         Intent intent = new Intent(context, HostWebUiActivity.class);
         intent.putExtra(EXTRA_URL, url);
         if (hostTitle != null) {
@@ -86,6 +109,9 @@ public class HostWebUiActivity extends NightjarActivity {
         }
         if (serverCertDer != null && serverCertDer.length > 0) {
             intent.putExtra(EXTRA_SERVER_CERT_DER, serverCertDer);
+        }
+        if (consoleCertSha256 != null && !consoleCertSha256.trim().isEmpty()) {
+            intent.putExtra(EXTRA_CONSOLE_CERT_SHA256, consoleCertSha256.trim());
         }
         return intent;
     }
@@ -99,8 +125,37 @@ public class HostWebUiActivity extends NightjarActivity {
         if (url == null) {
             return false;
         }
-        context.startActivity(createIntent(context, url, computer.displayName(), computer.serverCert));
+        String consoleCertSha256 = NativeCapabilities.consoleCertSha256(KnownCapabilities.of(computer.uuid));
+        Intent intent = createIntent(context, url, computer.displayName(), computer.serverCert, consoleCertSha256);
+        if (computer.uuid != null && !computer.uuid.isEmpty()) {
+            intent.putExtra(EXTRA_HOST_UUID, computer.uuid);
+        }
+        context.startActivity(intent);
         return true;
+    }
+
+    /**
+     * Parses a 64-character hexadecimal SHA-256 fingerprint into its 32-byte digest, or returns
+     * {@code null} when null, empty, wrong length, or containing non-hex characters.
+     */
+    public static byte[] sha256FingerprintFromHex(String hex) {
+        if (hex == null) {
+            return null;
+        }
+        String trimmed = hex.trim();
+        if (trimmed.length() != 64) {
+            return null;
+        }
+        byte[] out = new byte[32];
+        for (int i = 0; i < 32; i++) {
+            int hi = Character.digit(trimmed.charAt(i * 2), 16);
+            int lo = Character.digit(trimmed.charAt(i * 2 + 1), 16);
+            if (hi < 0 || lo < 0) {
+                return null;
+            }
+            out[i] = (byte) ((hi << 4) | lo);
+        }
+        return out;
     }
 
     /**
@@ -121,19 +176,34 @@ public class HostWebUiActivity extends NightjarActivity {
     }
 
     /**
+     * Constant-time verification that {@code presented} matches any valid 32-byte SHA-256 digest
+     * in {@code pinnedSha256s}. Always returns false when {@code presented} is missing or no valid
+     * pin matches.
+     */
+    public static boolean matchesAnyPinnedCertificate(X509Certificate presented, byte[]... pinnedSha256s) {
+        if (presented == null || pinnedSha256s == null || pinnedSha256s.length == 0) {
+            return false;
+        }
+        byte[] actual;
+        try {
+            actual = sha256(presented.getEncoded());
+        } catch (CertificateEncodingException e) {
+            return false;
+        }
+        for (byte[] pin : pinnedSha256s) {
+            if (pin != null && pin.length == 32 && MessageDigest.isEqual(pin, actual)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Constant-time verification that {@code presented} matches {@code pinnedSha256}.
      * Always returns false when either input is missing, invalid, or mismatched.
      */
     public static boolean matchesPinnedCertificate(byte[] pinnedSha256, X509Certificate presented) {
-        if (pinnedSha256 == null || pinnedSha256.length != 32 || presented == null) {
-            return false;
-        }
-        try {
-            byte[] actual = sha256(presented.getEncoded());
-            return MessageDigest.isEqual(pinnedSha256, actual);
-        } catch (CertificateEncodingException e) {
-            return false;
-        }
+        return matchesAnyPinnedCertificate(presented, pinnedSha256);
     }
 
     /**
@@ -176,19 +246,56 @@ public class HostWebUiActivity extends NightjarActivity {
      * Strictly enforces X.509 SHA-256 certificate pinning AND same-origin host scoping for a
      * WebView SSL error: calls {@link SslDecisionHandler#proceed()} ONLY when {@code errorUrl}
      * matches {@code initialUrl}'s HTTPS origin (scheme, host, effective port) AND {@code presented}
-     * matches {@code pinnedSha256}. Unconditionally calls {@link SslDecisionHandler#cancel()} otherwise.
+     * matches either {@code serverCertSha256} (pairing identity cert, e.g. Sunshine/Apollo/Vibepollo)
+     * or {@code consoleCertSha256} (Rubylight Web Console leaf cert advertised over mTLS
+     * {@code /api/native/v1/capabilities}). Unconditionally calls {@link SslDecisionHandler#cancel()}
+     * otherwise.
      *
      * @return {@code true} if same-origin + pinned certificate matched and proceeded; {@code false} if rejected.
      */
     public static boolean handlePinnedSslError(String initialUrl, String errorUrl,
-                                               byte[] pinnedSha256, X509Certificate presented,
+                                               byte[] serverCertSha256, byte[] consoleCertSha256,
+                                               X509Certificate presented,
                                                SslDecisionHandler handler) {
-        if (isSameHostOrigin(initialUrl, errorUrl) && matchesPinnedCertificate(pinnedSha256, presented)) {
+        if (isSameHostOrigin(initialUrl, errorUrl)
+                && matchesAnyPinnedCertificate(presented, consoleCertSha256, serverCertSha256)) {
             handler.proceed();
             return true;
         }
         handler.cancel();
         return false;
+    }
+
+    /** Overload accepting Android's {@link SslCertificate} directly with both server and console pins. */
+    public static boolean handlePinnedSslError(String initialUrl, String errorUrl,
+                                               byte[] serverCertSha256, byte[] consoleCertSha256,
+                                               SslCertificate sslCertificate,
+                                               SslDecisionHandler handler) {
+        return handlePinnedSslError(initialUrl, errorUrl, serverCertSha256, consoleCertSha256,
+                extractX509Certificate(sslCertificate), handler);
+    }
+
+    /** Overload accepting Android's {@link SslCertificate} and {@link SslErrorHandler} with both pins. */
+    public static boolean handlePinnedSslError(String initialUrl, String errorUrl,
+                                               byte[] serverCertSha256, byte[] consoleCertSha256,
+                                               SslCertificate sslCertificate,
+                                               SslErrorHandler handler) {
+        return handlePinnedSslError(initialUrl, errorUrl, serverCertSha256, consoleCertSha256,
+                extractX509Certificate(sslCertificate),
+                new SslDecisionHandler() {
+                    @Override public void proceed() { handler.proceed(); }
+                    @Override public void cancel() { handler.cancel(); }
+                });
+    }
+
+    /**
+     * Strictly enforces X.509 SHA-256 certificate pinning AND same-origin host scoping for a
+     * WebView SSL error against a single pinned SHA-256 fingerprint.
+     */
+    public static boolean handlePinnedSslError(String initialUrl, String errorUrl,
+                                               byte[] pinnedSha256, X509Certificate presented,
+                                               SslDecisionHandler handler) {
+        return handlePinnedSslError(initialUrl, errorUrl, pinnedSha256, null, presented, handler);
     }
 
     /** Overload accepting an {@link X509Certificate} directly when the caller already verified origin. */
@@ -301,6 +408,14 @@ public class HostWebUiActivity extends NightjarActivity {
             return;
         }
         pinnedCertSha256 = sha256FingerprintFromDer(getIntent().getByteArrayExtra(EXTRA_SERVER_CERT_DER));
+        String consoleCertHex = getIntent().getStringExtra(EXTRA_CONSOLE_CERT_SHA256);
+        if (consoleCertHex == null || consoleCertHex.trim().isEmpty()) {
+            String hostUuid = getIntent().getStringExtra(EXTRA_HOST_UUID);
+            if (hostUuid != null && !hostUuid.isEmpty()) {
+                consoleCertHex = NativeCapabilities.consoleCertSha256(KnownCapabilities.of(hostUuid));
+            }
+        }
+        pinnedConsoleCertSha256 = sha256FingerprintFromHex(consoleCertHex);
 
         titleView = findViewById(R.id.webui_title);
         TextView subtitleView = findViewById(R.id.webui_subtitle);
@@ -320,7 +435,7 @@ public class HostWebUiActivity extends NightjarActivity {
             }
         });
         findViewById(R.id.webui_refresh).setOnClickListener(v -> {
-            if (pinnedCertSha256 == null) {
+            if (!hasAnyCertificatePin()) {
                 showCertRejectedDialog();
                 return;
             }
@@ -330,8 +445,8 @@ public class HostWebUiActivity extends NightjarActivity {
         findViewById(R.id.webui_open_browser).setOnClickListener(v -> openInExternalBrowser());
 
         // Fail closed BEFORE loading any network resource when no paired host certificate pin is present.
-        if (pinnedCertSha256 == null) {
-            LimeLog.warning("HostWebUiActivity: refusing unpinned WebUI load (missing paired serverCert)");
+        if (!hasAnyCertificatePin()) {
+            LimeLog.warning("HostWebUiActivity: refusing unpinned WebUI load (missing paired serverCert and console_cert_sha256)");
             showCertRejectedDialog();
             UiHelper.notifyNewRootView(this);
             return;
@@ -369,14 +484,10 @@ public class HostWebUiActivity extends NightjarActivity {
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 SslCertificate cert = error != null ? error.getCertificate() : null;
                 String errorUrl = error != null ? error.getUrl() : null;
-                boolean allowed = handlePinnedSslError(initialUrl, errorUrl, pinnedCertSha256, cert, handler);
-                if (!allowed) {
-                    LimeLog.warning("HostWebUiActivity: rejected unpinned/mismatched/cross-origin TLS certificate for "
-                            + (errorUrl != null ? errorUrl : initialUrl));
-                    if (isSameHostOrigin(initialUrl, errorUrl)) {
-                        showCertRejectedDialog();
-                    }
-                }
+                onSslError(errorUrl, extractX509Certificate(cert), new SslDecisionHandler() {
+                    @Override public void proceed() { handler.proceed(); }
+                    @Override public void cancel() { handler.cancel(); }
+                });
             }
 
             @Override
@@ -423,19 +534,41 @@ public class HostWebUiActivity extends NightjarActivity {
         UiHelper.notifyNewRootView(this);
     }
 
+    private boolean hasAnyCertificatePin() {
+        return pinnedCertSha256 != null || pinnedConsoleCertSha256 != null;
+    }
+
+    /** Package-private entry shared by {@link WebViewClient#onReceivedSslError} and Robolectric tests. */
+    boolean onSslError(String errorUrl, X509Certificate presented, SslDecisionHandler handler) {
+        boolean allowed = handlePinnedSslError(
+                initialUrl, errorUrl, pinnedCertSha256, pinnedConsoleCertSha256, presented, handler);
+        if (!allowed) {
+            LimeLog.warning("HostWebUiActivity: rejected unpinned/mismatched/cross-origin TLS certificate for "
+                    + (errorUrl != null ? errorUrl : initialUrl));
+            if (isSameHostOrigin(initialUrl, errorUrl)) {
+                showCertRejectedDialog();
+            }
+        }
+        return allowed;
+    }
+
     private void showCertRejectedDialog() {
         if (isFinishing() || isDestroyed() || certMismatchAlertShown) {
             return;
         }
         certMismatchAlertShown = true;
-        int msgRes = pinnedCertSha256 == null
+        int msgRes = !hasAnyCertificatePin()
                 ? R.string.webui_ssl_no_pinned_cert
                 : R.string.webui_ssl_mismatch_blocked;
         new NavigationDialogBuilder(this)
                 .setTitle(R.string.webui_ssl_blocked_title)
                 .setMessage(msgRes)
-                .setPositiveButton(android.R.string.ok, (d, w) -> finish())
-                .setNeutralButton(R.string.webui_open_in_browser, (d, w) -> openInExternalBrowser())
+                .setPositiveButton(R.string.webui_open_in_browser, (d, w) -> {
+                    if (openInExternalBrowser()) {
+                        finish();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, (d, w) -> finish())
                 .show();
     }
 
@@ -469,20 +602,22 @@ public class HostWebUiActivity extends NightjarActivity {
                 .show();
     }
 
-    private void openInExternalBrowser() {
+    private boolean openInExternalBrowser() {
         String url = (webView != null && webView.getUrl() != null && isAllowedWebUiUrl(webView.getUrl()))
                 ? webView.getUrl() : initialUrl;
-        openUrlInExternalBrowser(url);
+        return openUrlInExternalBrowser(url);
     }
 
-    private void openUrlInExternalBrowser(String url) {
+    private boolean openUrlInExternalBrowser(String url) {
         if (url == null || !isAllowedWebUiUrl(url)) {
-            return;
+            return false;
         }
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            return true;
         } catch (ActivityNotFoundException | SecurityException e) {
             Toast.makeText(this, R.string.host_administration_no_browser, Toast.LENGTH_LONG).show();
+            return false;
         }
     }
 

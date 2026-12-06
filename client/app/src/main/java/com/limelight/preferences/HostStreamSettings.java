@@ -414,8 +414,7 @@ public class HostStreamSettings extends NightjarActivity {
         String url = ServerHelper.getHostSettingsUrl(computer);
         if (url == null) return;
         if (computer != null && computer.serverCert != null) {
-            startActivity(com.limelight.HostWebUiActivity.createIntent(
-                    this, url, computer.displayName(), computer.serverCert));
+            com.limelight.HostWebUiActivity.openForComputer(this, computer);
             return;
         }
         AlertDialog dialog = new NavigationDialogBuilder(this)
