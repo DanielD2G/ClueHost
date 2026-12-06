@@ -682,10 +682,11 @@ impl Streaming {
                 break;
             }
         }
-        if all_ok && !step.sends.is_empty() {
-            if let Some(sync) = self.clipboard_sync.as_mut() {
-                sync.confirm_sent(&mut step);
-            }
+        if all_ok
+            && !step.sends.is_empty()
+            && let Some(sync) = self.clipboard_sync.as_mut()
+        {
+            sync.confirm_sent(&mut step);
         }
         for action in step.actions {
             self.enqueue_clipboard_sync_action(action);
@@ -793,12 +794,12 @@ impl Streaming {
                 return;
             }
         }
-        if let Some(tx) = &self.clipboard_async_tx {
-            if tx.send(action).is_err() {
-                self.clipboard_async_tx = None;
-                if let Some(sync) = self.clipboard_sync.as_mut() {
-                    sync.clear_in_flight_upload();
-                }
+        if let Some(tx) = &self.clipboard_async_tx
+            && tx.send(action).is_err()
+        {
+            self.clipboard_async_tx = None;
+            if let Some(sync) = self.clipboard_sync.as_mut() {
+                sync.clear_in_flight_upload();
             }
         }
     }

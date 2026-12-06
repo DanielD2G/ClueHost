@@ -42,7 +42,7 @@ impl AudioDecoder {
                 };
                 let frame_bytes = ch * 3;
                 let frames = (bytes.len() / frame_bytes).min(max_frames);
-                for (i, chunk) in bytes[..frames * frame_bytes].chunks_exact(3).enumerate() {
+                for (i, chunk) in bytes[..frames * frame_bytes].as_chunks::<3>().0.iter().enumerate() {
                     let raw = (i32::from(chunk[0])
                         | (i32::from(chunk[1]) << 8)
                         | (i32::from(chunk[2]) << 16))

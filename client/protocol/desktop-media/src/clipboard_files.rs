@@ -303,7 +303,7 @@ fn read_win32_hdrop() -> Result<Vec<PathBuf>, String> {
         let handle = GetClipboardData(CF_HDROP).map_err(|e| e.to_string())?;
         let global = HGLOBAL(handle.0);
         let size = GlobalSize(global);
-        if size < 20 || size > 1024 * 1024 {
+        if !(20..=1024 * 1024).contains(&size) {
             return Err("CF_HDROP size out of bounds".into());
         }
         let ptr = GlobalLock(global).cast::<u8>();
@@ -387,8 +387,10 @@ pub(crate) fn decode_dropfiles(bytes: &[u8]) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     if wide {
         let units: Vec<u16> = data
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         let mut i = 0;
         while i < units.len() {
