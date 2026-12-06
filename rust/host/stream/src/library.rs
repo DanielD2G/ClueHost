@@ -414,10 +414,36 @@ pub fn sync(h: &Shared) -> Result<Value> {
 /// [`sync`], or with `automatic` the automatic sync, which keeps only the launchers that sync
 /// automatically (Library sync › Sync automatically).
 fn sync_with(h: &Shared, automatic: bool) -> Result<Value> {
-    sync_discovering(h, automatic, |settings| {
+    let mut summary = None;
+    let result = sync_discovering(h, automatic, |settings| {
         let discovery = butterpollo_win_io::library::in_background(|| {
             butterpollo_win_io::library::discover(settings)
         });
+        if !automatic {
+            let mut counts: HashMap<library::Source, usize> = HashMap::new();
+            for game in &discovery.games {
+                *counts.entry(game.source).or_default() += 1;
+            }
+            let sources = discovery
+                .sources
+                .iter()
+                .map(|status| {
+                    let count = counts.get(&status.source).copied().unwrap_or(0);
+                    if status.errors.is_empty() {
+                        format!("{}={}({count})", status.source.key(), status.state)
+                    } else {
+                        format!(
+                            "{}={}({count}, errors={})",
+                            status.source.key(),
+                            status.state,
+                            status.errors.len()
+                        )
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            summary = Some((discovery.games.len(), sources));
+        }
         let read = discovery
             .sources
             .iter()
@@ -425,7 +451,17 @@ fn sync_with(h: &Shared, automatic: bool) -> Result<Value> {
             .map(|status| status.source)
             .collect();
         (discovery.games, read)
-    })
+    })?;
+    if !automatic && let Some((discovered, sources)) = summary {
+        tracing::info!(
+            discovered,
+            added = result["added"].as_u64().unwrap_or(0),
+            removed = result["removed"].as_u64().unwrap_or(0),
+            sources = %sources,
+            "manual launcher library sync finished"
+        );
+    }
+    Ok(result)
 }
 /// One sync at a time, Sync now's and the tick's: an older discovery reconciling last would remove
 /// an app a newer one just added.
@@ -438,6 +474,12 @@ fn sync_discovering(
     let _one = SYNC.lock().unwrap_or_else(PoisonError::into_inner);
     let settings = settings(h);
     if crate::playnite::syncs_launchers(h) {
+        if !automatic {
+            tracing::info!(
+                playnite = true,
+                "manual launcher library sync skipped because Playnite sync is active"
+            );
+        }
         return Ok(json!({ "status": true, "added": 0, "removed": 0, "playnite": true }));
     }
     let (games, read) = discover(&settings);
