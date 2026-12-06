@@ -65,7 +65,6 @@ impl RunningApp {
             self.game_seen = true;
         }
         if !self.launches
-            || (self.name.eq_ignore_ascii_case("Desktop") && self.child.is_none())
             || self.steam.is_some()
             || self.playnite.is_some()
             || self.foreign.contains_key(&pid)

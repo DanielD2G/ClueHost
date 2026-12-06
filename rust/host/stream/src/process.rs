@@ -343,16 +343,17 @@ impl RunningApp {
             playnite_fullscreen: false,
             lossless: None,
             launches: !app.cmd.trim().is_empty()
-                || app
-                    .extra
-                    .get("detached")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|commands| {
-                        commands
-                            .iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .any(|command| !command.trim().is_empty())
-                    }),
+                || (!app.name.eq_ignore_ascii_case("Desktop")
+                    && app
+                        .extra
+                        .get("detached")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|commands| {
+                            commands
+                                .iter()
+                                .filter_map(serde_json::Value::as_str)
+                                .any(|command| !command.trim().is_empty())
+                        })),
             launched_at: butterpollo_win_io::process::now(),
             foreign: BTreeMap::new(),
             keep_foreign: false,
