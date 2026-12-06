@@ -912,11 +912,13 @@ fn random_hex_16() -> String {
 }
 
 fn create_private_dir(path: &Path) -> Result<(), std::io::Error> {
+    // Linux & macOS (Unix): create private 0o700 staging directory.
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new().mode(0o700).create(path)
     }
+    // Windows (non-Unix): inherit per-user temp directory ACLs.
     #[cfg(not(unix))]
     {
         fs::create_dir(path)
@@ -931,6 +933,7 @@ fn verify_staging_dir(path: &Path) -> Result<(), String> {
     if !meta.is_dir() {
         return Err("staging path is not a directory".into());
     }
+    // Linux & macOS (Unix): enforce current-user ownership and 0o700 permissions on shared /tmp.
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -957,12 +960,14 @@ impl ClientStagingGuard {
         if !is_hex_id(offer_id, 16, 128) {
             return Err("invalid offer id".into());
         }
+        // Linux & macOS (Unix): namespace staging base directory by effective UID on shared /tmp.
         #[cfg(unix)]
         let base_name = {
             // SAFETY: `geteuid` is always safe and returns the effective UID of this process.
             let uid = unsafe { libc::geteuid() };
             format!("nightjar-clipboard-files-{uid}")
         };
+        // Windows (non-Unix): %TEMP% is already per-user.
         #[cfg(not(unix))]
         let base_name = "nightjar-clipboard-files".to_owned();
         let base = std::env::temp_dir().join(base_name);
@@ -1039,6 +1044,7 @@ impl ClientStagingGuard {
         }
         let mut opts = fs::OpenOptions::new();
         opts.write(true).create_new(true);
+        // Linux & macOS (Unix): create staged files 0o600 with O_NOFOLLOW to refuse symlinks.
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -1155,6 +1161,7 @@ mod tests {
         assert!(second_file.exists());
         assert_eq!(fs::read(&second_file).unwrap(), b"fresh");
 
+        // Linux & macOS (Unix): verify 0o700/0o600 permissions and symlink refusal.
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;

@@ -197,6 +197,7 @@ struct App {
     #[cfg(target_os = "linux")]
     renderer_state: RendererState,
     /// Unix (macOS / Linux / SteamOS) HDR calibration swapchain transition state.
+    // Linux & macOS (Unix): Windows manages calibration swapchain switching in `win_renderer.rs`.
     #[cfg(unix)]
     hdr_calibration_swapchain: UnixHdrCalibrationSwapchain,
     /// Why this stream's switch to the GPU renderer failed, for the check that refuses it.
@@ -699,6 +700,7 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
             (gpu && sdl::renderer_name(renderer) != "gpu")
                 .then(|| sdl::gpu_renderer_failure().unwrap_or_else(|| format!("SDL made {:?} instead", sdl::renderer_name(renderer)))),
         ),
+        // Linux & macOS (Unix): Windows manages calibration swapchain switching in `win_renderer.rs`.
         #[cfg(unix)]
         hdr_calibration_swapchain: UnixHdrCalibrationSwapchain::default(),
         gpu_failure: None,

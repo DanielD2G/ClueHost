@@ -32,6 +32,7 @@ impl RendererState {
 /// `Screen::HdrCalibration` upgrades once to an HDR swapchain when the display supports HDR
 /// (without retrying every frame if the compositor or panel refuses HDR), and leaving restores
 /// the previous SDR swapchain cleanly.
+// Linux & macOS (Unix, plus unit tests on Windows): HDR calibration swapchain state machine.
 #[cfg(any(unix, test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct UnixHdrCalibrationSwapchain {
@@ -40,6 +41,7 @@ pub(crate) struct UnixHdrCalibrationSwapchain {
 }
 
 /// Requested Unix renderer rebuild for entering or leaving `Screen::HdrCalibration`.
+// Linux & macOS (Unix, plus unit tests on Windows): HDR calibration swapchain switch request.
 #[cfg(any(unix, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct UnixCalibrationSwitch {
@@ -48,6 +50,7 @@ pub(crate) struct UnixCalibrationSwitch {
     pub(crate) reason: &'static str,
 }
 
+// Linux & macOS (Unix, plus unit tests on Windows): HDR calibration transition rules.
 #[cfg(any(unix, test))]
 impl UnixHdrCalibrationSwapchain {
     /// Decides whether entering or leaving `Screen::HdrCalibration` requires rebuilding the
@@ -347,6 +350,7 @@ impl App {
     /// (`SDL_COLORSPACE_SRGB_LINEAR` / HDR10 PQ) while `Screen::HdrCalibration` is open on an
     /// HDR-capable display, restoring the previous SDR swapchain once calibration closes.
     /// Returns `true` when the renderer was recreated.
+    // Linux & macOS (Unix): Windows uses `win_renderer::App::sync_hdr_calibration_swapchain`.
     #[cfg(unix)]
     pub(crate) fn sync_hdr_calibration_swapchain(&mut self) -> bool {
         if self.streaming.is_some()
