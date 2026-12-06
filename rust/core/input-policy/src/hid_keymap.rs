@@ -3,7 +3,7 @@
 //! mapping table for Rubylight's first-party VHF virtual keyboard.
 
 /// A target USB HID usage on Rubylight's virtual keyboard device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HidKey {
     /// USB HID Keyboard/Keypad usage (`0x04..=0xE7`).
     Keyboard(u8),

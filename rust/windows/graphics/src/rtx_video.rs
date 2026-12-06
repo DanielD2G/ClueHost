@@ -677,6 +677,7 @@ impl ProxyPasses {
     }
     /// # Safety
     /// The caller holds the device's multithread lock.
+    #[allow(clippy::too_many_arguments)]
     unsafe fn draw(
         &self,
         device: &Device,
