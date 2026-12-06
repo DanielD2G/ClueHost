@@ -216,6 +216,8 @@ struct Pending {
     signal: Option<u64>,
     /// The lock reads the frame's block QP statistics.
     measured: bool,
+    /// Static HDR10 metadata snapshotted at submit time for software SEI/OBU splicing.
+    hdr_metadata: butterpollo_media_policy::hdr::Metadata,
     _converted: Option<Kept>,
 }
 /// How far a frame sent slice by slice has left.
@@ -266,6 +268,7 @@ struct Session {
     initialize: Box<NV_ENC_INITIALIZE_PARAMS>,
     stream: Negotiated,
     metadata: Metadata,
+    hdr_metadata: butterpollo_media_policy::hdr::Metadata,
     submitted_metadata: Option<EncodedMetadata>,
     slots: Vec<Slot>,
     pending: VecDeque<Pending>,
@@ -359,10 +362,6 @@ pub struct Encoder {
     gpu: Device,
     /// The stream as negotiated; the session codes [`coded`].
     config: Negotiated,
-    /// Latest static HDR10 metadata supplied to this encoder, used to guarantee
-    /// in-band mastering display / CLL SEI or metadata OBU presence on IDR frames
-    /// when a driver path (such as D3D12 or API < 13.0) omits them (`nightjar#7`).
-    hdr_metadata: butterpollo_media_policy::hdr::Metadata,
     converter: Option<crate::gpu_color::Converter>,
     /// The D3D12 session failed and the caller converted on the graphics
     /// queue; later rebuilds keep that choice.
