@@ -1577,7 +1577,7 @@ mod tests {
             &[SETTING_LIZARD_MODE, 0, 0, SETTING_IMU_MODE, 0x18, 0]
         );
         // Active link settings must never disable SETTING_STEAM_WATCHDOG_ENABLE (71).
-        for triple in keepalive[3..3 + usize::from(keepalive[2])].chunks_exact(3) {
+        for triple in keepalive[3..3 + usize::from(keepalive[2])].as_chunks::<3>().0 {
             assert_ne!(
                 triple[0], SETTING_STEAM_WATCHDOG_ENABLE,
                 "active link settings must not clear firmware watchdog"

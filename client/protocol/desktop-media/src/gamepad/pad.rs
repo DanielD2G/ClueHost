@@ -120,10 +120,6 @@ impl Pad {
         (!self.refused).then_some(self.sent_as)
     }
 
-    pub(super) fn update(&mut self, settings: PadSettings) {
-        self.update_with(settings, CTYPE_UNKNOWN);
-    }
-
     pub(super) fn update_with(&mut self, settings: PadSettings, forced_ctype: u8) {
         let state = self.mapping.apply(self.raw_buttons, self.raw_axes, settings);
         let effective = self.mapping.effective_connect_as(forced_ctype);

@@ -248,8 +248,10 @@ fn button_map_connect_as_accepts_steam_and_rejects_unknown_values() {
         );
     }
 
-    let mut steam = ButtonMap::default();
-    steam.connect_as = controller_type::STEAM;
+    let steam = ButtonMap {
+        connect_as: controller_type::STEAM,
+        ..ButtonMap::default()
+    };
     assert_eq!(steam.serialize(), "131072:4");
     assert_eq!(ButtonMap::deserialize(Some("131072:4")), steam);
 
