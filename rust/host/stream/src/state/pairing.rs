@@ -185,14 +185,14 @@ pub fn maybe_show_pairing_popup(
     h: &crate::state::Shared,
     request_id: &str,
     device_name: &str,
-    peer: std::net::IpAddr,
+    peer: std::net::SocketAddr,
 ) -> butterpollo_session::pairing_popup::PopupEligibility {
     let enabled = h
         .config
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .boolean("pairing_pin_popup", false);
-    let from_internet = pairing_from_internet(peer);
+    let from_internet = crate::network::peer_reach(peer) == crate::network::Reach::Wan;
     let active_stream = h
         .sessions
         .lock()
@@ -221,7 +221,7 @@ pub fn maybe_show_pairing_popup(
     let host = h.clone();
     let id = request_id.to_owned();
     let shown_name = notice_name(device_name);
-    let source = pairing_source(peer);
+    let source = pairing_source(peer.ip());
     butterpollo_win_io::pairing_popup::show(
         id.clone(),
         shown_name,
@@ -332,8 +332,8 @@ mod tests {
     fn host_pairing_popup_respects_opt_in_wan_guard_and_applies_outcomes() {
         use butterpollo_session::pairing_popup::{PopupEligibility, PopupOutcome};
         let f = crate::state::test_support::Fixture::new();
-        let lan: std::net::IpAddr = "192.168.1.42".parse().unwrap();
-        let wan: std::net::IpAddr = "203.0.113.5".parse().unwrap();
+        let lan: std::net::SocketAddr = "192.168.1.42:51000".parse().unwrap();
+        let wan: std::net::SocketAddr = "203.0.113.5:51000".parse().unwrap();
 
         // Off by default (opt-in).
         assert_eq!(
@@ -360,7 +360,7 @@ mod tests {
             PendingPin {
                 name: "Shield TV".into(),
                 certificate: "cert".into(),
-                address: lan,
+                address: lan.ip(),
                 created: Instant::now(),
                 sender: tx,
             },
@@ -383,7 +383,7 @@ mod tests {
             PendingPin {
                 name: "Phone".into(),
                 certificate: "cert".into(),
-                address: lan,
+                address: lan.ip(),
                 created: Instant::now(),
                 sender: tx2,
             },

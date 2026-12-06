@@ -7,7 +7,7 @@ pub(super) async fn pair(
     Extension(connection): Extension<Connection>,
     Query(args): Query<Args>,
 ) -> Response {
-    match do_pair(h, &args, connection.peer.ip().to_canonical()).await {
+    match do_pair_peer(h, &args, connection.peer).await {
         Ok(fields) => xml(
             200,
             &fields
@@ -78,6 +78,15 @@ pub async fn do_pair(
     args: &Args,
     peer: std::net::IpAddr,
 ) -> Result<Vec<(String, String)>> {
+    do_pair_peer(h, args, std::net::SocketAddr::new(peer, 0)).await
+}
+
+async fn do_pair_peer(
+    h: Shared,
+    args: &Args,
+    peer_addr: std::net::SocketAddr,
+) -> Result<Vec<(String, String)>> {
+    let peer = peer_addr.ip().to_canonical();
     let id = args.get("uniqueid").context("missing uniqueid")?.clone();
     if id.is_empty()
         || id.len() > 256
@@ -262,7 +271,7 @@ pub async fn do_pair(
             let (title, text) = crate::state::pairing_notice(&name, peer);
             butterpollo_win_io::tray::notify_pairing(&id, &title, &text);
         }
-        crate::state::maybe_show_pairing_popup(&h, &id, &name, peer);
+        crate::state::maybe_show_pairing_popup(&h, &id, &name, peer_addr);
         let response = tokio::time::timeout(Duration::from_secs(300), receiver).await;
         drop(guard);
         let (pin, name, permission, approver) = response

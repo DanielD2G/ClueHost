@@ -449,17 +449,16 @@ struct WindowState {
 }
 
 impl WindowState {
-    fn dispatch(&mut self, hwnd: HWND, input: PopupInput) {
+    /// Process one input event. Returns `true` when the popup reached a terminal outcome
+    /// and the caller must clear `GWLP_USERDATA` and call `DestroyWindow` after releasing
+    /// its `&mut WindowState` borrow (preventing re-entrant `&mut` aliasing UB).
+    fn dispatch(&mut self, hwnd: HWND, input: PopupInput) -> bool {
         let is_tick = matches!(input, PopupInput::Tick(_));
         if let Some(outcome) = self.model.handle(input) {
             if let Some(cb) = self.on_done.take() {
                 cb(outcome);
             }
-            // SAFETY: `hwnd` is this popup's own window handle on the popup thread.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
-            return;
+            return true;
         }
         let now_secs = self.model.remaining_seconds(Instant::now());
         if !is_tick || now_secs != self.last_remaining_secs {
@@ -469,6 +468,7 @@ impl WindowState {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
         }
+        false
     }
 }
 
@@ -484,9 +484,23 @@ fn post_dismiss_hwnd(hwnd: isize) {
     }
 }
 
-/// Whether this process runs in an interactive user desktop session (not Session 0 SYSTEM).
+/// Whether this process runs in an interactive user desktop session (not Session 0).
+/// Standard Windows Service installs launch the host as `LocalSystem` inside interactive
+/// Session 1+, so `LocalSystem` is eligible whenever a user is signed in to that session.
 pub fn interactive_session() -> bool {
-    !crate::process::is_system()
+    interactive_session_with(
+        crate::process::current_session().ok(),
+        crate::process::is_system(),
+        crate::process::user_signed_in,
+    )
+}
+
+fn interactive_session_with(
+    session: Option<u32>,
+    is_system: bool,
+    user_signed_in: impl FnOnce() -> bool,
+) -> bool {
+    session.is_some_and(|s| s != 0) && (!is_system || user_signed_in())
 }
 
 /// Dismiss the active pairing PIN popup (pending or open) if it matches `request_id`
@@ -542,7 +556,7 @@ fn run_popup_window(
     device_name: String,
     source: String,
     timeout: Duration,
-    mut on_done: Box<dyn FnOnce(PopupOutcome) + Send>,
+    on_done: Box<dyn FnOnce(PopupOutcome) + Send>,
 ) {
     // Check before creating any Win32 resources in case `dismiss()` or a newer `show()` already ran.
     if !ACTIVE
@@ -553,6 +567,10 @@ fn run_popup_window(
         on_done(PopupOutcome::Cancelled);
         return;
     }
+
+    // Attach this dedicated UI thread to the active input desktop before creating any window
+    // so service-hosted LocalSystem processes in Session 1+ display on the visible desktop.
+    let _ = crate::input::follow_input_desktop();
 
     let class_name = w!("RubylightPairingPinPopup");
     // SAFETY: All Win32 handles, class registration, and boxed `WindowState` live on this
@@ -663,82 +681,83 @@ unsafe extern "system" fn wnd_proc(
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
             return LRESULT(1);
         }
+        if msg == WM_DESTROY {
+            let _ = KillTimer(Some(hwnd), POLL_TIMER_ID);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowState;
         if ptr.is_null() {
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
-        let state = &mut *ptr;
-        match msg {
-            WM_ERASEBKGND => LRESULT(1),
-            WM_DISMISS_POPUP => {
-                state.dispatch(hwnd, PopupInput::ExternalCancel);
-                LRESULT(0)
-            }
-            WM_TIMER if wparam.0 == POLL_TIMER_ID => {
-                let has_digits = !state.model.is_empty();
-                let events = state
-                    .gamepad
-                    .as_mut()
-                    .map(|g| g.poll(has_digits))
-                    .unwrap_or_default();
-                for ev in events {
-                    state.dispatch(hwnd, ev);
-                    if state.model.outcome.is_some() {
-                        return LRESULT(0);
+        let should_destroy = {
+            let state = &mut *ptr;
+            match msg {
+                WM_ERASEBKGND => return LRESULT(1),
+                WM_DISMISS_POPUP => state.dispatch(hwnd, PopupInput::ExternalCancel),
+                WM_TIMER if wparam.0 == POLL_TIMER_ID => {
+                    let has_digits = !state.model.is_empty();
+                    let events = state
+                        .gamepad
+                        .as_mut()
+                        .map(|g| g.poll(has_digits))
+                        .unwrap_or_default();
+                    let mut done = false;
+                    for ev in events {
+                        if state.dispatch(hwnd, ev) {
+                            done = true;
+                            break;
+                        }
                     }
+                    done || state.dispatch(hwnd, PopupInput::Tick(Instant::now()))
                 }
-                state.dispatch(hwnd, PopupInput::Tick(Instant::now()));
-                LRESULT(0)
-            }
-            WM_KEYDOWN => {
-                let vk = wparam.0 as u16;
-                let input = match vk {
-                    0x30..=0x39 => Some(PopupInput::Digit((vk - 0x30) as u8)),
-                    0x60..=0x69 => Some(PopupInput::Digit((vk - 0x60) as u8)),
-                    0x08 => Some(PopupInput::Backspace), // VK_BACK
-                    0x2E => Some(PopupInput::Clear),     // VK_DELETE
-                    0x1B => Some(PopupInput::Cancel),    // VK_ESCAPE
-                    0x0D => Some(
-                        if state.model.pin_string().is_some()
-                            && state.model.focus != PopupFocus::Deny
-                        {
-                            PopupInput::Submit
-                        } else {
-                            PopupInput::Activate
-                        },
-                    ), // VK_RETURN
-                    0x20 => Some(PopupInput::Activate),  // VK_SPACE
-                    0x25 => Some(PopupInput::Move(Direction::Left)),
-                    0x26 => Some(PopupInput::Move(Direction::Up)),
-                    0x27 => Some(PopupInput::Move(Direction::Right)),
-                    0x28 => Some(PopupInput::Move(Direction::Down)),
-                    _ => None,
-                };
-                if let Some(input) = input {
-                    state.dispatch(hwnd, input);
+                WM_KEYDOWN => {
+                    let vk = wparam.0 as u16;
+                    let input = match vk {
+                        0x30..=0x39 => Some(PopupInput::Digit((vk - 0x30) as u8)),
+                        0x60..=0x69 => Some(PopupInput::Digit((vk - 0x60) as u8)),
+                        0x08 => Some(PopupInput::Backspace), // VK_BACK
+                        0x2E => Some(PopupInput::Clear),     // VK_DELETE
+                        0x1B => Some(PopupInput::Cancel),    // VK_ESCAPE
+                        0x0D => Some(
+                            if state.model.pin_string().is_some()
+                                && state.model.focus != PopupFocus::Deny
+                            {
+                                PopupInput::Submit
+                            } else {
+                                PopupInput::Activate
+                            },
+                        ), // VK_RETURN
+                        0x20 => Some(PopupInput::Activate),  // VK_SPACE
+                        0x25 => Some(PopupInput::Move(Direction::Left)),
+                        0x26 => Some(PopupInput::Move(Direction::Up)),
+                        0x27 => Some(PopupInput::Move(Direction::Right)),
+                        0x28 => Some(PopupInput::Move(Direction::Down)),
+                        _ => None,
+                    };
+                    input.is_some_and(|input| state.dispatch(hwnd, input))
                 }
-                LRESULT(0)
-            }
-            WM_LBUTTONUP => {
-                let x = (lparam.0 & 0xFFFF) as i16 as i32;
-                let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-                if let Some(target) = state.layout.hit_test(x, y) {
-                    state.dispatch(hwnd, PopupInput::Tap(target));
+                WM_LBUTTONUP => {
+                    let x = (lparam.0 & 0xFFFF) as i16 as i32;
+                    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                    state
+                        .layout
+                        .hit_test(x, y)
+                        .is_some_and(|target| state.dispatch(hwnd, PopupInput::Tap(target)))
                 }
-                LRESULT(0)
+                WM_PAINT => {
+                    paint(hwnd, state);
+                    false
+                }
+                _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
             }
-            WM_PAINT => {
-                paint(hwnd, state);
-                LRESULT(0)
-            }
-            WM_DESTROY => {
-                let _ = KillTimer(Some(hwnd), POLL_TIMER_ID);
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                PostQuitMessage(0);
-                LRESULT(0)
-            }
-            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        };
+        if should_destroy {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            let _ = DestroyWindow(hwnd);
         }
+        LRESULT(0)
     }
 }
 
@@ -963,6 +982,16 @@ mod tests {
         // Stale clear_generation(g3) does not wipe out g4.
         tracker.clear_generation(g3);
         assert_eq!(tracker.dismiss(Some("req-4")), Some(1004));
+    }
+
+    #[test]
+    fn interactive_session_allows_service_host_in_signed_in_user_session() {
+        assert!(!interactive_session_with(Some(0), true, || true));
+        assert!(!interactive_session_with(Some(0), false, || true));
+        assert!(!interactive_session_with(None, false, || true));
+        assert!(interactive_session_with(Some(1), false, || false));
+        assert!(interactive_session_with(Some(1), true, || true));
+        assert!(!interactive_session_with(Some(1), true, || false));
     }
 
     #[test]
