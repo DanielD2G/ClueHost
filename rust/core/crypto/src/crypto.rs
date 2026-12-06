@@ -309,6 +309,15 @@ pub struct ConsoleCertificate {
     pub root_pem: String,
 }
 impl ConsoleCertificate {
+    /// Lowercase hex SHA-256 fingerprint of the console's leaf TLS certificate (the first
+    /// certificate in [`Self::chain_pem`]), exposed over mTLS native `/capabilities` so Nightjar
+    /// can pin the console's own port-47990 certificate instead of the pairing identity cert.
+    pub fn leaf_sha256_hex(&self) -> Option<String> {
+        let der = certificate_der(&self.chain_pem).ok()?;
+        let digest = Sha256::digest(&der);
+        Some(hex::encode(digest))
+    }
+
     /// The certificate kept in `directory`, made there on first use.
     pub fn load(directory: &Path) -> Result<Self> {
         let [chain, key, root] =

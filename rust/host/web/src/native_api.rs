@@ -506,6 +506,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             gpu: sys.gpu,
             gpu_driver: sys.gpu_driver,
             git_commit,
+            console_cert_sha256: h.console.leaf_sha256_hex(),
         },
         features: [
             feature::LIBRARY,

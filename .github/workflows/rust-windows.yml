@@ -132,7 +132,7 @@ jobs:
         id: sdk-cache
         with:
           path: ~/AppData/Local/ButterpolloRust/sdk
-          key: rust-sdk-v6-pyro-a32b05e0-patched-ffmpeg-8.1.3
+          key: rust-sdk-v7-pyro-a32b05e0-patched-${{ hashFiles('rust/codec-patches/pyrowave/*.patch') }}-ffmpeg-8.1.3
       # Precompiled DXBC blobs (rust/windows/abi/build_shaders.rs): content-addressed by
       # HLSL sources, flags and d3dcompiler_47.dll metadata; saves ~25 min per job.
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
@@ -209,7 +209,7 @@ jobs:
         id: sdk-cache
         with:
           path: ~/AppData/Local/ButterpolloRust/sdk
-          key: rust-sdk-v6-pyro-a32b05e0-patched-ffmpeg-8.1.3
+          key: rust-sdk-v7-pyro-a32b05e0-patched-${{ hashFiles('rust/codec-patches/pyrowave/*.patch') }}-ffmpeg-8.1.3
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: shader-cache
         with:
@@ -291,7 +291,7 @@ jobs:
         if: env.SIGNPATH_ENABLED != 'true'
         with:
           path: ~/AppData/Local/ButterpolloRust/sdk
-          key: rust-sdk-v6-pyro-a32b05e0-patched-ffmpeg-8.1.3
+          key: rust-sdk-v7-pyro-a32b05e0-patched-${{ hashFiles('rust/codec-patches/pyrowave/*.patch') }}-ffmpeg-8.1.3
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: shader-cache
         if: env.SIGNPATH_ENABLED != 'true'
