@@ -1,6 +1,7 @@
 //! Input event dispatch and shared per-session injection state.
 
 use anyhow::{Context, Result, bail};
+use butterpollo_input_policy::hid_keymap::HidKey;
 use butterpollo_input_policy::input::Input as Event;
 use butterpollo_input_policy::input_policy::{VHF_AUTO, gamepad_profile};
 use std::{
@@ -206,7 +207,7 @@ pub struct Injector {
     /// Per-key delivery route for currently pressed physical keys (`true` = VHF keyboard,
     /// `false` = `SendInput`), so a key pressed via `SendInput` while VHF was down still
     /// releases via `SendInput` if another stream reopens VHF before key-up.
-    vhf_key_routes: std::cell::RefCell<BTreeMap<butterpollo_input_policy::hid_keymap::HidKey, bool>>,
+    vhf_key_routes: std::cell::RefCell<BTreeMap<HidKey, bool>>,
     /// True when the virtual Precision Touchpad is backed by the first-party VHF driver.
     vhf_touchpad: bool,
     /// Whether mouse input last went to the virtual mouse, to log when that changes.

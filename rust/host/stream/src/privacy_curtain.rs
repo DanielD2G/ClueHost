@@ -559,7 +559,8 @@ mod tests {
         assert!(dropped_outside_lock.load(Ordering::SeqCst));
         assert_eq!(curtain.snapshot(true).monitors_covered, 1);
 
-        // Stale desired key with a different captured_output must be ignored, not clobber live curtain.
+        // Stale desired key with a different captured_output must be ignored, not clobber
+        // the live curtain.
         let stale = DesiredCurtain {
             active: true,
             mode: PrivacyCurtainMode::Blank,
