@@ -16,6 +16,72 @@ impl Drop for MixFormat {
         unsafe { CoTaskMemFree(Some(self.0.cast::<c_void>())) };
     }
 }
+/// Window right after `client.Start()` during which WASAPI loopback priming
+/// jumps / `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY` glitches are ignored rather
+/// than counted as Windows-dropped audio.
+const STARTUP_DISCONTINUITY_GRACE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Tracks WASAPI `GetBuffer` stream positions to measure frames Windows skipped
+/// between packets while ignoring initial capture startup priming jumps.
+struct PositionTracker {
+    started: std::time::Instant,
+    /// Where the last packet started in the device's stream, and where the
+    /// next should; a later start skipped what Windows dropped.
+    position: Option<(u64, u64)>,
+    /// Whether audio arrived since `take_delivered`, and the frames
+    /// skipped before it.
+    delivered: Option<u64>,
+}
+
+impl PositionTracker {
+    fn new(started: std::time::Instant) -> Self {
+        Self {
+            started,
+            position: None,
+            delivered: None,
+        }
+    }
+
+    fn record(
+        &mut self,
+        position: u64,
+        count: u64,
+        flags: u32,
+        now: impl FnOnce() -> std::time::Instant,
+    ) {
+        // A packet split at the same position continues the last one.
+        let delivered = self.delivered.get_or_insert(0);
+        let start = match self.position {
+            Some((last, next)) if last == position => next,
+            Some((_, next)) => {
+                let gap = position.saturating_sub(next);
+                if gap > 0 {
+                    let elapsed = now().saturating_duration_since(self.started);
+                    if elapsed < STARTUP_DISCONTINUITY_GRACE {
+                        tracing::debug!(
+                            skipped_frames = gap,
+                            flags,
+                            elapsed_ms = elapsed.as_millis() as u64,
+                            "ignoring WASAPI capture startup priming jump"
+                        );
+                    } else {
+                        *delivered += gap;
+                    }
+                }
+                position
+            }
+            None => position,
+        };
+        self.position = Some((position, start + count));
+    }
+
+    fn take_delivered(&mut self, rate: u32) -> Option<std::time::Duration> {
+        self.delivered
+            .take()
+            .map(|frames| std::time::Duration::from_secs_f64(frames as f64 / f64::from(rate)))
+    }
+}
+
 pub struct Loopback {
     client: IAudioClient,
     capture: IAudioCaptureClient,
@@ -27,12 +93,7 @@ pub struct Loopback {
     buffer: std::time::Duration,
     drained: Option<std::time::Instant>,
     rate: u32,
-    /// Where the last packet started in the device's stream, and where the
-    /// next should; a later start skipped what Windows dropped.
-    position: Option<(u64, u64)>,
-    /// Whether audio arrived since `take_delivered`, and the frames
-    /// skipped before it.
-    delivered: Option<u64>,
+    position: PositionTracker,
     /// Keeps a process identity alive for game-only capture; system capture
     /// owns no process and retains its existing device-routing behavior.
     process: Option<crate::process::AudioProcess>,
@@ -83,6 +144,9 @@ impl Loopback {
                 || (f.wFormatTag == 65534
                     && f.cbSize >= 22
                     && (*(format.0 as *const WAVEFORMATEXTENSIBLE)).SubFormat.data1 == 3);
+            if !matches!(f.wBitsPerSample, 16 | 24 | 32) || (float && f.wBitsPerSample != 32) {
+                bail!("unsupported WASAPI sample format");
+            }
             let mask = if f.wFormatTag == 65534 && f.cbSize >= 22 {
                 (*(format.0 as *const WAVEFORMATEXTENSIBLE)).dwChannelMask
             } else {
@@ -92,12 +156,24 @@ impl Loopback {
                 f.nChannels as usize,
                 mask,
                 output_channels,
-            );
+            )?;
             let resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
                 f.nSamplesPerSec,
                 output_rate,
                 output_channels,
-            );
+            )?;
+            // Start the keep-alive render stream before initializing loopback capture
+            // so `IAudioClient3::InitializeSharedAudioStream(..., min_period, ...)`
+            // settles the shared-mode engine period before the capture buffer is sized
+            // and started. Without it the capture still works and goes quiet through
+            // silence, as before.
+            let keepalive = keepalive::KeepAlive::new(&device, format.0)
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        "audio keep-alive render stream failed, silence will start late: {error:#}"
+                    )
+                })
+                .ok();
             // Event mode wakes the sender the moment audio is captured, as the
             // C++ host does; a 1 ms poll cost 0.6 ms on average. Where Windows
             // refuses it for loopback, a fresh client polls as before.
@@ -142,11 +218,6 @@ impl Loopback {
                 None
             };
             result?;
-            let matrix = matrix?;
-            let resampler = resampler?;
-            if !matches!(f.wBitsPerSample, 16 | 24 | 32) || (float && f.wBitsPerSample != 32) {
-                bail!("unsupported WASAPI sample format");
-            }
             // Unknown when Windows will not say; loss is then not estimated.
             let rate = f.nSamplesPerSec.max(1);
             let buffer = client
@@ -156,14 +227,7 @@ impl Loopback {
                 });
             let capture = client.GetService()?;
             client.Start()?;
-            // Without it the capture still works and goes quiet through silence, as before.
-            let keepalive = keepalive::KeepAlive::new(&device, format.0)
-                .inspect_err(|error| {
-                    tracing::warn!(
-                        "audio keep-alive render stream failed, silence will start late: {error:#}"
-                    )
-                })
-                .ok();
+            let started = std::time::Instant::now();
             if trace {
                 let (mut default, mut minimum) = (0, 0);
                 let _ = client.GetDevicePeriod(Some(&mut default), Some(&mut minimum));
@@ -193,8 +257,7 @@ impl Loopback {
                 buffer,
                 drained: None,
                 rate,
-                position: None,
-                delivered: None,
+                position: PositionTracker::new(started),
                 process: None,
                 source: (f.nChannels as usize, mask),
                 _keepalive: keepalive,
@@ -263,6 +326,7 @@ impl Loopback {
                 output_channels,
             )?;
             client.Start()?;
+            let started = std::time::Instant::now();
             Ok(Self {
                 client,
                 capture,
@@ -281,8 +345,7 @@ impl Loopback {
                 buffer,
                 drained: None,
                 rate: 48_000,
-                position: None,
-                delivered: None,
+                position: PositionTracker::new(started),
                 process: Some(process),
                 source: (2, 3),
                 _keepalive: None,
@@ -329,9 +392,7 @@ impl Loopback {
     /// None when no audio arrived since the last call, else how much
     /// Windows skipped before it because it had no room.
     pub fn take_delivered(&mut self) -> Option<std::time::Duration> {
-        self.delivered
-            .take()
-            .map(|frames| std::time::Duration::from_secs_f64(frames as f64 / f64::from(self.rate)))
+        self.position.take_delivered(self.rate)
     }
     /// How much captured audio this host discarded since the last call (a backlog trimmed
     /// after a late wake, or the 100 ms cap), in 48 kHz samples. Windows delivered it, so
@@ -392,17 +453,8 @@ impl Loopback {
                         flags,
                     });
                 }
-                // A packet split at the same position continues the last one.
-                let delivered = self.delivered.get_or_insert(0);
-                let start = match self.position {
-                    Some((last, next)) if last == position => next,
-                    Some((_, next)) => {
-                        *delivered += position.saturating_sub(next);
-                        position
-                    }
-                    None => position,
-                };
-                self.position = Some((position, start + u64::from(count)));
+                self.position
+                    .record(position, u64::from(count), flags, std::time::Instant::now);
                 self.samples.push_packet(data, count as usize, flags);
                 self.capture.ReleaseBuffer(count)?;
             }

@@ -367,6 +367,52 @@ fn host_audio_loss_blames_the_cause_it_saw() {
     assert!(!text.contains("lower the video bitrate"), "{text}");
     assert!(!text.contains("send queue was full"), "{text}");
 }
+
+#[test]
+fn host_audio_loss_ignores_startup_priming_and_normal_period_jitter() {
+    let ms = Duration::from_millis;
+    let buffer = ms(22);
+    let start = Instant::now();
+
+    // 1. Startup priming jump (8 ms) right after capture opens, even with an
+    // 18-24 ms first wake on a 22 ms buffer, must not trigger a false warning.
+    let mut loss = HostLoss::default();
+    assert!(!loss.read(ms(18), Some(ms(8)), buffer));
+    assert!(!loss.read(ms(24), Some(Duration::ZERO), buffer));
+    assert!(!loss.read(ms(10), Some(ms(8)), buffer));
+    assert_eq!(loss.report(start), None);
+
+    // 2. After warmup, normal 10 ms period wakes with minor OS timer jitter
+    // (12-16 ms <= 3/4 of a 22 ms buffer = 16.5 ms) must not be treated as late.
+    for _ in 0..30 {
+        assert!(!loss.read(ms(10), Some(Duration::ZERO), buffer));
+    }
+    for waited in [11, 12, 14, 16] {
+        assert!(!loss.read(ms(waited), Some(ms(8)), buffer), "waited {waited} ms");
+    }
+    // Same check for a 20 ms buffer (3/4 = 15 ms): 11-15 ms is not late.
+    for waited in [11, 13, 15] {
+        assert!(!loss.read(ms(waited), Some(ms(8)), ms(20)), "waited {waited} ms");
+    }
+    assert_eq!(loss.report(start), None);
+
+    // 3. Unknown buffer (0 ms) never estimates false loss.
+    assert!(!loss.read(ms(50), Some(ms(20)), Duration::ZERO));
+    assert_eq!(loss.report(start), None);
+
+    // 4. Real mid-stream stall past 3/4 buffer (e.g. 25 ms wait skipping 10 ms)
+    // IS counted and reported, and stays active immediately after report().
+    assert!(loss.read(ms(25), Some(ms(10)), buffer));
+    let report = loss.report(start).expect("mid-stream loss must report");
+    assert_eq!(report.late_reads, 1);
+    assert_eq!(report.lost, ms(10));
+    assert_eq!(report.longest, ms(25));
+
+    // Reporting must preserve warmup `elapsed` so another real stall right after
+    // is still counted (and reported once the 5 s cooldown expires).
+    assert!(loss.read(ms(25), Some(ms(10)), buffer));
+    assert_eq!(loss.report(start + ms(5000)).unwrap().late_reads, 1);
+}
 #[test]
 fn surround_upmix_does_not_duplicate_right_channel() {
     let m = mix_matrix(2, 3, 8).unwrap();

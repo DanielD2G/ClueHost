@@ -26,7 +26,10 @@ use format::{
     FormatPolicy, apply_virtual_format, apply_virtual_format_with, sample_layout, valid_bits,
 };
 #[cfg(test)]
-use format::{Sample, describe_format, fallback_channels, virtual_format, virtual_formats};
+use format::{
+    Sample, describe_format, fallback_channels, is_usable_virtual_format, virtual_format,
+    virtual_formats,
+};
 pub use format::{restore_sink_format, set_sink_channels};
 use microphone::microphone_owns_recording;
 pub use microphone::{
@@ -195,6 +198,7 @@ fn restore_with_logging(
     // the user selects another non-host device.
     let mut failed = None;
     let mut restored = 0;
+    let mut playback_after: Option<[Option<String>; 3]> = None;
     for (flow, direction, saved) in [
         (eRender, "playback", &journal.before),
         (eCapture, "recording", &journal.capture_before),
@@ -279,6 +283,9 @@ fn restore_with_logging(
                             );
                         }
                     }
+                    if flow == eRender {
+                        playback_after = Some(after);
+                    }
                 }
                 Err(error) => {
                     if quiet_retry {
@@ -297,6 +304,8 @@ fn restore_with_logging(
                     failed.get_or_insert(error.context("verifying restored audio defaults"));
                 }
             }
+        } else if flow == eRender {
+            playback_after = Some(current);
         }
     }
     let mut journal_dirty = false;
@@ -310,13 +319,44 @@ fn restore_with_logging(
                 journal_dirty = true;
             }
             Ok(current) if current == format.applied => {
-                match backend.set_format(&format.id, &format.before) {
-                    Ok(()) => {
-                        journal.format = None;
-                        journal_dirty = true;
+                // Never reformat an endpoint that is still an active default playback
+                // device for any role (e.g. when restoring previous speakers failed and
+                // Steam Streaming Speakers remained default while a game is still
+                // running): changing the mix format invalidates running games' WASAPI
+                // clients (#226). Leave `journal.format` pending until defaults leave
+                // `format.id`.
+                let still_default = playback_after.as_ref().is_none_or(|defaults| {
+                    defaults
+                        .iter()
+                        .flatten()
+                        .any(|id| id.eq_ignore_ascii_case(&format.id))
+                });
+                if still_default {
+                    if quiet_retry {
+                        tracing::debug!(
+                            device = %device_name(all, Some(&format.id)),
+                            "deferring virtual audio format restore while endpoint is still an active default"
+                        );
+                    } else {
+                        tracing::info!(
+                            device = %device_name(all, Some(&format.id)),
+                            "deferring virtual audio format restore while endpoint is still an active default"
+                        );
                     }
-                    Err(error) => {
-                        failed.get_or_insert(error);
+                    failed.get_or_insert_with(|| {
+                        anyhow::anyhow!(
+                            "deferred audio format restore while endpoint is still an active default"
+                        )
+                    });
+                } else {
+                    match backend.set_format(&format.id, &format.before) {
+                        Ok(()) => {
+                            journal.format = None;
+                            journal_dirty = true;
+                        }
+                        Err(error) => {
+                            failed.get_or_insert(error);
+                        }
                     }
                 }
             }
@@ -1173,6 +1213,34 @@ fn select_acquire_sink<'a>(
     Ok((selected, default, managed_virtual))
 }
 
+/// Persist the recovery journal, arm the audio crash-recovery hook, and switch
+/// only those playback roles that are not already pointing at `selected_id` (#226).
+fn apply_acquire_defaults(
+    directory: &Path,
+    selected_id: &str,
+    current_defaults: &[Option<String>; 3],
+    journal: &Journal,
+    mut set_default: impl FnMut(&str, ERole) -> Result<()>,
+    mark_audio: impl FnOnce(bool) -> Result<()>,
+) -> Result<()> {
+    let already_on = |id: &Option<String>| {
+        id.as_deref()
+            .is_some_and(|id| id.eq_ignore_ascii_case(selected_id))
+    };
+    let needs_switch = current_defaults.iter().any(|id| !already_on(id));
+    let differs_from_before = journal.before.iter().any(|id| !already_on(id));
+    if needs_switch || differs_from_before {
+        save(directory, journal)?;
+        mark_audio(true)?;
+        for (index, role) in ROLES.into_iter().enumerate() {
+            if !already_on(&current_defaults[index]) {
+                set_default(selected_id, role)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn acquire_capture_only(
     active: &mut Option<Active>,
     config: &Config,
@@ -1408,20 +1476,16 @@ impl Route {
                     Err(error) => return Err(error),
                 }
             }
-            if !capture_only
-                && (current_defaults
-                    .iter()
-                    .any(|id| id.as_deref() != Some(&selected.id))
-                    || journal
-                        .before
-                        .iter()
-                        .any(|id| id.as_deref() != Some(&selected.id)))
-            {
-                save(directory, &journal)?;
-                hooks::mark_audio(true)?;
-                for role in ROLES {
-                    policy.as_ref().unwrap().set_default(&selected.id, role)?;
-                }
+            if !capture_only {
+                let policy = policy.as_ref().unwrap();
+                apply_acquire_defaults(
+                    directory,
+                    &selected.id,
+                    &current_defaults,
+                    &journal,
+                    |id, role| policy.set_default(id, role),
+                    hooks::mark_audio,
+                )?;
             }
             save(directory, &journal)?;
             Ok(())
@@ -1469,7 +1533,10 @@ impl Route {
             return Ok(());
         }
         let current = defaults()?;
-        if current.iter().all(|id| id.as_deref() == Some(&self.sink)) {
+        if current
+            .iter()
+            .all(|id| id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(&self.sink)))
+        {
             return Ok(());
         }
         let mut journal: Journal = serde_json::from_slice(&std::fs::read(path(&self.directory))?)?;
@@ -1486,8 +1553,13 @@ impl Route {
         }
         save(&self.directory, &journal)?;
         let policy = Policy::new()?;
-        for role in ROLES {
-            policy.set_default(&self.sink, role)?;
+        for (index, role) in ROLES.into_iter().enumerate() {
+            if !current[index]
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(&self.sink))
+            {
+                policy.set_default(&self.sink, role)?;
+            }
         }
         Ok(())
     }

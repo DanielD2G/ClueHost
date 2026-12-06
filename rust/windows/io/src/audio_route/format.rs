@@ -90,6 +90,46 @@ impl Sample {
     }
 }
 
+const SUBFORMAT_PCM: GUID = GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
+const SUBFORMAT_IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+
+/// Whether `bytes` is already a usable 48 kHz standard PCM or IEEE float format
+/// with `target_channels` channels (matching what `Loopback` captures cleanly).
+pub(super) fn is_usable_virtual_format(bytes: &[u8], target_channels: usize) -> bool {
+    if bytes.len() < size_of::<WAVEFORMATEX>() {
+        return false;
+    }
+    // SAFETY: `bytes` was just checked to hold a whole WAVEFORMATEX, and the read is unaligned.
+    let format = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<WAVEFORMATEX>()) };
+    let channels = format.nChannels;
+    let rate = format.nSamplesPerSec;
+    let tag = format.wFormatTag;
+    let bits = format.wBitsPerSample;
+    if usize::from(channels) != target_channels || rate != 48_000 {
+        return false;
+    }
+    let (standard, float) = match tag {
+        1 => (true, false),
+        3 => (true, true),
+        65534 if bytes.len() >= size_of::<WAVEFORMATEXTENSIBLE>() => {
+            // SAFETY: `bytes` was just checked to hold a whole WAVEFORMATEXTENSIBLE, and the read
+            // is unaligned.
+            let extended =
+                unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<WAVEFORMATEXTENSIBLE>()) };
+            let subformat = extended.SubFormat;
+            if subformat == SUBFORMAT_PCM {
+                (true, false)
+            } else if subformat == SUBFORMAT_IEEE_FLOAT {
+                (true, true)
+            } else {
+                (false, false)
+            }
+        }
+        _ => (false, false),
+    };
+    standard && matches!(bits, 16 | 24 | 32) && (!float || bits == 32)
+}
+
 pub(super) fn virtual_format(channels: usize, sample: Sample, side: bool) -> Vec<u8> {
     let (bits, valid_bits) = sample.bits();
     let format = WAVEFORMATEXTENSIBLE {
@@ -113,11 +153,11 @@ pub(super) fn virtual_format(channels: usize, sample: Sample, side: bool) -> Vec
             12 => 0x2d63f,
             _ => 3,
         },
-        SubFormat: GUID::from_u128(if sample == Sample::Float32 {
-            0x00000003_0000_0010_8000_00aa00389b71
+        SubFormat: if sample == Sample::Float32 {
+            SUBFORMAT_IEEE_FLOAT
         } else {
-            0x00000001_0000_0010_8000_00aa00389b71
-        }),
+            SUBFORMAT_PCM
+        },
     };
     // SAFETY: `format` is a live packed WAVEFORMATEXTENSIBLE with no padding, so all its bytes are
     // initialised.
@@ -224,7 +264,6 @@ pub(super) fn apply_virtual_format_with(
     let counts = fallback_channels(channels)?;
     let previous = journal.format.clone();
     let current = policy.format(id)?;
-    let current_channels = usize::from(sample_layout(&current).0);
     if journal.format.is_none() {
         journal.format = Some(FormatChange {
             id: id.to_owned(),
@@ -235,16 +274,29 @@ pub(super) fn apply_virtual_format_with(
     let mut last_error = None;
     let mut wrote_journal = false;
     for &target in counts {
-        // When falling back to a lower surround layout that is already active
-        // and recorded as applied, keep it without triggering a redundant
-        // format switch.
-        if target < channels
-            && current_channels == target
-            && previous
-                .as_ref()
-                .is_some_and(|f| f.id == id && f.applied == current)
-        {
-            journal.format = previous;
+        // If the endpoint is already in a usable 48 kHz standard PCM/IEEE float
+        // format with the target channel count, keep it without calling
+        // `policy.set_format()` (re-setting an active endpoint can stall ~2 s
+        // and invalidate running games' WASAPI clients, #226) while preserving
+        // any existing journaled `before` format.
+        if is_usable_virtual_format(&current, target) {
+            tracing::debug!(
+                target_channels = target,
+                format = %describe_format(&current),
+                "virtual audio sink already matches requested format; skipping set_format"
+            );
+            journal.format = Some(match previous {
+                Some(prev) if prev.id == id => FormatChange {
+                    id: prev.id,
+                    before: prev.before,
+                    applied: current,
+                },
+                _ => FormatChange {
+                    id: id.to_owned(),
+                    before: current.clone(),
+                    applied: current,
+                },
+            });
             if wrote_journal {
                 save(directory, journal)?;
             }

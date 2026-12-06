@@ -369,12 +369,16 @@ impl Resampler {
 /// 10 ms packets, so a read 23 to 27 ms after the last still found both in a
 /// 22 ms buffer, and an endpoint with nothing playing delivers nothing to
 /// lose. Counting those waits filled an idle host's log with warnings. Only
-/// a skip counts, and only one a late read explains: away for more than half
-/// the buffer, and at least as long as the skip. The late read itself still
-/// finds the packets that fit, in order; the skip shows on the next packet,
-/// a read or two later (on the host, 40 ms stalls skipped 18-28 ms there), so
-/// a late read explains skips for one buffer after it. A skip with no late
-/// read before it is the endpoint falling quiet and starting again.
+/// a skip counts, and only one a late read explains: away for more than
+/// three-quarters of the buffer (giving headroom above a normal 10 ms period
+/// plus OS timer jitter), and at least as long as the skip. Single sub-buffer
+/// skips during the initial 250 ms startup settle window are ignored so WASAPI
+/// startup priming does not raise a false `audio_loss` warning. The late read
+/// itself still finds the packets that fit, in order; the skip shows on the
+/// next packet, a read or two later (on the host, 40 ms stalls skipped
+/// 18-28 ms there), so a late read explains skips for one buffer after it. A
+/// skip with no late read before it is the endpoint falling quiet and starting
+/// again.
 #[derive(Default)]
 pub struct HostLoss {
     late_reads: u32,
@@ -387,6 +391,9 @@ pub struct HostLoss {
     /// A late read whose skip Windows has not delivered yet: its wait, and
     /// the time since.
     pending: Option<(Duration, Duration)>,
+    /// Accumulated time observed across `read()` calls, used to suppress
+    /// single sub-buffer WASAPI startup priming glitches during warmup.
+    elapsed: Duration,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct HostLossReport {
@@ -444,6 +451,10 @@ impl HostLossReport {
 }
 impl HostLoss {
     const EVERY: Duration = Duration::from_secs(5);
+    /// Initial settle window after capture starts during which a sub-buffer
+    /// WASAPI startup priming glitch (`skipped <= buffer`) is ignored rather
+    /// than reported as host audio loss.
+    const WARMUP: Duration = Duration::from_millis(250);
     /// A read `waited` after the previous one emptied a capture buffer
     /// holding `buffer`. `delivered` is None when Windows had no audio, else
     /// what it skipped before the audio it delivered. Returns whether a late
@@ -454,6 +465,11 @@ impl HostLoss {
         delivered: Option<Duration>,
         buffer: Duration,
     ) -> bool {
+        self.elapsed = self.elapsed.saturating_add(waited);
+        if buffer.is_zero() {
+            self.pending = None;
+            return false;
+        }
         let pending = self.pending.take().and_then(|(wait, since)| {
             let since = since + waited;
             (since <= buffer).then_some((wait, since))
@@ -463,7 +479,10 @@ impl HostLoss {
             self.pending = pending;
             return false;
         };
-        let late = waited > buffer / 2;
+        // Normal 10 ms WASAPI periods with minor timer jitter easily exceed
+        // `buffer / 2` (10-11 ms on a 20-22 ms buffer); require waiting past
+        // three-quarters of the buffer before attributing a skip to a late read.
+        let late = waited > buffer.saturating_mul(3) / 4;
         let explains = pending
             .map(|(wait, _)| wait)
             .into_iter()
@@ -477,6 +496,9 @@ impl HostLoss {
             }
             return false;
         };
+        if self.elapsed < Self::WARMUP && skipped <= buffer {
+            return false;
+        }
         self.late_reads += 1;
         self.lost += skipped;
         self.longest = self.longest.max(wait);
@@ -509,6 +531,7 @@ impl HostLoss {
         *self = Self {
             reported: Some(now),
             pending: self.pending,
+            elapsed: self.elapsed,
             ..Self::default()
         };
         Some(report)
