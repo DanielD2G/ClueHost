@@ -44,6 +44,17 @@ impl RttFloor {
         self.buckets.iter().map(|(_, low)| *low).min()
     }
 
+    pub(crate) fn span(&self) -> Duration {
+        match (self.buckets.front(), self.buckets.back()) {
+            (Some((oldest, _)), Some((newest, _))) => newest.saturating_duration_since(*oldest),
+            _ => Duration::ZERO,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.buckets.len()
+    }
+
     pub(crate) fn clear(&mut self) {
         self.buckets.clear();
     }
@@ -68,14 +79,26 @@ mod tests {
         floor.observe(start + Duration::from_millis(200), Duration::from_millis(4));
         floor.observe(start + Duration::from_millis(500), Duration::from_millis(8));
         assert_eq!(floor.floor(), Some(Duration::from_millis(4)));
+        assert_eq!(floor.len(), 1);
+        assert_eq!(floor.span(), Duration::ZERO);
+
+        floor.observe(start + Duration::from_secs(10), Duration::from_millis(6));
+        assert_eq!(floor.len(), 2);
+        assert_eq!(floor.span(), Duration::from_secs(10));
 
         floor.observe(start + Duration::from_secs(31), Duration::from_millis(12));
-        assert_eq!(floor.floor(), Some(Duration::from_millis(12)));
+        assert_eq!(floor.floor(), Some(Duration::from_millis(6)));
+        assert_eq!(floor.len(), 2);
+        assert_eq!(floor.span(), Duration::from_secs(21));
 
         floor.reset(start + Duration::from_secs(32), Duration::from_millis(20));
         assert_eq!(floor.floor(), Some(Duration::from_millis(20)));
+        assert_eq!(floor.len(), 1);
+        assert_eq!(floor.span(), Duration::ZERO);
 
         floor.clear();
         assert_eq!(floor.floor(), None);
+        assert_eq!(floor.len(), 0);
+        assert_eq!(floor.span(), Duration::ZERO);
     }
 }

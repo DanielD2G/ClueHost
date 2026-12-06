@@ -229,6 +229,10 @@ pub(super) const QUEUE_FLAT_MS: u64 = 5;
 /// another flow's: further cuts would only take the stream's own share.
 pub(super) const QUEUE_STEPS_MAX: u8 = 3;
 pub(super) const FLOOR_BUCKETS: usize = 32;
+/// Minimum per-second buckets spanning nearly [`QUEUE_FLOOR_WINDOW`] before
+/// `State::Full` re-baselines `minimum_rtt` up to the rolled floor (guards
+/// against sparse post-silence samples masquerading as a full window).
+pub(super) const FLOOR_REBASELINE_BUCKETS: usize = 20;
 /// A step down from within this share of the bad rate is a knee failure too.
 pub const KNEE_CUT_PERCENT: u64 = 90;
 /// 95 % left the stream at the link's edge, where each periodic big frame

@@ -366,3 +366,70 @@ fn a_flat_ewma_route_change_step_in_full_state_never_cuts_while_a_growing_queue_
     assert_eq!(cuts[0].1.kind, ChangeKind::StepDown);
     assert!(rig.kbps < 40_000);
 }
+
+/// Live Galaxy Fold 7 log (2026-12-06): the stream starts at 3 ms RTT, then
+/// Samsung Wi-Fi Scheduled PM (`8192/40960 us`) shifts resting RTT to 18-25 ms
+/// while the stream is still healthy in `State::Full`. Once the 30 s rolling
+/// floor settles at the new baseline with no standing queue, `minimum_rtt` must
+/// re-baseline so calm-picture cuts stay held and recovery probes after a later
+/// dip are not permanently blocked.
+#[test]
+fn a_sustained_baseline_rtt_shift_in_full_state_rebaselines_minimum_rtt() {
+    let mut rig = calm(10);
+    rig.rtt = Duration::from_millis(3);
+    rig.clean(10_000);
+    assert_eq!(rig.lr.state(), State::Full);
+    assert_eq!(rig.lr.minimum_rtt, Some(Duration::from_millis(3)));
+
+    // Wi-Fi power-save shifts resting RTT to 20 ms for longer than QUEUE_FLOOR_WINDOW.
+    rig.rtt = Duration::from_millis(20);
+    rig.clean(35_000);
+    assert_eq!(rig.lr.state(), State::Full);
+    assert_eq!(rig.lr.minimum_rtt, Some(Duration::from_millis(20)));
+    assert!(!rig.lr.rtt_elevated());
+
+    // A calm-picture loss burst must still be held rather than collapsing the bitrate.
+    rig.lose_three();
+    rig.clean(500);
+    assert_eq!(rig.cuts(), 0, "{:?}", rig.changes);
+    assert_eq!(rig.lr.snapshot(rig.now())["held_cuts"], 1);
+    assert_eq!(rig.kbps, 33_000);
+
+    // If a real dip cuts the bitrate while busy, probes must still recover to Full.
+    rig.picture_percent = 100;
+    rig.busy = true;
+    rig.clean(1_000);
+    rig.lose_three();
+    rig.clean(500);
+    assert_eq!(rig.cuts(), 1, "{:?}", rig.changes);
+    let after_cut = rig.kbps;
+    assert!(after_cut < 33_000);
+    rig.clean(60_000);
+    assert!(
+        rig.probes() > 0,
+        "probes must not stay permanently blocked after baseline RTT shift: {:?}",
+        rig.changes
+    );
+    assert_eq!(rig.lr.state(), State::Full, "{:?}", rig.changes);
+    assert_eq!(rig.kbps, 33_000);
+}
+
+/// Sparse RTT observations after a long ping silence must not re-baseline
+/// `minimum_rtt` off a single high-RTT sample when old buckets expire.
+#[test]
+fn sparse_post_silence_rtt_sample_does_not_rebaseline_minimum_rtt() {
+    let mut rig = Rig::new(40_000);
+    rig.rtt = Duration::from_millis(3);
+    rig.clean(5_000);
+    assert_eq!(rig.lr.minimum_rtt, Some(Duration::from_millis(3)));
+
+    // Advance past QUEUE_FLOOR_WINDOW without feeding fresh pings or RTT ticks,
+    // then deliver a single fresh ping with an elevated 60 ms RTT.
+    rig.ms += 35_000;
+    let now = rig.now();
+    rig.lr.on_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
+    rig.lr
+        .tick(now, Duration::from_millis(60), 20, PERIOD, rig.kbps, true);
+    assert_eq!(rig.lr.minimum_rtt, Some(Duration::from_millis(3)));
+    assert!(rig.lr.rtt_elevated());
+}

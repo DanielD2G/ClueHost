@@ -46,6 +46,25 @@ impl LinkRate {
         if !rtt.is_zero() && self.ping_fresh(now) {
             self.minimum_rtt = Some(self.minimum_rtt.map_or(rtt, |m| m.min(rtt)));
             self.rtt_floor.observe(now, rtt);
+            // While healthy at the requested rate with no standing queue, if
+            // the rolling 30 s floor has continuously moved past an older
+            // minimum (e.g. Wi-Fi power-save activation or a band/route shift),
+            // re-baseline `minimum_rtt` to that floor so `rtt_elevated()` does
+            // not stay stuck true, disable calm-picture cut holding, or block
+            // recovery probes after a later dip.
+            if self.state == State::Full
+                && self.queue_since.is_none()
+                && self.rtt_floor.len() >= FLOOR_REBASELINE_BUCKETS
+                && self.rtt_floor.span()
+                    >= QUEUE_FLOOR_WINDOW.saturating_sub(Duration::from_secs(2))
+                && let Some(floor) = self.rtt_floor.floor()
+                && self.minimum_rtt.is_some_and(|min| floor > min)
+                && rtt <= floor + QUEUE_MARGIN
+            {
+                self.minimum_rtt = Some(floor);
+                self.excess_credit = 0;
+                self.excess_high = 0;
+            }
         }
     }
 
