@@ -163,11 +163,22 @@ public final class OverlayDragController {
         }
     }
 
+    /**
+     * Maps normalized physical X ({@code 0 = left, 1 = right}) to the horizontal alignment spot so
+     * multi-line HUD text hugs the physical screen edge it sits near in both LTR and RTL locales
+     * (matching {@link OverlayPlacement.Corner#spot(boolean)}).
+     */
+    public static OverlayPlacement.Spot alignmentSpotForNormalizedX(float normX, boolean rtl) {
+        float logicalX = rtl ? (1f - normX) : normX;
+        return logicalX > 0.65f ? OverlayPlacement.Spot.TOP_END : OverlayPlacement.Spot.TOP_START;
+    }
+
     /** Places {@code overlay} from persisted normalized coordinates inside the cutout-safe area. */
     public static boolean applyNormalizedPosition(View overlay, ViewGroup parent,
                                                   float normX, float normY, int marginPx) {
         if (overlay == null || parent == null || overlay.getVisibility() != View.VISIBLE
-                || parent.getWidth() <= 0 || overlay.getWidth() <= 0) {
+                || parent.getWidth() <= 0 || parent.getHeight() <= 0
+                || overlay.getWidth() <= 0 || overlay.getHeight() <= 0) {
             return false;
         }
         Rect safe = computeSafeArea(parent, marginPx);

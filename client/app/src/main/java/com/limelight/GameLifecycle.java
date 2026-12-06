@@ -118,6 +118,7 @@ final class GameLifecycle {
 
                 if (game.prefConfig.enablePerfOverlay && game.app.getRole() != NvApp.Role.INPUT_ONLY) {
                     game.performanceOverlayScroll.setVisibility(View.VISIBLE);
+                    game.overlays.reapplyCustomOverlayPosition();
                 }
 
                 game.notificationOverlayView.setVisibility(game.requestedNotificationOverlayVisibility);
