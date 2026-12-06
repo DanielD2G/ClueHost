@@ -386,3 +386,43 @@ fn row_order_is_requested_only_for_pyrowave_with_records_and_the_setting() {
     let with = generate(&p).text;
     assert_eq!(with.replace("a=x-ss-video[0].pyrowaveRowOrder:1 \r\n", ""), without);
 }
+
+#[test]
+fn pyrowave_gf16_auto_trigger_depends_on_per_frame_budget() {
+    // 4K 141 Hz on 2.5 GbE (2250 Mbps) and even 3742 Mbps fit comfortably in GF(2^8) record framing.
+    for (bitrate_kbps, fps, packet_size, expect_gf16) in [
+        (2_250_000, 141, 1392, false),
+        (3_742_000, 141, 1392, false),
+        (5_000_000, 141, 1392, true),
+        (2_500_000, 60, 1392, true),
+        (1_500_000, 60, 1392, false),
+        (6_000_000, 240, 1392, false),
+        (8_000_000, 240, 1392, true),
+    ] {
+        let config = StreamConfig {
+            width: 3840,
+            height: 2160,
+            fps,
+            bitrate_kbps,
+            packet_size,
+            ..Default::default()
+        };
+        let mut p = params(&config, SUNSHINE, "10.0.0.7", VIDEO_FORMAT_PYROWAVE);
+        p.fec_gf16_offered = true;
+        let sdp = generate(&p);
+        assert_eq!(
+            sdp.fec_gf16, expect_gf16,
+            "bitrate={bitrate_kbps} fps={fps} pkt={packet_size}"
+        );
+    }
+    // Explicit opt-in always enables GF(2^16) when offered.
+    let config = StreamConfig {
+        fps: 141,
+        bitrate_kbps: 2_250_000,
+        fec_gf16: true,
+        ..Default::default()
+    };
+    let mut p = params(&config, SUNSHINE, "10.0.0.7", VIDEO_FORMAT_PYROWAVE);
+    p.fec_gf16_offered = true;
+    assert!(generate(&p).fec_gf16);
+}

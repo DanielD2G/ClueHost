@@ -245,3 +245,32 @@ fn the_decoder_checks_its_shards() {
     // Nothing missing: nothing to do.
     assert_eq!(decoder.reconstruct(2, &mut slots, &[true; 4], &[]), Ok(()));
 }
+
+#[test]
+fn assembler_recycles_blocks_across_varying_frame_sizes_and_recovery() {
+    let mut assembler = Gf16FrameAssembler::default();
+    let payloads: Vec<Vec<u8>> = vec![
+        (0u8..=255).cycle().take(4000).collect(),
+        (50u8..=255).cycle().take(900).collect(),
+        (11u8..=255).cycle().take(6500).collect(),
+    ];
+    for (idx, payload) in payloads.iter().enumerate() {
+        let frame_no = (idx + 1) as u32;
+        let packets = frame_packets(frame_no, payload, 64, 16, 25);
+        // Drop the first data shard of block 0 on every frame to exercise parity recovery with recycled buffers.
+        let mut assembled = None;
+        for (i, packet) in packets.iter().enumerate() {
+            if i == 0 {
+                continue;
+            }
+            if let Some(frame) = assembler.push(packet).unwrap() {
+                assembled = Some(frame);
+                break;
+            }
+        }
+        let frame = assembled.expect("frame rebuilt from recycled blocks");
+        assert_eq!(frame.frame_index, frame_no);
+        assert_eq!(frame.data, *payload);
+        assert_eq!(frame.recovered, 1);
+    }
+}

@@ -436,6 +436,22 @@ impl Attributes {
     }
 }
 
+/// Whether a PyroWave stream's per-frame byte budget approaches Moonlight's GF(2^8) 4-block
+/// record-framing ceiling (3000 shards per frame with critical FEC). High-refresh streams
+/// (e.g. 4K at 120-240 Hz up to ~3.5-7 Gbps) fit comfortably in GF(2^8) record framing, keeping
+/// critical-only FEC, early chunk streaming, and partial-frame recovery; lower-FPS or higher-rate
+/// frames that exceed 90% of the GF(2^8) ceiling switch automatically to GF(2^16).
+pub(crate) fn pyrowave_needs_gf16(bitrate_kbps: i32, fps: i32, packet_size: i32) -> bool {
+    if bitrate_kbps <= 0 {
+        return false;
+    }
+    let fps = u64::from(fps.max(1) as u32);
+    let payload_per_packet = u64::from((packet_size.max(17) - 16) as u32);
+    let gf8_safe_frame_bytes = payload_per_packet * 3000 * 90 / 100;
+    let frame_bytes = u64::from(bitrate_kbps as u32) * 125 / fps;
+    frame_bytes > gf8_safe_frame_bytes
+}
+
 pub fn generate(p: &SdpParams<'_>) -> Sdp {
     let c = p.config;
     let quad = p.app_version;
@@ -649,7 +665,8 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
     // 7.4 parity extensions: strictly capability-gated on DESCRIBE offers so stock/older hosts
     // never see them.
     let wants_gf16 = c.fec_gf16
-        || (format & VIDEO_FORMAT_MASK_PYROWAVE != 0 && c.bitrate_kbps > 2_000_000);
+        || (format & VIDEO_FORMAT_MASK_PYROWAVE != 0
+            && pyrowave_needs_gf16(c.bitrate_kbps, c.fps, packet_size));
     let fec_gf16 = p.fec_gf16_offered && wants_gf16;
     if fec_gf16 {
         a.add(rubylight_protocol::fec_gf16::ANNOUNCE_ATTRIBUTE, 1);

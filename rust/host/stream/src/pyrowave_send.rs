@@ -354,8 +354,12 @@ impl Sender {
                     .with_capture_start(capture_start_us);
                 let wire_len = frame.wire_len();
                 if current.config.fec_gf16 {
+                    let gf16_pct = butterpollo_media_policy::pyrowave::gf16_whole_frame_fec_percentage(
+                        critical_percentage,
+                    )
+                    .max(detail_percentage.min(critical_percentage));
                     let fec = butterpollo_media_policy::fec_gf16::Gf16Fec {
-                        percentage: critical_percentage.min(100),
+                        percentage: gf16_pct.min(100),
                         minimum: current.config.min_fec,
                     };
                     let prepared = match frame.payload() {

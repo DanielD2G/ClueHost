@@ -544,7 +544,8 @@ impl Encoder {
                         butterpollo_media_policy::fec_gf16::slice_bytes(self.config.packet_size)
                             .unwrap_or(1);
                     let data = (framing.len() + header_bytes).div_ceil(slice);
-                    let pct = (self.critical_fec_percentage as usize).min(100);
+                    let pct =
+                        pyrowave::gf16_whole_frame_fec_percentage(self.critical_fec_percentage as usize);
                     let parity = butterpollo_media_policy::fec_gf16::Gf16Fec {
                         percentage: pct,
                         minimum,

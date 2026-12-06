@@ -88,7 +88,7 @@ impl Gf16Decoder {
     }
 }
 
-/// One block's shards as they arrive: data in place in one buffer, parity held aside.
+/// One block's shards as they arrive: data in place in one buffer, parity in a flat reusable buffer.
 struct Block {
     data_shards: usize,
     parity_shards: usize,
@@ -96,24 +96,45 @@ struct Block {
     data: Vec<u8>,
     have: Vec<bool>,
     data_received: usize,
-    parity: Vec<Option<Vec<u8>>>,
+    parity_data: Vec<u8>,
+    parity_have: Vec<bool>,
     parity_received: usize,
 }
 
 impl Block {
     fn new(header: &BlockHeader, shard_bytes: usize) -> Self {
+        let mut block = Self {
+            data_shards: 0,
+            parity_shards: 0,
+            shard_bytes: 0,
+            data: Vec::new(),
+            have: Vec::new(),
+            data_received: 0,
+            parity_data: Vec::new(),
+            parity_have: Vec::new(),
+            parity_received: 0,
+        };
+        block.reset(header, shard_bytes);
+        block
+    }
+
+    /// Reshapes the block in place, reusing its existing backing allocations across frames.
+    fn reset(&mut self, header: &BlockHeader, shard_bytes: usize) {
         let data_shards = usize::from(header.data_shards);
         let parity_shards = usize::from(header.parity_shards);
-        Self {
-            data_shards,
-            parity_shards,
-            shard_bytes,
-            data: vec![0; data_shards * shard_bytes],
-            have: vec![false; data_shards],
-            data_received: 0,
-            parity: vec![None; parity_shards],
-            parity_received: 0,
-        }
+        self.data_shards = data_shards;
+        self.parity_shards = parity_shards;
+        self.shard_bytes = shard_bytes;
+        let data_len = data_shards * shard_bytes;
+        self.data.resize(data_len, 0);
+        self.have.clear();
+        self.have.resize(data_shards, false);
+        self.data_received = 0;
+        let parity_len = parity_shards * shard_bytes;
+        self.parity_data.resize(parity_len, 0);
+        self.parity_have.clear();
+        self.parity_have.resize(parity_shards, false);
+        self.parity_received = 0;
     }
 
     /// Places a shard; a duplicate is dropped, and one of another shape refused.
@@ -126,8 +147,10 @@ impl Block {
         }
         let index = usize::from(header.shard_index);
         if let Some(j) = index.checked_sub(self.data_shards) {
-            if self.parity[j].is_none() {
-                self.parity[j] = Some(payload.to_vec());
+            if !self.parity_have[j] {
+                self.parity_data[j * self.shard_bytes..(j + 1) * self.shard_bytes]
+                    .copy_from_slice(payload);
+                self.parity_have[j] = true;
                 self.parity_received += 1;
             }
         } else if !self.have[index] {
@@ -150,13 +173,16 @@ impl Block {
         if missing == 0 {
             return Ok(0);
         }
+        let shard_bytes = self.shard_bytes;
         let recovery: Vec<(usize, &[u8])> = self
-            .parity
+            .parity_have
             .iter()
             .enumerate()
-            .filter_map(|(j, shard)| shard.as_deref().map(|bytes| (j, bytes)))
+            .filter_map(|(j, present)| {
+                present.then(|| (j, &self.parity_data[j * shard_bytes..(j + 1) * shard_bytes]))
+            })
             .collect();
-        let mut slots: Vec<&mut [u8]> = self.data.chunks_mut(self.shard_bytes).collect();
+        let mut slots: Vec<&mut [u8]> = self.data.chunks_mut(shard_bytes).collect();
         decoder.reconstruct(self.parity_shards, &mut slots, &self.have, &recovery)?;
         Ok(missing)
     }
@@ -187,6 +213,7 @@ pub struct Gf16Frame {
 pub struct Gf16FrameAssembler {
     frame: Option<u32>,
     blocks: Vec<Option<Block>>,
+    recycled: Vec<Block>,
     finished: bool,
     decoder: Gf16Decoder,
     capture_timing: bool,
@@ -204,6 +231,14 @@ impl Gf16FrameAssembler {
     /// the 8-byte Moonlight frame header (`x-ml-video.captureTiming:1`).
     pub fn set_capture_timing(&mut self, enabled: bool) {
         self.capture_timing = enabled;
+    }
+
+    fn recycle_blocks(&mut self) {
+        for block in self.blocks.drain(..).flatten() {
+            if self.recycled.len() < fec_gf16::MAX_BLOCKS {
+                self.recycled.push(block);
+            }
+        }
     }
 
     /// Takes one decrypted video packet; the frame once its last block can be rebuilt. A packet
@@ -226,7 +261,7 @@ impl Gf16FrameAssembler {
                 }
                 self.frame = Some(index);
                 self.finished = false;
-                self.blocks.clear();
+                self.recycle_blocks();
                 self.blocks
                     .resize_with(usize::from(header.block_count), || None);
             }
@@ -240,9 +275,16 @@ impl Gf16FrameAssembler {
         {
             return Err(FecError::BadShards);
         }
+        let recycled = &mut self.recycled;
         let slot = &mut self.blocks[usize::from(header.block_index)];
-        slot.get_or_insert_with(|| Block::new(&header, payload.len()))
-            .add(&header, payload)?;
+        slot.get_or_insert_with(|| match recycled.pop() {
+            Some(mut block) => {
+                block.reset(&header, payload.len());
+                block
+            }
+            None => Block::new(&header, payload.len()),
+        })
+        .add(&header, payload)?;
         if !self
             .blocks
             .iter()
@@ -252,10 +294,10 @@ impl Gf16FrameAssembler {
         }
         self.finished = true;
         let mut recovered = 0;
-        let mut bytes = Vec::new();
+        let mut total_raw = 0usize;
         for block in self.blocks.iter_mut().flatten() {
             recovered += block.finish(&mut self.decoder)?;
-            bytes.append(&mut block.data);
+            total_raw += block.data.len();
         }
         let slice = payload.len();
         let header_len = if self.capture_timing {
@@ -263,32 +305,64 @@ impl Gf16FrameAssembler {
         } else {
             8
         };
-        let header_bytes = bytes.get(..header_len).ok_or(FecError::BadShards)?;
-        let last = usize::from(u16::from_le_bytes([header_bytes[4], header_bytes[5]]));
-        if header_bytes[0] != 1 || last == 0 || last > slice {
+        if total_raw < header_len {
             return Err(FecError::BadShards);
         }
-        let total = bytes.len() - slice + last;
+        let mut header_buf = [0u8; 16];
+        let mut copied = 0;
+        for block in self.blocks.iter().flatten() {
+            let take = (header_len - copied).min(block.data.len());
+            header_buf[copied..copied + take].copy_from_slice(&block.data[..take]);
+            copied += take;
+            if copied == header_len {
+                break;
+            }
+        }
+        let last = usize::from(u16::from_le_bytes([header_buf[4], header_buf[5]]));
+        if header_buf[0] != 1 || last == 0 || last > slice {
+            return Err(FecError::BadShards);
+        }
+        let total = total_raw - slice + last;
         if total < header_len {
             return Err(FecError::BadShards);
         }
         let (frame_type, host_latency) = (
-            header_bytes[3],
-            u16::from_le_bytes([header_bytes[1], header_bytes[2]]),
+            header_buf[3],
+            u16::from_le_bytes([header_buf[1], header_buf[2]]),
         );
         let capture_start_host_us = if self.capture_timing {
-            u64::from_le_bytes(header_bytes[8..16].try_into().map_err(|_| FecError::BadShards)?)
+            u64::from_le_bytes(
+                header_buf[8..16]
+                    .try_into()
+                    .map_err(|_| FecError::BadShards)?,
+            )
         } else {
             0
         };
-        bytes.truncate(total);
-        bytes.drain(..header_len);
+        let payload_len = total - header_len;
+        let mut data = Vec::with_capacity(payload_len);
+        let mut skip = header_len;
+        let mut remaining = payload_len;
+        for block in self.blocks.iter().flatten() {
+            if remaining == 0 {
+                break;
+            }
+            if skip >= block.data.len() {
+                skip -= block.data.len();
+                continue;
+            }
+            let avail = &block.data[skip..];
+            skip = 0;
+            let take = avail.len().min(remaining);
+            data.extend_from_slice(&avail[..take]);
+            remaining -= take;
+        }
         Ok(Some(Gf16Frame {
             frame_index: index,
             frame_type,
             host_latency,
             capture_start_host_us,
-            data: bytes,
+            data,
             recovered,
         }))
     }

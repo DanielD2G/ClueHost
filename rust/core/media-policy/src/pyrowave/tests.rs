@@ -840,4 +840,9 @@ fn gf16_aligned_payload_uses_slice_bytes_and_zero_fec_keeps_full_packet_budget()
         FecScheme::Gf16,
     );
     assert_eq!(zero_fec, zero_fec_high_min);
+    assert_eq!(super::gf16_whole_frame_fec_percentage(0), 0);
+    assert_eq!(super::gf16_whole_frame_fec_percentage(1), 1);
+    assert_eq!(super::gf16_whole_frame_fec_percentage(20), 2);
+    assert_eq!(super::gf16_whole_frame_fec_percentage(40), 5);
+    assert_eq!(super::gf16_whole_frame_fec_percentage(100), 5);
 }

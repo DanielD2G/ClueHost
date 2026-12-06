@@ -348,6 +348,22 @@ pub fn budget_with_minimum_for(
         scheme,
     )
 }
+/// Whole-frame GF(2^16) parity percentage for a PyroWave stream whose critical-band
+/// percentage is `critical_fec_percentage`.
+///
+/// In GF(2^8) record framing, `critical_fec_percentage` (default 40%, capped by client
+/// `fec_percentage` at 20%) protects only the ~10% critical DC/low-frequency prefix. Applying
+/// that full percentage to every shard of a multi-gigabit GF(2^16) frame wastes 20-40% of wire
+/// bandwidth and Leopard-RS CPU on wired LANs. Scale it to a lean whole-frame baseline (2-5%
+/// when enabled, 0% when disabled) while keeping `Gf16Fec`'s `minimum` parity shard floor.
+pub fn gf16_whole_frame_fec_percentage(critical_fec_percentage: usize) -> usize {
+    if critical_fec_percentage == 0 {
+        return 0;
+    }
+    (critical_fec_percentage / 8)
+        .clamp(2, 5)
+        .min(critical_fec_percentage)
+}
 /// [`budget_with_header`] combined with `scheme` (GF(2^8) or GF(2^16)).
 #[allow(clippy::too_many_arguments)]
 pub fn budget_with_header_and_scheme(
@@ -369,7 +385,7 @@ pub fn budget_with_header_and_scheme(
     );
     let allowance = (f64::from(kbps) * 125. * interval.as_secs_f64()) as usize;
     if scheme == FecScheme::Gf16 {
-        let pct = (critical_fec_percentage as usize).min(100);
+        let pct = gf16_whole_frame_fec_percentage(critical_fec_percentage as usize);
         if records {
             let slice = crate::fec_gf16::slice_bytes(packet_size).unwrap_or(1);
             let wire_per_pkt = packet_size + WIRE_OVERHEAD;
