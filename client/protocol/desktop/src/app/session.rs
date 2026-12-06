@@ -953,6 +953,7 @@ impl App {
         if key_action == Some(Action::Screenshot) && !repeat {
             self.screenshot_requested = true;
             if let Some((s, _)) = self.streaming.as_mut() {
+                s.release_win_keys();
                 s.needs_redraw = true;
             }
             return;

@@ -76,7 +76,7 @@ fn the_touchpads_pointer_stays_on_the_main_loop_while_contacts_go_out() {
     assert_eq!(verdict(SDL_EVENT_MOUSE_MOTION, SDL_MouseID(7), true, 0, false, false), Verdict::Sent);
 }
 
-const KEYS: KeyRules = KeyRules { system_keys: false, right_alt_as_meta: false };
+const KEYS: KeyRules = KeyRules { system_keys: false, right_alt_as_meta: false, swap_macos_modifiers: false };
 const PRESENTING: Rules = Rules { keys: Some(KEYS), clicks: Some(ClickRules { nav_buttons: true }), pads: true };
 
 /// Outside the present the main loop reads its events itself and may change what they do, so
@@ -84,7 +84,7 @@ const PRESENTING: Rules = Rules { keys: Some(KEYS), clicks: Some(ClickRules { na
 #[test]
 fn keys_clicks_and_controllers_leave_from_the_filter_only_during_the_present() {
     let a = direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_A, SDL_KMOD_NONE, true).expect("A while presenting");
-    assert_eq!(Some(a), key_input(SDL_SCANCODE_A, SDL_KMOD_NONE, false, false), "mapped as the main loop maps it");
+    assert_eq!(Some(a), key_input(SDL_SCANCODE_A, SDL_KMOD_NONE, false, false, false), "mapped as the main loop maps it");
     assert!(direct_click(Some(PRESENTING), (0, 0), true).is_some());
     assert!(direct_pad(Some(PRESENTING), (0, 0)));
     assert_eq!(direct_key(None, (0, 0), SDL_SCANCODE_A, SDL_KMOD_NONE, true), None);
@@ -119,9 +119,9 @@ fn shortcuts_and_keys_without_a_code_stay_on_the_main_loop() {
     assert!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_TAB, chord, false).is_some(), "the chord's release");
     assert!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_TAB, SDL_KMOD_NONE, true).is_some(), "Tab alone");
     assert_eq!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_UNKNOWN, SDL_KMOD_NONE, true), None);
-    let with_system_keys = Rules { keys: Some(KeyRules { system_keys: true, right_alt_as_meta: false }), ..PRESENTING };
+    let with_system_keys = Rules { keys: Some(KeyRules { system_keys: true, right_alt_as_meta: false, swap_macos_modifiers: false }), ..PRESENTING };
     for volume in [SDL_SCANCODE_MUTE, SDL_SCANCODE_VOLUMEDOWN, SDL_SCANCODE_VOLUMEUP] {
-        assert_eq!(key_input(volume, SDL_KMOD_NONE, true, false), None);
+        assert_eq!(key_input(volume, SDL_KMOD_NONE, true, false, false), None);
         assert_eq!(direct_key(Some(with_system_keys), (0, 0), volume, SDL_KMOD_NONE, true), None);
     }
 }
@@ -384,4 +384,51 @@ fn poll_barrier_waits_for_inflight_update_and_blocks_reentry() {
         cv.notify_one();
     }
     worker.join().unwrap();
+}
+
+#[test]
+fn direct_key_swaps_macos_modifiers_while_keeping_raw_stream_hotkeys() {
+    use nightjar_core::input::packets::modifier;
+    let swapped = Rules {
+        keys: Some(KeyRules { system_keys: true, right_alt_as_meta: true, swap_macos_modifiers: true }),
+        ..PRESENTING
+    };
+    assert_eq!(
+        direct_key(Some(swapped), (0, 0), SDL_SCANCODE_LGUI, SDL_KMOD_LGUI, true),
+        Some(KeyInput { code: 0xA4, modifiers: modifier::ALT, flags: 0 })
+    );
+    assert_eq!(
+        direct_key(Some(swapped), (0, 0), SDL_SCANCODE_RGUI, SDL_KMOD_RGUI, true),
+        Some(KeyInput { code: 0xA5, modifiers: modifier::ALT, flags: 0 }),
+        "right_alt_as_meta is skipped when swap_macos_modifiers is on"
+    );
+    assert_eq!(
+        direct_key(Some(swapped), (0, 0), SDL_SCANCODE_LALT, SDL_KMOD_LALT, true),
+        Some(KeyInput { code: 0x5B, modifiers: modifier::META, flags: 0 })
+    );
+    // Stream hotkeys still match raw physical Control+Option+Shift and stay on the main loop.
+    let raw_chord = SDL_Keymod(SDL_KMOD_LCTRL.0 | SDL_KMOD_LALT.0 | SDL_KMOD_LSHIFT.0);
+    assert_eq!(direct_key(Some(swapped), (0, 0), SDL_SCANCODE_TAB, raw_chord, true), None);
+    assert_eq!(direct_key(Some(swapped), (0, 0), SDL_SCANCODE_S, raw_chord, true), None);
+
+    // With system_keys = false, Command still sends Alt and Option drops symmetrically.
+    let swapped_no_sys = Rules {
+        keys: Some(KeyRules { system_keys: false, right_alt_as_meta: false, swap_macos_modifiers: true }),
+        ..PRESENTING
+    };
+    assert_eq!(
+        direct_key(Some(swapped_no_sys), (0, 0), SDL_SCANCODE_LGUI, SDL_KMOD_LGUI, true),
+        Some(KeyInput { code: 0xA4, modifiers: modifier::ALT, flags: 0 })
+    );
+    assert_eq!(direct_key(Some(swapped_no_sys), (0, 0), SDL_SCANCODE_LALT, SDL_KMOD_LALT, true), None);
+    assert_eq!(direct_key(Some(swapped_no_sys), (0, 0), SDL_SCANCODE_LALT, SDL_KMOD_NONE, false), None);
+
+    // `take_sent_win_keys_from` extracts only VK_LWIN/VK_RWIN and leaves other held keys intact.
+    let sent = Mutex::new(SentDown {
+        keys: HashSet::from([0xA2, 0xA0, 0x5B, 0x5C]),
+        buttons: HashSet::from([1]),
+    });
+    assert_eq!(take_sent_win_keys_from(&sent), [Some(0x5B), Some(0x5C)]);
+    assert_eq!(lock(&sent).keys, HashSet::from([0xA2, 0xA0]));
+    assert_eq!(lock(&sent).buttons, HashSet::from([1]));
 }

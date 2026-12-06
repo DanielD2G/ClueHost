@@ -239,7 +239,7 @@ impl Launcher {
                     // Set apart from the held chords above, when there are any.
                     if !chords.is_empty() {
                         ui.add_space(space::S);
-                        ui.label(RichText::new(tr("Without Ctrl+Alt+Shift")).font(semibold(text::CAPTION)).color(ON_SURFACE_VARIANT));
+                        ui.label(RichText::new(if cfg!(target_os = "macos") { tr("Without Control+Option+Shift") } else { tr("Without Ctrl+Alt+Shift") }).font(semibold(text::CAPTION)).color(ON_SURFACE_VARIANT));
                     }
                     for (i, binding) in alone.iter().enumerate() {
                         let pieces = glyphs::chords(&binding.chords, false);

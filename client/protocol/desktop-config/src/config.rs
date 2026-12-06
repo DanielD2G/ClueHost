@@ -123,6 +123,9 @@ pub struct Settings {
     /// on Linux, the trackpad's touches on macOS.
     pub native_touchpad: bool,
     pub right_alt_as_meta: bool,
+    /// macOS only: swap Command (`LGUI`/`RGUI`) with Alt (`LALT`/`RALT`) so Command sends Alt and
+    /// Option sends the Windows key (when Send system keys is enabled).
+    pub swap_macos_modifiers: bool,
     /// Send Alt+Tab, the Windows key and similar to the host while the stream has focus.
     pub capture_system_keys: bool,
     /// With `capture_system_keys`: only while the stream's window is full screen (the Fullscreen

@@ -171,6 +171,7 @@ settings_fields!(
     bool mouse_nav_buttons,
     bool native_touchpad,
     bool right_alt_as_meta,
+    bool swap_macos_modifiers,
     bool capture_system_keys,
     bool system_keys_fullscreen_only,
     bool controllers,

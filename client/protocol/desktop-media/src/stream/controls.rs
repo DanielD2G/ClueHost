@@ -544,6 +544,16 @@ impl Streaming {
         }
     }
 
+    /// Releases any currently-held Windows keys (`VK_LWIN`/`VK_RWIN`) while other modifiers stay
+    /// down on the host, so consumed stream hotkeys (such as macOS `Control+Option+Shift+<key>`
+    /// with `swap_macos_modifiers`) never leave Windows seeing a bare Win tap.
+    pub fn release_win_keys(&mut self) {
+        let direct_win = self.direct_motion.take_sent_win_keys();
+        self.session.input(|q| {
+            release_held_win_keys(&mut self.keys_down, direct_win, q);
+        });
+    }
+
     pub fn clipboard(&mut self, send: bool) {
         if !self.facts.clipboard || self.clipboard_busy {
             return;
@@ -960,8 +970,28 @@ fn non_empty_clipboard_text(read: Result<String, ()>) -> Result<String, &'static
     }
 }
 
+const VK_LWIN: u16 = 0x5B;
+const VK_RWIN: u16 = 0x5C;
+
+/// Releases any currently-held Windows keys (`VK_LWIN`/`VK_RWIN`) from both the main loop and
+/// `DirectMotion` while leaving other held keys/modifiers untouched.
+fn release_held_win_keys(
+    keys_down: &mut HashSet<u16>,
+    direct_win_keys: [Option<u16>; 2],
+    q: &mut nightjar_core::input::InputQueue,
+) {
+    for win_key in [VK_LWIN, VK_RWIN] {
+        let was_main = keys_down.remove(&win_key);
+        let was_direct = direct_win_keys.contains(&Some(win_key));
+        if was_main || was_direct {
+            let _ = q.send_keyboard(0x8000 | win_key, false, 0, 0);
+        }
+    }
+}
+
 /// Releases every key, mouse button and touch point currently held by either the main loop or
-/// `DirectMotion` (before SDL's queue has been drained).
+/// `DirectMotion` (before SDL's queue has been drained). Windows keys (`VK_LWIN`/`VK_RWIN`) go up
+/// before Ctrl/Shift/Alt so Windows never observes a bare Win tap.
 fn release_held_inputs(
     keys_down: &mut HashSet<u16>,
     mouse_down: &mut HashSet<u8>,
@@ -973,6 +1003,11 @@ fn release_held_inputs(
     keys_down.extend(direct_keys);
     mouse_down.extend(direct_buttons);
     touch.release(q);
+    for win_key in [VK_LWIN, VK_RWIN] {
+        if keys_down.remove(&win_key) {
+            let _ = q.send_keyboard(0x8000 | win_key, false, 0, 0);
+        }
+    }
     for key in keys_down.drain() {
         let _ = q.send_keyboard(0x8000 | key, false, 0, 0);
     }
@@ -1073,5 +1108,54 @@ mod direct_motion_raise_keys_tests {
             non_empty_clipboard_text(Ok("copied".into())),
             Ok("copied".into())
         );
+    }
+
+    fn key_up_vks(queue: &mut InputQueue) -> Vec<u16> {
+        let mut packets = Vec::new();
+        queue.drain(Instant::now(), false, &mut packets);
+        packets
+            .iter()
+            .filter(|p| p.data.len() >= 11 && u32::from_le_bytes(p.data[4..8].try_into().unwrap()) == magic::KEY_UP)
+            .map(|p| u16::from_le_bytes(p.data[9..11].try_into().unwrap()) & 0x00FF)
+            .collect()
+    }
+
+    #[test]
+    fn raise_all_keys_releases_win_keys_before_ctrl_shift_and_alt() {
+        let mut queue = InputQueue::new(&HostCapabilities::default());
+        let mut keys_down = HashSet::from([0xA2u16, 0xA0u16, 0xA4u16, VK_LWIN]);
+        let direct_keys = HashSet::from([0xA3u16, 0xA1u16, VK_RWIN]);
+        let mut mouse_down = HashSet::new();
+        let mut touch = touch::Touch::default();
+
+        release_held_inputs(
+            &mut keys_down,
+            &mut mouse_down,
+            direct_keys,
+            HashSet::new(),
+            &mut touch,
+            &mut queue,
+        );
+
+        let vks = key_up_vks(&mut queue);
+        assert_eq!(vks.len(), 7, "all 7 keys released once: {vks:#x?}");
+        assert_eq!(
+            &vks[..2],
+            &[VK_LWIN, VK_RWIN],
+            "VK_LWIN and VK_RWIN must be released before Ctrl/Shift/Alt: {vks:#x?}"
+        );
+        for other in [0xA0u16, 0xA1, 0xA2, 0xA3, 0xA4] {
+            assert!(vks[2..].contains(&other), "expected {other:#x} released after Win keys: {vks:#x?}");
+        }
+    }
+
+    #[test]
+    fn release_held_win_keys_releases_win_without_disturbing_ctrl_or_shift() {
+        let mut queue = InputQueue::new(&HostCapabilities::default());
+        let mut keys_down = HashSet::from([0xA2u16, 0xA0u16, VK_LWIN]);
+        release_held_win_keys(&mut keys_down, [Some(VK_LWIN), Some(VK_RWIN)], &mut queue);
+
+        assert_eq!(key_up_vks(&mut queue), vec![VK_LWIN, VK_RWIN]);
+        assert_eq!(keys_down, HashSet::from([0xA2u16, 0xA0u16]));
     }
 }

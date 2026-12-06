@@ -9,8 +9,47 @@ pub(super) struct KeyInput {
     pub(super) flags: u8,
 }
 
+/// Swaps macOS Command (`LGUI`/`RGUI`) and Option (`LALT`/`RALT`) scancodes and held modifier
+/// bits so physical Command acts as Windows Alt and physical Option acts as the Windows key.
+pub(crate) fn swap_macos_modifier_key(scancode: SDL_Scancode, held: SDL_Keymod) -> (SDL_Scancode, SDL_Keymod) {
+    let swapped_scancode = match scancode {
+        SDL_SCANCODE_LGUI => SDL_SCANCODE_LALT,
+        SDL_SCANCODE_RGUI => SDL_SCANCODE_RALT,
+        SDL_SCANCODE_LALT => SDL_SCANCODE_LGUI,
+        SDL_SCANCODE_RALT => SDL_SCANCODE_RGUI,
+        other => other,
+    };
+    let mask = SDL_KMOD_LGUI.0 | SDL_KMOD_RGUI.0 | SDL_KMOD_LALT.0 | SDL_KMOD_RALT.0;
+    let mut mods = held.0 & !mask;
+    if held.0 & SDL_KMOD_LGUI.0 != 0 {
+        mods |= SDL_KMOD_LALT.0;
+    }
+    if held.0 & SDL_KMOD_RGUI.0 != 0 {
+        mods |= SDL_KMOD_RALT.0;
+    }
+    if held.0 & SDL_KMOD_LALT.0 != 0 {
+        mods |= SDL_KMOD_LGUI.0;
+    }
+    if held.0 & SDL_KMOD_RALT.0 != 0 {
+        mods |= SDL_KMOD_RGUI.0;
+    }
+    (swapped_scancode, SDL_Keymod(mods))
+}
+
 /// What a key sends to the PC, or None for a key without a Windows code.
-pub(super) fn key_input(scancode: SDL_Scancode, held: SDL_Keymod, system_keys: bool, right_alt_as_meta: bool) -> Option<KeyInput> {
+pub(super) fn key_input(
+    scancode: SDL_Scancode,
+    held: SDL_Keymod,
+    system_keys: bool,
+    right_alt_as_meta: bool,
+    swap_macos_modifiers: bool,
+) -> Option<KeyInput> {
+    let (scancode, held) = if swap_macos_modifiers {
+        swap_macos_modifier_key(scancode, held)
+    } else {
+        (scancode, held)
+    };
+    let right_alt_as_meta = right_alt_as_meta && !swap_macos_modifiers;
     let has = |flag: SDL_Keymod| held.0 & flag.0 != 0;
     let mapped = if right_alt_as_meta && scancode == SDL_SCANCODE_RALT { SDL_SCANCODE_RGUI } else { scancode };
     let (code, flags) = keymap::virtual_key(mapped, system_keys || (right_alt_as_meta && scancode == SDL_SCANCODE_RALT))?;
@@ -117,6 +156,11 @@ pub(super) fn send_wheel(w: &SDL_MouseWheelEvent, q: &mut nightjar_core::input::
 }
 
 impl Streaming {
+    /// Whether macOS Command↔Alt and Option↔Win modifier swapping is active for this stream.
+    pub(super) fn swap_macos_modifiers(&self) -> bool {
+        cfg!(target_os = "macos") && self.settings.swap_macos_modifiers
+    }
+
     /// What the input filter may send while the loop waits in the present: what this loop would
     /// send itself, with nothing changing it meanwhile (`direct_motion::Rules`).
     pub(super) fn direct_rules(&self, window: *mut SDL_Window) -> direct_motion::Rules {
@@ -128,6 +172,7 @@ impl Streaming {
             keys: ours.then_some(direct_motion::KeyRules {
                 system_keys: self.system_keys(),
                 right_alt_as_meta: self.settings.right_alt_as_meta,
+                swap_macos_modifiers: self.swap_macos_modifiers(),
             }),
             clicks: (ours && !self.absolute).then_some(direct_motion::ClickRules { nav_buttons: self.settings.mouse_nav_buttons }),
             // The launch curtain's A and B are the main loop's (`curtain_press`).
@@ -500,9 +545,10 @@ impl Streaming {
 
     /// `sent`: the input filter sent it while the loop waited in the present.
     pub(super) fn key(&mut self, k: &SDL_KeyboardEvent, sent: bool, window: *mut SDL_Window, pads: &mut Gamepads) {
+        let swap_macos = self.swap_macos_modifiers();
         if k.repeat {
             // The PC repeats a held key itself; SDL's repeated text is that key's too.
-            let held = key_input(k.scancode, k.r#mod, self.system_keys(), self.settings.right_alt_as_meta)
+            let held = key_input(k.scancode, k.r#mod, self.system_keys(), self.settings.right_alt_as_meta, swap_macos)
                 .is_some_and(|key| self.keys_down.contains(&key.code));
             if k.down && held {
                 self.text_field.key_down(text_field::types(k.key, k.r#mod));
@@ -511,7 +557,7 @@ impl Streaming {
         }
         if sent {
             if let Some(KeyInput { code, .. }) =
-                key_input(k.scancode, k.r#mod, self.system_keys(), self.settings.right_alt_as_meta)
+                key_input(k.scancode, k.r#mod, self.system_keys(), self.settings.right_alt_as_meta, swap_macos)
                 && reconcile_sent_press(&mut self.keys_down, code, k.down, self.direct_motion.is_sent_key_down(code))
                 && self.captured
                 && self.focused
@@ -539,14 +585,17 @@ impl Streaming {
                     return;
                 }
                 Some(Action::FetchClipboard) => {
+                    self.release_win_keys();
                     self.clipboard(false);
                     return;
                 }
                 Some(Action::SendClipboard) => {
+                    self.release_win_keys();
                     self.clipboard(true);
                     return;
                 }
                 Some(Action::Disconnect) => {
+                    self.raise_all_keys();
                     self.exit = Some(Exit::User);
                     return;
                 }
@@ -563,12 +612,14 @@ impl Streaming {
                     return;
                 }
                 Some(Action::Overlay) => {
+                    self.release_win_keys();
                     self.overlay_visible = !self.overlay_visible;
                     self.needs_redraw = true;
                     return;
                 }
                 Some(Action::MouseMode) => {
                     use nightjar_policy::cursor_mode::Mode;
+                    self.release_win_keys();
                     // Wherever automatic mouse mode can run on this stream: the other mode,
                     // locked, from now on (before the PC's first state too).
                     if let Some(mode) = self.switch_mouse_lock(window) {
@@ -595,6 +646,7 @@ impl Streaming {
                 // the chord is the PC's.
                 Some(Action::MouseModeLock) if self.automatic_mouse_engaged() => {
                     use nightjar_policy::cursor_mode::{Mode, Source};
+                    self.release_win_keys();
                     if let Some(decision) = self.toggle_mouse_lock(window) {
                         self.show_toast(match (decision.source, decision.mode) {
                             (Source::Locked, Mode::Absolute) => tr("Mouse: desktop pointer, locked"),
@@ -671,7 +723,7 @@ impl Streaming {
             }
         }
         let Some(KeyInput { code, modifiers, flags }) =
-            key_input(k.scancode, k.r#mod, self.system_keys(), self.settings.right_alt_as_meta)
+            key_input(k.scancode, k.r#mod, self.system_keys(), self.settings.right_alt_as_meta, swap_macos)
         else {
             return;
         };
@@ -747,5 +799,103 @@ mod mic_only_tests {
         // Press already released by raise_all_keys() before SDL_PollEvent drained it: not re-added.
         assert!(!reconcile_sent_press(&mut held, mouse_button::LEFT, true, false));
         assert!(held.is_empty());
+    }
+
+    #[test]
+    fn swap_macos_modifier_key_swaps_scancodes_and_modifier_bits_symmetrically() {
+        let base_other = SDL_Keymod(SDL_KMOD_LCTRL.0 | SDL_KMOD_LSHIFT.0 | SDL_KMOD_CAPS.0);
+        for (src_scan, dst_scan, src_mod, dst_mod) in [
+            (SDL_SCANCODE_LGUI, SDL_SCANCODE_LALT, SDL_KMOD_LGUI, SDL_KMOD_LALT),
+            (SDL_SCANCODE_LALT, SDL_SCANCODE_LGUI, SDL_KMOD_LALT, SDL_KMOD_LGUI),
+            (SDL_SCANCODE_RGUI, SDL_SCANCODE_RALT, SDL_KMOD_RGUI, SDL_KMOD_RALT),
+            (SDL_SCANCODE_RALT, SDL_SCANCODE_RGUI, SDL_KMOD_RALT, SDL_KMOD_RGUI),
+        ] {
+            let held = SDL_Keymod(base_other.0 | src_mod.0);
+            let (out_scan, out_mod) = swap_macos_modifier_key(src_scan, held);
+            assert_eq!(out_scan, dst_scan);
+            assert_eq!(out_mod, SDL_Keymod(base_other.0 | dst_mod.0));
+            // Involution: swapping twice restores original scancode and modifier bits.
+            assert_eq!(swap_macos_modifier_key(out_scan, out_mod), (src_scan, held));
+        }
+        // Unrelated scancodes stay untouched, and both LGUI + LALT held simultaneously both stay set.
+        let both = SDL_Keymod(SDL_KMOD_LGUI.0 | SDL_KMOD_LALT.0 | SDL_KMOD_RCTRL.0);
+        assert_eq!(swap_macos_modifier_key(SDL_SCANCODE_A, both), (SDL_SCANCODE_A, both));
+    }
+
+    #[test]
+    fn key_input_with_swap_macos_modifiers_maps_command_to_alt_and_option_to_win() {
+        // With system_keys = true: Command -> VK_LMENU/VK_RMENU (ALT), Option -> VK_LWIN/VK_RWIN (META).
+        assert_eq!(
+            key_input(SDL_SCANCODE_LGUI, SDL_KMOD_LGUI, true, false, true),
+            Some(KeyInput { code: 0xA4, modifiers: modifier::ALT, flags: 0 })
+        );
+        assert_eq!(
+            key_input(SDL_SCANCODE_RGUI, SDL_KMOD_RGUI, true, false, true),
+            Some(KeyInput { code: 0xA5, modifiers: modifier::ALT, flags: 0 })
+        );
+        assert_eq!(
+            key_input(SDL_SCANCODE_LALT, SDL_KMOD_LALT, true, false, true),
+            Some(KeyInput { code: 0x5B, modifiers: modifier::META, flags: 0 })
+        );
+        assert_eq!(
+            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, true, false, true),
+            Some(KeyInput { code: 0x5C, modifiers: modifier::META, flags: 0 })
+        );
+        // Chords: Command+Tab -> Alt+Tab; Option+D -> Win+D.
+        assert_eq!(
+            key_input(SDL_SCANCODE_TAB, SDL_KMOD_LGUI, true, false, true),
+            Some(KeyInput { code: 0x09, modifiers: modifier::ALT, flags: 0 })
+        );
+        assert_eq!(
+            key_input(SDL_SCANCODE_D, SDL_KMOD_LALT, true, false, true),
+            Some(KeyInput { code: 0x44, modifiers: modifier::META, flags: 0 })
+        );
+
+        // With system_keys = false: Command STILL sends VK_LMENU/VK_RMENU (ALT), while Option
+        // drops symmetrically on both down and up (zero stuck keys) and carries no META bit.
+        assert_eq!(
+            key_input(SDL_SCANCODE_LGUI, SDL_KMOD_LGUI, false, false, true),
+            Some(KeyInput { code: 0xA4, modifiers: modifier::ALT, flags: 0 })
+        );
+        assert_eq!(
+            key_input(SDL_SCANCODE_RGUI, SDL_KMOD_RGUI, false, false, true),
+            Some(KeyInput { code: 0xA5, modifiers: modifier::ALT, flags: 0 })
+        );
+        assert_eq!(key_input(SDL_SCANCODE_LALT, SDL_KMOD_LALT, false, false, true), None);
+        assert_eq!(key_input(SDL_SCANCODE_LALT, SDL_KMOD_NONE, false, false, true), None);
+        assert_eq!(key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, false, false, true), None);
+        assert_eq!(key_input(SDL_SCANCODE_RALT, SDL_KMOD_NONE, false, false, true), None);
+        assert_eq!(
+            key_input(SDL_SCANCODE_D, SDL_KMOD_LALT, false, false, true),
+            Some(KeyInput { code: 0x44, modifiers: 0, flags: 0 })
+        );
+    }
+
+    #[test]
+    fn key_input_skips_right_alt_as_meta_when_swap_macos_modifiers_is_enabled() {
+        // Physical Right Command (RGUI -> RALT) must stay VK_RMENU (ALT) even when right_alt_as_meta=true.
+        for system_keys in [false, true] {
+            assert_eq!(
+                key_input(SDL_SCANCODE_RGUI, SDL_KMOD_RGUI, system_keys, true, true),
+                Some(KeyInput { code: 0xA5, modifiers: modifier::ALT, flags: 0 }),
+                "system_keys={system_keys}: Right Command must not be turned back into Win"
+            );
+            assert_eq!(
+                key_input(SDL_SCANCODE_A, SDL_KMOD_RGUI, system_keys, true, true),
+                Some(KeyInput { code: 0x41, modifiers: modifier::ALT, flags: 0 }),
+                "system_keys={system_keys}: Right Command+A carries ALT, not META"
+            );
+        }
+        // Physical Right Option (RALT -> RGUI) obeys system_keys cleanly rather than bypassing it via right_alt_as_meta.
+        assert_eq!(key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, false, true, true), None);
+        assert_eq!(
+            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, true, true, true),
+            Some(KeyInput { code: 0x5C, modifiers: modifier::META, flags: 0 })
+        );
+        // With swap_macos_modifiers=false, right_alt_as_meta still works as before.
+        assert_eq!(
+            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, false, true, false),
+            Some(KeyInput { code: 0x5C, modifiers: modifier::META, flags: 0 })
+        );
     }
 }

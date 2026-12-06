@@ -592,3 +592,17 @@ fn hdr_calibrations_store_round_trips_per_display() {
     assert!(reloaded.get("external:Other").is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn swap_macos_modifiers_defaults_off_and_overrides() {
+    assert!(!Settings::default().swap_macos_modifiers);
+    let old: Settings = serde_json::from_str(r#"{"fps": 60}"#).unwrap();
+    assert!(!old.swap_macos_modifiers, "an older file gets it off");
+    let on: Settings = serde_json::from_str(r#"{"swap_macos_modifiers": true}"#).unwrap();
+    assert!(on.swap_macos_modifiers);
+    let saved = serde_json::to_value(&on).unwrap();
+    assert_eq!(saved["swap_macos_modifiers"], serde_json::json!(true));
+    let mut ov = Overrides::default();
+    ov.capture(&on, &["swap_macos_modifiers"]);
+    assert!(ov.apply(&Settings::default()).swap_macos_modifiers);
+}

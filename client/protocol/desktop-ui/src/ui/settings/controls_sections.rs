@@ -58,7 +58,7 @@ pub(super) fn draw_controls_sections(
         response
     });
     rows.group(en("Touch & mouse"));
-    setting_row(ui, s, rows, &["pointer_region_lock"], "Lock pointer to stream window", "Confines the mouse cursor inside the stream video area in windowed or multi-monitor play. Releases automatically on Alt+Tab, Control Center, or input release.", |ui, s| {
+    setting_row(ui, s, rows, &["pointer_region_lock"], "Lock pointer to stream window", if cfg!(target_os = "macos") { en("Confines the mouse cursor inside the stream video area in windowed or multi-monitor play. Releases automatically on Command+Tab, Control Center, or input release.") } else { en("Confines the mouse cursor inside the stream video area in windowed or multi-monitor play. Releases automatically on Alt+Tab, Control Center, or input release.") }, |ui, s| {
         toggle(ui, &mut s.pointer_region_lock)
     });
     // Automatic moves the PC's pointer as Captured does while a game holds it.
@@ -100,7 +100,7 @@ pub(super) fn draw_controls_sections(
         rows.note(super::tv::system_keys_note().to_owned(), *ON_SURFACE_VARIANT);
     }
     let tv = rows.tv;
-    setting_row(ui, s, rows, &["capture_system_keys", "system_keys_fullscreen_only"], "Send system keys", "Send system shortcuts like Alt+Tab and Windows key to the PC instead of this device. In full screen only captures them when full screen.", |ui, s| {
+    setting_row(ui, s, rows, &["capture_system_keys", "system_keys_fullscreen_only"], "Send system keys", if cfg!(target_os = "macos") { en("Send system shortcuts like Command+Tab and the Command key to the PC instead of this device. In full screen only captures them when full screen.") } else { en("Send system shortcuts like Alt+Tab and Windows key to the PC instead of this device. In full screen only captures them when full screen.") }, |ui, s| {
         let saved = SystemKeys::from_saved(s.capture_system_keys, s.system_keys_fullscreen_only);
         // A TV app is always full screen: treat a synced FullScreen choice as Always.
         let current = if tv && saved == SystemKeys::FullScreen { SystemKeys::Always } else { saved };
@@ -118,7 +118,13 @@ pub(super) fn draw_controls_sections(
         }
         response
     });
-    setting_row(ui, s, rows, &["right_alt_as_meta"], "Right Alt as Windows key", "Map Right Alt to the Windows/Command key. Leave off if you need AltGr for typing special characters.", |ui, s| toggle(ui, &mut s.right_alt_as_meta));
+    if cfg!(target_os = "macos") {
+        rows.unused(!s.swap_macos_modifiers, || trf("Not used with {}", &[&tr("Swap Command and Option keys")]));
+    }
+    setting_row(ui, s, rows, &["right_alt_as_meta"], if cfg!(target_os = "macos") { en("Right Option as Windows key") } else { en("Right Alt as Windows key") }, if cfg!(target_os = "macos") { en("Map Right Option to the Windows key. Leave off if you need Right Option for typing special characters.") } else { en("Map Right Alt to the Windows/Command key. Leave off if you need AltGr for typing special characters.") }, |ui, s| toggle(ui, &mut s.right_alt_as_meta));
+    if cfg!(target_os = "macos") {
+        setting_row(ui, s, rows, &["swap_macos_modifiers"], "Swap Command and Option keys", "Send Command as Alt and Option as the Windows key so Mac keys match a Windows keyboard. Option as Windows key requires Send system keys.", |ui, s| toggle(ui, &mut s.swap_macos_modifiers));
+    }
 
     rows.section(ui, en("Audio"));
     setting_row(ui, s, rows, &["audio"], "Audio channels", "Choose Stereo for headphones or two speakers, or 5.1/7.1/7.1.4 surround if your speakers and PC support it.", |ui, s| {

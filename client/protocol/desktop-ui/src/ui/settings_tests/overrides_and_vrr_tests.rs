@@ -47,6 +47,7 @@ fn the_section_key_table_is_what_the_page_draws() {
         // Everywhere, saying why where it holds nothing (VRR, macOS, X11).
         "fractional_vsync" => true,
         "renderer" | "display_output" | "steamos_dock_vrr_recovery" => cfg!(target_os = "linux"),
+        "swap_macos_modifiers" => cfg!(target_os = "macos"),
         "graphics_card" => graphics_card_here(),
         _ => true,
     };

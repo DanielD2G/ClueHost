@@ -47,6 +47,7 @@ const HIDDEN: &[&str] = &[
     "stream_hotkeys",
     "keyboard_shortcuts",
     "right_alt_as_meta",
+    "swap_macos_modifiers",
     // Controller: the TV's app is always in front, its USB devices stay its own, and the Control
     // Center is driven with the D-pad.
     "background_controllers",

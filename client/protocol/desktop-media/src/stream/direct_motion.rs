@@ -160,6 +160,7 @@ pub struct Rules {
 pub struct KeyRules {
     pub system_keys: bool,
     pub right_alt_as_meta: bool,
+    pub swap_macos_modifiers: bool,
 }
 
 /// The settings that map a click.
@@ -270,7 +271,7 @@ fn direct_key(rules: Option<Rules>, held: (u32, u32), scancode: SDL_Scancode, mo
     if down && crate::shortcuts_runtime::key_action(crate::shortcuts::Scope::Stream, scancode, mods).is_some() {
         return None;
     }
-    key_input(scancode, mods, keys.system_keys, keys.right_alt_as_meta)
+    key_input(scancode, mods, keys.system_keys, keys.right_alt_as_meta, keys.swap_macos_modifiers)
 }
 
 /// Whether a click or wheel turn leaves from the filter (`own`: a mouse's, not touch, pen or the
@@ -935,6 +936,9 @@ impl DirectMotion {
 
     /// Takes keys and mouse buttons sent DOWN directly by the filter so `raise_all_keys()` releases them.
     pub fn take_sent_down(&self) -> (HashSet<u16>, HashSet<u8>) { take_sent_down_from(&self.shared.sent_down) }
+    /// Takes held Windows keys (`VK_LWIN`/`VK_RWIN`) sent DOWN by the filter so consumed stream
+    /// hotkeys can release them while other modifiers are still held.
+    pub fn take_sent_win_keys(&self) -> [Option<u16>; 2] { take_sent_win_keys_from(&self.shared.sent_down) }
     pub fn is_sent_key_down(&self, code: u16) -> bool { lock(&self.shared.sent_down).keys.contains(&code) }
     pub fn is_sent_button_down(&self, button: u8) -> bool { lock(&self.shared.sent_down).buttons.contains(&button) }
     /// Whether the filter sent a press that is still down, its event perhaps not handled yet.
@@ -946,6 +950,11 @@ impl DirectMotion {
 fn set_sent<T: Eq + std::hash::Hash>(set: &mut HashSet<T>, item: T, down: bool) { if down { set.insert(item); } else { set.remove(&item); } }
 
 fn take_sent_down_from(sent_down: &Mutex<SentDown>) -> (HashSet<u16>, HashSet<u8>) { let mut d = lock(sent_down); (std::mem::take(&mut d.keys), std::mem::take(&mut d.buttons)) }
+
+fn take_sent_win_keys_from(sent_down: &Mutex<SentDown>) -> [Option<u16>; 2] {
+    let mut d = lock(sent_down);
+    [d.keys.take(&0x5B), d.keys.take(&0x5C)]
+}
 
 impl Drop for DirectMotion {
     fn drop(&mut self) {
