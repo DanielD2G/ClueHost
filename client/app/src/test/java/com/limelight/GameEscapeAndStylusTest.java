@@ -354,6 +354,51 @@ public class GameEscapeAndStylusTest {
         assertTrue("Custom tail mapping must not inject native pen erase strokes", conn.penEvents.isEmpty());
         short vkShift = KeyboardTranslator.translateKeyCode(KeyEvent.KEYCODE_SHIFT_LEFT);
         assertEquals(Arrays.asList(vkShift + ":down", vkShift + ":up"), conn.keys);
+
+        // Interleaved stylus BUTTON_TERTIARY press followed by a mouse event with buttonState == 0
+        // must release the stylus action without emitting a spurious mouse middle-click up.
+        conn.keys.clear();
+        conn.mouseButtons.clear();
+        MotionEvent stylusDown = stylusMotion(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.BUTTON_TERTIARY);
+        MotionEvent mouseMove = mouseMotion(MotionEvent.ACTION_HOVER_MOVE, 0);
+        try {
+            mouse.handleMouseOrStylusEvent(streamView, stylusDown, InputDevice.SOURCE_STYLUS, null);
+            mouse.handleMouseOrStylusEvent(streamView, mouseMove, InputDevice.SOURCE_MOUSE, null);
+        } finally {
+            stylusDown.recycle();
+            mouseMove.recycle();
+        }
+        assertEquals(Arrays.asList(vkSpace + ":down", vkSpace + ":up"), conn.keys);
+        assertTrue("Interleaved mouse move must not emit spurious middle-button up", conn.mouseButtons.isEmpty());
+
+        // Interleaved mouse BUTTON_TERTIARY press followed by a stylus event with buttonState == 0
+        // must release mouse middle-click cleanly instead of leaving it stuck down.
+        conn.keys.clear();
+        conn.mouseButtons.clear();
+        MotionEvent mouseDown = mouseMotion(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY);
+        MotionEvent stylusMove = stylusMotion(MotionEvent.ACTION_HOVER_MOVE, MotionEvent.TOOL_TYPE_STYLUS, 0);
+        try {
+            mouse.handleMouseOrStylusEvent(streamView, mouseDown, InputDevice.SOURCE_MOUSE, null);
+            mouse.handleMouseOrStylusEvent(streamView, stylusMove, InputDevice.SOURCE_STYLUS, null);
+        } finally {
+            mouseDown.recycle();
+            stylusMove.recycle();
+        }
+        assertEquals(Arrays.asList(
+                MouseButtonPacket.BUTTON_MIDDLE + ":down",
+                MouseButtonPacket.BUTTON_MIDDLE + ":up"), conn.mouseButtons);
+        assertTrue("Mouse middle-button release must not trigger stylus tertiary mapping", conn.keys.isEmpty());
+    }
+
+    private static MotionEvent mouseMotion(int action, int buttonState) {
+        MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
+        props[0].id = 0;
+        props[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
+        coords[0].x = 250f;
+        coords[0].y = 125f;
+        return MotionEvent.obtain(1000, 1000, action, 1, props, coords,
+                0, buttonState, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
     }
 
     private static MotionEvent stylusMotion(int action, int toolType, int buttonState) {

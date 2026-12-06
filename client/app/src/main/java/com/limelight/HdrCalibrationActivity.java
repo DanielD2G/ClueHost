@@ -371,9 +371,9 @@ public class HdrCalibrationActivity extends AppCompatActivity {
         if (minNits == null || peakNits == null || fallNits == null) {
             return null;
         }
-        int minMillinits = (int) Math.round(minNits * 1000.0);
-        int peak = (int) Math.round(peakNits);
-        int fall = (int) Math.round(fallNits);
+        int minMillinits = (int) Math.min(Integer.MAX_VALUE, Math.round(minNits * 1000.0));
+        int peak = (int) Math.min(Integer.MAX_VALUE, Math.round(peakNits));
+        int fall = (int) Math.min(Integer.MAX_VALUE, Math.round(fallNits));
         return new HdrCalibrationStore.Volume(minMillinits, peak, fall);
     }
 

@@ -800,9 +800,7 @@ pub struct PreDisplayDefaults {
 /// preparation runs. Returns `None` when an audio route is already active or
 /// audio queries are unavailable.
 pub fn snapshot_before_display(directory: &Path) -> Option<PreDisplayDefaults> {
-    let Ok(active) = ACTIVE.try_lock() else {
-        return None;
-    };
+    let active = ACTIVE.lock().unwrap();
     if active.is_some() {
         return None;
     }

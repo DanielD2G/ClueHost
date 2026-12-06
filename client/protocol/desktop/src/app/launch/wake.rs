@@ -15,6 +15,12 @@ pub(crate) fn wake_step_at(ctx: &mut WakeContext<'_>, now: Instant) {
     let Some(waking) = ctx.waking.current() else {
         return;
     };
+    if !ctx.launcher.settings.wake_on_lan {
+        ctx.hosts.cancel_wake();
+        ctx.waking.end();
+        ctx.away.clear();
+        return;
+    }
     let (id, run) = (waking.host, waking.run);
     let Some(host) = ctx.hosts.get(id) else {
         ctx.hosts.cancel_wake();

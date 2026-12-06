@@ -681,7 +681,9 @@ final class GameVideoOutput {
         android.view.Window window = getVideoWindow();
         if (window == null || game.prefConfig == null) return;
         boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && game.isInPictureInPictureMode();
-        boolean maximize = game.prefConfig.hdrMaxBrightness && game.streamHdr && game.foreground && !inPip;
+        boolean hostHdr = game.decoderRenderer == null
+                || !Boolean.FALSE.equals(game.decoderRenderer.getHostHdrReport());
+        boolean maximize = game.prefConfig.hdrMaxBrightness && game.streamHdr && hostHdr && game.foreground && !inPip;
         float target = maximize ? 1.0f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
         WindowManager.LayoutParams attrs = window.getAttributes();
         if (attrs != null && attrs.screenBrightness != target) {

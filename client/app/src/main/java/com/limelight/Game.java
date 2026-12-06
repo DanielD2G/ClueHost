@@ -749,6 +749,11 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     public void setHdrMode(boolean enabled, byte[] hdrMetadata) {
         LimeLog.info("Display HDR mode: " + (enabled ? "enabled" : "disabled"));
         decoderRenderer.setHdrMode(enabled, hdrMetadata);
+        runOnUiThread(() -> {
+            if (videoOutput != null) {
+                videoOutput.updateHdrMaxBrightness();
+            }
+        });
     }
 
     @Override public void setMotionEventState(short controllerNumber, byte motionType, short reportRateHz) { controllerHandler.handleSetMotionEventState(controllerNumber, motionType, reportRateHz); }

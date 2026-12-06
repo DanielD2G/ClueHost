@@ -1340,6 +1340,11 @@ impl<'a> App<'a> {
                 }
             }
             Command::Wake(host) => {
+                if !self.launcher.settings.wake_on_lan {
+                    self.launcher
+                        .toast("Wake-on-LAN is turned off in Settings.".to_owned());
+                    return;
+                }
                 if let Some(uuid) = self.uuid_of(host) {
                     self.hosts.wake(&uuid);
                     self.launcher

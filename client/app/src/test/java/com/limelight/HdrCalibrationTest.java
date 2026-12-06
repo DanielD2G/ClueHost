@@ -243,9 +243,12 @@ public class HdrCalibrationTest {
         // European decimal comma and blank fallback fields.
         assertEquals(new HdrCalibrationStore.Volume(2, 800, 400),
                 HdrCalibrationActivity.parseNumericVolume("0,002", "800", "", base));
-        // Out-of-range values clamp cleanly; negative or non-numeric values reject.
+        // Out-of-range values (including numbers exceeding 32-bit int max) clamp to maximums;
+        // negative or non-numeric values reject.
         assertEquals(new HdrCalibrationStore.Volume(500, 4000, 2000),
                 HdrCalibrationActivity.parseNumericVolume("9.0", "9000", "5000", base));
+        assertEquals(new HdrCalibrationStore.Volume(500, 4000, 2000),
+                HdrCalibrationActivity.parseNumericVolume("3000000", "3000000000", "3000000000", base));
         assertNull(HdrCalibrationActivity.parseNumericVolume("-0.1", "800", "400", base));
         assertNull(HdrCalibrationActivity.parseNumericVolume("0.002", "abc", "400", base));
 

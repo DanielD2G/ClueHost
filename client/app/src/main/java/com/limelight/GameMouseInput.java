@@ -21,6 +21,8 @@ final class GameMouseInput {
 
     private final Game game;
     private int lastButtonState = 0;
+    private boolean mouseTertiaryHeld = false;
+    private boolean stylusTertiaryHeld = false;
     private final MouseDeltaAccumulator mouseDeltaX = new MouseDeltaAccumulator();
     private final MouseDeltaAccumulator mouseDeltaY = new MouseDeltaAccumulator();
     private final MouseDeltaAccumulator mouseScrollV = new MouseDeltaAccumulator();
@@ -348,12 +350,17 @@ final class GameMouseInput {
 
         boolean stylusEvent = isStylusMotionEvent(event, eventSource);
 
-        // Mouse tertiary is middle click (3-button styluses route BUTTON_TERTIARY via StylusButtonMapper)
-        if (!stylusEvent && (changedButtons & MotionEvent.BUTTON_TERTIARY) != 0) {
-            if ((buttonState & MotionEvent.BUTTON_TERTIARY) != 0) {
-                game.conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_MIDDLE);
-            }
-            else {
+        // Mouse tertiary is middle click (3-button styluses route BUTTON_TERTIARY via StylusButtonMapper).
+        // Release whichever side was actually pressed even if a different pointer device reports the up.
+        if ((changedButtons & MotionEvent.BUTTON_TERTIARY) != 0) {
+            boolean down = (buttonState & MotionEvent.BUTTON_TERTIARY) != 0;
+            if (down) {
+                if (!stylusEvent) {
+                    mouseTertiaryHeld = true;
+                    game.conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_MIDDLE);
+                }
+            } else if (mouseTertiaryHeld) {
+                mouseTertiaryHeld = false;
                 game.conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_MIDDLE);
             }
         }
@@ -384,12 +391,11 @@ final class GameMouseInput {
         // Automatic mouse mode returns to absolute input only once every button is up, so a camera drag never ends
         // in a jump; it hears of each change after it was sent.
         int sentButtons = MotionEvent.BUTTON_PRIMARY | MotionEvent.BUTTON_SECONDARY |
-                (!stylusEvent ? MotionEvent.BUTTON_TERTIARY : 0) |
                 (game.prefConfig.mouseNavButtons ? MotionEvent.BUTTON_BACK | MotionEvent.BUTTON_FORWARD : 0);
         int trackedButtons = sentButtons | MotionEvent.BUTTON_TERTIARY |
                 MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_STYLUS_SECONDARY;
         if ((changedButtons & trackedButtons) != 0) {
-            noteButtonsHeld((buttonState & sentButtons) != 0 || game.stylusButtons.hasHeldMouseButton());
+            noteButtonsHeld((buttonState & sentButtons) != 0 || mouseTertiaryHeld || game.stylusButtons.hasHeldMouseButton());
         }
 
         // Handle stylus presses
@@ -525,16 +531,31 @@ final class GameMouseInput {
                 game.stylusButtons.onMotionButton(StylusButtonMapper.Button.SECONDARY, down, mapping);
             }
         }
-        if (stylusEvent && (changedButtons & MotionEvent.BUTTON_TERTIARY) != 0) {
-            // Native Windows pen packets have no 3rd barrel bit, so always dispatch through StylusButtonMapper.
+        if ((changedButtons & MotionEvent.BUTTON_TERTIARY) != 0) {
             boolean down = (buttonState & MotionEvent.BUTTON_TERTIARY) != 0;
-            String mapping = game.stylusButtonMapping(StylusButtonMapper.Button.TERTIARY);
-            game.stylusButtons.onMotionButton(StylusButtonMapper.Button.TERTIARY, down, mapping);
+            if (down && stylusEvent) {
+                // Native Windows pen packets have no 3rd barrel bit, so always dispatch through StylusButtonMapper.
+                stylusTertiaryHeld = true;
+                String mapping = game.stylusButtonMapping(StylusButtonMapper.Button.TERTIARY);
+                game.stylusButtons.onMotionButton(StylusButtonMapper.Button.TERTIARY, true, mapping);
+            } else if (!down) {
+                if (stylusTertiaryHeld) {
+                    stylusTertiaryHeld = false;
+                    String mapping = game.stylusButtonMapping(StylusButtonMapper.Button.TERTIARY);
+                    game.stylusButtons.onMotionButton(StylusButtonMapper.Button.TERTIARY, false, mapping);
+                }
+                if (nativePenPath && mouseTertiaryHeld) {
+                    mouseTertiaryHeld = false;
+                    game.conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_MIDDLE);
+                }
+            }
         }
     }
 
     void releaseMouseButtons() {
         game.stylusButtons.releaseAll();
+        mouseTertiaryHeld = false;
+        stylusTertiaryHeld = false;
         if (game.connected) {
             // Stylus and synthetic Back clicks do not share the MotionEvent button mask.
             byte[] buttons = {MouseButtonPacket.BUTTON_LEFT, MouseButtonPacket.BUTTON_RIGHT, MouseButtonPacket.BUTTON_MIDDLE,
