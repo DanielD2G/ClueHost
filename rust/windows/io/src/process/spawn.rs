@@ -203,6 +203,24 @@ pub(super) fn environment(token: Option<&OwnedHandle>) -> Result<BTreeMap<String
     }
 }
 
+/// How Windows initializes a spawned process's window visibility.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowMode {
+    /// Normal visible startup: neither `STARTF_USESHOWWINDOW` nor `CREATE_NO_WINDOW`.
+    Visible,
+    /// Suppress a console window (`CREATE_NO_WINDOW`) without setting `STARTF_USESHOWWINDOW` +
+    /// `SW_HIDE`, so `cmd.exe` never flashes a console and never carries a hidden show-window hint.
+    NoConsole,
+    /// Suppress both console creation and the process's initial `ShowWindow` (`SW_HIDE`).
+    Hidden,
+}
+
+impl WindowMode {
+    fn from_hidden(hidden: bool) -> Self {
+        if hidden { Self::Hidden } else { Self::Visible }
+    }
+}
+
 impl Process {
     /// Keep the supervisor's unnamed stop event alive for the entire child.
     /// The child duplicates a wait-only handle; handle inheritance cannot cross
@@ -247,7 +265,7 @@ impl Process {
             None,
             target,
             &BTreeMap::new(),
-            true,
+            false,
             true,
         )?;
         Ok(())
@@ -305,7 +323,7 @@ impl Process {
             directory,
             Target::User { elevated },
             extras,
-            true,
+            WindowMode::NoConsole,
             detached,
             breakaway,
             None,
@@ -332,7 +350,7 @@ impl Process {
             program.parent(),
             target,
             &BTreeMap::new(),
-            true,
+            WindowMode::Hidden,
             false,
             false,
             Some([raw(&stdin_read), raw(&stdout_write), raw(&stderr_write)]),
@@ -357,7 +375,15 @@ impl Process {
         detached: bool,
     ) -> Result<Self> {
         Self::spawn_command_with(
-            program, line, directory, target, extras, hidden, detached, detached, None,
+            program,
+            line,
+            directory,
+            target,
+            extras,
+            WindowMode::from_hidden(hidden),
+            detached,
+            detached,
+            None,
         )
     }
     /// `stdio` is the child's (stdin, stdout, stderr), inheritable handles that only the child
@@ -370,7 +396,7 @@ impl Process {
         directory: Option<&Path>,
         target: Target,
         extras: &BTreeMap<String, String>,
-        hidden: bool,
+        window: WindowMode,
         detached: bool,
         breakaway: bool,
         stdio: Option<[HANDLE; 3]>,
@@ -435,12 +461,12 @@ impl Process {
                         size_of::<STARTUPINFOW>()
                     } as u32,
                     lpDesktop: PWSTR(desktop.as_mut_ptr()),
-                    dwFlags: if hidden {
+                    dwFlags: if window == WindowMode::Hidden {
                         STARTF_USESHOWWINDOW
                     } else {
                         STARTUPINFOW_FLAGS(0)
                     },
-                    wShowWindow: if hidden { 0 } else { 1 },
+                    wShowWindow: if window == WindowMode::Hidden { 0 } else { 1 },
                     ..Default::default()
                 },
                 lpAttributeList: LPPROC_THREAD_ATTRIBUTE_LIST(std::ptr::null_mut()),
@@ -474,7 +500,7 @@ impl Process {
                 } else {
                     PROCESS_CREATION_FLAGS(0)
                 }
-                | if hidden {
+                | if matches!(window, WindowMode::NoConsole | WindowMode::Hidden) {
                     CREATE_NO_WINDOW
                 } else {
                     PROCESS_CREATION_FLAGS(0)

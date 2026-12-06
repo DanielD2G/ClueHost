@@ -620,12 +620,19 @@ impl RunningApp {
             }
         }
         if let Some(action) = imported {
-            butterpollo_win_io::library::launch(
+            let pid = butterpollo_win_io::library::launch(
                 &action,
                 directory(&running.working),
                 app_bool(app, "elevated", false),
                 &running.environment,
             )?;
+            if let butterpollo_session::library::Launch::Program { program, .. } = &action
+                && focus::watches_program(program)
+                && let Some(tracker) = running.steam.as_mut()
+            {
+                let started = butterpollo_win_io::process::creation_time(pid);
+                tracker.seed(pid, started, program);
+            }
         } else if !app.cmd.is_empty() {
             let target = butterpollo_win_io::process::command_target(&app.cmd);
             // The app starts with the user's token; a SYSTEM host cannot

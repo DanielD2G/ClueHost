@@ -448,3 +448,45 @@ fn steams_own_cover_drops_a_steamgriddb_mark() {
     assert_eq!(app["image-path"], "C:/profile/covers/steam_570.png");
     assert!(app.get(crate::steamgriddb::COVER_FIELD).is_none());
 }
+#[test]
+fn seeded_direct_program_tracks_immediately_without_tracking_launchers_or_premature_exit() {
+    let process = |pid, parent, name: &str| Process {
+        pid,
+        parent,
+        started: u64::from(pid) * 10,
+        name: name.into(),
+    };
+    let mut tracker = Tracker::new(
+        &[],
+        r"C:\Emulators\Eden",
+        std::time::Duration::from_secs(15),
+    );
+    // Shared launchers are ignored even if passed to seed().
+    tracker.seed(1, 10, r"C:\Program Files (x86)\GOG Galaxy\GalaxyClient.exe");
+    tracker.seed(
+        2,
+        20,
+        r"C:\Program Files (x86)\Battle.net\Battle.net Launcher.exe",
+    );
+    tracker.seed(3, 30, r"C:\Program Files (x86)\Steam\steam.exe");
+    assert!(tracker.tracked.is_empty());
+
+    // A direct emulator process is tracked immediately before the first poll.
+    tracker.seed(40, 400, r"C:\Emulators\Eden\eden.exe");
+    assert_eq!(tracker.tracked.keys().copied().collect::<Vec<_>>(), [40]);
+
+    // If a seeded bootstrapper exits before the first poll, the tracker still waits
+    // for the real game within its discovery deadline instead of exiting immediately.
+    tracker.grace = std::time::Duration::ZERO;
+    assert_eq!(tracker.update(&[], |_| None), Tracked::Waiting);
+    assert!(tracker.tracked.is_empty());
+
+    // Once a seeded process is observed running in update(), it stays tracked even if
+    // image_path cannot match install_dir (e.g. mapped drive / symlink), and exits cleanly
+    // when it closes.
+    tracker.seed(50, 500, r"C:\Emulators\Eden\eden.exe");
+    let running = [process(50, 1, "eden.exe")];
+    assert_eq!(tracker.update(&running, |_| None), Tracked::Running);
+    assert_eq!(tracker.tracked.keys().copied().collect::<Vec<_>>(), [50]);
+    assert_eq!(tracker.update(&[], |_| None), Tracked::Exited);
+}

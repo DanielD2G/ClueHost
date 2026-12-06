@@ -494,3 +494,138 @@ fn a_command_dropped_without_leaving_its_children_takes_them_with_it() {
     drop(process);
     assert!(helper.ends_within(Duration::from_secs(10)));
 }
+
+/// Child entry point invoked by [`launched_programs_do_not_receive_sw_hide_startup_info`].
+/// Reads its own `STARTUPINFOW` and tests whether Windows makes a window visible on the
+/// process's first `ShowWindow(hwnd, SW_SHOW)` call (matching Qt/Win32 GUI startup).
+#[test]
+#[ignore = "invoked as a child process by launched_programs_do_not_receive_sw_hide_startup_info"]
+fn probe_startup_show_window_child() {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::core::w;
+    let Some(out_path) = std::env::var_os("RUBYLIGHT_TEST_STARTUP_PROBE_OUT") else {
+        return;
+    };
+    let mut si = STARTUPINFOW::default();
+    // SAFETY: `si` is a live writable STARTUPINFOW; GetStartupInfoW fills it with this process's
+    // startup info and never fails.
+    unsafe { GetStartupInfoW(&mut si) };
+    // SAFETY: `CreateWindowExW` creates a temporary top-level window using the built-in `STATIC`
+    // class, `ShowWindow` tests Windows' first-call STARTF_USESHOWWINDOW override, and
+    // `DestroyWindow` destroys the window before returning.
+    let visible = unsafe {
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("STATIC"),
+            w!("RubylightStartupProbe"),
+            WS_OVERLAPPEDWINDOW,
+            100,
+            100,
+            240,
+            120,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("CreateWindowExW failed");
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let vis = IsWindowVisible(hwnd).as_bool();
+        let _ = DestroyWindow(hwnd);
+        vis
+    };
+    let out = std::path::PathBuf::from(&out_path);
+    let tmp = out.with_extension("tmp");
+    let has_show = (si.dwFlags & STARTF_USESHOWWINDOW).0 != 0;
+    std::fs::write(&tmp, format!("{has_show} {} {visible}", si.wShowWindow)).unwrap();
+    std::fs::rename(&tmp, &out).unwrap();
+}
+
+#[test]
+fn launched_programs_do_not_receive_sw_hide_startup_info() {
+    let temp = tempfile::tempdir().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let elevated = is_system() || token_elevated(&token().unwrap()).unwrap();
+    let probe_args = "--exact --ignored --nocapture --test-threads=1 process::tests::probe_startup_show_window_child";
+
+    let wait_probe = |file: &std::path::Path| -> (bool, u16, bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(file) {
+                let mut parts = text.split_whitespace();
+                let has_show: bool = parts.next().unwrap().parse().unwrap();
+                let show_window: u16 = parts.next().unwrap().parse().unwrap();
+                let visible: bool = parts.next().unwrap().parse().unwrap();
+                return (has_show, show_window, visible);
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "child startup probe never wrote {}",
+                file.display()
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+
+    // 1. library::launch (ROM profiles, game folders, GOG, Battle.net) must NOT pass SW_HIDE.
+    let lib_out = temp.path().join("library_launch.txt");
+    let env = BTreeMap::from([(
+        "RUBYLIGHT_TEST_STARTUP_PROBE_OUT".to_owned(),
+        lib_out.to_string_lossy().into_owned(),
+    )]);
+    let pid = crate::library::launch(
+        &butterpollo_session::library::Launch::Program {
+            program: exe.to_string_lossy().into_owned(),
+            arguments: probe_args.into(),
+        },
+        exe.parent(),
+        elevated,
+        &env,
+    )
+    .unwrap();
+    assert_ne!(pid, 0);
+    let (has_show, _show_val, visible) = wait_probe(&lib_out);
+    assert!(
+        !has_show && visible,
+        "library::launch must not set STARTF_USESHOWWINDOW/SW_HIDE (has_show={has_show}, visible={visible})"
+    );
+
+    // 2. Process::shell (manual apps via cmd.exe) must let child GUI windows show on first ShowWindow.
+    let shell_out = temp.path().join("shell_launch.txt");
+    let env = BTreeMap::from([(
+        "RUBYLIGHT_TEST_STARTUP_PROBE_OUT".to_owned(),
+        shell_out.to_string_lossy().into_owned(),
+    )]);
+    let cmd = format!("{} {probe_args}", quote(exe.as_os_str()).unwrap());
+    let child = Process::shell(&cmd, exe.parent(), elevated, &env).unwrap();
+    assert_eq!(child.wait(Duration::from_secs(15)).unwrap(), 0);
+    let (has_show, _show_val, visible) = wait_probe(&shell_out);
+    assert!(
+        !has_show && visible,
+        "Process::shell must let GUI children show normally (has_show={has_show}, visible={visible})"
+    );
+
+    // 3. Process::spawn(..., hidden = true) still hides helper/tray targets (e.g. RTSS),
+    // which also verifies this probe detects the Windows STARTF_USESHOWWINDOW + SW_HIDE override.
+    let hidden_out = temp.path().join("hidden_spawn.txt");
+    let env = BTreeMap::from([(
+        "RUBYLIGHT_TEST_STARTUP_PROBE_OUT".to_owned(),
+        hidden_out.to_string_lossy().into_owned(),
+    )]);
+    let args: Vec<OsString> = probe_args.split_whitespace().map(OsString::from).collect();
+    let child = Process::spawn(
+        &exe,
+        &args,
+        exe.parent(),
+        Target::User { elevated },
+        &env,
+        true,
+    )
+    .unwrap();
+    assert_eq!(child.wait(Duration::from_secs(15)).unwrap(), 0);
+    let (has_show, show_val, visible) = wait_probe(&hidden_out);
+    assert!(
+        has_show && show_val == 0 && !visible,
+        "hidden Process::spawn should set SW_HIDE and hide first ShowWindow (has_show={has_show}, show_val={show_val}, visible={visible})"
+    );
+}

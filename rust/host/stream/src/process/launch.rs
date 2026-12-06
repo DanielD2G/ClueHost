@@ -308,8 +308,34 @@ pub(super) fn launch_with_environment(
         global.append(&mut app.prep);
         app.prep = global;
     }
-    app.cmd = expand(&app.cmd, &environment)?;
-    app.working_dir = expand(&app.working_dir, &environment)?;
+    // Untouched imported launcher commands (such as ROM profiles and game folders) hold literal
+    // paths in `launcher-launch`; expanding `$` in `app.cmd` would mangle or fail on filenames
+    // containing `$` and break the `launcher-command == app.cmd` match in `RunningApp`.
+    let unmodified_imported = app.extra.contains_key("launcher-launch")
+        && app
+            .extra
+            .get("launcher-command")
+            .and_then(serde_json::Value::as_str)
+            == Some(app.cmd.as_str());
+    if !unmodified_imported {
+        app.cmd = expand(&app.cmd, &environment)?;
+    }
+    let unmodified_working_dir = unmodified_imported
+        && (app
+            .extra
+            .get("launcher-install-dir")
+            .and_then(serde_json::Value::as_str)
+            == Some(app.working_dir.as_str())
+            || app
+                .extra
+                .get("launcher-launch")
+                .and_then(|v| v.get("program"))
+                .and_then(serde_json::Value::as_str)
+                .and_then(|p| std::path::Path::new(p).parent())
+                .is_some_and(|parent| parent.to_string_lossy() == app.working_dir));
+    if !unmodified_working_dir {
+        app.working_dir = expand(&app.working_dir, &environment)?;
+    }
     for prep in &mut app.prep {
         prep.r#do = expand(&prep.r#do, &environment)?;
         prep.undo = expand(&prep.undo, &environment)?;
@@ -433,6 +459,7 @@ pub(super) fn launch_with_environment(
                 let steam = app
                     .extra
                     .get("steam-install-dir")
+                    .or_else(|| app.extra.get("launcher-install-dir"))
                     .and_then(serde_json::Value::as_str)
                     .filter(|folder| !folder.trim().is_empty())
                     .map(str::to_owned)
@@ -510,5 +537,42 @@ mod tests {
             &app,
             &global_off
         ));
+    }
+
+    #[test]
+    fn unmodified_imported_rom_command_with_dollar_is_not_mangled_by_env_expansion() {
+        let f = crate::state::test_support::Fixture::new();
+        let emu_dir = f.host.directory.join("Eden$Dir");
+        std::fs::create_dir_all(&emu_dir).unwrap();
+        let missing_emu = emu_dir.join("missing-eden.exe");
+        let cmd = format!(
+            "\"{}\" -f -g \"D:\\ROMs\\Game$(1).nsp\"",
+            missing_emu.display()
+        );
+        let app: App = serde_json::from_value(serde_json::json!({
+            "name": "Game $(1)",
+            "cmd": cmd,
+            "working-dir": emu_dir.to_string_lossy(),
+            "launcher-source": "rom",
+            "launcher-install-dir": emu_dir.to_string_lossy(),
+            "launcher-command": cmd,
+            "launcher-launch": {
+                "kind": "program",
+                "program": missing_emu.to_string_lossy(),
+                "arguments": "-f -g \"D:\\ROMs\\Game$(1).nsp\""
+            }
+        }))
+        .unwrap();
+        // Fails only when spawning the nonexistent executable, never with an env-var expansion
+        // error on the literal `$(1)` in the ROM filename.
+        let err = launch_with_environment(&f.host, &app, &HashMap::new(), Ok(BTreeMap::new()))
+            .err()
+            .expect("missing executable should fail spawn");
+        let text = format!("{err:#}");
+        assert!(
+            !text.contains("unterminated environment variable")
+                && !text.contains("application executable not found"),
+            "expected direct launcher-launch path without cmd expansion, got: {text}"
+        );
     }
 }

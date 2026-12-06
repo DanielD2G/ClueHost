@@ -91,6 +91,25 @@ impl Tracker {
         self.grace = grace;
         self
     }
+    /// Record a direct game or emulator process started by the host (for example a ROM or local
+    /// game folder launch) before the first process poll, ignoring store clients and launchers.
+    /// Does not set `seen` yet so a fast-exiting bootstrapper still gets the full discovery
+    /// deadline before being treated as exited.
+    pub fn seed(&mut self, pid: u32, started: u64, program: &str) {
+        let name = program
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(program)
+            .to_ascii_lowercase();
+        if pid == 0
+            || started == 0
+            || STEAM_PROCESSES.contains(&name.as_str())
+            || NOT_THE_GAME.contains(&name.as_str())
+        {
+            return;
+        }
+        self.tracked.insert(pid, started);
+    }
     /// The processes in `now` whose program path the next [`Self::update`]
     /// may ask for: new ones that are not Steam's and not looked at yet. A
     /// caller reads their paths before it takes whatever guards the tracker.

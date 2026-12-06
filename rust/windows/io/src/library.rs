@@ -663,7 +663,7 @@ pub fn launch(
     directory: Option<&Path>,
     elevated: bool,
     environment: &std::collections::BTreeMap<String, String>,
-) -> Result<()> {
+) -> Result<u32> {
     use crate::process::{Process, Target, quote};
     let (program, arguments) = match action {
         Launch::Uri { uri } => {
@@ -688,19 +688,27 @@ pub fn launch(
         }
         Launch::Program { program, arguments } => (PathBuf::from(program), arguments.clone()),
     };
-    let line = format!("{} {arguments}", quote(program.as_os_str())?);
+    let line = if arguments.trim().is_empty() {
+        quote(program.as_os_str())?
+    } else {
+        format!("{} {arguments}", quote(program.as_os_str())?)
+    };
     // The launcher may already serve other games. Own only the new game
     // processes discovered by the tracker, never the shared launcher job.
-    Process::spawn_command(
+    // Never pass `hidden = true`: `STARTF_USESHOWWINDOW` + `SW_HIDE` makes
+    // Windows override the child's first `ShowWindow()` call, leaving Qt
+    // emulators (such as Eden) and standalone games running with audio but no
+    // visible window.
+    let process = Process::spawn_command(
         &program,
         &line,
         directory,
         Target::User { elevated },
         environment,
-        true,
+        false,
         true,
     )?;
-    Ok(())
+    Ok(process.pid)
 }
 
 #[cfg(test)]
