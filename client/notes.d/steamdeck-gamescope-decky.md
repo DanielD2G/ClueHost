@@ -1,4 +1,0 @@
-## desktop
-- **Steam Deck Flatpak controller identity & Gamescope WSI preference:** Nightjar's Flatpak now passes through Steam Input's virtual gamepad identity and prefers SteamOS's host Gamescope WSI Vulkan layer (with safe Flathub fallback) for reliable HDR and VRR in Gaming Mode.
-- **SteamOS VRR safeguards:** Added a non-blocking pre-launch and Stream Doctor hint when VRR is enabled under Gamescope while Steam's Performance Overlay is off, plus an opt-in **BenQ GR10 dock VRR recovery** toggle under **Settings → Advanced** for Steam Decks whose external HDMI VRR gets stuck off when docked.
-- **Native Decky Loader plugin:** Added a SteamOS Quick Access Panel plugin that reads Nightjar's paired PCs, checks live reachability and running games, sends Wake-on-LAN, launches or resumes Nightjar Flatpak with one tap, and checks for Flatpak updates.

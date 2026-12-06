@@ -1,4 +1,0 @@
-# Lower host idle CPU, RAM, and VRAM usage
-- **Idle host sleep and on-demand telemetry.** Background network, audio, invite, artwork, and settings workers now sleep until activity arrives instead of waking periodically when idle, and host hardware metrics stop polling CPU, temperature, fan, and VRAM sensors when no client or console tab is requesting them.
-- **Tighter streaming memory and teardown cleanup.** High-bitrate GF(2^16) FEC and PyroWave packetization now reuse pooled buffers across frames, oversized burst pools trim back automatically, and clipboard image caches and retained GPU work drain promptly when a stream ends.
-- **Lower HDR and resize VRAM overhead.** Stale capture textures are evicted from shared D3D12 caches on resize, fallback, and teardown; cursor-only updates on static HDR desktops skip redundant GPU luminance histogram passes; and HDR statistics readback reuses stack storage instead of allocating per frame.

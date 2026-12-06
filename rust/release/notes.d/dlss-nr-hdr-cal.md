@@ -1,3 +1,0 @@
-# RTX Video processing scale and HDR display calibration
-- **RTX Video processing scale and live toggling.** RTX Video enhancement now offers a configurable processing scale (50–100%, globally or per app and device) for both SDR and HDR streams. Turning RTX Video on or off or adjusting strength and scale applies mid-stream without restarting the encoder when the capture format stays the same.
-- **Calibrated client HDR display profiles.** Rubylight now applies the per-display minimum, peak, and full-frame luminance calibrated in Nightjar directly to virtual display HDR output and tone mapping from the first frame.
