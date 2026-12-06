@@ -241,7 +241,9 @@ public class PcWidgetProvider extends AppWidgetProvider {
         int appWidgetId = intent.getIntExtra(
                 AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
         if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-            updateAppWidget(context, manager, appWidgetId);
+            if (loadConfig(context, appWidgetId) != null) {
+                updateAppWidget(context, manager, appWidgetId);
+            }
             return;
         }
         String uuid = intent.getStringExtra(EXTRA_COMPUTER_UUID);
@@ -257,12 +259,38 @@ public class PcWidgetProvider extends AppWidgetProvider {
         }
     }
 
+    /**
+     * Validates that an incoming {@link #ACTION_WAKE_PC} broadcast references a real configured
+     * widget instance and that any supplied {@link #EXTRA_COMPUTER_UUID} matches the saved widget
+     * configuration. Returns {@code null} for unconfigured or spoofed broadcasts.
+     */
+    static WidgetConfig resolveValidatedWakeConfig(Context context, Intent intent) {
+        if (context == null || intent == null) {
+            return null;
+        }
+        int appWidgetId = intent.getIntExtra(
+                AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            return null;
+        }
+        WidgetConfig config = loadConfig(context, appWidgetId);
+        if (config == null || config.computerUuid == null || config.computerUuid.isEmpty()) {
+            return null;
+        }
+        String extraUuid = intent.getStringExtra(EXTRA_COMPUTER_UUID);
+        if (extraUuid != null && !extraUuid.isEmpty() && !config.computerUuid.equalsIgnoreCase(extraUuid)) {
+            return null;
+        }
+        return config;
+    }
+
     private void handleWakeBroadcast(Context context, Intent intent) {
-        String uuid = intent.getStringExtra(EXTRA_COMPUTER_UUID);
-        String name = intent.getStringExtra(EXTRA_COMPUTER_NAME);
-        if (uuid == null || uuid.isEmpty()) {
+        WidgetConfig config = resolveValidatedWakeConfig(context, intent);
+        if (config == null) {
             return;
         }
+        final String uuid = config.computerUuid;
+        final String name = config.computerName;
         final Context appContext = context.getApplicationContext();
         final PendingResult pendingResult = goAsync();
         new Thread(() -> {

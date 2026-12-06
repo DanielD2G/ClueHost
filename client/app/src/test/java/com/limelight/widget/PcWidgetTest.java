@@ -9,7 +9,11 @@ import android.app.Application;
 import android.appwidget.AppWidgetManager;
 import android.content.Context;
 import android.content.Intent;
+import android.view.ContextThemeWrapper;
+import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.RemoteViews;
+import android.widget.TextView;
 
 import com.limelight.AppView;
 import com.limelight.Game;
@@ -104,6 +108,58 @@ public class PcWidgetTest {
                 2, "11111111-2222-3333-4444-555555555555", "Rig", null, null, null);
         RemoteViews configured = PcWidgetProvider.buildRemoteViews(context, 2, cfg);
         assertEquals(R.layout.widget_pc_card, configured.getLayoutId());
+    }
+
+    @Test
+    public void remoteViewsInflateCleanlyUnderPlatformDeviceDefaultTheme() {
+        // Home screen launchers inflate RemoteViews under platform Theme.DeviceDefault (which
+        // lacks Material3 and Nightjar ?attr/ attributes). Both layouts must apply cleanly.
+        Context launcherContext = new ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault);
+
+        RemoteViews unconfigured = PcWidgetProvider.buildRemoteViews(launcherContext, 11, null);
+        View unconfiguredView = unconfigured.apply(launcherContext, new FrameLayout(launcherContext));
+        assertNotNull(unconfiguredView);
+        assertNotNull(unconfiguredView.findViewById(R.id.widget_root_unconfigured));
+
+        PcWidgetProvider.WidgetConfig cfg = new PcWidgetProvider.WidgetConfig(
+                12, "11111111-2222-3333-4444-555555555555", "Living Room Rig",
+                "77", "app-uuid-77", "Hades II");
+        RemoteViews configured = PcWidgetProvider.buildRemoteViews(launcherContext, 12, cfg);
+        View configuredView = configured.apply(launcherContext, new FrameLayout(launcherContext));
+        assertNotNull(configuredView);
+        TextView pcName = configuredView.findViewById(R.id.widget_pc_name);
+        TextView subtitle = configuredView.findViewById(R.id.widget_subtitle);
+        assertNotNull(pcName);
+        assertNotNull(subtitle);
+        assertEquals("Living Room Rig", pcName.getText().toString());
+        assertTrue(subtitle.getText().toString().contains("Hades II"));
+    }
+
+    @Test
+    public void wakeBroadcastRequiresValidConfiguredWidgetIdAndMatchingUuid() {
+        PcWidgetProvider.WidgetConfig cfg = new PcWidgetProvider.WidgetConfig(
+                99, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "Office PC", null, null, null);
+        PcWidgetProvider.saveConfig(context, cfg);
+
+        // Missing appWidgetId -> rejected.
+        Intent missingId = new Intent(PcWidgetProvider.ACTION_WAKE_PC)
+                .putExtra(PcWidgetProvider.EXTRA_COMPUTER_UUID, cfg.computerUuid);
+        assertNull(PcWidgetProvider.resolveValidatedWakeConfig(context, missingId));
+
+        // Unconfigured appWidgetId -> rejected.
+        Intent unknownId = PcWidgetProvider.buildWakeIntent(context, 100, cfg.computerUuid, "Spoofed");
+        assertNull(PcWidgetProvider.resolveValidatedWakeConfig(context, unknownId));
+
+        // Mismatched UUID extra -> rejected.
+        Intent mismatchedUuid = PcWidgetProvider.buildWakeIntent(context, 99, "00000000-0000-0000-0000-000000000000", "Spoofed");
+        assertNull(PcWidgetProvider.resolveValidatedWakeConfig(context, mismatchedUuid));
+
+        // Configured widget ID + matching UUID -> accepted, always using saved config (ignoring spoofed name).
+        Intent valid = PcWidgetProvider.buildWakeIntent(context, 99, cfg.computerUuid, "Spoofed Name");
+        PcWidgetProvider.WidgetConfig resolved = PcWidgetProvider.resolveValidatedWakeConfig(context, valid);
+        assertNotNull(resolved);
+        assertEquals(cfg.computerUuid, resolved.computerUuid);
+        assertEquals("Office PC", resolved.computerName);
     }
 
     @Test

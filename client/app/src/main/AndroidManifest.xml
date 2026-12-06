@@ -471,8 +471,6 @@
             android:label="@string/widget_pc_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.limelight.widget.ACTION_WAKE_PC" />
-                <action android:name="com.limelight.widget.ACTION_REFRESH_WIDGET" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
