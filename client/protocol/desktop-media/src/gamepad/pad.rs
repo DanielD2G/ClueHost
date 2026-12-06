@@ -119,8 +119,13 @@ impl Pad {
     }
 
     pub(super) fn update(&mut self, settings: PadSettings) {
+        self.update_with(settings, CTYPE_UNKNOWN);
+    }
+
+    pub(super) fn update_with(&mut self, settings: PadSettings, forced_ctype: u8) {
         let state = self.mapping.apply(self.raw_buttons, self.raw_axes, settings);
-        self.buttons = if self.mapping.emulates_clickpad(self.has_touchpad_click) {
+        let effective = self.mapping.effective_connect_as(forced_ctype);
+        self.buttons = if self.mapping.emulates_clickpad_for(self.has_touchpad_click, effective) {
             clickpad(state.buttons, &mut self.clickpad_swallowed)
         } else {
             state.buttons
@@ -197,16 +202,22 @@ impl Pad {
     /// Native SDL sensors (including physical Steam Deck `28de:1205`) expose motion whenever not
     /// explicitly pinned to Xbox; Game Mode's virtual pad (`28de:11ff`, no SDL sensors) keeps its
     /// Xbox fallback on arrival under `Automatic` (`#221`) and advertises motion proactively only
-    /// when pinned to PlayStation or Nintendo.
+    /// when pinned to PlayStation, Nintendo, or Steam Controller.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn exposes_motion(&self) -> bool {
+        self.exposes_motion_for(CTYPE_UNKNOWN)
+    }
+
+    pub(super) fn exposes_motion_for(&self, forced_ctype: u8) -> bool {
+        let connect_as = self.mapping.effective_connect_as(forced_ctype);
         if self.has_sdl_sensors() {
-            !self.mapping.drops_motion_and_touchpad()
+            !drops_motion_and_touchpad_for(connect_as)
         } else if super::steam_deck_imu::is_steam_deck_pad(self.usb_id, &self.name)
             || self.has_deck_imu()
         {
-            super::steam_deck_imu::wants_steam_deck_motion(self.mapping.connect_as)
+            super::steam_deck_imu::wants_steam_deck_motion(connect_as)
         } else {
-            !self.mapping.drops_motion_and_touchpad()
+            !drops_motion_and_touchpad_for(connect_as)
         }
     }
 
@@ -214,16 +225,31 @@ impl Pad {
     /// [`Self::exposes_motion`] (arrival advertisement), an explicit host motion request under
     /// `Automatic` activates the Game Mode Steam Deck hidraw reader once the host attaches a
     /// virtual Steam Deck (`usbip-win2`).
+    #[allow(dead_code)]
     pub(super) fn accepts_motion_request(&self) -> bool {
-        !self.mapping.drops_motion_and_touchpad()
+        self.accepts_motion_request_for(CTYPE_UNKNOWN)
     }
 
+    pub(super) fn accepts_motion_request_for(&self, forced_ctype: u8) -> bool {
+        !drops_motion_and_touchpad_for(self.mapping.effective_connect_as(forced_ctype))
+    }
+
+    #[allow(dead_code)]
     pub(super) fn cancel_touchpad_contacts(&mut self, queue: &mut nightjar_core::input::InputQueue) {
+        self.cancel_touchpad_contacts_for(CTYPE_UNKNOWN, queue);
+    }
+
+    pub(super) fn cancel_touchpad_contacts_for(
+        &mut self,
+        forced_ctype: u8,
+        queue: &mut nightjar_core::input::InputQueue,
+    ) {
         if let Some(deck_imu) = &self.deck_imu {
             deck_imu.cancel_touches(queue);
         }
+        let drop_touch = drops_motion_and_touchpad_for(self.mapping.effective_connect_as(forced_ctype));
         for (touchpad, finger) in self.touchpad_contacts.drain(..) {
-            if !self.refused && !self.mapping.drops_motion_and_touchpad() {
+            if !self.refused && !drop_touch {
                 let _ = queue.send_controller_touch(
                     self.sent_as,
                     nightjar_core::input::packets::touch_event::CANCEL,

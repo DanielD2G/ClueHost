@@ -366,11 +366,12 @@ fn the_controller_editor_keeps_every_key_and_default() {
     let at = SETTINGS_SECTIONS.iter().position(|s| *s == "Controller").expect("the section");
     let keys: Vec<&str> = SECTION_KEYS[at].iter().flat_map(|row| row.iter().copied()).collect();
     assert_eq!(keys, ["controllers", "multi_controller", "deadzone", "trigger_deadzone", "disable_rumble", "rumble_feel",
-        "stick_outer_deadzone", "controller_motion", "swap_face_buttons", "gamepad_quit_combo", "controller_mouse", "analog_scrolling", "mouse_fixed_step",
+        "emulated_controller", "stick_outer_deadzone", "controller_motion", "swap_face_buttons", "gamepad_quit_combo", "controller_mouse", "analog_scrolling", "mouse_fixed_step",
         "mouse_emulation_sensitivity", "gamepad_touchpad_as_mouse", "background_controllers", "disable_ui_gamepad", "gamepad_menu_combo", "control_center_scale", "guide_hold_ms", "back_opens_menu", "back_as_guide",
         "stream_menu_buttons", "controller_audio", "usb_forwarding"]);
     let d = Settings::default();
     assert!(d.controllers && d.multi_controller && d.controller_motion && d.controller_mouse);
+    assert_eq!(d.emulated_controller, "auto");
     assert_eq!((d.deadzone, d.stick_outer_deadzone, d.trigger_deadzone, d.mouse_emulation_sensitivity, d.control_center_scale, d.guide_hold_ms), (0, 0, 0, 100, 0, 1000));
     assert!(!d.disable_rumble && !d.swap_face_buttons && !d.mouse_fixed_step && !d.gamepad_touchpad_as_mouse);
     assert!(!d.background_controllers && !d.disable_ui_gamepad && !d.back_opens_menu && !d.back_as_guide && !d.controller_audio && !d.usb_forwarding);
@@ -546,4 +547,49 @@ fn desktop_menu_and_quit_combo_pickers_exclude_each_other() {
     assert!(f.placed.iter().any(|(t, ..)| t == &other_label), "non-conflicting quit combo offered");
     // The menu combo's label appears once on its own row, not as a second choice in the open quit dropdown.
     assert_eq!(f.placed.iter().filter(|(t, ..)| t == &menu_label).count(), 1, "active menu combo omitted from quit picker");
+}
+
+#[test]
+fn emulated_controller_extended_models_gate_on_gamepad_override_and_round_trip() {
+    let base_xml = "<root status_code=\"200\"><uniqueid>uid</uniqueid><state>SUNSHINE_SERVER_FREE</state><PairStatus>1</PairStatus><RustHostVersion>3.0.0</RustHostVersion></root>";
+    let cap_xml = base_xml.replace("</root>", "<GamepadOverrideVersion>1</GamepadOverrideVersion></root>");
+    let without_cap = nightjar_policy::http::ServerInfo::parse(base_xml, 47989).unwrap();
+    let with_cap = nightjar_policy::http::ServerInfo::parse(&cap_xml, 47989).unwrap();
+    assert!(!without_cap.capabilities.has(nightjar_policy::http::Feature::GamepadOverride));
+    assert!(with_cap.capabilities.has(nightjar_policy::http::Feature::GamepadOverride));
+
+    // Main settings (host caps absent): extended Rubylight models are offered.
+    let mut f = settings_read_with(Settings::default());
+    open_folds(&mut f);
+    in_section(&mut f, "Controller");
+    assert!(shows(&f, "Emulated controller"));
+    click_value(&mut f, "Emulated controller", "Automatic");
+    assert!(shows(&f, "Steam Controller") && shows(&f, "Xbox One") && shows(&f, "DualSense (USB/IP)"), "{:?}", f.drawn);
+    click_last(&mut f, "Steam Controller");
+    assert_eq!(f.l.settings.emulated_controller, "steam");
+
+    // Host without GamepadOverride: base choices stay available, extended models stay hidden.
+    let pc = f.hosts.list[0].id;
+    f.l.settings.emulated_controller = "auto".into();
+    f.hosts.list[0].info = Some(without_cap);
+    f.l.open_host_settings(pc, &f.hosts.list[0]);
+    open_folds(&mut f);
+    in_section(&mut f, "Controller");
+    click_value(&mut f, "Emulated controller", "Automatic");
+    assert!(shows(&f, "Steam Controller") && !shows(&f, "Xbox One") && !shows(&f, "DualSense (USB/IP)"), "{:?}", f.drawn);
+    f.press(egui::Key::Escape);
+    f.settle();
+
+    // Host advertising GamepadOverrideVersion=1: extended models show on per-game settings and override cleanly.
+    f.hosts.list[0].info = Some(with_cap);
+    let app = nightjar_policy::http::App { name: "Game 00".into(), uuid: "install-0".into(), ..game(1000) };
+    f.hosts.list[0].apps = Apps::Loaded(Arc::new(vec![app.clone()]));
+    f.l.open_app_settings(pc, &f.hosts.list[0], app);
+    open_folds(&mut f);
+    in_section(&mut f, "Controller");
+    click_value(&mut f, "Emulated controller", "Automatic");
+    assert!(shows(&f, "Steam Controller") && shows(&f, "Xbox One") && shows(&f, "DualSense (USB/IP)"), "{:?}", f.drawn);
+    click_last(&mut f, "DualSense (USB/IP)");
+    assert_eq!(f.l.edit_settings.emulated_controller, "usbip_ds5");
+    assert!(f.l.edit_overrides.has(&["emulated_controller"]));
 }

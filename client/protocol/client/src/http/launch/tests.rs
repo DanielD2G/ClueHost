@@ -654,3 +654,61 @@ fn hdr_calibration_parameters_are_capability_gated_for_stock_compatibility() {
         assert!(!sdr_query.contains("rlHdrMaxFallNits"), "{rtx_hdr:?}: {sdr_query}");
     }
 }
+
+#[test]
+fn gamepad_override_parameter_is_capability_gated_and_validated() {
+    let offering = ServerInfo::parse(
+        &RUBYLIGHT.replace(
+            "</root>",
+            "<GamepadOverrideVersion>1</GamepadOverrideVersion></root>",
+        ),
+        47989,
+    )
+    .unwrap()
+    .capabilities;
+    assert!(offering.has(Feature::GamepadOverride));
+    assert!(!rubylight().has(Feature::GamepadOverride));
+    assert!(!HostCapabilities::UNKNOWN.has(Feature::GamepadOverride));
+
+    let steam = LaunchRequest {
+        gamepad: Some("vhf_steam".into()),
+        ..request()
+    };
+    assert!(steam.query(&offering, false).contains("&rlGamepad=vhf_steam&"));
+
+    // Canonical case/whitespace normalization succeeds; non-canonical/auto/invalid values omit it.
+    let trimmed = LaunchRequest {
+        gamepad: Some("  VHF_STEAM ".into()),
+        ..request()
+    };
+    assert!(trimmed.query(&offering, false).contains("&rlGamepad=vhf_steam&"));
+
+    // Input-only still carries gamepads; Remote Monitor has no controllers so it omits rlGamepad.
+    let input_only = LaunchRequest {
+        role: AppRole::InputOnly,
+        ..steam.clone()
+    };
+    assert!(input_only.query(&offering, false).contains("&rlGamepad=vhf_steam&"));
+    let monitor = LaunchRequest {
+        role: AppRole::RemoteMonitor,
+        ..steam.clone()
+    };
+    assert!(!monitor.query(&offering, false).contains("rlGamepad"));
+
+    // Hosts without GamepadOverrideVersion never receive rlGamepad.
+    assert!(!steam.query(&rubylight(), false).contains("rlGamepad"));
+    assert!(!steam.query(&HostCapabilities::UNKNOWN, false).contains("rlGamepad"));
+    assert_eq!(steam.query(&rubylight(), false), request().query(&rubylight(), false));
+
+    // None, "auto", non-canonical aliases, and unknown values are omitted.
+    for value in [None, Some(""), Some("auto"), Some("steam"), Some("invalid")] {
+        let req = LaunchRequest {
+            gamepad: value.map(str::to_owned),
+            ..request()
+        };
+        assert!(
+            !req.query(&offering, false).contains("rlGamepad"),
+            "{value:?}"
+        );
+    }
+}

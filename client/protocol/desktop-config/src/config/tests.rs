@@ -206,9 +206,14 @@ fn connect_as_survives_a_restart_and_older_mappings_load_as_automatic() {
     let mappings = BTreeMap::from([("usb:1532:0717".to_string(), mapping)]);
     store.save_controller_mappings(&mappings).unwrap();
     assert_eq!(Store::at(dir.clone()).unwrap().controller_mappings(), mappings);
+    let mut steam_mapping = older["usb:1532:0717"].clone();
+    steam_mapping.connect_as = crate::gamepad_types::CTYPE_STEAM;
+    let steam_mappings = BTreeMap::from([("usb:1532:0717".to_string(), steam_mapping)]);
+    store.save_controller_mappings(&steam_mappings).unwrap();
+    assert_eq!(Store::at(dir.clone()).unwrap().controller_mappings(), steam_mappings);
     // A type a newer Nightjar adds, or a value no build writes, reads as Automatic and keeps
     // this and every other mapping.
-    for bad in ["4", "256", "-1", "\"x\"", "null", "1.5"] {
+    for bad in ["5", "256", "-1", "\"x\"", "null", "1.5"] {
         std::fs::write(dir.join("controllers.json"), format!(
             r#"{{"usb:1532:0717":{{"name":"Razer Kishi","deadzone":7,"connect_as":{bad}}},"usb:045e:028e":{{"name":"Xbox 360","connect_as":2}}}}"#)).unwrap();
         let loaded = store.controller_mappings();

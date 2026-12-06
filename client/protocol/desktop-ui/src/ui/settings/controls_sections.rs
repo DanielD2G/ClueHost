@@ -26,6 +26,8 @@ pub(super) fn draw_controls_sections(
     let open = ctx.open;
     super::controller_section::draw_controller_section(
         ui,
+        view.hosts,
+        ctx.screen,
         view.pads,
         open,
         s,

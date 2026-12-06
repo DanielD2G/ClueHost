@@ -47,6 +47,10 @@ fn every_listed_row_names_a_setting_and_says_its_value() {
     assert_eq!(value(Settings::default(), "controllers"), "Separate players");
     assert_eq!(value(Settings { multi_controller: false, ..Settings::default() }, "controllers"), "Single player");
     assert_eq!(value(Settings { controllers: false, ..Settings::default() }, "controllers"), "Off");
+    assert_eq!(value(Settings::default(), "emulated_controller"), "Automatic");
+    assert_eq!(value(Settings { emulated_controller: "steam".into(), ..Settings::default() }, "emulated_controller"), "Steam Controller");
+    assert_eq!(value(Settings { emulated_controller: "vhf_steam".into(), ..Settings::default() }, "emulated_controller"), "Steam Controller");
+    assert_eq!(value(Settings { emulated_controller: "usbip_ds5".into(), ..Settings::default() }, "emulated_controller"), "DualSense (USB/IP)");
     assert_eq!(value(Settings::default(), "open_on_start"), "Home");
     assert_eq!(value(Settings { console_home: false, ..Settings::default() }, "open_on_start"), "Show my PCs");
     assert_eq!(value(Settings::default(), "prefer_yuv444"), "Off");

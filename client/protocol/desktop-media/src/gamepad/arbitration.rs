@@ -420,11 +420,12 @@ impl Gamepads {
         // Guarantee `DirectMotion`'s `nightjar-controllers` thread has exited
         // `SDL_UpdateJoysticks()` and cannot re-enter while `SDL_INIT_GAMEPAD` is torn down.
         crate::stream::direct_motion::begin_gamepad_subsystem_suspend();
+        let forced_ctype = self.forced_ctype;
         for mut pad in self.pads.drain(..) {
             sink.with(|q| {
                 pad.mouse.release(q);
                 pad.touchpad.release(q);
-                pad.cancel_touchpad_contacts(q);
+                pad.cancel_touchpad_contacts_for(forced_ctype, q);
             });
             if let Some(audio) = &pad.audio {
                 audio.reset(pad.handle);

@@ -21,6 +21,8 @@ pub(super) fn studio_labels() -> crate::ui::controller_studio::Labels<'static> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_controller_section(
     ui: &mut Ui,
+    hosts: &Hosts,
+    screen: Screen,
     pads: &crate::pads_view::PadsView,
     open: &str,
     s: &mut Settings,
@@ -89,6 +91,30 @@ pub(super) fn draw_controller_section(
     });
     rows.group(en("Controllers"));
     rows.when(s.controllers);
+    let extended_controllers = offers_extended_emulated_controllers(screen, hosts);
+    setting_row(ui, s, rows, &["emulated_controller"], "Emulated controller", "Controller model emulated on the PC. Automatic uses the PC’s setting or each controller’s Connect as choice.", |ui, s| {
+        Combo::from_id_salt("emulated-controller")
+            .selected_text(emulated_controller_name(&s.emulated_controller))
+            .height(480.0)
+            .show_ui(ui, |ui| {
+                for (value, label) in EMULATED_CONTROLLER_BASE {
+                    let selected = emulated_controller_matches(&s.emulated_controller, value);
+                    if ui.selectable_label(selected, tr(label)).clicked() {
+                        s.emulated_controller = value.to_owned();
+                    }
+                }
+                for (value, label) in EMULATED_CONTROLLER_EXTENDED {
+                    let selected = emulated_controller_matches(&s.emulated_controller, value);
+                    if !extended_controllers && !selected {
+                        continue;
+                    }
+                    if ui.selectable_label(selected, tr(label)).clicked() {
+                        s.emulated_controller = value.to_owned();
+                    }
+                }
+            })
+            .response
+    });
     setting_row(ui, s, rows, &["stick_outer_deadzone"], "Stick outer dead zone", "Reaches 100% stick input before hitting the outer rim. Raise only if a worn stick cannot reach full speed at the edge.", |ui, s| {
         slider(ui, &mut s.stick_outer_deadzone, 0..=u32::from(crate::gamepad_types::MAX_STICK_OUTER_DEADZONE), 1.0, percent, |rail| rail, |field| field.suffix("%"))
     });

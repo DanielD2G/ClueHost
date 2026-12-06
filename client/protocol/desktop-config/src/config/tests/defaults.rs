@@ -606,3 +606,20 @@ fn swap_macos_modifiers_defaults_off_and_overrides() {
     ov.capture(&on, &["swap_macos_modifiers"]);
     assert!(ov.apply(&Settings::default()).swap_macos_modifiers);
 }
+
+#[test]
+fn emulated_controller_defaults_to_auto_and_overrides() {
+    assert_eq!(Settings::default().emulated_controller, "auto");
+    let old: Settings = serde_json::from_str(r#"{"fps": 60}"#).unwrap();
+    assert_eq!(old.emulated_controller, "auto", "older files default to auto");
+    let steam: Settings = serde_json::from_str(r#"{"emulated_controller": "vhf_steam"}"#).unwrap();
+    assert_eq!(steam.emulated_controller, "vhf_steam");
+    let saved = serde_json::to_value(&steam).unwrap();
+    assert_eq!(saved["emulated_controller"], serde_json::json!("vhf_steam"));
+    let mut ov = Overrides::default();
+    ov.capture(&steam, &["emulated_controller"]);
+    assert!(ov.has(&["emulated_controller"]));
+    assert_eq!(ov.apply(&Settings::default()).emulated_controller, "vhf_steam");
+    assert!(Settings::default().differs_on(&steam, "emulated_controller"));
+    assert!(!Settings::default().differs_on(&Settings::default(), "emulated_controller"));
+}

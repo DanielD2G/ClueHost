@@ -271,6 +271,78 @@ pub(super) fn controllers_name(choice: Controllers) -> &'static str {
     }
 }
 
+/// Base emulated controller choices offered on every host (via `LI_CTYPE_*` fallback when
+/// `Feature::GamepadOverride` is not advertised).
+pub(super) const EMULATED_CONTROLLER_BASE: [(&str, &str); 5] = [
+    ("auto", en("Automatic")),
+    ("xbox", en("Xbox")),
+    ("playstation", en("PlayStation")),
+    ("nintendo", en("Nintendo")),
+    ("steam", en("Steam Controller")),
+];
+
+/// Rubylight-specific emulated controller models offered on Main/Profile settings and on hosts
+/// whose capabilities are unknown or advertise `Feature::GamepadOverride`.
+pub(super) const EMULATED_CONTROLLER_EXTENDED: [(&str, &str); 6] = [
+    ("vhf_xbox_one", en("Xbox One")),
+    ("vigem_x360", en("Xbox 360 (ViGEmBus)")),
+    ("vhf_ds4", en("DualShock 4")),
+    ("usbip_ds5", en("DualSense (USB/IP)")),
+    ("usbip_switch2", en("Switch 2 Pro (USB/IP)")),
+    ("vigem_ds4", en("DualShock 4 (ViGEmBus)")),
+];
+
+/// Localized display label for a saved `emulated_controller` setting value.
+pub(in crate::ui) fn emulated_controller_name(value: &str) -> &'static str {
+    let key = match value.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => en("Automatic"),
+        "xbox" | "vhf_xbox" => en("Xbox"),
+        "playstation" | "vhf_ds5" => en("PlayStation"),
+        "nintendo" | "vhf_switch" => en("Nintendo"),
+        "steam" | "vhf_steam" => en("Steam Controller"),
+        "vhf_xbox_one" => en("Xbox One"),
+        "vigem_x360" => en("Xbox 360 (ViGEmBus)"),
+        "vhf_ds4" => en("DualShock 4"),
+        "usbip_ds5" => en("DualSense (USB/IP)"),
+        "usbip_switch2" => en("Switch 2 Pro (USB/IP)"),
+        "vigem_ds4" => en("DualShock 4 (ViGEmBus)"),
+        _ => en("Automatic"),
+    };
+    tr(key)
+}
+
+/// Whether a saved `emulated_controller` value selects the given menu option token.
+pub(super) fn emulated_controller_matches(saved: &str, option: &str) -> bool {
+    let normalized = match saved.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => "auto",
+        "xbox" | "vhf_xbox" => "xbox",
+        "playstation" | "vhf_ds5" => "playstation",
+        "nintendo" | "vhf_switch" => "nintendo",
+        "steam" | "vhf_steam" => "steam",
+        "vhf_xbox_one" => "vhf_xbox_one",
+        "vigem_x360" => "vigem_x360",
+        "vhf_ds4" => "vhf_ds4",
+        "usbip_ds5" => "usbip_ds5",
+        "usbip_switch2" => "usbip_switch2",
+        "vigem_ds4" => "vigem_ds4",
+        _ => "auto",
+    };
+    normalized == option
+}
+
+/// Whether Rubylight-specific emulated controller models should be listed in the picker:
+/// shown on Main/Profile settings (no host scope) and on hosts whose capabilities are absent
+/// or advertise `Feature::GamepadOverride`.
+pub(super) fn offers_extended_emulated_controllers(screen: Screen, hosts: &Hosts) -> bool {
+    match screen {
+        Screen::HostSettings(id) | Screen::AppSettings(id) => hosts
+            .get(id)
+            .and_then(|h| h.info.as_ref())
+            .is_none_or(|info| info.capabilities.has(nightjar_policy::http::Feature::GamepadOverride)),
+        _ => true,
+    }
+}
+
 /// "Adaptive bitrate" as the list says each choice (English; the caller translates).
 pub(super) fn lower_bitrate_name(choice: LowerBitrate) -> &'static str {
     match choice {

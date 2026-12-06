@@ -26,7 +26,6 @@ mod steam_deck_imu;
 
 pub use pad::Pad;
 
-use controls::cancel_touchpad_contacts;
 #[cfg(test)]
 use pad::GUIDE_TAP;
 use pad::Guide;
@@ -88,6 +87,10 @@ pub struct Gamepads {
     dead_zones: DeadZones,
     /// "Controllers" One player: every controller is sent as gamepad 0 ([`one_player`]).
     one_player: bool,
+    /// Active stream's emulated controller type override (`LI_CTYPE_*` or `CTYPE_UNKNOWN` when
+    /// `auto`), resolved from `Settings::emulated_controller`. Non-zero overrides per-controller
+    /// `Mapping::connect_as` for this stream.
+    forced_ctype: u8,
     /// The gamepad slots this stream's host takes ([`InputQueue::max_controllers`]), set when a
     /// stream starts. None before one, which takes every slot.
     limit: Option<u8>,
@@ -316,6 +319,12 @@ impl Gamepads {
         (self.back_as_guide, self.dead_zones) =
             (pad_settings.back_as_guide, pad_settings.dead_zones);
         self.one_player = one_player(settings);
+        let (_, forced_ctype) = nightjar_policy::controller::resolve_emulated_controller(
+            &settings.emulated_controller,
+            false,
+        );
+        self.forced_ctype = forced_ctype;
+        self.sc26.set_forced_ctype(forced_ctype);
         self.assign_slots();
         self.guide_hold = (settings.guide_hold_ms > 0)
             .then(|| std::time::Duration::from_millis(u64::from(settings.guide_hold_ms)));
@@ -524,10 +533,11 @@ impl Gamepads {
         self.bt_audio_failed.retain(|failed| *failed != id);
         let position = self.pads.iter().position(|p| p.id == id)?;
         let mut pad = self.pads.remove(position);
+        let forced_ctype = self.forced_ctype;
         if let Some(queue) = queue {
             pad.mouse.release(queue);
             pad.touchpad.release(queue);
-            cancel_touchpad_contacts(&mut pad, queue);
+            pad.cancel_touchpad_contacts_for(forced_ctype, queue);
         }
         let slot = pad.slot();
         if let Some(audio) = &pad.audio {
@@ -733,6 +743,7 @@ impl Gamepads {
     /// the special combos.
     pub fn handle(&mut self, event: &SDL_Event, queue: &mut InputQueue) -> Option<Action> {
         let pad_settings = self.pad_settings();
+        let forced_ctype = self.forced_ctype;
         let motion = self.motion;
         let mask = self.active_mask();
         let back_opens_menu = self.back_opens_menu;
@@ -753,7 +764,7 @@ impl Gamepads {
                         // The Switch 2 controllers' C button: not mapped, sent as itself.
                         if pad.c_down != b.down {
                             pad.c_down = b.down;
-                            pad.update(pad_settings);
+                            pad.update_with(pad_settings, forced_ctype);
                             send_state(pad, mask, queue);
                         }
                         return None;
@@ -778,7 +789,7 @@ impl Gamepads {
                                 // A tap still going out ends first.
                                 if matches!(held, Guide::Tapped(_)) {
                                     pad.raw_buttons &= !pad.guide_bit;
-                                    pad.update(pad_settings);
+                                    pad.update_with(pad_settings, forced_ctype);
                                     send_state(pad, mask, queue);
                                 }
                                 if pad.raw_buttons != 0 {
@@ -795,7 +806,7 @@ impl Gamepads {
                                 pad.raw_buttons |= flag;
                                 pad.guide_bit = flag;
                                 pad.guide = Guide::Tapped(now);
-                                pad.update(pad_settings);
+                                pad.update_with(pad_settings, forced_ctype);
                                 send_state(pad, mask, queue);
                                 return None;
                             }
@@ -852,12 +863,12 @@ impl Gamepads {
                         pad.raw_axes = [0; 6];
                         pad.mouse.release(queue);
                         pad.touchpad.release(queue);
-                        cancel_touchpad_contacts(pad, queue);
-                        pad.update(pad_settings);
+                        pad.cancel_touchpad_contacts_for(forced_ctype, queue);
+                        pad.update_with(pad_settings, forced_ctype);
                         send_state(pad, mask, queue);
                         return Some(action);
                     }
-                    pad.update(pad_settings);
+                    pad.update_with(pad_settings, forced_ctype);
                     let action = pad.mouse.update(
                         pad.report(),
                         mouse_emulation,
@@ -872,7 +883,7 @@ impl Gamepads {
                     let a = event.gaxis;
                     let pad = self.find(a.which)?;
                     *pad.raw_axes.get_mut(usize::from(a.axis))? = a.value;
-                    pad.update(pad_settings);
+                    pad.update_with(pad_settings, forced_ctype);
                     send_state(pad, mask, queue);
                 }
                 SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN
@@ -885,7 +896,11 @@ impl Gamepads {
                         return None;
                     }
                     // A pad pinned as Xbox told the host it has no touchpad.
-                    if pad.refused || pad.mapping.drops_motion_and_touchpad() {
+                    if pad.refused
+                        || drops_motion_and_touchpad_for(
+                            pad.mapping.effective_connect_as(forced_ctype),
+                        )
+                    {
                         return None;
                     }
                     let contact = (t.touchpad as u8, t.finger as u32);
@@ -924,7 +939,7 @@ impl Gamepads {
                 SDL_EVENT_GAMEPAD_SENSOR_UPDATE if motion => {
                     let s = event.gsensor;
                     let pad = self.find(s.which)?;
-                    if pad.refused || !pad.exposes_motion() {
+                    if pad.refused || !pad.exposes_motion_for(forced_ctype) {
                         return None;
                     }
                     let [x, y, z] = s.data;

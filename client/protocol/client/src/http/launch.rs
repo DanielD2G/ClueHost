@@ -101,6 +101,10 @@ pub struct LaunchRequest {
     /// "HDR10 only": asks an HDR stream without HDR10+ and HDR Vivid (`rlHdrDynamic=0`). Sent
     /// only to hosts with [`HostCapabilities::hdr_dynamic_control`].
     pub hdr_static_only: bool,
+    /// Per-game emulated controller override (`rlGamepad`), sent only to hosts advertising
+    /// [`Feature::GamepadOverride`] and only when the value matches a canonical
+    /// [`rubylight_protocol::gamepad_override::GAMEPAD_PROFILES`] token.
+    pub gamepad: Option<String>,
 }
 
 impl Default for LaunchRequest {
@@ -143,6 +147,7 @@ impl Default for LaunchRequest {
             rtx_hdr: None,
             rtx_video: None,
             hdr_static_only: false,
+            gamepad: None,
         }
     }
 }
@@ -520,6 +525,17 @@ impl LaunchRequest {
             for (name, value) in calibrated.launch_parameters() {
                 q.push_str(&format!("&{name}={value}"));
             }
+        }
+        if self.role != AppRole::RemoteMonitor
+            && caps.has(Feature::GamepadOverride)
+            && let Some(profile) = rubylight_protocol::gamepad_override::parse_gamepad_choice(
+                self.gamepad.as_deref(),
+            )
+        {
+            q.push_str(&format!(
+                "&{}={profile}",
+                rubylight_protocol::gamepad_override::GAMEPAD_PARAMETER
+            ));
         }
         q.push_str(CORE_LAUNCH_PARAMETERS);
         q

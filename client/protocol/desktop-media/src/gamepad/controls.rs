@@ -13,10 +13,11 @@ impl Gamepads {
     pub fn release(&mut self, queue: &mut InputQueue) {
         self.set_deck_imu_sending(false);
         let mask = self.active_mask();
+        let forced_ctype = self.forced_ctype;
         for pad in &mut self.pads {
             pad.mouse.release(queue);
             pad.touchpad.release(queue);
-            cancel_touchpad_contacts(pad, queue);
+            pad.cancel_touchpad_contacts_for(forced_ctype, queue);
             pad.raw_buttons = 0;
             pad.c_down = false;
             pad.raw_axes = [0; 6];
@@ -105,7 +106,12 @@ impl Gamepads {
         suppress_host: bool,
         queue: &mut InputQueue,
     ) -> bool {
-        let (pad_settings, mask, motion) = (self.pad_settings(), self.active_mask(), self.motion);
+        let (pad_settings, forced_ctype, mask, motion) = (
+            self.pad_settings(),
+            self.forced_ctype,
+            self.active_mask(),
+            self.motion,
+        );
         let mut open = false;
         for pad in &mut self.pads {
             match pad.guide {
@@ -121,7 +127,7 @@ impl Gamepads {
                     pad.raw_buttons &= !pad.guide_bit;
                     pad.guide = Guide::Up;
                     if !suppress_host {
-                        pad.update(pad_settings);
+                        pad.update_with(pad_settings, forced_ctype);
                         send_state(pad, mask, queue);
                     }
                 }
@@ -245,16 +251,13 @@ impl Gamepads {
     }
 
     pub fn release_mouse(&mut self, id: SDL_JoystickID, queue: &mut InputQueue) {
+        let forced_ctype = self.forced_ctype;
         if let Some(pad) = self.find(id) {
             pad.mouse.release(queue);
             pad.touchpad.release(queue);
-            cancel_touchpad_contacts(pad, queue);
+            pad.cancel_touchpad_contacts_for(forced_ctype, queue);
         }
     }
-}
-
-pub(super) fn cancel_touchpad_contacts(pad: &mut Pad, queue: &mut InputQueue) {
-    pad.cancel_touchpad_contacts(queue);
 }
 
 #[allow(clippy::too_many_arguments)]

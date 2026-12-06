@@ -67,7 +67,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["host_display", "virtual_display"], &["virtual_display_scale"], &["virtual_display_dpi"]],
     // Controller, the controller editor: its main rows, then Controllers, Stream menu and USB.
     &[&["controllers", "multi_controller"], &["deadzone"], &["trigger_deadzone"], &["disable_rumble", "rumble_feel"],
-        &["stick_outer_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
+        &["emulated_controller"], &["stick_outer_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
         &["controller_mouse"], &["analog_scrolling"], &["mouse_fixed_step"], &["mouse_emulation_sensitivity"], &["gamepad_touchpad_as_mouse"], &["background_controllers"], &["disable_ui_gamepad"],
         &["gamepad_menu_combo"], &["control_center_scale"], &["guide_hold_ms"], &["back_opens_menu", "back_as_guide"], &["stream_menu_buttons"],
         &["controller_audio"], &["usb_forwarding"]],
@@ -153,10 +153,10 @@ pub(crate) use view::{
 };
 pub(super) use choices::{
     apply_preset, codec_name, display_choice, display_choice_name, display_scale_gate,
-    display_scale_name, enhancement_name, error_correction_name, fractional_vsync_applies,
-    fractional_vsync_display_reason, hdr_format_name, host_display_name, preset_current,
-    preset_label, preset_section, preset_value, reset_to_defaults, sharp_color, video_driver,
-    Preview,
+    display_scale_name, emulated_controller_name, enhancement_name, error_correction_name,
+    fractional_vsync_applies, fractional_vsync_display_reason, hdr_format_name, host_display_name,
+    preset_current, preset_label, preset_section, preset_value, reset_to_defaults, sharp_color,
+    video_driver, Preview,
 };
 use super::settings_previews::{self, Mark, Picture};
 pub(super) use rows::{
@@ -172,10 +172,11 @@ pub(super) use view::SettingsView;
 pub(super) use widgets::setting_row;
 
 use choices::{
-    back_button_name, controllers_name, decoder_name, enhancement_choice, lower_bitrate_name,
-    mouse_name, no_results, picked_keys, preset_key, roaming_name, scrolling_name,
+    back_button_name, controllers_name, decoder_name, emulated_controller_matches,
+    enhancement_choice, lower_bitrate_name, mouse_name, no_results,
+    offers_extended_emulated_controllers, picked_keys, preset_key, roaming_name, scrolling_name,
     sharp_color_name, short_edge_name, system_keys_name, unused_with, video_position_name,
-    window_name,
+    window_name, EMULATED_CONTROLLER_BASE, EMULATED_CONTROLLER_EXTENDED,
 };
 use rows::{
     audio_name, drawable_language_name, guide_hold_name, menu_combo_name,

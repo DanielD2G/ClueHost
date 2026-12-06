@@ -37,6 +37,10 @@ pub(crate) fn connect(
     let key_id_bytes: [u8; 4] = random_bytes();
     let ri_key_id = i32::from_be_bytes(key_id_bytes) & 0x7FFF_FFFF;
     let refresh_x100 = (plan.display.refresh_hz * 100.0).round() as u32;
+    let (rl_gamepad, _) = nightjar_policy::controller::resolve_emulated_controller(
+        &settings.emulated_controller,
+        plan.info.capabilities.has(Feature::GamepadOverride),
+    );
     let mut request = LaunchRequest {
         app_id: plan.app.id,
         app_uuid: plan.app.uuid.clone(),
@@ -77,6 +81,10 @@ pub(crate) fn connect(
         rtx_hdr: settings.rtx_hdr,
         rtx_video: settings.rtx_video,
         hdr_static_only: settings.hdr_format.static_metadata_only(),
+        gamepad: (role != AppRole::RemoteMonitor)
+            .then_some(rl_gamepad)
+            .flatten()
+            .map(str::to_owned),
         // Asked only of a host that follows a game's start, for a stream with a picture; its own
         // setting decides whether the stream's DESCRIBE offers the curtain. Dual screen's second
         // screen shows the same start without one: the curtain is the main screen's.
@@ -114,6 +122,14 @@ pub(crate) fn connect(
         check_resume(plan.join, plan.info.paired, running, offered, || {
             client.stream_move()
         })?;
+        let (rl_gamepad, _) = nightjar_policy::controller::resolve_emulated_controller(
+            &settings.emulated_controller,
+            plan.info.capabilities.has(Feature::GamepadOverride),
+        );
+        request.gamepad = (role != AppRole::RemoteMonitor)
+            .then_some(rl_gamepad)
+            .flatten()
+            .map(str::to_owned);
     }
     let scm = plan
         .info

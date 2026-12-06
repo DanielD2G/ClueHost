@@ -136,6 +136,9 @@ pub struct Settings {
     /// "Controllers" A player each: every controller is its own player; off sends them all as
     /// player 1. Kept while `controllers` is off. On by default, as before it was a choice.
     pub multi_controller: bool,
+    /// Layered emulated controller override (`"auto"`, `"xbox"`, `"playstation"`, `"nintendo"`,
+    /// `"steam"`, or a Rubylight-specific `rlGamepad` token such as `"vhf_xbox_one"`).
+    pub emulated_controller: String,
     /// Nintendo layout: swap A/B and X/Y.
     pub swap_face_buttons: bool,
     pub controller_motion: bool,
