@@ -12,6 +12,51 @@ use rubylight_protocol::clipboard_sync::{
     validate_relative_path,
 };
 
+/// Whether a `text/uri-list` payload names at least one local `file:` URI; web URLs do not count.
+pub fn names_local_files(uri_list: &str) -> bool {
+    uri_list
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .any(|line| {
+            line.get(..5)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+        })
+}
+
+/// File-related MIME type advertised in a newline-delimited `wl-paste --list-types` response.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WaylandFileMime {
+    None,
+    GnomeCopiedFiles,
+    UriList,
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn classify_wayland_mime_list(list: &str) -> WaylandFileMime {
+    let mut has_uri_list = false;
+    for line in list.lines().map(str::trim) {
+        if line.eq_ignore_ascii_case("x-special/gnome-copied-files") {
+            return WaylandFileMime::GnomeCopiedFiles;
+        }
+        if line.eq_ignore_ascii_case("text/uri-list") {
+            has_uri_list = true;
+        }
+    }
+    if has_uri_list {
+        WaylandFileMime::UriList
+    } else {
+        WaylandFileMime::None
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn parse_macos_has_files_output(output: &str) -> bool {
+    let trimmed = output.trim();
+    trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+}
+
 /// Parses a `text/uri-list` payload into local filesystem paths, ignoring comments and
 /// non-`file://` URLs and percent-decoding UTF-8 segments.
 pub fn parse_file_uri_list(uri_list: &str) -> Vec<PathBuf> {
@@ -132,6 +177,20 @@ pub fn configure_wayland_data_control() {
         // SDL3 Wayland backend natively binds `zwlr_data_control_manager_v1` /
         // `ext_data_control_manager_v1` when available; log so diagnostics show it.
         eprintln!("nightjar: clipboard sync: Wayland data-control active");
+    }
+}
+
+/// Whether the OS clipboard currently holds local file references on Linux (SDL + Wayland
+/// `wl-paste`) or macOS (SDL + `NSPasteboard` Finder URLs).
+#[cfg(not(windows))]
+pub fn has_os_files() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        has_linux_files()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        has_macos_files()
     }
 }
 
@@ -363,35 +422,103 @@ pub(crate) fn decode_dropfiles(bytes: &[u8]) -> Result<Vec<PathBuf>, String> {
 }
 
 #[cfg(target_os = "linux")]
-fn read_linux_files() -> Result<Vec<PathBuf>, String> {
+fn has_linux_files() -> bool {
     use sdl3_sys::everything::*;
     // SAFETY: NUL-terminated MIME types; SDL buffer freed with `SDL_free`.
     unsafe {
+        if SDL_HasClipboardData(c"x-special/gnome-copied-files".as_ptr()) {
+            return true;
+        }
         if SDL_HasClipboardData(c"text/uri-list".as_ptr()) {
             let mut size = 0;
             let data = SDL_GetClipboardData(c"text/uri-list".as_ptr(), &mut size);
-            if !data.is_null() {
-                let text =
-                    String::from_utf8_lossy(std::slice::from_raw_parts(data.cast::<u8>(), size))
-                        .into_owned();
-                SDL_free(data);
-                return Ok(parse_file_uri_list(&text));
+            if data.is_null() {
+                eprintln!(
+                    "nightjar: clipboard sync: could not read the clipboard's files, keeping them: {}",
+                    crate::sdl::error()
+                );
+                return true;
             }
+            let list = String::from_utf8_lossy(std::slice::from_raw_parts(data.cast::<u8>(), size))
+                .into_owned();
+            SDL_free(data);
+            return names_local_files(&list);
         }
     }
-    // Wayland data-control fallback (`wl-paste --type text/uri-list`) when SDL lacks focus.
+    // Wayland data-control fallback when SDL lacks focus and cannot see the clipboard offer.
     if should_enable_wayland_data_control(
         std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
         std::env::var("NIGHTJAR_WAYLAND_DATA_CONTROL")
             .ok()
             .as_deref(),
-    ) && let Ok(output) = std::process::Command::new("wl-paste")
-        .args(["--no-newline", "--type", "text/uri-list"])
+    ) && let Ok(types) = std::process::Command::new("wl-paste")
+        .arg("--list-types")
         .output()
-        && output.status.success()
+        && types.status.success()
     {
-        let text = String::from_utf8_lossy(&output.stdout);
-        return Ok(parse_file_uri_list(&text));
+        let list = String::from_utf8_lossy(&types.stdout);
+        match classify_wayland_mime_list(&list) {
+            WaylandFileMime::GnomeCopiedFiles => return true,
+            WaylandFileMime::UriList => {
+                if let Ok(output) = std::process::Command::new("wl-paste")
+                    .args(["--no-newline", "--type", "text/uri-list"])
+                    .output()
+                    && output.status.success()
+                {
+                    let text = String::from_utf8_lossy(&output.stdout);
+                    return names_local_files(&text);
+                }
+            }
+            WaylandFileMime::None => {}
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_files() -> Result<Vec<PathBuf>, String> {
+    use sdl3_sys::everything::*;
+    // SAFETY: NUL-terminated MIME types; SDL buffer freed with `SDL_free`.
+    unsafe {
+        for mime in [c"text/uri-list", c"x-special/gnome-copied-files"] {
+            if SDL_HasClipboardData(mime.as_ptr()) {
+                let mut size = 0;
+                let data = SDL_GetClipboardData(mime.as_ptr(), &mut size);
+                if !data.is_null() {
+                    let text = String::from_utf8_lossy(std::slice::from_raw_parts(
+                        data.cast::<u8>(),
+                        size,
+                    ))
+                    .into_owned();
+                    SDL_free(data);
+                    let paths = parse_file_uri_list(&text);
+                    if !paths.is_empty() {
+                        return Ok(paths);
+                    }
+                }
+            }
+        }
+    }
+    // Wayland data-control fallback (`wl-paste`) when SDL lacks focus.
+    if should_enable_wayland_data_control(
+        std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+        std::env::var("NIGHTJAR_WAYLAND_DATA_CONTROL")
+            .ok()
+            .as_deref(),
+    ) {
+        for mime in ["text/uri-list", "x-special/gnome-copied-files"] {
+            if let Ok(output) = std::process::Command::new("wl-paste")
+                .args(["--no-newline", "--type", mime])
+                .output()
+                && output.status.success()
+            {
+                let text = String::from_utf8_lossy(&output.stdout);
+                let paths = parse_file_uri_list(&text);
+                if !paths.is_empty() {
+                    return Ok(paths);
+                }
+            }
+        }
     }
     Ok(Vec::new())
 }
@@ -467,6 +594,55 @@ fn write_linux_files(paths: &[PathBuf]) -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn has_macos_files() -> bool {
+    use sdl3_sys::everything::*;
+    // SAFETY: NUL-terminated UTI / MIME names; SDL buffer freed with `SDL_free`.
+    unsafe {
+        if SDL_HasClipboardData(c"public.file-url".as_ptr())
+            || SDL_HasClipboardData(c"NSFilenamesPboardType".as_ptr())
+        {
+            return true;
+        }
+        if SDL_HasClipboardData(c"text/uri-list".as_ptr()) {
+            let mut size = 0;
+            let data = SDL_GetClipboardData(c"text/uri-list".as_ptr(), &mut size);
+            if data.is_null() {
+                eprintln!(
+                    "nightjar: clipboard sync: could not read the clipboard's files, keeping them: {}",
+                    crate::sdl::error()
+                );
+                return true;
+            }
+            let list = String::from_utf8_lossy(std::slice::from_raw_parts(data.cast::<u8>(), size))
+                .into_owned();
+            SDL_free(data);
+            if names_local_files(&list) {
+                return true;
+            }
+        }
+    }
+    // Finder populates `NSPasteboard` with `NSURL` file objects (`public.file-url`), which SDL3's
+    // MIME query may not surface; check `NSPasteboard` directly to match `read_macos_files()`.
+    const HAS_FILES_SCRIPT: &str = r#"use framework "AppKit"
+set pb to current application's NSPasteboard's generalPasteboard()
+set classes to current application's NSArray's arrayWithObject:(current application's NSURL's |class|())
+set opts to current application's NSDictionary's dictionaryWithObject:(true) forKey:(current application's NSPasteboardURLReadingFileURLsOnlyKey)
+if (pb's canReadObjectForClasses:classes options:opts) as boolean then
+    return "1"
+end if
+return "0""#;
+    if let Ok(output) = std::process::Command::new("osascript")
+        .args(["-e", HAS_FILES_SCRIPT])
+        .output()
+        && output.status.success()
+    {
+        let text = String::from_utf8_lossy(&output.stdout);
+        return parse_macos_has_files_output(&text);
+    }
+    false
 }
 
 #[cfg(target_os = "macos")]
@@ -715,6 +891,62 @@ fn walk_dir(
     Ok(())
 }
 
+static STAGING_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn random_hex_16() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut h = RandomState::new().build_hasher();
+    h.write_u64(
+        std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64),
+    );
+    let mut out = String::with_capacity(16);
+    for b in h.finish().to_le_bytes() {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    out
+}
+
+fn create_private_dir(path: &Path) -> Result<(), std::io::Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(path)
+    }
+}
+
+fn verify_staging_dir(path: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if is_symlink_or_reparse(&meta) {
+        return Err("staging directory cannot be a symlink".into());
+    }
+    if !meta.is_dir() {
+        return Err("staging path is not a directory".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: `geteuid` is always safe and returns the effective UID of this process.
+        let uid = unsafe { libc::geteuid() };
+        if meta.uid() != uid {
+            return Err("staging directory is owned by another user".into());
+        }
+        if (meta.mode() & 0o077) != 0 {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// RAII temp-staging directory on Nightjar Desktop for host-copied files.
 pub struct ClientStagingGuard {
     dir: PathBuf,
@@ -725,25 +957,94 @@ impl ClientStagingGuard {
         if !is_hex_id(offer_id, 16, 128) {
             return Err("invalid offer id".into());
         }
-        let dir = std::env::temp_dir()
-            .join("nightjar-clipboard-files")
-            .join(offer_id);
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        let base_name = {
+            // SAFETY: `geteuid` is always safe and returns the effective UID of this process.
+            let uid = unsafe { libc::geteuid() };
+            format!("nightjar-clipboard-files-{uid}")
+        };
+        #[cfg(not(unix))]
+        let base_name = "nightjar-clipboard-files".to_owned();
+        let base = std::env::temp_dir().join(base_name);
+        match create_private_dir(&base) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        verify_staging_dir(&base)?;
+
+        // Unique per-staging nonce prevents dropping a replaced guard for the same `offer_id`
+        // from deleting freshly downloaded files, and prevents pre-created path collisions.
+        let seq = STAGING_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let leaf = format!("{offer_id}-{}-{seq}-{}", std::process::id(), random_hex_16());
+        let dir = base.join(leaf);
+        create_private_dir(&dir).map_err(|e| e.to_string())?;
+        verify_staging_dir(&dir)?;
         Ok(Self { dir })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     pub fn safe_join(&self, rel: &str) -> Result<PathBuf, String> {
         if !validate_relative_path(rel) {
             return Err(format!("unsafe relative path: {rel}"));
         }
+        verify_staging_dir(&self.dir)?;
         let mut p = self.dir.clone();
         for seg in rel.split('/') {
             p.push(seg);
+            match fs::symlink_metadata(&p) {
+                Ok(meta) if is_symlink_or_reparse(&meta) => {
+                    return Err("symlink component in staging path".into());
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
         }
         if !p.starts_with(&self.dir) {
             return Err("path escaped staging root".into());
         }
         Ok(p)
+    }
+
+    /// Creates a relative directory inside the staging root (`0o700` on Unix) while rejecting
+    /// symlink or reparse components.
+    pub fn create_dir(&self, rel: &str) -> Result<PathBuf, String> {
+        if !validate_relative_path(rel) {
+            return Err(format!("unsafe relative path: {rel}"));
+        }
+        verify_staging_dir(&self.dir)?;
+        let mut p = self.dir.clone();
+        for seg in rel.split('/') {
+            p.push(seg);
+            match create_private_dir(&p) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            verify_staging_dir(&p)?;
+        }
+        Ok(p)
+    }
+
+    /// Creates a brand-new regular file inside the staging root (`0o600` + `O_NOFOLLOW` on Unix)
+    /// while refusing any symlink or reparse components.
+    pub fn create_file(&self, rel: &str) -> Result<fs::File, String> {
+        let dest = self.safe_join(rel)?;
+        if let Some((parent_rel, _)) = rel.rsplit_once('/') {
+            self.create_dir(parent_rel)?;
+        }
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        opts.open(&dest).map_err(|e| e.to_string())
     }
 
     pub fn top_level_paths(&self, offer: &FileOffer) -> Result<Vec<PathBuf>, String> {
@@ -830,5 +1131,78 @@ mod tests {
             assert!(ok.exists());
         }
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn re_receiving_same_offer_id_uses_distinct_staging_dirs_and_preserves_new_files() {
+        let id = "abcdef0123456789abcdef0123456789";
+        let first = ClientStagingGuard::create(id).unwrap();
+        let second = ClientStagingGuard::create(id).unwrap();
+        assert_ne!(first.dir(), second.dir());
+
+        let first_dir = first.dir().to_path_buf();
+        let second_file = second.safe_join("sub/report.txt").unwrap();
+        {
+            use std::io::Write;
+            let mut f = second.create_file("sub/report.txt").unwrap();
+            f.write_all(b"fresh").unwrap();
+        }
+        assert!(second_file.exists());
+
+        // Dropping the old guard for the same offer_id must NOT delete the new guard's files.
+        drop(first);
+        assert!(!first_dir.exists());
+        assert!(second_file.exists());
+        assert_eq!(fs::read(&second_file).unwrap(), b"fresh");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let dir_mode = fs::symlink_metadata(second.dir()).unwrap().mode() & 0o777;
+            let sub_mode = fs::symlink_metadata(second.dir().join("sub"))
+                .unwrap()
+                .mode()
+                & 0o777;
+            let file_mode = fs::symlink_metadata(&second_file).unwrap().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(sub_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+
+            // Symlink component inside staging must be rejected by safe_join, create_dir, and create_file.
+            let link_path = second.dir().join("link_dir");
+            std::os::unix::fs::symlink(std::env::temp_dir(), &link_path).unwrap();
+            assert!(second.safe_join("link_dir/escape.txt").is_err());
+            assert!(second.create_dir("link_dir/nested").is_err());
+            assert!(second.create_file("link_dir/escape.txt").is_err());
+        }
+    }
+
+    #[test]
+    fn wayland_mime_classification_and_macos_pasteboard_probe_parsing() {
+        assert_eq!(
+            classify_wayland_mime_list("text/plain\nx-special/gnome-copied-files\ntext/uri-list\n"),
+            WaylandFileMime::GnomeCopiedFiles
+        );
+        assert_eq!(
+            classify_wayland_mime_list("text/plain;charset=utf-8\nTEXT/URI-LIST\n"),
+            WaylandFileMime::UriList
+        );
+        assert_eq!(
+            classify_wayland_mime_list("text/plain\nimage/png\n"),
+            WaylandFileMime::None
+        );
+        assert_eq!(classify_wayland_mime_list(""), WaylandFileMime::None);
+
+        assert!(parse_macos_has_files_output("1\n"));
+        assert!(parse_macos_has_files_output("true\n"));
+        assert!(!parse_macos_has_files_output("0\n"));
+        assert!(!parse_macos_has_files_output("false\n"));
+        assert!(!parse_macos_has_files_output(""));
+
+        // `x-special/gnome-copied-files` carries a `copy`/`cut` header line before `file://` URIs.
+        assert_eq!(
+            parse_file_uri_list("copy\nfile:///home/deck/report%201.pdf\n"),
+            vec![PathBuf::from("/home/deck/report 1.pdf")]
+        );
     }
 }

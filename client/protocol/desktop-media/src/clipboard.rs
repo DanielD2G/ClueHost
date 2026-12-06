@@ -78,26 +78,39 @@ pub fn to_png(local: Local) -> Result<Vec<u8>, String> {
     }
 }
 
-/// `png` from the PC, as the clipboard here takes it.
+/// `png` from the PC, as the clipboard here takes it. Enforces `png_size` before decoding.
 pub fn from_png(png: &[u8]) -> Result<Prepared, String> {
-    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
-    if cfg!(windows) {
-        Ok(Prepared {
+    prepare_png_with_hash(png).map(|(prepared, _)| prepared)
+}
+
+/// Validates `png` against the host byte/dimension/pixel limits (`png_size`), decodes it once
+/// into RGBA8, and returns both the platform-ready clipboard image and its canonical RGBA pixel
+/// hash so live clipboard sync never double-decodes PNGs.
+pub fn prepare_png_with_hash(png: &[u8]) -> Result<(Prepared, u64), String> {
+    nightjar_core::http::png_size(png).map_err(|e| e.to_string())?;
+    let rgba = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?
+        .to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let hash = rubylight_protocol::clipboard_sync::content_hash_rgba(w, h, rgba.as_raw());
+    let prepared = if cfg!(windows) {
+        Prepared {
             mime: WRITE_TYPE,
-            data: bmp_v5(&image.to_rgba8()),
-        })
+            data: bmp_v5(&rgba),
+        }
     } else {
-        Ok(Prepared {
+        Prepared {
             mime: WRITE_TYPE,
             data: png.to_vec(),
-        })
-    }
+        }
+    };
+    Ok((prepared, hash))
 }
 
 /// Canonical FNV-1a hash of a PNG's decoded RGBA8 pixels, used for platform-independent
-/// echo suppression across Windows DIB / PNG re-encodes.
+/// echo suppression across Windows DIB / PNG re-encodes. Enforces `png_size` before decoding.
 pub fn png_pixel_hash(png: &[u8]) -> Option<u64> {
+    nightjar_core::http::png_size(png).ok()?;
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .ok()?
         .to_rgba8();
@@ -643,6 +656,24 @@ mod tests {
     fn broken_images_fail_loudly() {
         assert!(to_png(Local::Bmp(b"BM broken".to_vec())).is_err());
         assert!(from_png(b"\x89PNG\r\n\x1a\n broken").is_err());
+    }
+
+    #[test]
+    fn prepare_png_with_hash_matches_pixel_hash_and_rejects_oversized_headers() {
+        let png = encode_png(&picture()).unwrap();
+        let (prepared, hash) = prepare_png_with_hash(&png).unwrap();
+        assert_eq!(prepared.mime, WRITE_TYPE);
+        assert_eq!(Some(hash), png_pixel_hash(&png));
+
+        // Oversized IHDR dimensions (20000x20000 PNG bomb header) must be rejected before decode.
+        let mut bomb = nightjar_core::http::PNG_SIGNATURE.to_vec();
+        bomb.extend_from_slice(b"\0\0\0\x0dIHDR");
+        bomb.extend_from_slice(&20_000u32.to_be_bytes());
+        bomb.extend_from_slice(&20_000u32.to_be_bytes());
+        bomb.extend_from_slice(&[8, 6, 0, 0, 0]);
+        assert!(prepare_png_with_hash(&bomb).is_err());
+        assert!(from_png(&bomb).is_err());
+        assert_eq!(png_pixel_hash(&bomb), None);
     }
 
     #[test]

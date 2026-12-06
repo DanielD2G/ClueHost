@@ -727,11 +727,30 @@ impl Streaming {
                                 blob_ref,
                                 companion_text,
                             } => match client.download_clipboard_blob(&blob_ref.id) {
-                                Ok((mime, data)) => clipboard_sync::AsyncDone::BlobDownloaded {
-                                    mime,
-                                    data,
-                                    companion_text,
-                                },
+                                Ok((mime, data)) => {
+                                    if mime == rubylight_protocol::clipboard_sync::MIME_PNG {
+                                        match crate::clipboard::prepare_png_with_hash(&data) {
+                                            Ok((prepared, hash)) => {
+                                                clipboard_sync::AsyncDone::BlobDownloaded {
+                                                    mime,
+                                                    data,
+                                                    prepared: Some((prepared, hash)),
+                                                    companion_text,
+                                                }
+                                            }
+                                            Err(e) => clipboard_sync::AsyncDone::Failed(format!(
+                                                "decode downloaded image: {e}"
+                                            )),
+                                        }
+                                    } else {
+                                        clipboard_sync::AsyncDone::BlobDownloaded {
+                                            mime,
+                                            data,
+                                            prepared: None,
+                                            companion_text,
+                                        }
+                                    }
+                                }
                                 Err(e) => clipboard_sync::AsyncDone::Failed(format!("download blob: {e}")),
                             },
                             clipboard_sync::AsyncAction::DownloadFiles { offer } => {

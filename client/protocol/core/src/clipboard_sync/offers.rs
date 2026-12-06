@@ -376,7 +376,7 @@ pub fn is_hex_id(id: &str, min_len: usize, max_len: usize) -> bool {
     (min_len..=max_len).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn is_safe_id(id: &str, min_len: usize, max_len: usize) -> bool {
+pub fn is_safe_id(id: &str, min_len: usize, max_len: usize) -> bool {
     (min_len..=max_len).contains(&id.len())
         && id
             .bytes()
@@ -542,7 +542,26 @@ impl<'a> Parser<'a> {
                             let hex = self.src.get(self.pos..self.pos + 4)?;
                             self.pos += 4;
                             let code = u16::from_str_radix(hex, 16).ok()?;
-                            let c = char::from_u32(u32::from(code))?;
+                            let c = if (0xD800..=0xDBFF).contains(&code) {
+                                let low_esc = self.src.get(self.pos..self.pos + 6)?;
+                                if !low_esc.starts_with("\\u") {
+                                    return None;
+                                }
+                                let low_hex = low_esc.get(2..6)?;
+                                self.pos += 6;
+                                let low = u16::from_str_radix(low_hex, 16).ok()?;
+                                if !(0xDC00..=0xDFFF).contains(&low) {
+                                    return None;
+                                }
+                                let cp = 0x10000
+                                    + ((u32::from(code) - 0xD800) << 10)
+                                    + (u32::from(low) - 0xDC00);
+                                char::from_u32(cp)?
+                            } else if (0xDC00..=0xDFFF).contains(&code) {
+                                return None;
+                            } else {
+                                char::from_u32(u32::from(code))?
+                            };
                             out.push(c);
                         }
                         _ => return None,

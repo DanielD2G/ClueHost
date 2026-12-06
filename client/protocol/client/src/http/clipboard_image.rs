@@ -152,6 +152,14 @@ fn write_answer(response: transport::Response) -> Result<(), ImageClipboardError
     }
 }
 
+/// Validates an out-of-band clipboard blob id using the same safe-ID rule as `BlobRef::is_valid()`.
+fn validate_clipboard_blob_id(id: &str) -> Result<(), ImageClipboardError> {
+    if !rubylight_protocol::clipboard_sync::is_safe_id(id, 1, 128) {
+        return Err(Error::Malformed("invalid clipboard blob id".into()).into());
+    }
+    Ok(())
+}
+
 impl HostClient {
     fn clipboard_image_request(&self, png: Option<&[u8]>) -> Result<transport::Response, Error> {
         let target = self.url_target("actions/clipboard", Some("type=png"));
@@ -244,9 +252,7 @@ impl HostClient {
         &self,
         id: &str,
     ) -> Result<(String, Vec<u8>), ImageClipboardError> {
-        if !rubylight_protocol::clipboard_sync::is_hex_id(id, 1, 128) {
-            return Err(Error::Malformed("invalid clipboard blob id".into()).into());
-        }
+        validate_clipboard_blob_id(id)?;
         let path = format!("api/v1/clipboard/blob/{id}");
         let target = self.url_target(&path, None);
         let request = Request {
@@ -769,5 +775,47 @@ mod tests {
             write_answer(response(200, Some("application/xml"), b"<root/>".to_vec())),
             Err(ImageClipboardError::Host(Error::Malformed(_)))
         ));
+    }
+
+    #[test]
+    fn download_clipboard_blob_id_validation_matches_blob_ref_is_valid() {
+        for valid in [
+            "a",
+            "0123456789abcdef",
+            "blob_123-XYZ",
+            "sunshine-blob_ID-42",
+        ] {
+            let blob = rubylight_protocol::clipboard_sync::BlobRef {
+                id: valid.into(),
+                mime: rubylight_protocol::clipboard_sync::MIME_PNG.into(),
+                size: 128,
+            };
+            assert!(blob.is_valid(), "{valid}");
+            assert!(validate_clipboard_blob_id(valid).is_ok(), "{valid}");
+        }
+        let too_long = "a".repeat(129);
+        for invalid in [
+            "",
+            "../etc/passwd",
+            "a/b",
+            "a\\b",
+            "bad id",
+            "id?q=1",
+            too_long.as_str(),
+        ] {
+            let blob = rubylight_protocol::clipboard_sync::BlobRef {
+                id: invalid.into(),
+                mime: rubylight_protocol::clipboard_sync::MIME_PNG.into(),
+                size: 128,
+            };
+            assert!(!blob.is_valid(), "{invalid}");
+            assert!(
+                matches!(
+                    validate_clipboard_blob_id(invalid),
+                    Err(ImageClipboardError::Host(Error::Malformed(_)))
+                ),
+                "{invalid}"
+            );
+        }
     }
 }

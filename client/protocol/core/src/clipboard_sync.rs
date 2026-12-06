@@ -23,7 +23,7 @@ pub use offers::{
     BlobRef, DEFAULT_FILE_CHUNK_BYTES, FileChunkRequest, FileOffer, FileOfferEntry,
     INLINE_THRESHOLD_BYTES, MAX_BLOB_BYTES, MAX_CLIPBOARD_FILE_TOTAL_BYTES, MAX_CLIPBOARD_FILES,
     MAX_FILE_CHUNK_BYTES, MIME_FILE_OFFER, MIME_PNG, content_hash_bytes, content_hash_file_offer,
-    content_hash_rgba, content_hash_text, is_hex_id, validate_relative_path,
+    content_hash_rgba, content_hash_text, is_hex_id, is_safe_id, validate_relative_path,
 };
 
 /// Control-stream message type of both directions.
@@ -295,5 +295,31 @@ mod tests {
             content_hash_rgba(2, 1, &[1, 2, 3, 255, 4, 5, 6, 255]),
             content_hash_rgba(1, 2, &[1, 2, 3, 255, 4, 5, 6, 255])
         );
+    }
+
+    #[test]
+    fn json_unescape_handles_utf16_surrogate_pairs_and_rejects_lone_surrogates() {
+        let offer_id = "0123456789abcdef0123456789abcdef";
+        let valid_json = alloc::format!(
+            "{{\"version\":2,\"id\":\"{offer_id}\",\"type\":\"files\",\"source\":\"clipboard\",\"total_size\":5,\"expires_in\":3600,\"files\":[{{\"path\":\"notes_\\uD83D\\uDE00_\\u0041.txt\",\"size\":5,\"dir\":false,\"mtime\":0}}]}}"
+        );
+        let parsed = FileOffer::decode_json(valid_json.as_bytes()).unwrap();
+        assert_eq!(parsed.files[0].path, "notes_😀_A.txt");
+
+        // Lone high surrogate, high surrogate followed by non-low escape, and lone low surrogate must fail.
+        for bad_path in [
+            "lone_\\uD83D.txt",
+            "bad_pair_\\uD83D\\u0041.txt",
+            "lone_low_\\uDE00.txt",
+        ] {
+            let bad_json = alloc::format!(
+                "{{\"version\":2,\"id\":\"{offer_id}\",\"type\":\"files\",\"source\":\"clipboard\",\"total_size\":5,\"expires_in\":3600,\"files\":[{{\"path\":\"{bad_path}\",\"size\":5,\"dir\":false,\"mtime\":0}}]}}"
+            );
+            assert_eq!(
+                FileOffer::decode_json(bad_json.as_bytes()),
+                None,
+                "should reject {bad_path}"
+            );
+        }
     }
 }

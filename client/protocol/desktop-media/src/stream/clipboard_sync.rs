@@ -41,9 +41,28 @@ pub trait Clipboard {
     fn write_png(&mut self, _png: &[u8]) -> Result<(), String> {
         Err("image clipboard unsupported".into())
     }
+    /// Writes an already-decoded/prepared image onto the clipboard (avoids re-decoding PNGs).
+    fn write_prepared_png(
+        &mut self,
+        prepared: crate::clipboard::Prepared,
+        png: &[u8],
+    ) -> Result<(), String> {
+        let _ = prepared;
+        self.write_png(png)
+    }
     /// Atomically writes both UTF-8 text and a PNG image onto the clipboard.
     fn write_text_and_png(&mut self, text: &str, _png: &[u8]) -> Result<(), String> {
         self.set_text(text)
+    }
+    /// Atomically writes UTF-8 text and an already-decoded/prepared image onto the clipboard.
+    fn write_text_and_prepared_png(
+        &mut self,
+        text: &str,
+        prepared: crate::clipboard::Prepared,
+        png: &[u8],
+    ) -> Result<(), String> {
+        let _ = prepared;
+        self.write_text_and_png(text, png)
     }
     /// Reads local file paths currently on the OS clipboard.
     fn read_files(&self) -> Result<Vec<PathBuf>, String> {
@@ -53,19 +72,6 @@ pub trait Clipboard {
     fn write_files(&mut self, _paths: &[PathBuf]) -> Result<(), String> {
         Err("file clipboard unsupported".into())
     }
-}
-
-/// Whether a `text/uri-list` names a file here; web addresses do not count.
-#[cfg(any(not(windows), test))]
-fn names_local_files(uri_list: &str) -> bool {
-    uri_list
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.starts_with('#'))
-        .any(|line| {
-            line.get(..5)
-                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
-        })
 }
 
 /// SDL3 + native OS clipboard backend. Main thread.
@@ -98,29 +104,7 @@ impl Clipboard for Sdl {
 
     #[cfg(not(windows))]
     fn holds_files(&self) -> bool {
-        use sdl3_sys::everything::*;
-        // SAFETY: NUL-terminated MIME types; SDL returns a buffer of `size` bytes we free.
-        unsafe {
-            if SDL_HasClipboardData(c"x-special/gnome-copied-files".as_ptr()) {
-                return true;
-            }
-            if !SDL_HasClipboardData(c"text/uri-list".as_ptr()) {
-                return false;
-            }
-            let mut size = 0;
-            let data = SDL_GetClipboardData(c"text/uri-list".as_ptr(), &mut size);
-            if data.is_null() {
-                eprintln!(
-                    "nightjar: clipboard sync: could not read the clipboard's files, keeping them: {}",
-                    crate::sdl::error()
-                );
-                return true;
-            }
-            let list = String::from_utf8_lossy(std::slice::from_raw_parts(data.cast::<u8>(), size))
-                .into_owned();
-            SDL_free(data);
-            names_local_files(&list)
-        }
+        crate::clipboard_files::has_os_files()
     }
 
     fn text(&self) -> Result<String, String> {
@@ -165,8 +149,25 @@ impl Clipboard for Sdl {
         crate::clipboard::write(prepared)
     }
 
+    fn write_prepared_png(
+        &mut self,
+        prepared: crate::clipboard::Prepared,
+        _png: &[u8],
+    ) -> Result<(), String> {
+        crate::clipboard::write(prepared)
+    }
+
     fn write_text_and_png(&mut self, text: &str, png: &[u8]) -> Result<(), String> {
         let prepared = crate::clipboard::from_png(png)?;
+        crate::clipboard::write_text_and_image(text, prepared)
+    }
+
+    fn write_text_and_prepared_png(
+        &mut self,
+        text: &str,
+        prepared: crate::clipboard::Prepared,
+        _png: &[u8],
+    ) -> Result<(), String> {
         crate::clipboard::write_text_and_image(text, prepared)
     }
 
@@ -215,6 +216,8 @@ pub enum AsyncDone {
     BlobDownloaded {
         mime: String,
         data: Vec<u8>,
+        /// Pre-validated and decoded PNG + pixel hash produced off the SDL main thread.
+        prepared: Option<(crate::clipboard::Prepared, u64)>,
         companion_text: Option<String>,
     },
     FilesDownloaded {
@@ -545,12 +548,26 @@ impl<C: Clipboard> Sync<C> {
                 };
             }
             Received::Apply(ClipboardItem::Png(png)) => {
-                if let Some(h) = crate::clipboard::png_pixel_hash(&png) {
-                    self.rules.record_content_hash(h, now);
-                    self.last_pixel_hash = Some(h);
-                }
+                let (prepared, pixel_hash) = match crate::clipboard::prepare_png_with_hash(&png) {
+                    Ok(ready) => ready,
+                    Err(error) => {
+                        eprintln!(
+                            "nightjar: clipboard sync: rejected inline PNG from PC: {error}"
+                        );
+                        let toast = self.tell(
+                            TOLD_REFUSED,
+                            tr("Clipboard sync could not use a copy from the PC."),
+                        );
+                        return Step {
+                            toast,
+                            ..Step::default()
+                        };
+                    }
+                };
+                self.rules.record_content_hash(pixel_hash, now);
+                self.last_pixel_hash = Some(pixel_hash);
                 self.staging = None;
-                return match self.clipboard.write_png(&png) {
+                return match self.clipboard.write_prepared_png(prepared, &png) {
                     Ok(()) => Step::default(),
                     Err(error) => {
                         eprintln!(
@@ -568,14 +585,31 @@ impl<C: Clipboard> Sync<C> {
                 };
             }
             Received::Apply(ClipboardItem::TextAndPng { text, png }) => {
+                let (prepared, pixel_hash) = match crate::clipboard::prepare_png_with_hash(&png) {
+                    Ok(ready) => ready,
+                    Err(error) => {
+                        eprintln!(
+                            "nightjar: clipboard sync: rejected inline compound PNG from PC: {error}"
+                        );
+                        let toast = self.tell(
+                            TOLD_REFUSED,
+                            tr("Clipboard sync could not use a copy from the PC."),
+                        );
+                        return Step {
+                            toast,
+                            ..Step::default()
+                        };
+                    }
+                };
                 self.rules
                     .record_content_hash(content_hash_text(&text), now);
-                if let Some(h) = crate::clipboard::png_pixel_hash(&png) {
-                    self.rules.record_content_hash(h, now);
-                    self.last_pixel_hash = Some(h);
-                }
+                self.rules.record_content_hash(pixel_hash, now);
+                self.last_pixel_hash = Some(pixel_hash);
                 self.staging = None;
-                return match self.clipboard.write_text_and_png(&text, &png) {
+                return match self
+                    .clipboard
+                    .write_text_and_prepared_png(&text, prepared, &png)
+                {
                     Ok(()) => Step::default(),
                     Err(error) => {
                         eprintln!(
@@ -710,6 +744,7 @@ impl<C: Clipboard> Sync<C> {
             AsyncDone::BlobDownloaded {
                 mime,
                 data,
+                prepared,
                 companion_text,
             } => {
                 if mime == MIME_FILE_OFFER {
@@ -726,17 +761,28 @@ impl<C: Clipboard> Sync<C> {
                 if mime != MIME_PNG {
                     return Step::default();
                 }
-                if let Some(h) = crate::clipboard::png_pixel_hash(&data) {
-                    self.rules.record_content_hash(h, now);
-                    self.last_pixel_hash = Some(h);
-                }
+                let (prepared, pixel_hash) = match prepared {
+                    Some(ready) => ready,
+                    None => match crate::clipboard::prepare_png_with_hash(&data) {
+                        Ok(ready) => ready,
+                        Err(error) => {
+                            eprintln!(
+                                "nightjar: clipboard sync: rejected downloaded image: {error}"
+                            );
+                            return Step::default();
+                        }
+                    },
+                };
+                self.rules.record_content_hash(pixel_hash, now);
+                self.last_pixel_hash = Some(pixel_hash);
                 self.staging = None;
                 let res = if let Some(text) = companion_text {
                     self.rules
                         .record_content_hash(content_hash_text(&text), now);
-                    self.clipboard.write_text_and_png(&text, &data)
+                    self.clipboard
+                        .write_text_and_prepared_png(&text, prepared, &data)
                 } else {
-                    self.clipboard.write_png(&data)
+                    self.clipboard.write_prepared_png(prepared, &data)
                 };
                 if let Err(error) = res {
                     eprintln!(
@@ -795,14 +841,10 @@ pub fn download_offer_to_staging(
     }
     let staging = ClientStagingGuard::create(&offer.id)?;
     for (index, entry) in offer.files.iter().enumerate() {
-        let dest = staging.safe_join(&entry.path)?;
         if entry.dir {
-            std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+            staging.create_dir(&entry.path)?;
         } else {
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            let mut file = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+            let mut file = staging.create_file(&entry.path)?;
             let written = client
                 .download_clipboard_file_to_writer(&offer.id, index, entry.size, &mut file)
                 .map_err(|e| e.to_string())?;
@@ -848,6 +890,7 @@ pub fn read_file_chunk(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clipboard_files::names_local_files;
     use rubylight_protocol::clipboard_sync::{
         KIND_FILE_CHUNK_REQ, KIND_FILES, KIND_PNG, KIND_REF, KIND_TEXT, MAX_PAYLOAD_BYTES,
     };
@@ -1269,5 +1312,65 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inline_png_enforces_png_size_limits_and_same_offer_staging_replacement_keeps_new_files() {
+        let mut fake = Fake::default();
+        let (mut sync, _) = Sync::start_with_caps(&mut fake, true, true, true);
+        let now = Instant::now();
+
+        // Inline PNG claiming 20000x20000 dimensions must be refused before decoding/writing.
+        let mut bomb = nightjar_core::http::PNG_SIGNATURE.to_vec();
+        bomb.extend_from_slice(b"\0\0\0\x0dIHDR");
+        bomb.extend_from_slice(&20_000u32.to_be_bytes());
+        bomb.extend_from_slice(&20_000u32.to_be_bytes());
+        bomb.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let refused = sync.received(
+            Frame {
+                kind: KIND_PNG,
+                token: 77,
+                payload: bomb,
+            },
+            now,
+        );
+        assert!(refused.toast.is_some());
+        assert_eq!(sync.clipboard.image_writes, 0);
+
+        // Re-receiving the same offer_id must NOT delete freshly downloaded files on Drop.
+        let offer_id = "0123456789abcdef0123456789abcdef";
+        let staging1 = ClientStagingGuard::create(offer_id).unwrap();
+        let file1 = staging1.safe_join("a.txt").unwrap();
+        {
+            use std::io::Write;
+            staging1.create_file("a.txt").unwrap().write_all(b"v1").unwrap();
+        }
+        sync.async_done(
+            AsyncDone::FilesDownloaded {
+                staging: staging1,
+                paths: vec![file1.clone()],
+                offer_hash: 1,
+            },
+            now,
+        );
+        assert!(file1.exists());
+
+        let staging2 = ClientStagingGuard::create(offer_id).unwrap();
+        let file2 = staging2.safe_join("a.txt").unwrap();
+        {
+            use std::io::Write;
+            staging2.create_file("a.txt").unwrap().write_all(b"v2").unwrap();
+        }
+        sync.async_done(
+            AsyncDone::FilesDownloaded {
+                staging: staging2,
+                paths: vec![file2.clone()],
+                offer_hash: 2,
+            },
+            now,
+        );
+        assert!(!file1.exists(), "old staging dir should be cleaned up");
+        assert!(file2.exists(), "new staging dir must remain intact");
+        assert_eq!(std::fs::read(&file2).unwrap(), b"v2");
     }
 }
