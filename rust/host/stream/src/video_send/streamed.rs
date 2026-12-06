@@ -29,6 +29,7 @@ pub(super) struct Start {
     pub claim: Option<Claim>,
     pub timestamp: u32,
     pub capture_start_us: Option<u64>,
+    pub ltr_marked: bool,
     pub cap: Option<u64>,
     /// FEC blocks the stream thread planned the frame for: the encoder's
     /// slice delivery when the frame was submitted.
@@ -123,7 +124,7 @@ impl Streams {
             start.blocks,
             start.blocks.max(self.slices),
             cap,
-            s.frame_options(false, start.packetized)
+            s.frame_options(start.ltr_marked, start.packetized)
                 .with_capture_start(start.capture_start_us),
         ) {
             Ok(frame) => {

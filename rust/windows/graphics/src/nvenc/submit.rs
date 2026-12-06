@@ -264,6 +264,7 @@ impl Session {
             units: None,
             signal,
             measured,
+            hdr_metadata: self.hdr_metadata,
             _converted: texture,
         });
         if again.is_none() {

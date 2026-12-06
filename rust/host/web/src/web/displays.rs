@@ -212,7 +212,6 @@ fn stream_holds_displays(h: &Shared) -> bool {
 fn arrange_displays(h: &Shared, data: &Value) -> anyhow::Result<Value> {
     let request: ArrangeRequest =
         serde_json::from_value(data.clone()).context("invalid display arrangement request")?;
-    let journal_positions = !stream_holds_displays(h);
     arrange_displays_with(
         h,
         &request.displays,
@@ -223,6 +222,9 @@ fn arrange_displays(h: &Shared, data: &Value) -> anyhow::Result<Value> {
             })
         },
         |validated| {
+            // Sample after `h.launch_transition` is held by `arrange_displays_with` to avoid
+            // TOCTOU races against a stream launch starting or ending concurrently.
+            let journal_positions = !stream_holds_displays(h);
             butterpollo_win_io::input::on_input_desktop(|| {
                 let before = butterpollo_win_display::display::Snapshot::capture()
                     .context("failed to capture display snapshot before arranging")?;

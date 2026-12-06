@@ -267,7 +267,8 @@ impl Session {
                 },
                 "unlock output",
             )?;
-            let (encoded, idr) = result?;
+            let (mut encoded, idr) = result?;
+            encoder::ensure_static_hdr_frame(&self.stream, &pending.hdr_metadata, &mut encoded);
             if self.subframe {
                 self.subframe_traced = self.subframe_traced.saturating_add(1);
             }

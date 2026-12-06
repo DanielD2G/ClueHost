@@ -97,7 +97,9 @@ fn hdr_output_flags_and_submissions_respect_codec_api_and_sdr() -> Result<()> {
                         assert_eq!(buffer.metadata.is_some(), enabled);
                         assert_eq!(buffer.light.is_some(), enabled);
                     });
-                    assert_eq!(encoder.poll()?[0].idr, enabled);
+                    // PQ HDR forces an IDR on mid-stream static HDR10 changes even on API < 13.0
+                    // so software SEI/OBU splicing (`ensure_static_hdr_frame`) carries the update.
+                    assert_eq!(encoder.poll()?[0].idr, hdr);
                     drop(encoder);
                     assert_clean();
                 }

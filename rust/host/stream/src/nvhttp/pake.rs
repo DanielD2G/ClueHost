@@ -243,6 +243,17 @@ pub(super) async fn pake_start(
                     "pairing request limit reached",
                 );
             }
+            if pins
+                .values()
+                .filter(|pending| pairing::is_same_peer(pending.address, peer))
+                .count()
+                >= 2
+            {
+                return json_error(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "pairing request limit reached for this address",
+                );
+            }
             pins.insert(
                 pid.clone(),
                 PendingPin {
@@ -279,7 +290,7 @@ pub(super) async fn pake_start(
             let (title, text) = crate::state::pairing_notice(&name, peer);
             butterpollo_win_io::tray::notify_pairing(&pid, &title, &text);
         }
-        crate::state::maybe_show_pairing_popup(&h, &pid, &name, peer);
+        crate::state::maybe_show_pairing_popup(&h, &pid, &name, connection.peer);
         let response = tokio::time::timeout(SESSION_TTL, receiver).await;
         drop(guard);
         let Ok(Ok((pin, approved_name, permission, approver))) = response else {
@@ -371,12 +382,6 @@ pub(super) async fn pake_finish(
         return json_error(StatusCode::FORBIDDEN, "client certificate required");
     };
     let peer = connection.peer.ip().to_canonical();
-    if h.pake_sessions.lock().unwrap().locked_out(peer) {
-        return json_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many failed pairing attempts; try again later",
-        );
-    }
     let client_fp = cert_fingerprint_der(client_der);
     let confirm_bytes = match hex::decode(&req.client_confirm_hex) {
         Ok(bytes) if bytes.len() == CONFIRM_LEN => {
@@ -385,12 +390,23 @@ pub(super) async fn pake_finish(
         }
         _ => return json_error(StatusCode::BAD_REQUEST, "invalid client_confirm_hex"),
     };
-    let active = {
+    let (active, locked) = {
         let mut store = h.pake_sessions.lock().unwrap();
         store.expire();
-        store.sessions.remove(&req.session_id)
+        // Gate lockout only when no already-issued session exists: the 5th attempt's
+        // `/pake/start` incremented the counter to `PAKE_MAX_ATTEMPTS` before issuing
+        // `session_id`, so rejecting here would brick a valid 5th pairing.
+        let active = store.sessions.remove(&req.session_id);
+        let locked = active.is_none() && store.locked_out(peer);
+        (active, locked)
     };
     let Some(mut active) = active else {
+        if locked {
+            return json_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many failed pairing attempts; try again later",
+            );
+        }
         return json_error(StatusCode::NOT_FOUND, "unknown or expired SPAKE2 session");
     };
     if active.client_fp != client_fp || !pairing::is_same_peer(active.peer, peer) {
@@ -475,5 +491,167 @@ pub(super) async fn pake_finish(
         })
         .into_response(),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_crypto::spake2::ClientPairing;
+    use std::net::SocketAddr;
+
+    fn test_connection(peer: SocketAddr, client_der: Vec<u8>) -> Connection {
+        Connection {
+            peer,
+            local: "127.0.0.1:47984".parse().unwrap(),
+            certificate: Some(client_der),
+            tls: true,
+            second_screen: false,
+        }
+    }
+
+    fn set_otp(h: &Shared, pin: &str, passphrase: &str) {
+        h.otp.lock().unwrap().typed = Some(crate::state::OneTimePin {
+            pin: pin.into(),
+            passphrase: passphrase.into(),
+            device_name: "Test Client".into(),
+            created: Instant::now(),
+            misses: Default::default(),
+            permission: None,
+        });
+    }
+
+    fn otp_auth_hex(pin: &str, salt_hex: &str, passphrase: &str) -> String {
+        hex::encode(crypto::hash(
+            format!("{pin}{salt_hex}{passphrase}").as_bytes(),
+        ))
+    }
+
+    #[tokio::test]
+    async fn fifth_valid_pake_attempt_succeeds_after_four_failures() {
+        let f = crate::state::test_support::Fixture::new();
+        let client_id = crypto::Identity::generate().unwrap();
+        let client_fp = cert_fingerprint_der(&client_id.der);
+        let host_fp = identity_fingerprint(&f.host.identity);
+        let peer: SocketAddr = "192.168.1.50:54321".parse().unwrap();
+        let conn = test_connection(peer, client_id.der.clone());
+        let salt_hex = "0102030405060708090a0b0c0d0e0f10";
+
+        // Burn 4 failed SPAKE2 attempts (wrong PIN on client side -> /finish fails).
+        for attempt in 0..(PAKE_MAX_ATTEMPTS - 1) {
+            set_otp(&f.host, "1234", "pass");
+            let (_, client_msg) = ClientPairing::begin("9999", &client_fp, &host_fp).unwrap();
+            let start_resp = pake_start(
+                State(f.host.clone()),
+                Extension(conn.clone()),
+                Json(StartRequest {
+                    unique_id: format!("dev-{attempt}"),
+                    name: Some("Phone".into()),
+                    client_msg_hex: hex::encode(&client_msg),
+                    otp_auth: Some(otp_auth_hex("1234", salt_hex, "pass")),
+                    salt_hex: Some(salt_hex.into()),
+                }),
+            )
+            .await;
+            assert_eq!(start_resp.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(start_resp.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let started: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let session_id = started["session_id"].as_str().unwrap().to_owned();
+
+            let finish_resp = pake_finish(
+                State(f.host.clone()),
+                Extension(conn.clone()),
+                Json(FinishRequest {
+                    session_id,
+                    client_confirm_hex: hex::encode([0u8; CONFIRM_LEN]),
+                }),
+            )
+            .await;
+            assert_eq!(finish_resp.status(), StatusCode::FORBIDDEN);
+        }
+
+        // The 5th attempt with the right PIN must succeed instead of hitting 429 on /finish.
+        set_otp(&f.host, "4321", "pass");
+        let (client_pake, client_msg) = ClientPairing::begin("4321", &client_fp, &host_fp).unwrap();
+        let start_resp = pake_start(
+            State(f.host.clone()),
+            Extension(conn.clone()),
+            Json(StartRequest {
+                unique_id: "dev-final".into(),
+                name: Some("Phone".into()),
+                client_msg_hex: hex::encode(&client_msg),
+                otp_auth: Some(otp_auth_hex("4321", salt_hex, "pass")),
+                salt_hex: Some(salt_hex.into()),
+            }),
+        )
+        .await;
+        assert_eq!(start_resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(start_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let started: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let session_id = started["session_id"].as_str().unwrap().to_owned();
+        let host_msg = hex::decode(started["host_msg_hex"].as_str().unwrap()).unwrap();
+        let host_confirm = hex::decode(started["host_confirm_hex"].as_str().unwrap()).unwrap();
+        let client_confirm = client_pake.finish(&host_msg, &host_confirm).unwrap();
+
+        let finish_resp = pake_finish(
+            State(f.host.clone()),
+            Extension(conn.clone()),
+            Json(FinishRequest {
+                session_id,
+                client_confirm_hex: hex::encode(client_confirm),
+            }),
+        )
+        .await;
+        assert_eq!(finish_resp.status(), StatusCode::OK);
+        let finish_body = axum::body::to_bytes(finish_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let finished: serde_json::Value = serde_json::from_slice(&finish_body).unwrap();
+        assert_eq!(finished["paired"], serde_json::json!(true));
+        assert!(!f.host.pake_sessions.lock().unwrap().locked_out(peer.ip()));
+    }
+
+    #[tokio::test]
+    async fn pake_start_enforces_per_peer_pending_pin_cap() {
+        let f = crate::state::test_support::Fixture::new();
+        let client_id = crypto::Identity::generate().unwrap();
+        let client_fp = cert_fingerprint_der(&client_id.der);
+        let host_fp = identity_fingerprint(&f.host.identity);
+        let peer: SocketAddr = "192.168.1.60:55555".parse().unwrap();
+        let conn = test_connection(peer, client_id.der.clone());
+
+        // Pre-populate 2 pending PIN requests from the same peer.
+        for idx in 0..2 {
+            let (tx, _rx) = tokio::sync::oneshot::channel();
+            f.host.pins.lock().unwrap().insert(
+                format!("existing-{idx}"),
+                PendingPin {
+                    name: format!("Device {idx}"),
+                    certificate: "cert".into(),
+                    address: peer.ip(),
+                    created: Instant::now(),
+                    sender: tx,
+                },
+            );
+        }
+
+        let (_, client_msg) = ClientPairing::begin("1234", &client_fp, &host_fp).unwrap();
+        let resp = pake_start(
+            State(f.host.clone()),
+            Extension(conn),
+            Json(StartRequest {
+                unique_id: "third-req".into(),
+                name: Some("Phone".into()),
+                client_msg_hex: hex::encode(&client_msg),
+                otp_auth: None,
+                salt_hex: None,
+            }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 }

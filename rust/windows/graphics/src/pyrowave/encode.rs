@@ -522,8 +522,12 @@ impl Encoder {
             if frame.seq_offset != 0 {
                 repeat::shift_sequence(&mut bytes, frame.seq_offset)?;
             }
-            let payload =
-                pyrowave::aligned_payload_for_header(self.config.packet_size, header_bytes);
+            let scheme = self.config.fec_scheme();
+            let payload = pyrowave::aligned_payload_for_header_and_scheme(
+                self.config.packet_size,
+                header_bytes,
+                scheme,
+            );
             let framing = pyrowave::Framing::records_with_header(
                 &bytes,
                 payload,
@@ -534,22 +538,40 @@ impl Encoder {
             let chosen = if framing.len() <= budget {
                 Some(framing)
             } else {
-                // The framing pass left the layout; a picture that goes out
-                // whole is parsed.
-                let critical_shards = match framing.layout_for_header(payload, header_bytes) {
-                    Some(stored) => stored.critical_shards,
-                    None => {
-                        pyrowave::layout_with_header(framing.view(&bytes)?, payload, header_bytes)?
-                            .critical_shards
-                    }
-                };
                 let minimum = self.config.min_fec.max(pyrowave::MIN_PARITY_SHARDS);
-                let packets = (framing.len() + header_bytes).div_ceil(self.config.packet_size - 16)
-                    + pyrowave::critical_parity_bound(
-                        critical_shards,
-                        self.critical_fec_percentage as usize,
+                let packets = if scheme == butterpollo_media_policy::fec_gf16::FecScheme::Gf16 {
+                    let slice =
+                        butterpollo_media_policy::fec_gf16::slice_bytes(self.config.packet_size)
+                            .unwrap_or(1);
+                    let data = (framing.len() + header_bytes).div_ceil(slice);
+                    let pct = (self.critical_fec_percentage as usize).min(100);
+                    let parity = butterpollo_media_policy::fec_gf16::Gf16Fec {
+                        percentage: pct,
                         minimum,
-                    );
+                    }
+                    .parity(data);
+                    data + parity
+                } else {
+                    // The framing pass left the layout; a picture that goes out
+                    // whole is parsed.
+                    let critical_shards = match framing.layout_for_header(payload, header_bytes) {
+                        Some(stored) => stored.critical_shards,
+                        None => {
+                            pyrowave::layout_with_header(
+                                framing.view(&bytes)?,
+                                payload,
+                                header_bytes,
+                            )?
+                            .critical_shards
+                        }
+                    };
+                    (framing.len() + header_bytes).div_ceil(self.config.packet_size - 16)
+                        + pyrowave::critical_parity_bound(
+                            critical_shards,
+                            self.critical_fec_percentage as usize,
+                            minimum,
+                        )
+                };
                 let allowance = (f64::from(kbps) * 125. * interval.as_secs_f64()) as usize;
                 if packets * (self.config.packet_size + pyrowave::WIRE_OVERHEAD) <= allowance {
                     Some(framing)

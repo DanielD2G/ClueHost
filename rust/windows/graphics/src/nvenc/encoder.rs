@@ -248,7 +248,6 @@ impl Encoder {
             compute: converter,
             gpu,
             config: config.clone(),
-            hdr_metadata: metadata,
             converter: None,
             compute_fallback: false,
             source: None,
@@ -331,7 +330,6 @@ impl Encoder {
     /// HDR10 static metadata for the bitstream (API 13 and newer) and as the
     /// stand-in of dynamic metadata.
     pub fn set_hdr_metadata(&mut self, metadata: butterpollo_media_policy::hdr::Metadata) {
-        self.hdr_metadata = metadata;
         if let Some(dynamic) = self.dynamic.as_deref_mut() {
             dynamic.set_metadata(metadata);
         }
@@ -492,7 +490,6 @@ impl Encoder {
             self.warnings.event("encoder_reencode", &format!("NVENC could not encode an oversize scene cut again as a keyframe ({error}); the frame goes without full FEC and may freeze the picture briefly. Report this with the host log."), butterpollo_media_policy::EVENT_PERIOD);
         }
         for frame in &mut frames {
-            ensure_static_hdr_frame(&self.session.stream, &self.hdr_metadata, frame);
             splice(self.dynamic.as_deref_mut(), frame);
         }
         Ok(frames)

@@ -177,12 +177,26 @@ impl Sender {
                     packetizer.fec_percent = s.frame_fec_percent(false);
                     // Frame Warp tags the frame by the number the client decodes it as.
                     s.frame_warp.tag(packetizer.frame, claim.as_ref().map(|claim| claim.presented));
-                    streams.begin(&s, &mut packetizer, streamed::Start {
-                        peer, claimed, polled, packetized,
-                        processing: micros(packetized.saturating_duration_since(processing_started)),
-                        age: micros(claimed.saturating_duration_since(captured)),
-                        claim, timestamp, capture_start_us, cap: frame.frame_cap_bytes, blocks: slice_blocks,
-                    });
+                    streams.begin(
+                        &s,
+                        &mut packetizer,
+                        streamed::Start {
+                            peer,
+                            claimed,
+                            polled,
+                            packetized,
+                            processing: micros(
+                                packetized.saturating_duration_since(processing_started),
+                            ),
+                            age: micros(claimed.saturating_duration_since(captured)),
+                            claim,
+                            timestamp,
+                            capture_start_us,
+                            ltr_marked: frame.ltr_marked,
+                            cap: frame.frame_cap_bytes,
+                            blocks: slice_blocks,
+                        },
+                    );
                     let last = streamed::is_last(frame.unit);
                     streams.unit(
                         shared, &s, &mut packetizer, std::mem::take(&mut frame.bytes), last,

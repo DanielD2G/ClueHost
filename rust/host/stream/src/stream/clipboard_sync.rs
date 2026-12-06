@@ -12,7 +12,7 @@
 //!   clipboard permissions, with automatic temp-staging cleanup.
 
 use std::collections::VecDeque;
-use std::fs::{self, File};
+use std::fs;
 use std::io::Write;
 use std::net::UdpSocket;
 use std::path::PathBuf;
@@ -115,29 +115,6 @@ pub(crate) enum Item {
         compound_text: Option<String>,
     },
     Files(FileOffer),
-}
-
-impl Item {
-    fn frame(self, token: u32) -> Frame {
-        let (kind, payload) = match self {
-            Item::Text(text) => (KIND_TEXT, text.into_bytes()),
-            Item::Png(png) => (KIND_PNG, png),
-            Item::TextAndPng { png, .. } => (KIND_PNG, png),
-            Item::BlobRef { reference, .. } => (
-                KIND_REF,
-                reference.encode_json().unwrap_or_default().into_bytes(),
-            ),
-            Item::Files(offer) => (
-                KIND_FILES,
-                offer.encode_json().unwrap_or_default().into_bytes(),
-            ),
-        };
-        Frame {
-            kind,
-            token,
-            payload,
-        }
-    }
 }
 
 /// Why a frame from the device was not put on the clipboard.
@@ -978,14 +955,22 @@ fn materialize_client_offer(
     let guard = StagingGuard::create(session_id, &offer.id)?;
     for (idx, entry) in offer.files.iter().enumerate() {
         let dest = guard.safe_join(&entry.path)?;
+        let rel = dest
+            .strip_prefix(guard.root())
+            .map_err(|_| anyhow::anyhow!("clipboard staging path escaped root"))?;
         if entry.dir {
-            fs::create_dir_all(&dest)?;
+            guard.ensure_subdir(rel)?;
             continue;
         }
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)?;
+        if let Some(parent) = rel.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            guard.ensure_subdir(parent)?;
         }
-        let mut file = File::create(&dest)?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)?;
         let mut offset: u64 = 0;
         while offset < entry.size {
             let remaining = entry.size - offset;

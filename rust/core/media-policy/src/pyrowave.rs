@@ -74,7 +74,20 @@ pub fn aligned_payload(packet_size: usize) -> usize {
 }
 
 pub fn aligned_payload_for_header(packet_size: usize, header_bytes: usize) -> usize {
-    let size = packet_size.saturating_sub(16);
+    aligned_payload_for_header_and_scheme(packet_size, header_bytes, FecScheme::Gf8)
+}
+
+/// Record alignment payload size for `packet_size` and `scheme` (`packet_size - 16` for GF(2^8),
+/// `fec_gf16::slice_bytes(packet_size)` for GF(2^16)).
+pub fn aligned_payload_for_header_and_scheme(
+    packet_size: usize,
+    header_bytes: usize,
+    scheme: FecScheme,
+) -> usize {
+    let size = match scheme {
+        FecScheme::Gf8 => packet_size.saturating_sub(16),
+        FecScheme::Gf16 => crate::fec_gf16::slice_bytes(packet_size).unwrap_or(0),
+    };
     if size >= header_bytes + 16 && size.is_multiple_of(4) {
         size
     } else {
@@ -361,9 +374,12 @@ pub fn budget_with_header_and_scheme(
             let slice = crate::fec_gf16::slice_bytes(packet_size).unwrap_or(1);
             let wire_per_pkt = packet_size + WIRE_OVERHEAD;
             let max_packets = allowance / wire_per_pkt.max(1);
-            let data_packets = (max_packets * 100 / (100 + pct))
-                .saturating_sub(minimum)
-                .min(rubylight_protocol::fec_gf16::MAX_FRAME_SHARDS);
+            let data_packets = if pct == 0 {
+                max_packets
+            } else {
+                (max_packets * 100 / (100 + pct)).saturating_sub(minimum)
+            }
+            .min(rubylight_protocol::fec_gf16::MAX_FRAME_SHARDS);
             (data_packets * slice)
                 .saturating_sub(header_bytes)
                 .min(limit * 95 / 100)

@@ -41,7 +41,6 @@ pub struct Filter {
     quality: u32,
     scale_percent: u32,
     pool: GpuPool,
-    signal: Option<crate::compute::D3d11Signal>,
     proxy: Option<ProxyPasses>,
     _dll: libloading::Library,
 }
@@ -74,7 +73,7 @@ impl Filter {
             }
             let signal = d3d11_signal(&device);
             let pool = if signal.is_some() {
-                GpuPool::shared_rtv()
+                GpuPool::shared_rtv(signal)
             } else {
                 GpuPool::default()
             };
@@ -87,7 +86,6 @@ impl Filter {
                 quality: quality.clamp(1, 4),
                 scale_percent: normalize_rtx_video_scale(i64::from(scale_percent)),
                 pool,
-                signal,
                 proxy: None,
                 _dll: dll,
             })
@@ -160,8 +158,9 @@ impl Filter {
         Ok(enhanced)
     }
     fn downgrade_pool(&mut self) {
+        // Dropping the previous `GpuPool` runs `clear_textures()`, evicting every pooled
+        // shared texture from `Compute::opened` via `d3d11_signal.forget(...)`.
         self.pool = GpuPool::default();
-        self.signal = None;
         if let Some(passes) = self.proxy.as_mut() {
             passes.pooled_targets.clear();
         }
@@ -175,10 +174,9 @@ impl Filter {
             if image.pixel == Pixel::Bgra8 && self.scale_percent == RTX_VIDEO_SCALE_DEFAULT {
                 let texture = self.vsr(image.texture.as_raw())?;
                 self.lock.Enter();
-                if let Some(passes) = self.proxy.as_mut() {
-                    // Direct 1:1 SDR path: release any cached pooled RTVs immediately.
-                    passes.pooled_targets.clear();
-                }
+                // Direct 1:1 SDR path: release proxy textures/views immediately instead of
+                // pinning scaled/HDR proxy resources in VRAM.
+                self.proxy = None;
                 let result = self.copy_pooled(&texture);
                 self.lock.Leave();
                 let mut enhanced = result?;
@@ -244,7 +242,7 @@ impl Filter {
         };
         // SAFETY: Caller holds `self.lock`; all resources live on `self.device`.
         unsafe {
-            if self.signal.is_some() {
+            if self.pool.shared {
                 match self.pool.acquire_texture(
                     &self.device,
                     image.width,
@@ -269,28 +267,23 @@ impl Filter {
                             model_size,
                             is_hdr,
                         )?;
-                        match self.signal.as_mut().unwrap().signal() {
-                            Ok(ready) => {
-                                return Ok(GpuImage::from_texture(
-                                    self.device.clone(),
-                                    texture,
-                                    image.width,
-                                    image.height,
-                                    image.pixel,
-                                    Some(ready),
-                                ));
-                            }
-                            Err(error) => {
-                                tracing::debug!(
-                                    %error,
-                                    "RTX Video shared D3D11 fence signal failed; copying into non-shared pool"
-                                );
-                                self.downgrade_pool();
-                                // Copy the already-resolved pixels into the fresh non-shared pool
-                                // so this transition frame is non-shareable too.
-                                return self.copy_pooled(texture.as_ref());
-                            }
+                        if let Some(ready) = self.pool.signal_shared_d3d11(&self.device) {
+                            return Ok(GpuImage::from_texture(
+                                self.device.clone(),
+                                texture,
+                                image.width,
+                                image.height,
+                                image.pixel,
+                                Some(ready),
+                            ));
                         }
+                        tracing::debug!(
+                            "RTX Video shared D3D11 fence signal unavailable; copying into non-shared pool"
+                        );
+                        self.downgrade_pool();
+                        // Copy the already-resolved pixels into the fresh non-shared pool
+                        // so this transition frame is non-shareable too.
+                        return self.copy_pooled(texture.as_ref());
                     }
                     Ok(None) => bail!("the enhanced pictures are all still being encoded"),
                     Err(error)
@@ -334,8 +327,62 @@ impl Filter {
         }
     }
 }
+/// Wait for previously submitted D3D11 work on `device`'s context to finish on the GPU
+/// before releasing NGX features/state, avoiding freeing in-flight NGX resources on toggle-off.
+fn drain_d3d11_work(device: &Device, lock: &ID3D11Multithread) {
+    let desc = D3D11_QUERY_DESC {
+        Query: D3D11_QUERY_EVENT,
+        MiscFlags: 0,
+    };
+    let mut query = None;
+    // SAFETY: `device` and `lock` belong to the same live multithread-protected D3D11 device.
+    let query = unsafe {
+        lock.Enter();
+        let created = device.device.CreateQuery(&desc, Some(&mut query));
+        let issued = if created.is_ok()
+            && let Some(q) = query
+        {
+            device.context.End(&q);
+            device.context.Flush();
+            Some(q)
+        } else {
+            device.context.Flush();
+            None
+        };
+        lock.Leave();
+        issued
+    };
+    let Some(query) = query else {
+        return;
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    let mut done = windows::core::BOOL(0);
+    while std::time::Instant::now() < deadline {
+        // SAFETY: `query` is a live event query on `device`, and `done` is a live `BOOL` local.
+        let res = unsafe {
+            lock.Enter();
+            let res = device.context.GetData(
+                &query,
+                Some((&raw mut done).cast()),
+                std::mem::size_of::<windows::core::BOOL>() as u32,
+                0,
+            );
+            lock.Leave();
+            res
+        };
+        match res {
+            Ok(()) if done.as_bool() => return,
+            Ok(()) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            Err(_) => return,
+        }
+    }
+}
+
 impl Drop for Filter {
     fn drop(&mut self) {
+        // Drain in-flight D3D11 NGX/resolve commands before releasing views and calling
+        // `NVSDK_NGX_D3D11_ReleaseFeature`/`Shutdown1`.
+        drain_d3d11_work(&self.device, &self.lock);
         // Release any cached SRV/RTV referencing NGX's output texture before
         // tearing down the NGX state.
         self.proxy = None;

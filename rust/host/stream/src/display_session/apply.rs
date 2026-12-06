@@ -418,19 +418,26 @@ impl Prepared {
             stream.hdr,
             virtual_mode || retained.is_some(),
         );
-        let recovery_profile = stream_profile(
-            changes.hdr_profile,
-            launch
-                .client
-                .extra
-                .get("hdr_profile")
-                .and_then(serde_json::Value::as_str),
-            virtual_mode
-                && retained.is_none()
-                && !attached_existing
-                && config.boolean("virtual_display_hdr_calibration", false),
-            physical_calibration,
-        );
+        // When client HDR calibration (`hdr_volume`) is active, CTA-861.3 EDID already carries
+        // the client's luminance volume; skip installing an MHC2 `hdr_profile` lease that would
+        // silently override the EDID luminance in DXGI (`IDXGIOutput6::GetDesc1`).
+        let recovery_profile = if hdr_volume.is_some() {
+            None
+        } else {
+            stream_profile(
+                changes.hdr_profile,
+                launch
+                    .client
+                    .extra
+                    .get("hdr_profile")
+                    .and_then(serde_json::Value::as_str),
+                virtual_mode
+                    && retained.is_none()
+                    && !attached_existing
+                    && config.boolean("virtual_display_hdr_calibration", false),
+                physical_calibration,
+            )
+        };
         if physical
             && !joining_physical
             && let Some(guard) = display.as_mut()

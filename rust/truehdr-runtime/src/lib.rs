@@ -624,8 +624,64 @@ impl Converter {
         }
     }
 }
+/// Wait for previously submitted D3D11 GPU work on `context` (bounded by a short timeout)
+/// before releasing NGX feature handles or shutting down NGX on `device`.
+fn drain_d3d11_context(
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+    lock: &Option<ID3D11Multithread>,
+) {
+    let desc = D3D11_QUERY_DESC {
+        Query: D3D11_QUERY_EVENT,
+        MiscFlags: 0,
+    };
+    let mut query = None;
+    let query = {
+        let _locked = Locked::enter(lock.clone());
+        // SAFETY: `device` and `context` are live D3D11 objects on the same device.
+        unsafe {
+            if device.CreateQuery(&desc, Some(&mut query)).is_ok()
+                && let Some(q) = query
+            {
+                context.End(&q);
+                context.Flush();
+                Some(q)
+            } else {
+                context.Flush();
+                None
+            }
+        }
+    };
+    let Some(query) = query else {
+        return;
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    let mut done = windows::core::BOOL(0);
+    while std::time::Instant::now() < deadline {
+        let res = {
+            let _locked = Locked::enter(lock.clone());
+            // SAFETY: `query` is a live `D3D11_QUERY_EVENT` on `device`, and `done` is a live
+            // writable `BOOL` local for the call.
+            unsafe {
+                context.GetData(
+                    &query,
+                    Some((&raw mut done).cast()),
+                    std::mem::size_of::<windows::core::BOOL>() as u32,
+                    0,
+                )
+            }
+        };
+        match res {
+            Ok(()) if done.as_bool() => return,
+            Ok(()) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            Err(_) => return,
+        }
+    }
+}
+
 impl Drop for Converter {
     fn drop(&mut self) {
+        drain_d3d11_context(&self.device, &self.context, &self.lock);
         self.output = None;
         let releases = {
             let mut devices = DEVICES.lock().unwrap();

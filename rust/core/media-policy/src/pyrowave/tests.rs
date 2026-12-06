@@ -795,3 +795,49 @@ fn cached_row_steps_reuses_table_across_rotating_frame_sequence_numbers() {
         assert!(std::sync::Arc::ptr_eq(&first, &cached), "seq {seq}");
     }
 }
+
+#[test]
+fn gf16_aligned_payload_uses_slice_bytes_and_zero_fec_keeps_full_packet_budget() {
+    use crate::fec_gf16::FecScheme;
+    assert_eq!(
+        super::aligned_payload_for_header_and_scheme(1024, 8, FecScheme::Gf8),
+        1008
+    );
+    assert_eq!(
+        super::aligned_payload_for_header_and_scheme(1024, 8, FecScheme::Gf16),
+        1000
+    );
+    let zero_fec = super::budget_with_header_and_scheme(
+        10_000,
+        Duration::from_millis(16),
+        1024,
+        true,
+        0,
+        4,
+        8,
+        FecScheme::Gf16,
+    );
+    let with_fec = super::budget_with_header_and_scheme(
+        10_000,
+        Duration::from_millis(16),
+        1024,
+        true,
+        10,
+        4,
+        8,
+        FecScheme::Gf16,
+    );
+    assert!(zero_fec > with_fec);
+    // At 0% FEC, varying `minimum` must not shrink the GF(2^16) budget.
+    let zero_fec_high_min = super::budget_with_header_and_scheme(
+        10_000,
+        Duration::from_millis(16),
+        1024,
+        true,
+        0,
+        16,
+        8,
+        FecScheme::Gf16,
+    );
+    assert_eq!(zero_fec, zero_fec_high_min);
+}

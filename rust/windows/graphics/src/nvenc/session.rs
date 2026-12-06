@@ -5,6 +5,7 @@ use super::*;
 
 impl Session {
     pub(super) fn set_hdr_metadata(&mut self, metadata: butterpollo_media_policy::hdr::Metadata) {
+        self.hdr_metadata = metadata;
         self.metadata.update(metadata, self.stream.codec);
     }
     /// Refuse a session a stream has set up ([`Encoder::probe_focus`]
@@ -120,6 +121,7 @@ impl Session {
             initialize: Box::default(),
             stream: stream.clone(),
             metadata: Metadata::new(stream.codec),
+            hdr_metadata: butterpollo_media_policy::hdr::Metadata::default(),
             submitted_metadata: None,
             slots: Vec::new(),
             pending: VecDeque::new(),
@@ -278,9 +280,12 @@ impl Session {
         }
         Ok(())
     }
-    /// HDR metadata for the next picture's bitstream (API 13, HEVC and AV1).
+    /// Static HDR10 metadata for the next picture's bitstream (HEVC and AV1;
+    /// emitted natively by NVENC on API >= 13.0 or spliced onto PQ IDRs below 13.0).
     pub(super) fn encoded_metadata(&self) -> Option<EncodedMetadata> {
-        (self.stream.hdr && self.stream.codec != 0 && self.api >= ApiVersion(13, 0))
+        (self.stream.hdr
+            && self.stream.codec != 0
+            && (self.api >= ApiVersion(13, 0) || (!self.stream.sdr_10bit && !self.stream.hlg())))
             .then(|| self.metadata.encoded())
     }
     /// Whether `frame` should force a fresh keyframe to reset HEVC

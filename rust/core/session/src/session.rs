@@ -349,6 +349,8 @@ pub struct Session<P = (), A = ()> {
         std::sync::Mutex<butterpollo_media_policy::audio_passthrough::AudioRedundancy>,
     /// Atomic mirror of `audio_redundancy.active()` read lock-free on the audio thread.
     pub audio_redundancy_active: AtomicBool,
+    /// Last `stats.packets` count accounted for by `audio_redundancy`.
+    pub(super) audio_redundancy_sent_packets: AtomicU64,
 }
 /// The client's address after its roams.
 struct Roam {
@@ -369,12 +371,8 @@ impl<P, A> Session<P, A> {
         );
         let reconfigure = butterpollo_media_policy::reconfigure::Reconfiguration::of(&config);
         let hdr = config.hdr;
-        let audio_kbps = config
-            .audio_pcm_format()
-            .map(|fmt| fmt.kbps(config.audio_channels))
-            .unwrap_or_else(|| {
-                butterpollo_media_policy::rtsp::webrtc_audio_kbps(config.audio_channels)
-            });
+        let audio_kbps =
+            butterpollo_media_policy::audio_passthrough::negotiated_audio_kbps(&config);
         let audio_redundancy = butterpollo_media_policy::audio_passthrough::AudioRedundancy::new(
             butterpollo_media_policy::audio_passthrough::AudioRedundancyMode::Auto,
             config.audio_redundancy,
@@ -462,6 +460,7 @@ impl<P, A> Session<P, A> {
             dvr: Default::default(),
             audio_redundancy: std::sync::Mutex::new(audio_redundancy),
             audio_redundancy_active: AtomicBool::new(audio_redundancy_active),
+            audio_redundancy_sent_packets: AtomicU64::new(0),
         })
     }
     /// Derived 32-byte ChaCha20-Poly1305 session key when the client negotiated

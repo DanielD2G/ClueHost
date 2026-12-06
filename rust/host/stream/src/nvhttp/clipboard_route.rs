@@ -467,6 +467,10 @@ pub(super) async fn clipboard_blob_download(
     ([(header::CONTENT_TYPE, ct)], data).into_response()
 }
 
+/// Bounds concurrent `GET /api/v1/file-transfer/{id}/{index}` reads (up to 64 MiB each)
+/// so parallel requests cannot exhaust host memory or saturate Tokio's blocking pool.
+static FILE_TRANSFER_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
 /// `GET /api/v1/file-transfer/{id}/{index}`: downloads one file from a host clipboard file
 /// offer (supports `Range: bytes=N-` / `Range: bytes=N-M`).
 pub(super) async fn file_transfer_download(
@@ -484,6 +488,9 @@ pub(super) async fn file_transfer_download(
         crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.host_offer_file(&device, &id, index)
     else {
         return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(_read_permit) = FILE_TRANSFER_READS.acquire().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let range_hdr = headers
         .get(header::RANGE)

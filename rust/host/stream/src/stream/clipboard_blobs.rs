@@ -417,8 +417,60 @@ pub struct StagingGuard {
     dir: PathBuf,
 }
 
+fn staging_base_dir() -> Result<PathBuf> {
+    #[cfg(windows)]
+    if butterpollo_win_io::process::is_system() {
+        let env = butterpollo_win_io::process::user_environment().map_err(|e| {
+            anyhow::anyhow!("no signed-in user temp directory for clipboard staging: {e}")
+        })?;
+        if let Some(dir) = env
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("TEMP") || k.eq_ignore_ascii_case("TMP"))
+            .map(|(_, v)| PathBuf::from(v))
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            return Ok(dir);
+        }
+        if let Some(local) = env
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("LOCALAPPDATA"))
+            .map(|(_, v)| PathBuf::from(v).join("Temp"))
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            return Ok(local);
+        }
+        bail!("signed-in user environment has no TEMP or LOCALAPPDATA directory");
+    }
+    Ok(std::env::temp_dir())
+}
+
+fn ensure_real_dir(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if is_reparse_or_symlink(&meta) || !meta.is_dir() {
+                bail!("refusing symlink or reparse point in clipboard staging path");
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(path)?;
+            let meta = fs::symlink_metadata(path)?;
+            if is_reparse_or_symlink(&meta) || !meta.is_dir() {
+                bail!("refusing symlink or reparse point in clipboard staging path");
+            }
+            Ok(())
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
 impl StagingGuard {
     pub fn create(session_tag: &str, offer_id: &str) -> Result<Self> {
+        let base = staging_base_dir()?;
+        Self::create_in(&base, session_tag, offer_id)
+    }
+
+    pub(crate) fn create_in(base: &Path, session_tag: &str, offer_id: &str) -> Result<Self> {
         if !is_hex_id(offer_id, 16, 128) {
             bail!("invalid clipboard file offer id");
         }
@@ -427,16 +479,38 @@ impl StagingGuard {
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .take(32)
             .collect();
-        let dir = std::env::temp_dir()
-            .join("rubylight-clipboard-files")
-            .join(if safe_tag.is_empty() {
-                "session"
-            } else {
-                &safe_tag
-            })
-            .join(offer_id);
-        fs::create_dir_all(&dir)?;
-        Ok(Self { dir })
+        ensure_real_dir(base)?;
+        let root = base.join("rubylight-clipboard-files");
+        ensure_real_dir(&root)?;
+        let session_dir = root.join(if safe_tag.is_empty() {
+            "session"
+        } else {
+            &safe_tag
+        });
+        ensure_real_dir(&session_dir)?;
+        // Unique random suffix prevents re-receiving the same `offer_id` from staging into
+        // the active directory and then having the old `StagingGuard::drop` delete the new files.
+        let leaf = session_dir.join(format!("{offer_id}-{}", &random_hex_64()[..16]));
+        fs::create_dir(&leaf)?;
+        let meta = fs::symlink_metadata(&leaf)?;
+        if is_reparse_or_symlink(&meta) || !meta.is_dir() {
+            bail!("refusing symlink or reparse point in clipboard staging leaf");
+        }
+        Ok(Self { dir: leaf })
+    }
+
+    /// Creates each subdirectory component under `self.dir` while rejecting any reparse point
+    /// or symlink along the path.
+    pub fn ensure_subdir(&self, rel_dir: &Path) -> Result<()> {
+        let mut cur = self.dir.clone();
+        for comp in rel_dir.components() {
+            let std::path::Component::Normal(seg) = comp else {
+                bail!("unsafe component in clipboard staging subdirectory");
+            };
+            cur.push(seg);
+            ensure_real_dir(&cur)?;
+        }
+        Ok(())
     }
 
     pub fn root(&self) -> &Path {
@@ -479,7 +553,12 @@ impl StagingGuard {
 
 impl Drop for StagingGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
+        if let Ok(meta) = fs::symlink_metadata(&self.dir)
+            && !is_reparse_or_symlink(&meta)
+            && meta.is_dir()
+        {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
@@ -755,5 +834,23 @@ mod tests {
             !root_path.exists(),
             "StagingGuard drop must remove temp staging directory"
         );
+    }
+
+    #[test]
+    fn re_receiving_same_offer_id_uses_unique_dir_and_preserves_new_files() {
+        let offer_id = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        let first = StagingGuard::create("same-sess", offer_id).unwrap();
+        let first_file = first.safe_join("a.txt").unwrap();
+        fs::write(&first_file, b"v1").unwrap();
+
+        let second = StagingGuard::create("same-sess", offer_id).unwrap();
+        assert_ne!(first.root(), second.root());
+        let second_file = second.safe_join("a.txt").unwrap();
+        fs::write(&second_file, b"v2").unwrap();
+
+        // Dropping the old guard (as `self.staging = Some(guard)` does) must not remove new files.
+        drop(first);
+        assert!(!first_file.exists());
+        assert_eq!(fs::read(&second_file).unwrap(), b"v2");
     }
 }

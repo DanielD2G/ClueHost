@@ -25,7 +25,7 @@ use rubylight_vgamepad_proto::protocol::{
     VhidKeyboardSubmitRequest, VhidMouseSubmitRequest, VhidOpenTouchpadRequest, VhidSimpleRequest,
     VhidTouchpadContact, VhidTouchpadStatusResponse, VhidTouchpadSubmitRequest, feature_mask,
 };
-use windows::Win32::Foundation::{CloseHandle, E_HANDLE, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, E_HANDLE, ERROR_DEVICE_REMOVED, HANDLE};
 use windows::Win32::System::IO::DeviceIoControl;
 
 use super::{
@@ -170,7 +170,7 @@ fn open_verified_handle(required_feature: u32) -> Result<OwnedHandle, Availabili
 }
 
 fn is_handle_lost(err: &windows::core::Error) -> bool {
-    err.code() == E_HANDLE
+    err.code() == E_HANDLE || err.code() == ERROR_DEVICE_REMOVED.to_hresult()
 }
 
 // ── Shared VHF Keyboard Slot ─────────────────────────────────────────────────
@@ -642,5 +642,15 @@ mod tests {
         assert_eq!(norm_f32_to_u16(2.5), 65535);
         assert_eq!(norm_f32_to_u16(f32::NAN), 0);
         assert_eq!(norm_f32_to_u16(f32::INFINITY), 0);
+    }
+
+    #[test]
+    fn handle_lost_detects_e_handle_and_error_device_removed() {
+        let e_handle = windows::core::Error::from_hresult(E_HANDLE);
+        let removed = windows::core::Error::from_hresult(ERROR_DEVICE_REMOVED.to_hresult());
+        let other = windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL);
+        assert!(is_handle_lost(&e_handle));
+        assert!(is_handle_lost(&removed));
+        assert!(!is_handle_lost(&other));
     }
 }

@@ -126,7 +126,7 @@
       </dl>
 
       <ul class="findings">
-        {#each diagnosis.findings as finding (finding.code)}
+        {#each diagnosis.findings as finding, i (`${finding.code}-${i}`)}
           <li class="finding">
             <div class="finding-head">
               <Badge tone={badgeTone(finding.severity)}>{finding.severity}</Badge>

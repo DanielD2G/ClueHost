@@ -42,7 +42,22 @@ trait Backend: Send + Sync {
 enum ActiveCurtain {
     Win32(CurtainHandle),
     #[cfg(test)]
-    Fake(u32),
+    Fake(FakeCurtain),
+}
+
+#[cfg(test)]
+struct FakeCurtain {
+    monitors: u32,
+    on_drop: Option<Box<dyn FnOnce() + Send>>,
+}
+
+#[cfg(test)]
+impl Drop for FakeCurtain {
+    fn drop(&mut self) {
+        if let Some(cb) = self.on_drop.take() {
+            cb();
+        }
+    }
 }
 
 impl ActiveCurtain {
@@ -50,7 +65,7 @@ impl ActiveCurtain {
         match self {
             Self::Win32(h) => h.monitors_covered(),
             #[cfg(test)]
-            Self::Fake(n) => *n,
+            Self::Fake(f) => f.monitors,
         }
     }
 }
@@ -246,6 +261,9 @@ impl PrivacyCurtain {
         if !desired.active {
             let old = {
                 let mut inner = self.lock();
+                if inner.state.desired().active {
+                    return;
+                }
                 inner.active_key = None;
                 inner.handle.take()
             };
@@ -261,6 +279,15 @@ impl PrivacyCurtain {
         );
         let old = {
             let mut inner = self.lock();
+            let latest = inner.state.desired();
+            let latest_key: Key = (
+                latest.mode,
+                latest.image_path.clone(),
+                latest.captured_output.clone(),
+            );
+            if !latest.active || latest_key != key {
+                return;
+            }
             if inner.active_key.as_ref() == Some(&key) && inner.handle.is_some() {
                 return;
             }
@@ -286,14 +313,20 @@ impl PrivacyCurtain {
             Ok(handle) => {
                 let covered = handle.monitors_covered();
                 let mut installed = false;
-                let discard = {
+                let (replaced, discard) = {
                     let mut inner = self.lock();
-                    // Re-check state in case stream ended or emergency-dismissed while raising.
+                    // Re-check full desired key in case stream ended, settings changed, or
+                    // emergency-dismissed while raising; drop any replaced handle outside lock.
                     let latest = inner.state.desired();
-                    if latest.active && latest.mode == desired.mode && covered > 0 {
+                    let latest_key: Key = (
+                        latest.mode,
+                        latest.image_path.clone(),
+                        latest.captured_output.clone(),
+                    );
+                    if latest.active && latest_key == key && covered > 0 {
                         let count = inner.state.active_session_count();
                         inner.active_key = Some(key);
-                        inner.handle = Some(handle);
+                        let replaced = inner.handle.replace(handle);
                         installed = true;
                         let now_ms = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
@@ -304,11 +337,12 @@ impl PrivacyCurtain {
                             updated_at_ms: now_ms,
                         }
                         .write(profile_dir);
-                        None
+                        (replaced, None)
                     } else {
-                        Some(handle)
+                        (None, Some(handle))
                     }
                 };
+                drop(replaced);
                 drop(discard);
                 if installed {
                     tracing::info!(
@@ -359,7 +393,10 @@ mod tests {
         ) -> anyhow::Result<ActiveCurtain> {
             self.raises.fetch_add(1, Ordering::SeqCst);
             *self.last_emergency.lock().unwrap() = Some(on_emergency);
-            Ok(ActiveCurtain::Fake(self.monitors))
+            Ok(ActiveCurtain::Fake(FakeCurtain {
+                monitors: self.monitors,
+                on_drop: None,
+            }))
         }
     }
 
@@ -447,5 +484,91 @@ mod tests {
         assert!(snap.emergency_dismissed);
         assert_eq!(snap.monitors_covered, 0);
         assert!(Journal::read(dir.path()).is_none());
+    }
+
+    #[test]
+    fn overlapping_apply_drops_replaced_handle_outside_lock_and_checks_full_key() {
+        let dir = TempDir::new("overlap");
+        let entered = Arc::new(std::sync::Barrier::new(2));
+        let proceed = Arc::new(std::sync::Barrier::new(2));
+        let dropped_outside_lock = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let inner_slot: Arc<Mutex<Option<Arc<Mutex<Inner>>>>> = Arc::new(Mutex::new(None));
+
+        struct BlockingBackend {
+            calls: AtomicUsize,
+            entered: Arc<std::sync::Barrier>,
+            proceed: Arc<std::sync::Barrier>,
+            inner_slot: Arc<Mutex<Option<Arc<Mutex<Inner>>>>>,
+            dropped_outside_lock: Arc<std::sync::atomic::AtomicBool>,
+        }
+
+        impl Backend for BlockingBackend {
+            fn raise(
+                &self,
+                _desired: &DesiredCurtain,
+                _on_emergency: Arc<dyn Fn() + Send + Sync>,
+            ) -> anyhow::Result<ActiveCurtain> {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    // Pause the first raise so the second raise installs a live handle first.
+                    self.entered.wait();
+                    self.proceed.wait();
+                    return Ok(ActiveCurtain::Fake(FakeCurtain {
+                        monitors: 1,
+                        on_drop: None,
+                    }));
+                }
+                let inner_arc = self.inner_slot.lock().unwrap().clone().unwrap();
+                let flag = Arc::clone(&self.dropped_outside_lock);
+                Ok(ActiveCurtain::Fake(FakeCurtain {
+                    monitors: 2,
+                    on_drop: Some(Box::new(move || {
+                        // Must not deadlock / fail try_lock when replaced by Thread A.
+                        let _guard = inner_arc
+                            .try_lock()
+                            .expect("replaced curtain handle must drop outside self.inner");
+                        flag.store(true, Ordering::SeqCst);
+                    })),
+                }))
+            }
+        }
+
+        let backend = Arc::new(BlockingBackend {
+            calls: AtomicUsize::new(0),
+            entered: Arc::clone(&entered),
+            proceed: Arc::clone(&proceed),
+            inner_slot: Arc::clone(&inner_slot),
+            dropped_outside_lock: Arc::clone(&dropped_outside_lock),
+        });
+        let curtain = PrivacyCurtain::with_backend(backend);
+        *inner_slot.lock().unwrap() = Some(Arc::clone(&curtain.inner));
+        let config = Config::parse("privacy_curtain_mode = blank\n").unwrap();
+
+        let c1 = curtain.clone_handle();
+        let d1 = dir.path().to_path_buf();
+        let cfg1 = config.clone();
+        let t1 = std::thread::spawn(move || c1.begin_stream("s1".into(), &cfg1, None, &d1));
+
+        entered.wait();
+        // Second call raises and installs handle B while Thread A is paused in backend.raise.
+        let _g2 = curtain.begin_stream("s2".into(), &config, None, dir.path());
+        assert_eq!(curtain.snapshot(true).monitors_covered, 2);
+        proceed.wait();
+        let _g1 = t1.join().unwrap();
+
+        assert!(dropped_outside_lock.load(Ordering::SeqCst));
+        assert_eq!(curtain.snapshot(true).monitors_covered, 1);
+
+        // Stale desired key with a different captured_output must be ignored, not clobber
+        // the live curtain.
+        let stale = DesiredCurtain {
+            active: true,
+            mode: PrivacyCurtainMode::Blank,
+            image_path: None,
+            captured_output: Some("\\\\.\\DISPLAY99".into()),
+            emergency_dismissed: false,
+        };
+        curtain.apply_desired(&stale, dir.path());
+        assert_eq!(curtain.snapshot(true).monitors_covered, 1);
     }
 }
