@@ -483,7 +483,10 @@ fn a_retained_virtual_display_does_not_resume_when_desired_display_hdr_changes()
     sdr_for_rtx.display_hdr = requested_display_hdr(&rtx_on, hdr_stream.hdr, true);
     assert_eq!(sdr_for_rtx.display_hdr, Some(false));
     let limiter = limiter::Lease::acquire(&host.directory, &rtx_on, &sdr_for_rtx.framegen).unwrap();
-    let kept_sdr = Ready::prepare((sdr_for_rtx, limiter)).unwrap().display.clone();
+    let kept_sdr = Ready::prepare((sdr_for_rtx, limiter))
+        .unwrap()
+        .display
+        .clone();
 
     assert!(kept_sdr.matches(&hdr_stream, &rtx_on));
     assert!(kept_sdr.resumes(&hdr_stream, &rtx_on));
@@ -498,7 +501,10 @@ fn a_retained_virtual_display_does_not_resume_when_desired_display_hdr_changes()
     native_hdr.display_hdr = requested_display_hdr(&rtx_off, hdr_stream.hdr, true);
     assert_eq!(native_hdr.display_hdr, Some(true));
     let limiter = limiter::Lease::acquire(&host.directory, &rtx_off, &native_hdr.framegen).unwrap();
-    let kept_hdr = Ready::prepare((native_hdr, limiter)).unwrap().display.clone();
+    let kept_hdr = Ready::prepare((native_hdr, limiter))
+        .unwrap()
+        .display
+        .clone();
 
     assert!(kept_hdr.matches(&hdr_stream, &rtx_off));
     assert!(kept_hdr.resumes(&hdr_stream, &rtx_off));

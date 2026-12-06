@@ -1533,10 +1533,10 @@ impl Route {
             return Ok(());
         }
         let current = defaults()?;
-        if current
-            .iter()
-            .all(|id| id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(&self.sink)))
-        {
+        if current.iter().all(|id| {
+            id.as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(&self.sink))
+        }) {
             return Ok(());
         }
         let mut journal: Journal = serde_json::from_slice(&std::fs::read(path(&self.directory))?)?;

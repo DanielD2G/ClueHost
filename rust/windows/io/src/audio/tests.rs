@@ -465,22 +465,34 @@ fn position_tracker_ignores_startup_priming_jumps_and_counts_mid_stream_drops() 
 
     // First packet at startup (with DATA_DISCONTINUITY): establishes baseline, 0 skipped.
     tracker.record(100, 480, discontinuity, || at(10));
-    assert_eq!(tracker.take_delivered(48_000), Some(std::time::Duration::ZERO));
+    assert_eq!(
+        tracker.take_delivered(48_000),
+        Some(std::time::Duration::ZERO)
+    );
 
     // Startup priming jump of 384 frames (8 ms) within the 100 ms startup grace window:
     // ignored so WASAPI startup priming does not report Windows-dropped audio.
     tracker.record(100 + 480 + 384, 480, discontinuity, || at(22));
-    assert_eq!(tracker.take_delivered(48_000), Some(std::time::Duration::ZERO));
+    assert_eq!(
+        tracker.take_delivered(48_000),
+        Some(std::time::Duration::ZERO)
+    );
 
     // Contiguous packet after priming: 0 skipped.
     tracker.record(100 + 480 + 384 + 480, 480, 0, || at(32));
-    assert_eq!(tracker.take_delivered(48_000), Some(std::time::Duration::ZERO));
+    assert_eq!(
+        tracker.take_delivered(48_000),
+        Some(std::time::Duration::ZERO)
+    );
 
     // Split packet at the same position continues smoothly without false skip.
     let split_pos = 100 + 480 + 384 + 480 + 480;
     tracker.record(split_pos, 240, 0, || at(150));
     tracker.record(split_pos, 240, 0, || at(150));
-    assert_eq!(tracker.take_delivered(48_000), Some(std::time::Duration::ZERO));
+    assert_eq!(
+        tracker.take_delivered(48_000),
+        Some(std::time::Duration::ZERO)
+    );
 
     // Real mid-stream drop of 960 frames (20 ms) after the startup grace window:
     // fully detected and reported.

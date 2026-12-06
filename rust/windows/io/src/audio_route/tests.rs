@@ -1945,18 +1945,11 @@ fn apply_virtual_format_skips_set_format_when_already_matching_48khz_and_preserv
         ..Journal::default()
     };
     let marked = std::sync::atomic::AtomicUsize::new(0);
-    let applied = apply_virtual_format_with(
-        &policy,
-        "{steam}",
-        6,
-        24,
-        dir.path(),
-        &mut journal,
-        |_| {
+    let applied =
+        apply_virtual_format_with(&policy, "{steam}", 6, 24, dir.path(), &mut journal, |_| {
             marked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(())
-        },
-    )?;
+        })?;
     assert_eq!(applied, 6);
     assert!(
         policy.set_calls.borrow().is_empty(),

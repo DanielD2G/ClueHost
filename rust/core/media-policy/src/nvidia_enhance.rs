@@ -563,14 +563,23 @@ mod tests {
             (RTX_VIDEO_PARAMETER.into(), "1".into()),
         ]
         .into();
-        let disable_hdr: BTreeMap<String, String> =
-            [(RTX_HDR_PARAMETER.into(), "0".into())].into();
+        let disable_hdr: BTreeMap<String, String> = [(RTX_HDR_PARAMETER.into(), "0".into())].into();
 
         // Explicit per-device/per-app Off override (marker == true, key == false) blocks rlRtxHdr=1 / rlRtxVideo=1.
         let mut device_or_app_off = config("rtx_hdr = true\nrtx_video = true\n");
         let inherited = device_or_app_off.clone();
-        choose(&mut device_or_app_off, &inherited, "rtx_hdr", Some("false".into()));
-        choose(&mut device_or_app_off, &inherited, "rtx_video", Some("false".into()));
+        choose(
+            &mut device_or_app_off,
+            &inherited,
+            "rtx_hdr",
+            Some("false".into()),
+        );
+        choose(
+            &mut device_or_app_off,
+            &inherited,
+            "rtx_video",
+            Some("false".into()),
+        );
         apply_launch(&mut device_or_app_off, &enable_both, ALL);
         assert!(!rtx_hdr_enabled(&device_or_app_off));
         assert!(!rtx_video_enabled(&device_or_app_off));

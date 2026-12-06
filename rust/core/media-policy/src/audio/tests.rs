@@ -388,11 +388,17 @@ fn host_audio_loss_ignores_startup_priming_and_normal_period_jitter() {
         assert!(!loss.read(ms(10), Some(Duration::ZERO), buffer));
     }
     for waited in [11, 12, 14, 16] {
-        assert!(!loss.read(ms(waited), Some(ms(8)), buffer), "waited {waited} ms");
+        assert!(
+            !loss.read(ms(waited), Some(ms(8)), buffer),
+            "waited {waited} ms"
+        );
     }
     // Same check for a 20 ms buffer (3/4 = 15 ms): 11-15 ms is not late.
     for waited in [11, 13, 15] {
-        assert!(!loss.read(ms(waited), Some(ms(8)), ms(20)), "waited {waited} ms");
+        assert!(
+            !loss.read(ms(waited), Some(ms(8)), ms(20)),
+            "waited {waited} ms"
+        );
     }
     assert_eq!(loss.report(start), None);
 
