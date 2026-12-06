@@ -131,6 +131,7 @@ fn feature_name(feature: Feature) -> &'static str {
         Feature::AeadAudio => "aead_audio",
         Feature::AckedLtr => "acked_ltr",
         Feature::HdrCalibration => "hdr_calibration",
+        Feature::GamepadOverride => "gamepad_override",
     }
 }
 

@@ -190,6 +190,65 @@ fn launch_enhancement_offered(launch: &Launch, config: &Config, offered: u8) -> 
     launch_offered
 }
 
+/// Tracks the pre-launch effective `gamepad` value for launches that supplied a valid
+/// client `rlGamepad` parameter, so a live host/app/device edit made in the console during
+/// the stream wins over the stale launch-time parameter instead of being clobbered on every
+/// `effective_config` reload.
+fn apply_launch_gamepad(launch: &Launch, config: &mut Config) {
+    use rubylight_protocol::gamepad_override as go;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    let Some(requested) = go::parse_gamepad_choice(
+        launch
+            .options
+            .get(go::GAMEPAD_PARAMETER)
+            .map(String::as_str),
+    ) else {
+        return;
+    };
+
+    struct Baseline {
+        launch_id: String,
+        gamepad: String,
+        overridden: bool,
+    }
+
+    static BASELINES: Mutex<VecDeque<Baseline>> = Mutex::new(VecDeque::new());
+    let pre_gamepad = config.get("gamepad", "auto").to_owned();
+    let (apply, first_time) = {
+        let mut baselines = BASELINES.lock().unwrap();
+        if let Some(existing) = baselines.iter_mut().find(|b| b.launch_id == launch.id) {
+            if pre_gamepad != existing.gamepad {
+                existing.overridden = true;
+            }
+            (!existing.overridden, false)
+        } else {
+            if baselines.len() >= 64 {
+                baselines.pop_front();
+            }
+            baselines.push_back(Baseline {
+                launch_id: launch.id.clone(),
+                gamepad: pre_gamepad.clone(),
+                overridden: false,
+            });
+            (true, true)
+        }
+    };
+
+    if apply {
+        if first_time {
+            tracing::info!(
+                client = %launch.client.name,
+                previous = %pre_gamepad,
+                gamepad = requested,
+                "launch rlGamepad overrides virtual controller profile"
+            );
+        }
+        config.values.insert("gamepad".into(), requested.into());
+    }
+}
+
 /// The stream's settings: host, then device, then app, then the app's block for the device.
 pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     let mut config = h.config.read().unwrap().clone();
@@ -303,6 +362,8 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     );
     // And its `rlHdrDynamic=0` turns HDR10+ and HDR Vivid off for this stream.
     butterpollo_media_policy::extensions::apply_hdr_dynamic(&mut config, &launch.options)?;
+    // Per-game emulated controller override (`rlGamepad`), unless edited live in the console.
+    apply_launch_gamepad(launch, &mut config);
     config.values.insert(
         butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
         offered.to_string(),
@@ -979,6 +1040,106 @@ mod tests {
                 peak_nits: 750,
                 max_fall_nits: 600,
             })
+        );
+    }
+
+    #[test]
+    fn launch_rl_gamepad_overrides_virtual_controller_and_yields_to_live_console_edits() {
+        use rubylight_protocol::gamepad_override::GAMEPAD_PARAMETER;
+        let f = crate::state::test_support::Fixture::new();
+        *f.host.config.write().unwrap() = Config::parse("gamepad = vhf_xbox\n").unwrap();
+        let client = f.client(u32::MAX);
+
+        // Launch with rlGamepad=vhf_steam overrides host gamepad at launch and across reloads.
+        let mut launch = f.launch(client.clone(), Role::Stream);
+        launch
+            .options
+            .insert(GAMEPAD_PARAMETER.into(), "vhf_steam".into());
+        let at_start = effective_config(&f.host, &launch).unwrap();
+        assert_eq!(gamepad_setting(&at_start), "vhf_steam");
+        let reloaded = effective_config(&f.host, &launch).unwrap();
+        assert_eq!(gamepad_setting(&reloaded), "vhf_steam");
+
+        // Case-insensitive and trimmed values normalize to the canonical profile token.
+        let mut upper_launch = f.launch(client.clone(), Role::Stream);
+        upper_launch
+            .options
+            .insert(GAMEPAD_PARAMETER.into(), " VHF_DS5 ".into());
+        let normalized = effective_config(&f.host, &upper_launch).unwrap();
+        assert_eq!(gamepad_setting(&normalized), "vhf_ds5");
+
+        // User edits gamepad in the host console mid-stream -> live edit wins over stale rlGamepad.
+        *f.host.config.write().unwrap() = Config::parse("gamepad = vhf_ds4\n").unwrap();
+        let live_edited = effective_config(&f.host, &launch).unwrap();
+        assert_eq!(gamepad_setting(&live_edited), "vhf_ds4");
+
+        // Even if the user edits gamepad back to its initial pre-launch value ("vhf_xbox"),
+        // it stays at the live console choice instead of snapping back to stale rlGamepad=vhf_steam.
+        *f.host.config.write().unwrap() = Config::parse("gamepad = vhf_xbox\n").unwrap();
+        let edited_back = effective_config(&f.host, &launch).unwrap();
+        assert_eq!(gamepad_setting(&edited_back), "vhf_xbox");
+
+        // A live per-app gamepad edit mid-stream also wins over stale rlGamepad.
+        let mut app_launch = f.launch(client, Role::Stream);
+        app_launch
+            .options
+            .insert(GAMEPAD_PARAMETER.into(), "vhf_steam".into());
+        assert_eq!(
+            gamepad_setting(&effective_config(&f.host, &app_launch).unwrap()),
+            "vhf_steam"
+        );
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("gamepad".into(), serde_json::json!("usbip_switch2"));
+        assert_eq!(
+            gamepad_setting(&effective_config(&f.host, &app_launch).unwrap()),
+            "usbip_switch2"
+        );
+    }
+
+    #[test]
+    fn invalid_auto_or_absent_rl_gamepad_preserves_host_device_and_app_settings() {
+        use rubylight_protocol::gamepad_override::GAMEPAD_PARAMETER;
+        let f = crate::state::test_support::Fixture::new();
+        *f.host.config.write().unwrap() = Config::parse("gamepad = vhf_xbox_one\n").unwrap();
+        let mut client = f.client(u32::MAX);
+
+        for param in [None, Some("auto"), Some(""), Some("bogus"), Some("xbox")] {
+            let mut launch = f.launch(client.clone(), Role::Stream);
+            if let Some(value) = param {
+                launch
+                    .options
+                    .insert(GAMEPAD_PARAMETER.into(), value.into());
+            }
+            let eff = effective_config(&f.host, &launch).unwrap();
+            assert_eq!(gamepad_setting(&eff), "vhf_xbox_one", "{param:?}");
+        }
+
+        // Per-device override preserved when rlGamepad is invalid/absent.
+        client.extra.insert(
+            "config_overrides".into(),
+            serde_json::json!({"gamepad": "vigem_x360"}),
+        );
+        let mut dev_launch = f.launch(client.clone(), Role::Stream);
+        dev_launch
+            .options
+            .insert(GAMEPAD_PARAMETER.into(), "bogus".into());
+        assert_eq!(
+            gamepad_setting(&effective_config(&f.host, &dev_launch).unwrap()),
+            "vigem_x360"
+        );
+
+        // Per-app override preserved when rlGamepad is auto/absent.
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("gamepad".into(), serde_json::json!("vhf_switch"));
+        let mut app_launch = f.launch(client, Role::Stream);
+        app_launch
+            .options
+            .insert(GAMEPAD_PARAMETER.into(), "auto".into());
+        assert_eq!(
+            gamepad_setting(&effective_config(&f.host, &app_launch).unwrap()),
+            "vhf_switch"
         );
     }
 }

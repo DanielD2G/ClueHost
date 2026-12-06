@@ -265,6 +265,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("SessionCiphers", Reading::Read),
     ("LtrAckVersion", Reading::Read),
     ("HdrCalibrationVersion", Reading::Read),
+    ("GamepadOverrideVersion", Reading::Read),
     ("HostPlatform", Reading::Read),
     ("RustHostInternetPlayVersion", Reading::Read),
     (
@@ -453,7 +454,8 @@ fn expected(feature: Feature) -> Availability {
         | Feature::ChaChaCipher
         | Feature::AeadAudio
         | Feature::AckedLtr
-        | Feature::HdrCalibration => Supported,
+        | Feature::HdrCalibration
+        | Feature::GamepadOverride => Supported,
     }
 }
 

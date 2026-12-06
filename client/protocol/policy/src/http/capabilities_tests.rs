@@ -714,3 +714,61 @@ fn automatic_mouse_needs_cursor_shape_version_3() {
     let restored = HostCapabilities::from_versioned_json(&v3.to_versioned_json().unwrap());
     assert!(restored.has(Feature::AutomaticMouse), "kept with the PC's stored capabilities");
 }
+
+#[test]
+fn gamepad_override_version_round_trips_and_is_capability_gated() {
+    let xml =
+        include_str!("../../../../app/src/test/resources/protocol/rubylight-30-serverinfo.xml");
+    let absent = HostCapabilities::from_server_info_xml(xml).unwrap();
+    assert_eq!(
+        absent.availability(Feature::GamepadOverride),
+        Availability::Unsupported(None)
+    );
+    for version in ["1", "2"] {
+        let with_field = xml.replace(
+            "</root>",
+            &format!("<GamepadOverrideVersion>{version}</GamepadOverrideVersion></root>"),
+        );
+        let offered = HostCapabilities::from_server_info_xml(&with_field).unwrap();
+        assert!(offered.has(Feature::GamepadOverride), "{version}");
+        let restored = HostCapabilities::from_versioned_json(&offered.to_versioned_json().unwrap());
+        assert_eq!(restored, offered);
+        assert!(restored.has(Feature::GamepadOverride), "{version}");
+    }
+    for bad in ["0", "-1", "bad", "", "65536"] {
+        let with_bad = xml.replace(
+            "</root>",
+            &format!("<GamepadOverrideVersion>{bad}</GamepadOverrideVersion></root>"),
+        );
+        let caps = HostCapabilities::from_server_info_xml(&with_bad).unwrap();
+        assert_eq!(
+            caps.availability(Feature::GamepadOverride),
+            Availability::Unsupported(None),
+            "{bad}"
+        );
+    }
+    // Unrecognized hosts stay Unknown; HostCapabilities::UNKNOWN stays Unknown.
+    let unknown_host =
+        HostCapabilities::from_server_info_xml("<root status_code=\"200\"><appversion>7.1.431.0</appversion></root>")
+            .unwrap();
+    assert_eq!(
+        unknown_host.availability(Feature::GamepadOverride),
+        Availability::Unknown
+    );
+    assert_eq!(
+        HostCapabilities::UNKNOWN.availability(Feature::GamepadOverride),
+        Availability::Unknown
+    );
+    // Stored JSON from before gamepadOverrideVersion existed still loads cleanly.
+    let older_json = absent
+        .to_versioned_json()
+        .unwrap()
+        .replace(",\"gamepadOverrideVersion\":-1", "")
+        .replace("\"gamepadOverrideVersion\":-1,", "");
+    assert!(!older_json.contains("gamepadOverrideVersion"));
+    let older = HostCapabilities::from_versioned_json(&older_json);
+    assert_eq!(
+        older.availability(Feature::GamepadOverride),
+        Availability::Unsupported(None)
+    );
+}

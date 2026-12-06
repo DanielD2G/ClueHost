@@ -171,6 +171,7 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         session_ciphers: session_ciphers(config),
         ltr_ack: true,
         hdr_calibration: true,
+        gamepad_override: true,
     }
 }
 

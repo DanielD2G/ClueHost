@@ -154,6 +154,7 @@ pub mod extensions;
 pub mod fec_gf16;
 pub mod frame_warp;
 pub mod framegen;
+pub use rubylight_protocol::gamepad_override;
 pub mod hdr;
 pub use rubylight_protocol::hdr_calibration;
 pub mod hdr_dynamic;

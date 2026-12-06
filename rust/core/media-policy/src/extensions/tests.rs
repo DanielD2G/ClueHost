@@ -38,6 +38,7 @@ const ALL_ON: Offered = Offered {
     session_ciphers: session_cipher::MASK_ALL,
     ltr_ack: true,
     hdr_calibration: true,
+    gamepad_override: true,
 };
 
 #[test]
@@ -90,6 +91,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("SessionCiphers", "7"),
             ("LtrAckVersion", "1"),
             ("HdrCalibrationVersion", "1"),
+            ("GamepadOverrideVersion", "1"),
         ]
     );
     assert_eq!(
@@ -691,6 +693,20 @@ fn frame_warp_is_offered_as_frame_warp_2_only() {
             .iter()
             .all(|(field, _)| !field.starts_with("FrameWarp"))
     );
+}
+
+#[test]
+fn gamepad_override_is_a_serverinfo_element_only() {
+    let offered = Offered {
+        gamepad_override: true,
+        ..Offered::NONE
+    };
+    assert_eq!(
+        offered.serverinfo_fields(),
+        [("GamepadOverrideVersion", "1".to_owned())]
+    );
+    assert_eq!(offered.describe_lines(), "");
+    assert!(offered.control_ids().is_empty());
 }
 
 #[test]

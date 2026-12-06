@@ -545,6 +545,20 @@ mod tests {
             plain_body.contains("<HostPlatform>windows</HostPlatform>"),
             "paired serverinfo must advertise HostPlatform: {plain_body}"
         );
+        let gamepad_override_tag = format!(
+            "<{}>{}</{}>",
+            rubylight_protocol::gamepad_override::GAMEPAD_OVERRIDE_SERVERINFO_FIELD,
+            rubylight_protocol::gamepad_override::GAMEPAD_OVERRIDE_VERSION,
+            rubylight_protocol::gamepad_override::GAMEPAD_OVERRIDE_SERVERINFO_FIELD,
+        );
+        assert!(
+            unpaired_body.contains(&gamepad_override_tag),
+            "unpaired serverinfo must advertise {gamepad_override_tag}: {unpaired_body}"
+        );
+        assert!(
+            plain_body.contains(&gamepad_override_tag),
+            "paired serverinfo must advertise {gamepad_override_tag}: {plain_body}"
+        );
     }
 
     #[tokio::test]

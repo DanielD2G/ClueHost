@@ -806,6 +806,27 @@ public class HostCapabilitiesTest {
     }
 
     @Test
+    public void gamepadOverrideVersionRoundTripsAndIsCapabilityGated() {
+        HostCapabilities offered = caps("<RustHostVersion>7.4.0</RustHostVersion><GamepadOverrideVersion>1</GamepadOverrideVersion>");
+        assertTrue(offered.has(GAMEPAD_OVERRIDE));
+        assertTrue(HostCapabilities.fromJson(offered.toJson()).has(GAMEPAD_OVERRIDE));
+        assertTrue(caps("<RustHostVersion>7.4.0</RustHostVersion><GamepadOverrideVersion>2</GamepadOverrideVersion>")
+                .has(GAMEPAD_OVERRIDE));
+
+        for (String version : new String[] {"", "<GamepadOverrideVersion>0</GamepadOverrideVersion>",
+                "<GamepadOverrideVersion>-1</GamepadOverrideVersion>",
+                "<GamepadOverrideVersion>bad</GamepadOverrideVersion>",
+                "<GamepadOverrideVersion>65536</GamepadOverrideVersion>"}) {
+            assertNever(caps("<RustHostVersion>7.3.0</RustHostVersion>" + version), GAMEPAD_OVERRIDE);
+        }
+        for (String fixture : new String[] {"sunshine-serverinfo.xml", "apollo-serverinfo.xml", "gamestream-serverinfo.xml"}) {
+            assertNever(TestHosts.fixture(fixture), GAMEPAD_OVERRIDE);
+        }
+        assertUnknown(caps("<appversion>7.1.431.0</appversion>"), GAMEPAD_OVERRIDE);
+        assertUnknown(HostCapabilities.UNKNOWN, GAMEPAD_OVERRIDE);
+    }
+
+    @Test
     public void reasonsFitSixtyCharactersInEveryLanguage() {
         for (Locale locale : new Locale[] {Locale.ENGLISH, Locale.GERMAN}) {
             Configuration configuration = new Configuration(RuntimeEnvironment.getApplication().getResources().getConfiguration());

@@ -111,6 +111,7 @@ public class HostCapabilitiesContractTest {
             case AEAD_AUDIO: return "aead_audio";
             case ACKED_LTR: return "acked_ltr";
             case HDR_CALIBRATION: return "hdr_calibration";
+            case GAMEPAD_OVERRIDE: return "gamepad_override";
             default: return null;
         }
     }

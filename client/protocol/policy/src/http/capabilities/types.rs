@@ -163,10 +163,12 @@ pub enum Feature {
     /// Client-calibrated HDR display luminance volume (`HdrCalibrationVersion >= 1`,
     /// `rlHdrMinMillinits`, `rlHdrPeakNits`, `rlHdrMaxFallNits`).
     HdrCalibration,
+    /// Per-game emulated controller override (`GamepadOverrideVersion >= 1`, `rlGamepad`).
+    GamepadOverride,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 70] = [
+    pub const ALL: [Feature; 71] = [
         Feature::Permissions,
         Feature::OtpPairing,
         Feature::Clipboard,
@@ -237,6 +239,7 @@ impl Feature {
         Feature::AeadAudio,
         Feature::AckedLtr,
         Feature::HdrCalibration,
+        Feature::GamepadOverride,
     ];
 }
 
@@ -440,4 +443,6 @@ pub struct Evidence {
     pub ltr_ack_version: i32,
     /// -1 without `HdrCalibrationVersion`: the host does not accept `rlHdr*` calibration volume launch params.
     pub hdr_calibration_version: i32,
+    /// -1 without `GamepadOverrideVersion`: the host does not accept the `rlGamepad` launch param.
+    pub gamepad_override_version: i32,
 }

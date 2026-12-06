@@ -227,6 +227,10 @@ impl Evidence {
             "hdrCalibrationVersion".into(),
             Value::from(self.hdr_calibration_version),
         );
+        map.insert(
+            "gamepadOverrideVersion".into(),
+            Value::from(self.gamepad_override_version),
+        );
         if let Some(version) = &self.rust_host_version {
             map.insert("rustHostVersion".into(), Value::from(version.as_str()));
         }
@@ -385,6 +389,7 @@ impl Evidence {
             session_ciphers: opt_i32("sessionCiphers", -1)?,
             ltr_ack_version: opt_i32("ltrAckVersion", -1)?,
             hdr_calibration_version: opt_i32("hdrCalibrationVersion", -1)?,
+            gamepad_override_version: opt_i32("gamepadOverrideVersion", -1)?,
         })
     }
 }

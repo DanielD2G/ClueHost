@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 use anyhow::{Result, bail};
 use rubylight_protocol::{
     audio_ext, clipboard_sync, controller_identity, cursor_shape, fec_gf16, fec_report, frame_warp,
-    frame_warp_v2, hdr, hdr_calibration, keyboard_layout, launch_curtain, party_audio, pen,
-    pipeline_rates, quick_suspend, rate_change, session_cipher, stream_dvr, text_input,
-    transport_feedback, usb, video_packet,
+    frame_warp_v2, gamepad_override, hdr, hdr_calibration, keyboard_layout, launch_curtain,
+    party_audio, pen, pipeline_rates, quick_suspend, rate_change, session_cipher, stream_dvr,
+    text_input, transport_feedback, usb, video_packet,
 };
 
 pub use rubylight_protocol::fec_report::FecChoice;
@@ -162,6 +162,9 @@ pub struct Offered {
     /// `HdrCalibrationVersion`: host honours `rlHdrMinMillinits`, `rlHdrPeakNits`, and
     /// `rlHdrMaxFallNits` launch options for virtual display HDR EDID volume and tone mapping.
     pub hdr_calibration: bool,
+    /// `GamepadOverrideVersion`: host honours `rlGamepad` launch option to select a virtual
+    /// controller profile for one stream.
+    pub gamepad_override: bool,
 }
 
 impl Offered {
@@ -201,6 +204,7 @@ impl Offered {
         session_ciphers: 0,
         ltr_ack: false,
         hdr_calibration: false,
+        gamepad_override: false,
     };
 
     /// The serverinfo elements of what is offered, in a fixed order; none for
@@ -344,6 +348,12 @@ impl Offered {
             fields.push((
                 hdr_calibration::SERVERINFO_FIELD,
                 hdr_calibration::SERVERINFO_VERSION.to_string(),
+            ));
+        }
+        if self.gamepad_override {
+            fields.push((
+                gamepad_override::GAMEPAD_OVERRIDE_SERVERINFO_FIELD,
+                gamepad_override::GAMEPAD_OVERRIDE_VERSION.to_string(),
             ));
         }
         fields

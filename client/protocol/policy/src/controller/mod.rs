@@ -15,6 +15,9 @@ pub mod maps;
 pub mod slots;
 pub mod state_machine;
 
+pub use arrival::resolve_emulated_controller;
+pub use maps::{lenient_connect_as, valid_connect_as};
+
 /// Maximum number of controller slots tracked in the 16-bit active gamepad mask.
 pub const MAX_GAMEPADS: usize = 16;
 

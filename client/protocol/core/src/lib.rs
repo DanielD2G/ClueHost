@@ -25,6 +25,7 @@ pub mod fec_gf16;
 pub mod fec_report;
 pub mod frame_warp;
 pub mod frame_warp_v2;
+pub mod gamepad_override;
 pub mod hdr;
 pub mod hdr_calibration;
 pub mod ids;
