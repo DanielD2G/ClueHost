@@ -576,6 +576,11 @@ impl Prepared {
             _retained: retained,
             _vulkan: vulkan,
             mode: stream_mode(stream),
+            display_hdr: butterpollo_media_policy::display_policy::requested_display_hdr(
+                config,
+                stream.hdr,
+                virtual_mode,
+            ),
             layout_owner: layout_owner(
                 launch,
                 virtual_mode && !background && client_display.is_none() && layout.learnable,

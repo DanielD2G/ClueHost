@@ -50,6 +50,45 @@ pub fn marker(key: &str) -> String {
     format!("__runtime_override_{key}")
 }
 
+/// Internal marker prefix recording that an enhancement setting came from a
+/// client launch parameter (`rlRtxHdr` / `rlRtxVideo`).
+pub const LAUNCH_APPLIED_PREFIX: &str = "__runtime_launch_";
+
+/// The configuration value marking `key` as supplied by the stream's launch
+/// parameter (`rlRtxHdr` / `rlRtxVideo`).
+pub fn launch_marker(key: &str) -> String {
+    format!("{LAUNCH_APPLIED_PREFIX}{key}")
+}
+
+/// Where `key`'s effective value came from: `"client_param"` when applied from a
+/// launch parameter (`rlRtxHdr` / `rlRtxVideo`), `"device_or_app"` when set by a
+/// device or app override, or `"host"` when inherited from host settings.
+pub fn setting_source(config: &Config, key: &str) -> &'static str {
+    if config.boolean(&launch_marker(key), false) {
+        "client_param"
+    } else if config.boolean(&marker(key), false) {
+        "device_or_app"
+    } else {
+        "host"
+    }
+}
+
+/// Where RTX HDR's effective setting came from (`"client_param"`,
+/// `"device_or_app"`, or `"host"`).
+pub fn rtx_hdr_source(config: &Config) -> &'static str {
+    setting_source(config, "rtx_hdr")
+}
+
+/// Where `enhancement`'s activation came from, for transition logs; `None` for
+/// [`Enhancement::None`].
+pub fn enhancement_source(config: &Config, enhancement: Enhancement) -> Option<&'static str> {
+    match enhancement {
+        Enhancement::RtxHdr => Some(rtx_hdr_source(config)),
+        Enhancement::RtxVideo => Some(setting_source(config, "rtx_video")),
+        Enhancement::None => None,
+    }
+}
+
 /// RTX HDR is enabled when the effective stream configuration turns `rtx_hdr`
 /// on (from host settings, device/app overrides, or the launch parameter).
 pub fn rtx_hdr_enabled(config: &Config) -> bool {
@@ -225,6 +264,7 @@ pub fn resolve(
 /// Sets `key` from a device, app or launch, marking it as chosen; `None`
 /// (an emptied field) restores the inherited value.
 pub fn choose(config: &mut Config, inherited: &Config, key: &str, value: Option<String>) {
+    config.values.remove(&launch_marker(key));
     match value {
         Some(value) => {
             config.values.insert(key.into(), value);
@@ -235,13 +275,19 @@ pub fn choose(config: &mut Config, inherited: &Config, key: &str, value: Option<
                 Some(value) => config.values.insert(key.into(), value.clone()),
                 None => config.values.remove(key),
             };
-            config.values.remove(&marker(key));
+            match inherited.values.get(&marker(key)) {
+                Some(value) => config.values.insert(marker(key), value.clone()),
+                None => config.values.remove(&marker(key)),
+            };
         }
     }
 }
 
-/// The stream's own choices from its launch (`rlRtxHdr`, `rlRtxVideo`),
-/// which replace the app's. Only what the host offers counts.
+/// The stream's own choices from its launch (`rlRtxHdr`, `rlRtxVideo`).
+/// Only what the host offers counts. An explicit per-device or per-app `Off`
+/// override (`marker(key) == true` and `key == false`) blocks a client launch
+/// parameter from forcing the enhancement back on, while `0` always disables it
+/// for the stream and a host-global `false` still allows `1`.
 pub fn apply_launch(config: &mut Config, options: &BTreeMap<String, String>, offered: u8) {
     for (bit, parameter, key) in [
         (RTX_HDR, RTX_HDR_PARAMETER, "rtx_hdr"),
@@ -251,8 +297,12 @@ pub fn apply_launch(config: &mut Config, options: &BTreeMap<String, String>, off
             continue;
         }
         if let Some(on) = launch_choice(options.get(parameter).map(String::as_str)) {
+            if on && config.boolean(&marker(key), false) && !config.boolean(key, false) {
+                continue;
+            }
             config.values.insert(key.into(), on.to_string());
             config.values.insert(marker(key), "true".into());
+            config.values.insert(launch_marker(key), "true".into());
         }
     }
 }
@@ -504,6 +554,58 @@ mod tests {
         let mut follow = config("rtx_video = true\n");
         apply_launch(&mut follow, &BTreeMap::new(), ALL);
         assert!(rtx_video_enabled(&follow));
+    }
+
+    #[test]
+    fn explicit_off_override_blocks_client_launch_enable_and_tracks_source() {
+        let enable_both: BTreeMap<String, String> = [
+            (RTX_HDR_PARAMETER.into(), "1".into()),
+            (RTX_VIDEO_PARAMETER.into(), "1".into()),
+        ]
+        .into();
+        let disable_hdr: BTreeMap<String, String> =
+            [(RTX_HDR_PARAMETER.into(), "0".into())].into();
+
+        // Explicit per-device/per-app Off override (marker == true, key == false) blocks rlRtxHdr=1 / rlRtxVideo=1.
+        let mut device_or_app_off = config("rtx_hdr = true\nrtx_video = true\n");
+        let inherited = device_or_app_off.clone();
+        choose(&mut device_or_app_off, &inherited, "rtx_hdr", Some("false".into()));
+        choose(&mut device_or_app_off, &inherited, "rtx_video", Some("false".into()));
+        apply_launch(&mut device_or_app_off, &enable_both, ALL);
+        assert!(!rtx_hdr_enabled(&device_or_app_off));
+        assert!(!rtx_video_enabled(&device_or_app_off));
+        assert_eq!(rtx_hdr_source(&device_or_app_off), "device_or_app");
+        assert_eq!(
+            enhancement_source(&device_or_app_off, Enhancement::RtxVideo),
+            Some("device_or_app")
+        );
+
+        // Host global rtx_hdr = false (no marker) still allows client rlRtxHdr=1.
+        let mut host_off = config("rtx_hdr = false\n");
+        assert_eq!(rtx_hdr_source(&host_off), "host");
+        apply_launch(&mut host_off, &enable_both, ALL);
+        assert!(rtx_hdr_enabled(&host_off));
+        assert_eq!(rtx_hdr_source(&host_off), "client_param");
+        assert_eq!(
+            enhancement_source(&host_off, Enhancement::RtxHdr),
+            Some("client_param")
+        );
+        assert_eq!(enhancement_source(&host_off, Enhancement::None), None);
+
+        // Client rlRtxHdr=0 still disables host rtx_hdr = true and explicit app rtx_hdr = true.
+        let mut host_on = config("rtx_hdr = true\n");
+        assert_eq!(rtx_hdr_source(&host_on), "host");
+        apply_launch(&mut host_on, &disable_hdr, ALL);
+        assert!(!rtx_hdr_enabled(&host_on));
+        assert_eq!(rtx_hdr_source(&host_on), "client_param");
+
+        let mut app_on = config("rtx_hdr = false\n");
+        let app_inherited = app_on.clone();
+        choose(&mut app_on, &app_inherited, "rtx_hdr", Some("true".into()));
+        assert_eq!(rtx_hdr_source(&app_on), "device_or_app");
+        apply_launch(&mut app_on, &disable_hdr, ALL);
+        assert!(!rtx_hdr_enabled(&app_on));
+        assert_eq!(rtx_hdr_source(&app_on), "client_param");
     }
 
     #[test]

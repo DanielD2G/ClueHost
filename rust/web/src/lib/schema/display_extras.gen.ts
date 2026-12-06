@@ -122,7 +122,7 @@ export const settings: Setting[] = [
   {
     key: 'rtx_hdr',
     label: 'RTX HDR',
-    description: 'Convert SDR games into HDR using NVIDIA RTX HDR (adds GPU load). Only runs for apps or devices that explicitly enable it.',
+    description: 'Convert SDR games into HDR using NVIDIA RTX HDR (adds GPU load). Enables RTX HDR by default unless overridden per device, app, or stream.',
     details: 'Activates only when the client requests HDR. Keeps the PC display in SDR and uses Peak brightness above.',
     category: 'hdr',
     group: 'RTX HDR',

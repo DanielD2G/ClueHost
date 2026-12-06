@@ -127,7 +127,7 @@
         (['lossless-scaling-target-fps', 'lossless-scaling-rtss-limit', 'lossless-scaling-launch-delay'] as const)
           .filter((key) => draft.number(key) !== undefined).length,
       rtx:
-        (draft.flag('rtx-hdr') ? 1 : 0) +
+        (draft.tristate('rtx-hdr') !== '' ? 1 : 0) +
         (draft.tristate('rtx-video') !== '' ? 1 : 0) +
         (['rtx-hdr-sdr-brightness', 'rtx-hdr-contrast', 'rtx-hdr-saturation', 'rtx-hdr-middle-gray', 'rtx-video-intensity', 'rtx-video-scale'] as const)
           .filter((key) => draft.number(key) !== undefined).length,

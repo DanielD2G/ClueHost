@@ -3004,14 +3004,14 @@ override_allowed = true
 category = "hdr"
 group = "RTX HDR"
 label = "RTX HDR"
-description = "Convert SDR games into HDR using NVIDIA RTX HDR (adds GPU load). Only runs for apps or devices that explicitly enable it."
+description = "Convert SDR games into HDR using NVIDIA RTX HDR (adds GPU load). Enables RTX HDR by default unless overridden per device, app, or stream."
 details = "Activates only when the client requests HDR. Keeps the PC display in SDR and uses Peak brightness above."
 inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
 control = { kind = "toggle" }
 visible_when = { ref = "rtxHdr" }
 host_gated = "nvidia"
 host_reason = "rtx_hdr"
-doc_summary = "Convert SDR games to HDR via NVIDIA RTX HDR when enabled per app or device."
+doc_summary = "Convert SDR games to HDR via NVIDIA RTX HDR by default unless overridden per device, app, or stream."
 
 [[setting]]
 key = "rtx_hdr_sdr_brightness"

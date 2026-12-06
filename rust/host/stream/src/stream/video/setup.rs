@@ -197,7 +197,7 @@ impl SessionThread<'_> {
         // owned virtual display and raises its refresh where needed.
         // A co-op player's window follows the stream's size instead.
         let initial = match initial {
-            Some(p) if s.launch.nucleus.is_none() && !p.prepared().display.matches(&s.config) => Some(
+            Some(p) if s.launch.nucleus.is_none() && !p.prepared().display.matches(&s.config, c) => Some(
                 crate::display_session::retime(p.into_prepared(), &h, &s.launch, &s.config, &c)?,
             ),
             Some(p) => Some(Ok(p.into_prepared())),

@@ -417,14 +417,14 @@ fn a_resume_at_another_rate_keeps_the_display_the_game_is_on() {
         rate_millihz: 240_000,
         ..launched.clone()
     };
-    assert!(!kept.matches(&faster));
+    assert!(!kept.matches(&faster, &config));
     // The launch's own filter: the same display comes back, for the stream to retime.
     let Ok(resumed) = take_retained_display(
         host,
         &launch,
         &config,
         None,
-        |lease| lease.resumes(&faster),
+        |lease| lease.resumes(&faster, &config),
         |_| false,
     ) else {
         panic!("the kept display was not handed back");
@@ -448,9 +448,62 @@ fn a_resume_at_another_rate_keeps_the_display_the_game_is_on() {
             ..faster.clone()
         },
     ] {
-        assert!(!kept.resumes(&other), "{other:?}");
+        assert!(!kept.resumes(&other, &config), "{other:?}");
     }
     host.app_display.lock().unwrap().clear();
+}
+
+#[test]
+fn a_retained_virtual_display_does_not_resume_when_desired_display_hdr_changes() {
+    use butterpollo_media_policy::{display_policy::requested_display_hdr, nvidia_enhance as ne};
+    let fixture = crate::state::test_support::Fixture::new();
+    let host = &fixture.host;
+    let hdr_stream = Negotiated {
+        width: 2560,
+        height: 1440,
+        fps: 120,
+        rate_millihz: 120_000,
+        hdr: true,
+        ..Default::default()
+    };
+
+    let mut rtx_on = Config::parse("rtx_hdr = true\n").unwrap();
+    rtx_on
+        .values
+        .insert(ne::OFFERED_KEY.into(), ne::RTX_HDR.to_string());
+    let mut rtx_off = Config::parse("rtx_hdr = false\n").unwrap();
+    rtx_off
+        .values
+        .insert(ne::OFFERED_KEY.into(), ne::RTX_HDR.to_string());
+
+    // Retained virtual display prepared in SDR for RTX HDR: resumes only while RTX HDR still runs.
+    let mut sdr_for_rtx = test_prepared(host);
+    sdr_for_rtx.virtual_mode = true;
+    sdr_for_rtx.mode = stream_mode(&hdr_stream);
+    sdr_for_rtx.display_hdr = requested_display_hdr(&rtx_on, hdr_stream.hdr, true);
+    assert_eq!(sdr_for_rtx.display_hdr, Some(false));
+    let limiter = limiter::Lease::acquire(&host.directory, &rtx_on, &sdr_for_rtx.framegen).unwrap();
+    let kept_sdr = Ready::prepare((sdr_for_rtx, limiter)).unwrap().display.clone();
+
+    assert!(kept_sdr.matches(&hdr_stream, &rtx_on));
+    assert!(kept_sdr.resumes(&hdr_stream, &rtx_on));
+    // Resuming with RTX HDR turned off wants native Windows HDR -> must NOT reuse the SDR lease.
+    assert!(!kept_sdr.matches(&hdr_stream, &rtx_off));
+    assert!(!kept_sdr.resumes(&hdr_stream, &rtx_off));
+
+    // Vice versa: retained virtual display prepared in native Windows HDR must NOT resume into RTX HDR (SDR display).
+    let mut native_hdr = test_prepared(host);
+    native_hdr.virtual_mode = true;
+    native_hdr.mode = stream_mode(&hdr_stream);
+    native_hdr.display_hdr = requested_display_hdr(&rtx_off, hdr_stream.hdr, true);
+    assert_eq!(native_hdr.display_hdr, Some(true));
+    let limiter = limiter::Lease::acquire(&host.directory, &rtx_off, &native_hdr.framegen).unwrap();
+    let kept_hdr = Ready::prepare((native_hdr, limiter)).unwrap().display.clone();
+
+    assert!(kept_hdr.matches(&hdr_stream, &rtx_off));
+    assert!(kept_hdr.resumes(&hdr_stream, &rtx_off));
+    assert!(!kept_hdr.matches(&hdr_stream, &rtx_on));
+    assert!(!kept_hdr.resumes(&hdr_stream, &rtx_on));
 }
 
 #[test]

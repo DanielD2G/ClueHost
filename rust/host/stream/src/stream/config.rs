@@ -258,8 +258,8 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
                 peak_chosen |= target == "hdr_peak_brightness";
             }
         }
-        // The NVIDIA image enhancements, marked as chosen: RTX HDR runs only
-        // for an app, device or stream that chose it.
+        // The NVIDIA image enhancements, marked as chosen so an explicit Off
+        // override blocks client launch parameters from forcing them back on.
         let inherited = config.clone();
         for (source, target) in butterpollo_media_policy::nvidia_enhance::APP_KEYS {
             if let Some(value) = app
@@ -289,9 +289,9 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
         peak_chosen |= sets_peak(overrides);
         apply_overrides(&mut config, overrides)?;
     }
-    // The device's choice for this stream (`rlRtxHdr`, `rlRtxVideo`) replaces
-    // the app's at launch, for what this host offers — unless the user toggled
-    // the enhancement live in the console during the stream.
+    // The device's choice for this stream (`rlRtxHdr`, `rlRtxVideo`) applies
+    // for what this host offers — unless blocked by an explicit per-device or
+    // per-app Off override, or overridden live in the console during the stream.
     let offered = h
         .nvidia_enhancements
         .load(std::sync::atomic::Ordering::Acquire);
@@ -822,6 +822,68 @@ mod tests {
         *f.host.config.write().unwrap() = Config::parse("rtx_hdr = false\n").unwrap();
         let toggled_off = effective_config(&f.host, &launch).unwrap();
         assert!(!ne::rtx_hdr_enabled(&toggled_off));
+    }
+
+    #[test]
+    fn explicit_device_or_app_rtx_hdr_off_blocks_client_launch_parameter() {
+        use butterpollo_media_policy::nvidia_enhance as ne;
+        let f = crate::state::test_support::Fixture::new();
+        f.host.nvidia_enhancements.store(
+            ne::RTX_HDR | ne::RTX_VIDEO,
+            std::sync::atomic::Ordering::Release,
+        );
+        *f.host.config.write().unwrap() = Config::parse("rtx_hdr = true\n").unwrap();
+
+        // Explicit per-device rtx_hdr = false blocks client rlRtxHdr=1.
+        let mut device_off_client = f.client(u32::MAX);
+        device_off_client.extra.insert(
+            "config_overrides".into(),
+            serde_json::json!({"rtx_hdr": false}),
+        );
+        let mut device_launch = f.launch(device_off_client, Role::Stream);
+        device_launch
+            .options
+            .insert(ne::RTX_HDR_PARAMETER.into(), "1".into());
+        let device_cfg = effective_config(&f.host, &device_launch).unwrap();
+        assert!(!ne::rtx_hdr_enabled(&device_cfg));
+        assert_eq!(ne::rtx_hdr_source(&device_cfg), "device_or_app");
+
+        // Same even when host global rtx_hdr = false.
+        *f.host.config.write().unwrap() = Config::parse("rtx_hdr = false\n").unwrap();
+        let device_cfg_host_off = effective_config(&f.host, &device_launch).unwrap();
+        assert!(!ne::rtx_hdr_enabled(&device_cfg_host_off));
+        assert_eq!(ne::rtx_hdr_source(&device_cfg_host_off), "device_or_app");
+
+        // Explicit per-app rtx-hdr = false blocks client rlRtxHdr=1 (whether host is true or false).
+        let plain_client = f.client(u32::MAX);
+        *f.host.config.write().unwrap() = Config::parse("rtx_hdr = true\n").unwrap();
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("rtx-hdr".into(), serde_json::json!(false));
+        let mut app_launch = f.launch(plain_client.clone(), Role::Stream);
+        app_launch
+            .options
+            .insert(ne::RTX_HDR_PARAMETER.into(), "1".into());
+        let app_cfg = effective_config(&f.host, &app_launch).unwrap();
+        assert!(!ne::rtx_hdr_enabled(&app_cfg));
+        assert_eq!(ne::rtx_hdr_source(&app_cfg), "device_or_app");
+
+        *f.host.config.write().unwrap() = Config::parse("rtx_hdr = false\n").unwrap();
+        let app_cfg_host_off = effective_config(&f.host, &app_launch).unwrap();
+        assert!(!ne::rtx_hdr_enabled(&app_cfg_host_off));
+        assert_eq!(ne::rtx_hdr_source(&app_cfg_host_off), "device_or_app");
+
+        // Client rlRtxHdr=0 still disables explicit app rtx-hdr = true.
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("rtx-hdr".into(), serde_json::json!(true));
+        let mut disable_launch = f.launch(plain_client, Role::Stream);
+        disable_launch
+            .options
+            .insert(ne::RTX_HDR_PARAMETER.into(), "0".into());
+        let disabled_cfg = effective_config(&f.host, &disable_launch).unwrap();
+        assert!(!ne::rtx_hdr_enabled(&disabled_cfg));
+        assert_eq!(ne::rtx_hdr_source(&disabled_cfg), "client_param");
     }
 
     #[test]

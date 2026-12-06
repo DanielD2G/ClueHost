@@ -5,7 +5,6 @@
   // instead of showing its controls.
   import Banner from '../Banner.svelte';
   import Field from '../Field.svelte';
-  import Toggle from '../Toggle.svelte';
   import NumberField from './NumberField.svelte';
   import type { NvidiaEnhancements } from '../../lib/api';
   import { link } from '../../lib/router.svelte';
@@ -26,11 +25,17 @@
     <section aria-labelledby="{uid}-hdr">
       <h3 id="{uid}-hdr">RTX HDR</h3>
       {#if offered.rtx_hdr}
-        <Toggle
-          label="Use RTX HDR for this app"
-          hint="Converts SDR games to HDR when streaming in HDR (adds GPU load on every frame)."
-          bind:checked={() => draft.flag('rtx-hdr'), (value) => draft.setFlag('rtx-hdr', value)}
-        />
+        <Field label="RTX HDR" id="{uid}-hdr-on" hint="Converts SDR games to HDR when streaming in HDR (adds GPU load on every frame).">
+          <select
+            id="{uid}-hdr-on"
+            class="select"
+            bind:value={() => draft.tristate('rtx-hdr'), (value) => draft.setTristate('rtx-hdr', value)}
+          >
+            <option value="">Use the host setting</option>
+            <option value="on">On</option>
+            <option value="off">Off</option>
+          </select>
+        </Field>
         <div class="numbers">
           <NumberField {draft} key="rtx-hdr-sdr-brightness" label="SDR brightness" hint="Boosts SDR brightness (0 to 100; 0 is unchanged)." placeholder="Host setting" />
           <NumberField {draft} key="rtx-hdr-contrast" label="Contrast" hint="−100 to 100 (0 is neutral)." placeholder="Host setting" />
@@ -69,8 +74,8 @@
       {/if}
     </section>
     <p class="note">
-      Empty fields use the host setting. A device can turn either on or off for its own streams. A contrast, saturation or
-      middle gray set in the game’s NVIDIA driver profile wins over the one here.
+      Empty fields use the host setting. Setting either to Off keeps it off even if a client asks for it. A contrast,
+      saturation or middle gray set in the game’s NVIDIA driver profile wins over the one here.
     </p>
   {/if}
 </div>

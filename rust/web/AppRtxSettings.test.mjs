@@ -19,7 +19,7 @@ test('an enhancement this PC offers shows its controls, a missing one says why',
   });
   assert.match(html, /RTX HDR is unavailable on this PC/);
   assert.match(html, /the NVIDIA driver is too old/);
-  assert.doesNotMatch(html, /Use RTX HDR for this app/);
+  assert.doesNotMatch(html, /Converts SDR games to HDR/);
   assert.match(html, /Use the host setting/);
   assert.match(html, /Strength/);
   assert.doesNotMatch(html, /experimental|beta|preview/i);
@@ -35,7 +35,7 @@ test('without the NVIDIA components the app says where to download them', () => 
     });
     assert.match(html, /Needs the NVIDIA components/, state);
     assert.match(html, /href="\/settings\/picture#integrations"/, state);
-    assert.doesNotMatch(html, /unavailable on this PC|Use RTX HDR for this app/, state);
+    assert.doesNotMatch(html, /unavailable on this PC|Converts SDR games to HDR/, state);
   }
 });
 
@@ -48,16 +48,28 @@ test('an installed component keeps its controls while a download or check runs',
       errors: {},
     });
     assert.doesNotMatch(html, /Needs the NVIDIA components/, state);
-    assert.match(html, /Use RTX HDR for this app/, state);
+    assert.match(html, /Converts SDR games to HDR/, state);
+    assert.match(html, /Use the host setting/, state);
   }
 });
 
-test('RTX HDR is an opt-in, RTX Video follows the host until set, and both round-trip', () => {
+test('RTX HDR and RTX Video follow the host until set, persist explicit Off, and round-trip', () => {
   const draft = new AppDraft(app({}));
-  assert.equal(draft.flag('rtx-hdr'), false);
+  assert.equal(draft.tristate('rtx-hdr'), '');
   assert.equal(draft.tristate('rtx-video'), '');
-  draft.setFlag('rtx-hdr', true);
+  assert.ok(!('rtx-hdr' in draft.record()));
+  assert.ok(!('rtx-video' in draft.record()));
+
+  // Explicit per-app Off must be stored as false rather than deleted (#236).
+  draft.setTristate('rtx-hdr', 'off');
   draft.setTristate('rtx-video', 'off');
+  const offRecord = draft.record();
+  assert.equal(offRecord['rtx-hdr'], false);
+  assert.equal(offRecord['rtx-video'], false);
+  assert.equal(new AppDraft(offRecord).tristate('rtx-hdr'), 'off');
+  assert.equal(new AppDraft(offRecord).tristate('rtx-video'), 'off');
+
+  draft.setTristate('rtx-hdr', 'on');
   draft.app['rtx-video-intensity'] = 40;
   draft.app['rtx-video-scale'] = 75;
   assert.equal(draft.numberError('rtx-video-intensity'), '');
@@ -71,6 +83,8 @@ test('RTX HDR is an opt-in, RTX Video follows the host until set, and both round
   assert.notEqual(draft.numberError('rtx-video-intensity'), '');
   draft.app['rtx-video-scale'] = 40;
   assert.notEqual(draft.numberError('rtx-video-scale'), '');
+  draft.setTristate('rtx-hdr', '');
   draft.setTristate('rtx-video', '');
+  assert.ok(!('rtx-hdr' in draft.record()));
   assert.ok(!('rtx-video' in draft.record()));
 });

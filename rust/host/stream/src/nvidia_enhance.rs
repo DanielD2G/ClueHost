@@ -500,11 +500,13 @@ mod active {
                 nvidia_enhance::enhancement_transition_changes_format(previous, wanted);
             let mut refreshed = changed;
             if changed {
+                let source = nvidia_enhance::enhancement_source(config, wanted);
                 if requires_rebuild {
                     tracing::info!(
                         client = %s.launch.client.name,
                         from = ?previous,
                         to = ?wanted,
+                        source,
                         "image enhancement changed; rebuilding the encoder"
                     );
                 } else {
@@ -512,6 +514,7 @@ mod active {
                         client = %s.launch.client.name,
                         from = ?previous,
                         to = ?wanted,
+                        source,
                         "image enhancement changed; swapping surface via GPU fence"
                     );
                 }

@@ -217,6 +217,11 @@ fn a_faster_stream_request_keeps_only_a_display_that_can_follow_it() {
         _retained: None,
         _vulkan: None,
         mode: stream_mode(&launched),
+        display_hdr: butterpollo_media_policy::display_policy::requested_display_hdr(
+            &config,
+            launched.hdr,
+            false,
+        ),
         client_display: None,
         virtual_layout: None,
         layout_owner: None,
@@ -255,7 +260,7 @@ fn a_faster_stream_request_keeps_only_a_display_that_can_follow_it() {
             ..launched.clone()
         },
     ] {
-        assert!(!display.matches(&request));
+        assert!(!display.matches(&request, &config));
         preparation = retime(preparation, &fixture.host, &launch, &request, &config)
             .unwrap()
             .err()
@@ -264,7 +269,7 @@ fn a_faster_stream_request_keeps_only_a_display_that_can_follow_it() {
         assert_eq!(display.framegen.lock().unwrap().rate, Rate(60_000));
     }
     // The launch's own rate keeps the preparation as it is.
-    assert!(display.matches(&launched));
+    assert!(display.matches(&launched, &config));
     drop(preparation);
     assert_eq!(display.active.load(Ordering::Acquire), 0);
 }

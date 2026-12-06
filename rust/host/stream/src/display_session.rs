@@ -70,6 +70,9 @@ pub struct Prepared {
     _retained: Option<Arc<Retained>>,
     _vulkan: Option<vulkan::Lease>,
     mode: (u32, u32, u32, bool, bool),
+    /// Desired Windows display HDR state (`display_policy::requested_display_hdr`) when
+    /// this display was prepared, so resume checks detect SDR<->HDR shifts (e.g. RTX HDR).
+    display_hdr: Option<bool>,
     client_display: Option<HostDisplay>,
     virtual_layout: Option<String>,
     /// The device whose stream this is, when it keeps a layout the user chose
@@ -128,6 +131,7 @@ impl Prepared {
         output: String,
         framegen: Policy,
         mode: (u32, u32, u32, bool, bool),
+        display_hdr: Option<bool>,
         mode_report: ModeReport,
     ) -> Self {
         Self {
@@ -140,6 +144,7 @@ impl Prepared {
             _retained: None,
             _vulkan: None,
             mode,
+            display_hdr,
             client_display: None,
             virtual_layout: None,
             layout_owner: None,

@@ -628,8 +628,8 @@ fn a_capped_streams_display_keeps_its_size_for_the_mode_matches_and_resumes() {
         limiter::Lease::acquire(&fixture.host.directory, &config, &prepared.framegen).unwrap();
     let display = Ready::prepare((prepared, limiter)).unwrap().display.clone();
     // A display made at the request matches and resumes the capped stream...
-    assert!(display.matches(&stream));
-    assert!(display.resumes(&stream));
+    assert!(display.matches(&stream, &config));
+    assert!(display.resumes(&stream, &config));
     // ...whereas the coded size (what a regression would compare) does not.
     let coded_only = Negotiated {
         width: 2560,
@@ -638,8 +638,8 @@ fn a_capped_streams_display_keeps_its_size_for_the_mode_matches_and_resumes() {
         rate_millihz: 60_000,
         ..Default::default()
     };
-    assert!(!display.matches(&coded_only));
-    assert!(!display.resumes(&coded_only));
+    assert!(!display.matches(&coded_only, &config));
+    assert!(!display.resumes(&coded_only, &config));
 }
 
 #[test]

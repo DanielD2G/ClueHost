@@ -414,6 +414,33 @@ pub fn display_request(
     Ok(request)
 }
 
+/// The Windows display HDR state requested for a stream (`Some(true)` = HDR on,
+/// `Some(false)` = SDR, `None` = leave display HDR untouched).
+pub fn requested_display_hdr(
+    config: &butterpollo_config::config::Config,
+    stream_hdr: bool,
+    virtual_display: bool,
+) -> Option<bool> {
+    use butterpollo_config::config::{HDR_OPTION, fallback};
+    if !virtual_display && config.get("dd_configuration_option", "verify_only") == "disabled" {
+        return None;
+    }
+    // RTX HDR converts an SDR source for the HDR stream.
+    if stream_hdr && crate::nvidia_enhance::rtx_hdr_runs(config) {
+        Some(false)
+    } else {
+        match config.get(HDR_OPTION, "auto") {
+            "disabled" => None,
+            "force_on" => Some(true),
+            "force_off" => Some(false),
+            other => {
+                fallback(HDR_OPTION, other, "auto");
+                Some(stream_hdr)
+            }
+        }
+    }
+}
+
 pub fn display_request_rate(
     config: &butterpollo_config::config::Config,
     width: u32,
@@ -423,7 +450,7 @@ pub fn display_request_rate(
     virtual_display: bool,
 ) -> Result<DisplayRequest> {
     use anyhow::Context;
-    use butterpollo_config::config::{HDR_OPTION, fallback};
+    use butterpollo_config::config::fallback;
     if !virtual_display && config.get("dd_configuration_option", "verify_only") == "disabled" {
         return Ok(DisplayRequest {
             resolution: None,
@@ -485,20 +512,7 @@ pub fn display_request_rate(
         resolution,
         refresh,
         prefer_highest: refresh_option == "prefer_highest",
-        // RTX HDR converts an SDR source for the HDR stream.
-        hdr: if hdr && crate::nvidia_enhance::rtx_hdr_runs(config) {
-            Some(false)
-        } else {
-            match config.get(HDR_OPTION, "auto") {
-                "disabled" => None,
-                "force_on" => Some(true),
-                "force_off" => Some(false),
-                other => {
-                    fallback(HDR_OPTION, other, "auto");
-                    Some(hdr)
-                }
-            }
-        },
+        hdr: requested_display_hdr(config, hdr, virtual_display),
     })
 }
 /// The size a stream is encoded at when the client asks for `requested` and

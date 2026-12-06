@@ -104,6 +104,8 @@ pub struct Ready {
     pub(super) _state: Arc<Mutex<Prepared>>,
     target: CaptureTarget,
     pub(super) mode: (u32, u32, u32, bool, bool),
+    display_hdr: Option<bool>,
+    virtual_mode: bool,
     client_display: Option<HostDisplay>,
     virtual_layout: Option<String>,
     pub(super) exclusive_layout: bool,
@@ -132,6 +134,8 @@ impl Ready {
     pub fn prepare((prepared, limiter): (Prepared, limiter::Lease)) -> Result<StreamPreparation> {
         let target = CaptureTarget::new(prepared.capture_target());
         let mode = prepared.mode;
+        let display_hdr = prepared.display_hdr;
+        let virtual_mode = prepared.virtual_mode;
         let client_display = prepared.client_display;
         let virtual_layout = prepared.virtual_layout.clone();
         let exclusive_layout = prepared
@@ -211,6 +215,8 @@ impl Ready {
             _state: state,
             target,
             mode,
+            display_hdr,
+            virtual_mode,
             client_display,
             virtual_layout,
             exclusive_layout,
@@ -250,11 +256,15 @@ impl Ready {
         let target = CaptureTarget::new((first.clone(), 0));
         let mode_report =
             ModeReport::new(warnings.clone(), (None, None, None), stream.fps_millihz());
+        let display_hdr = butterpollo_media_policy::display_policy::requested_display_hdr(
+            config, stream.hdr, false,
+        );
         let prepared = Prepared::bare(
             h,
             first.clone(),
             framegen.clone(),
             stream_mode(stream),
+            display_hdr,
             mode_report.clone(),
         );
         let stop = Arc::new(AtomicBool::new(false));
@@ -287,6 +297,8 @@ impl Ready {
             _state: Arc::new(Mutex::new(prepared)),
             target,
             mode: stream_mode(stream),
+            display_hdr,
+            virtual_mode: false,
             client_display: None,
             virtual_layout: None,
             exclusive_layout: false,
@@ -441,12 +453,21 @@ impl Ready {
         !self.game_window
     }
 
-    pub fn matches(&self, stream: &Negotiated) -> bool {
-        self.mode == stream_mode(stream)
+    fn matches_display_hdr(&self, stream: &Negotiated, config: &Config) -> bool {
+        self.display_hdr
+            == butterpollo_media_policy::display_policy::requested_display_hdr(
+                config,
+                stream.hdr,
+                self.virtual_mode,
+            )
     }
 
-    pub fn resumes(&self, stream: &Negotiated) -> bool {
-        mode_resumes(self.mode, stream_mode(stream))
+    pub fn matches(&self, stream: &Negotiated, config: &Config) -> bool {
+        self.mode == stream_mode(stream) && self.matches_display_hdr(stream, config)
+    }
+
+    pub fn resumes(&self, stream: &Negotiated, config: &Config) -> bool {
+        mode_resumes(self.mode, stream_mode(stream)) && self.matches_display_hdr(stream, config)
     }
 
     pub fn serves(&self, requested: Option<HostDisplay>, layout: &str) -> bool {
@@ -696,7 +717,7 @@ pub fn retime(
 ) -> Result<std::result::Result<StreamPreparation, StreamPreparation>> {
     let display = preparation.display.clone();
     let launch_rate = display.mode.2;
-    if !display.resumes(stream) {
+    if !display.resumes(stream, config) {
         tracing::info!(
             client = %launch.client.name,
             "the stream asks for another size, HDR or VRR than its display has; it gets a new display"

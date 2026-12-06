@@ -564,7 +564,7 @@ pub(super) fn prepare_launch_display(
             launch,
             &config,
             app.as_ref(),
-            |lease| lease.resumes(&stream) && lease.serves(client_display, layout),
+            |lease| lease.resumes(&stream, &config) && lease.serves(client_display, layout),
             |display| butterpollo_win_display::display::joinable_mode(display).is_some(),
         );
         match retained {

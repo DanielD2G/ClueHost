@@ -14,7 +14,12 @@ thread_local! {
 /// A game display kept between streams, with no other holder, for tests
 /// of the session state and the grace period.
 pub fn retained_display(host: &Shared, config: &Config) -> Arc<Ready> {
-    let prepared = test_prepared(host);
+    let mut prepared = test_prepared(host);
+    prepared.display_hdr = butterpollo_media_policy::display_policy::requested_display_hdr(
+        config,
+        prepared.mode.3,
+        prepared.virtual_mode,
+    );
     let limiter = limiter::Lease::acquire(&host.directory, config, &prepared.framegen).unwrap();
     Ready::prepare((prepared, limiter)).unwrap().display.clone()
 }
@@ -23,6 +28,11 @@ pub fn retained_display(host: &Shared, config: &Config) -> Arc<Ready> {
 pub fn retained_output(host: &Shared, config: &Config, output: &str) -> Arc<Ready> {
     let mut prepared = test_prepared(host);
     prepared.output = output.to_owned();
+    prepared.display_hdr = butterpollo_media_policy::display_policy::requested_display_hdr(
+        config,
+        prepared.mode.3,
+        prepared.virtual_mode,
+    );
     let limiter = limiter::Lease::acquire(&host.directory, config, &prepared.framegen).unwrap();
     Ready::prepare((prepared, limiter)).unwrap().display.clone()
 }
@@ -32,13 +42,23 @@ pub fn retained_on(host: &Shared, config: &Config, identity: &str, joined: bool)
     let mut prepared = test_prepared(host);
     prepared.identity = Some(identity.into());
     prepared.joined = joined;
+    prepared.display_hdr = butterpollo_media_policy::display_policy::requested_display_hdr(
+        config,
+        prepared.mode.3,
+        prepared.virtual_mode,
+    );
     let limiter = limiter::Lease::acquire(&host.directory, config, &prepared.framegen).unwrap();
     Ready::prepare((prepared, limiter)).unwrap().display.clone()
 }
 
 /// A kept display of an exclusive layout, whose grace is short whatever the settings say.
 pub fn retained_exclusive_display(host: &Shared, config: &Config) -> Arc<Ready> {
-    let prepared = test_prepared(host);
+    let mut prepared = test_prepared(host);
+    prepared.display_hdr = butterpollo_media_policy::display_policy::requested_display_hdr(
+        config,
+        prepared.mode.3,
+        prepared.virtual_mode,
+    );
     let limiter = limiter::Lease::acquire(&host.directory, config, &prepared.framegen).unwrap();
     let mut stream = Ready::prepare((prepared, limiter)).unwrap();
     Arc::get_mut(&mut stream.display).unwrap().exclusive_layout = true;
@@ -47,6 +67,7 @@ pub fn retained_exclusive_display(host: &Shared, config: &Config) -> Arc<Ready> 
 
 pub(crate) fn test_prepared(host: &Shared) -> Prepared {
     let framegen = Policy::resolve(&Config::default(), Rate(60_000), false, "none", false).unwrap();
+    let mode = stream_mode(&Negotiated::default());
     Prepared {
         display: None,
         output: String::new(),
@@ -56,7 +77,12 @@ pub(crate) fn test_prepared(host: &Shared) -> Prepared {
         _profile: None,
         _retained: None,
         _vulkan: None,
-        mode: stream_mode(&Negotiated::default()),
+        mode,
+        display_hdr: butterpollo_media_policy::display_policy::requested_display_hdr(
+            &Config::default(),
+            mode.3,
+            false,
+        ),
         client_display: None,
         virtual_layout: Some("extended".into()),
         layout_owner: None,
