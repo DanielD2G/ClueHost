@@ -43,8 +43,8 @@ public class SettingsRowCountTest {
         context().getSharedPreferences("SettingsScreenState", Context.MODE_PRIVATE).edit().clear().commit();
     }
 
-    /** Settings' rows at the defaults, every More row open (+audio_output_device, +hdr_calibration, +radial_wheel, +stick_calibration, +hud_customize, +audio_haptics, +backup_and_sync; category_usb_controllers is hidden without USB host). */
-    static final int ROWS_AT_DEFAULTS = 121;
+    /** Settings' rows at the defaults, every More row open (+audio_output_device, +hdr_calibration, +radial_wheel, +stick_calibration, +hud_customize, +audio_haptics, +backup_and_sync, +mute_on_focus_loss; category_usb_controllers is hidden without USB host). */
+    static final int ROWS_AT_DEFAULTS = 122;
 
     @Test
     public void rowCountsAtTheDefaults() {
