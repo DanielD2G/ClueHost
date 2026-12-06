@@ -78,6 +78,9 @@ public class StickCalibrationActivity extends NightjarActivity
     private final ServiceConnection usbConnection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
+            if (!(service instanceof UsbDriverService.UsbDriverBinder)) {
+                return;
+            }
             usbBinder = (UsbDriverService.UsbDriverBinder) service;
             usbBinder.setListener(StickCalibrationActivity.this);
             usbBinder.start();

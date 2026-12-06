@@ -113,7 +113,7 @@ pub fn decrypt_control(key: &[u8; 16], packet: &[u8], v2: bool) -> Result<(u32, 
 
 /// Underlying AEAD of a [`ControlCipher`].
 enum ControlAead {
-    Aes128Gcm([u8; 16], crypto::GcmKey),
+    Aes128Gcm([u8; 16], Box<crypto::GcmKey>),
     ChaCha20Poly1305([u8; 32], crate::aead_media::ChaChaKey),
 }
 
@@ -129,7 +129,7 @@ impl ControlCipher {
         Self {
             v2,
             // Version 1's IV is 16 bytes, version 2's 12 ([`control_iv`]).
-            aead: ControlAead::Aes128Gcm(*key, crypto::GcmKey::sized(key, !v2)),
+            aead: ControlAead::Aes128Gcm(*key, Box::new(crypto::GcmKey::sized(key, !v2))),
         }
     }
 

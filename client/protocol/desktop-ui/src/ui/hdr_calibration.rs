@@ -275,10 +275,8 @@ impl Launcher {
                             ctx.data_mut(|d| {
                                 d.insert_temp(Id::unique("hdr-cal-back-id"), back_btn.id)
                             });
-                            if back_btn.clicked() {
-                                if !self.hdr_calibration.prev_step() {
-                                    exit_calibration = true;
-                                }
+                            if back_btn.clicked() && !self.hdr_calibration.prev_step() {
+                                exit_calibration = true;
                             }
                             let reset_btn = quiet_button(ui, "Reset step");
                             #[cfg(test)]
@@ -302,10 +300,8 @@ impl Launcher {
                                 ctx.data_mut(|d| {
                                     d.insert_temp(Id::unique("hdr-cal-next-id"), next_btn.id)
                                 });
-                                if next_btn.clicked() {
-                                    if !self.hdr_calibration.next_step() {
-                                        save_and_close = true;
-                                    }
+                                if next_btn.clicked() && !self.hdr_calibration.next_step() {
+                                    save_and_close = true;
                                 }
                                 ui.add_space(12.0);
                                 ui.label(
