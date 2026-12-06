@@ -237,6 +237,10 @@ final class GameNativeTouchSender {
         }
     }
 
+    private static boolean isTailCustomized(Game game) {
+        return StylusButtonMapper.isCustomized(game.stylusButtonMapping(StylusButtonMapper.Button.TAIL));
+    }
+
     static boolean trySendPenEvent(Game game, View view, MotionEvent event) {
         byte eventType = getLiTouchTypeFromEvent(event);
         if (eventType < 0) {
@@ -252,10 +256,12 @@ final class GameNativeTouchSender {
                     // Not a stylus pointer, so skip it
                     continue;
                 }
-                else {
-                    // This pointer is a stylus, so we'll report that we handled this event
-                    handledStylusEvent = true;
+                if (toolType == MoonBridge.LI_TOOL_TYPE_ERASER && isTailCustomized(game)) {
+                    // Custom tail/eraser actions run through GameMouseInput + StylusButtonMapper (nightjar#283).
+                    return false;
                 }
+                // This pointer is a stylus, so we'll report that we handled this event
+                handledStylusEvent = true;
 
                 if (!sendPenEventForPointer(game, view, event, eventType, toolType, i, NEWEST_SAMPLE)) {
                     // Pen events aren't supported by the host
@@ -265,6 +271,11 @@ final class GameNativeTouchSender {
             return handledStylusEvent;
         }
         else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            if (event.getPointerCount() > 0 &&
+                    event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER &&
+                    isTailCustomized(game)) {
+                return false;
+            }
             // Cancel impacts all active pointers
             return game.conn.sendPenEvent(MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, MoonBridge.LI_TOOL_TYPE_UNKNOWN, (byte)0,
                     0, 0, 0, 0, 0,
@@ -275,6 +286,9 @@ final class GameNativeTouchSender {
             byte toolType = convertToolTypeToStylusToolType(event, event.getActionIndex());
             if (toolType == MoonBridge.LI_TOOL_TYPE_UNKNOWN) {
                 // Not a stylus event
+                return false;
+            }
+            if (toolType == MoonBridge.LI_TOOL_TYPE_ERASER && isTailCustomized(game)) {
                 return false;
             }
             return sendPenEventForPointer(game, view, event, eventType, toolType, event.getActionIndex(), NEWEST_SAMPLE);

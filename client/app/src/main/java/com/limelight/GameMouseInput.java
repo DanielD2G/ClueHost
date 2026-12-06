@@ -298,8 +298,9 @@ final class GameMouseInput {
         }
         else if (view != null && GameNativeTouchSender.trySendPenEvent(game, view, event)) {
             // If our host supports pen events, send it directly; still track stylus barrel buttons
-            // for custom mappings and deduplication against Android 14+ KEYCODE_STYLUS_BUTTON_* (nightjar#283).
-            handleStylusMotionButtons(changedButtons, buttonState, true);
+            // (including BUTTON_TERTIARY 0x04 from 3-button pens) for custom mappings and
+            // deduplication against Android 14+ KEYCODE_STYLUS_BUTTON_* (nightjar#283).
+            handleStylusMotionButtons(changedButtons, buttonState, true, true);
             lastButtonState = buttonState;
             return;
         }
@@ -345,8 +346,10 @@ final class GameMouseInput {
             }
         }
 
-        // Mouse tertiary is middle click
-        if ((changedButtons & MotionEvent.BUTTON_TERTIARY) != 0) {
+        boolean stylusEvent = isStylusMotionEvent(event, eventSource);
+
+        // Mouse tertiary is middle click (3-button styluses route BUTTON_TERTIARY via StylusButtonMapper)
+        if (!stylusEvent && (changedButtons & MotionEvent.BUTTON_TERTIARY) != 0) {
             if ((buttonState & MotionEvent.BUTTON_TERTIARY) != 0) {
                 game.conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_MIDDLE);
             }
@@ -355,8 +358,8 @@ final class GameMouseInput {
             }
         }
 
-        // Stylus barrel buttons (default: primary = right click, secondary = middle click; configurable, nightjar#283)
-        handleStylusMotionButtons(changedButtons, buttonState, false);
+        // Stylus barrel buttons (default: primary = right click, secondary = middle click, tertiary = X1; configurable, nightjar#283)
+        handleStylusMotionButtons(changedButtons, buttonState, false, stylusEvent);
 
         if (game.prefConfig.mouseNavButtons) {
             if ((changedButtons & MotionEvent.BUTTON_BACK) != 0) {
@@ -380,9 +383,11 @@ final class GameMouseInput {
 
         // Automatic mouse mode returns to absolute input only once every button is up, so a camera drag never ends
         // in a jump; it hears of each change after it was sent.
-        int sentButtons = MotionEvent.BUTTON_PRIMARY | MotionEvent.BUTTON_SECONDARY | MotionEvent.BUTTON_TERTIARY |
+        int sentButtons = MotionEvent.BUTTON_PRIMARY | MotionEvent.BUTTON_SECONDARY |
+                (!stylusEvent ? MotionEvent.BUTTON_TERTIARY : 0) |
                 (game.prefConfig.mouseNavButtons ? MotionEvent.BUTTON_BACK | MotionEvent.BUTTON_FORWARD : 0);
-        int trackedButtons = sentButtons | MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_STYLUS_SECONDARY;
+        int trackedButtons = sentButtons | MotionEvent.BUTTON_TERTIARY |
+                MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_STYLUS_SECONDARY;
         if ((changedButtons & trackedButtons) != 0) {
             noteButtonsHeld((buttonState & sentButtons) != 0 || game.stylusButtons.hasHeldMouseButton());
         }
@@ -402,8 +407,10 @@ final class GameMouseInput {
                     lastAbsTouchDownX = event.getX(0) + GameNativeTouchSender.getStreamViewOffsetX(game, view);
                     lastAbsTouchDownY = event.getY(0) + GameNativeTouchSender.getStreamViewOffsetY(game, view);
 
-                    // Eraser is right click
-                    game.conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+                    // Eraser tip routes through the configurable Tail mapping (default: right click, nightjar#283)
+                    game.stylusButtons.onMotionButton(StylusButtonMapper.Button.TAIL, true,
+                            game.stylusButtonMapping(StylusButtonMapper.Button.TAIL));
+                    noteButtonsHeld((buttonState & sentButtons) != 0 || game.stylusButtons.hasHeldMouseButton());
                 }
             }
             else if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
@@ -419,8 +426,9 @@ final class GameMouseInput {
                     lastAbsTouchUpX = event.getX(0) + GameNativeTouchSender.getStreamViewOffsetX(game, view);
                     lastAbsTouchUpY = event.getY(0) + GameNativeTouchSender.getStreamViewOffsetY(game, view);
 
-                    // Eraser is right click
-                    game.conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                    game.stylusButtons.onMotionButton(StylusButtonMapper.Button.TAIL, false,
+                            game.stylusButtonMapping(StylusButtonMapper.Button.TAIL));
+                    noteButtonsHeld((buttonState & sentButtons) != 0 || game.stylusButtons.hasHeldMouseButton());
                 }
             }
         }
@@ -484,7 +492,21 @@ final class GameMouseInput {
         if (game.conn != null) game.conn.sendOverlayMouseButton((byte)button, down);
     }
 
-    private void handleStylusMotionButtons(int changedButtons, int buttonState, boolean nativePenPath) {
+    static boolean isStylusMotionEvent(MotionEvent event, int eventSource) {
+        if (event.getPointerCount() > 0) {
+            int tool = event.getToolType(0);
+            if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
+                return true;
+            }
+            if (tool != MotionEvent.TOOL_TYPE_UNKNOWN) {
+                return false;
+            }
+        }
+        return (eventSource & InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
+                (eventSource & InputDevice.SOURCE_BLUETOOTH_STYLUS) == InputDevice.SOURCE_BLUETOOTH_STYLUS;
+    }
+
+    private void handleStylusMotionButtons(int changedButtons, int buttonState, boolean nativePenPath, boolean stylusEvent) {
         if ((changedButtons & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) {
             boolean down = (buttonState & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0;
             String mapping = game.stylusButtonMapping(StylusButtonMapper.Button.PRIMARY);
@@ -502,6 +524,12 @@ final class GameMouseInput {
             } else {
                 game.stylusButtons.onMotionButton(StylusButtonMapper.Button.SECONDARY, down, mapping);
             }
+        }
+        if (stylusEvent && (changedButtons & MotionEvent.BUTTON_TERTIARY) != 0) {
+            // Native Windows pen packets have no 3rd barrel bit, so always dispatch through StylusButtonMapper.
+            boolean down = (buttonState & MotionEvent.BUTTON_TERTIARY) != 0;
+            String mapping = game.stylusButtonMapping(StylusButtonMapper.Button.TERTIARY);
+            game.stylusButtons.onMotionButton(StylusButtonMapper.Button.TERTIARY, down, mapping);
         }
     }
 

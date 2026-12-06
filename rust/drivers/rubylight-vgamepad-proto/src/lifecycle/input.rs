@@ -333,10 +333,19 @@ impl DeviceState {
         if !applied {
             return Err(DriverStatus::InvalidParameter);
         }
-        let kind = match TouchEvent::from_raw(req.event_type) {
+        let touch_event = TouchEvent::from_raw(req.event_type);
+        let kind = match touch_event {
             Some(TouchEvent::Move | TouchEvent::Hover) => ReportKind::Continuous,
             _ => ReportKind::Transition,
         };
+        if profile == Profile::SteamController
+            && matches!(
+                touch_event,
+                Some(TouchEvent::Up | TouchEvent::Cancel | TouchEvent::CancelAll)
+            )
+        {
+            slot.pump.promote_latest_to_transition();
+        }
         self.rebuild_profile_report(req.controller_id, kind, now_us)
     }
 

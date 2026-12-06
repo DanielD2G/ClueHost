@@ -184,6 +184,23 @@ impl ReportPump {
         }
     }
 
+    /// Promotes any waiting continuous snapshot into the transition queue so a
+    /// following discrete transition (such as a trackpad finger lift) does not
+    /// discard the final touched position before lift (nightjar#237).
+    pub fn promote_latest_to_transition(&mut self) -> bool {
+        if !self.have_latest {
+            return true;
+        }
+        let latest = self.latest;
+        self.have_latest = false;
+        let len = (latest.length as usize).min(MAX_REPORT_BYTES);
+        self.enqueue(
+            &latest.data[..len],
+            latest.report_id,
+            ReportKind::Transition,
+        )
+    }
+
     pub fn set_ready(&mut self) {
         self.ready = true;
     }
@@ -305,5 +322,24 @@ mod tests {
         assert_eq!(pump.classify(1, 1, 0), ReportKind::Transition);
         assert_eq!(pump.classify(1, 200, 0), ReportKind::Continuous);
         assert_eq!(pump.classify(1, 0, 0), ReportKind::Transition);
+    }
+
+    #[test]
+    fn promote_latest_preserves_final_continuous_sample_before_transition() {
+        let mut pump = ReportPump::new();
+        assert!(pump.enqueue(&[0x45, 10], 0x45, ReportKind::Continuous));
+        assert!(pump.promote_latest_to_transition());
+        assert!(pump.enqueue(&[0x45, 99], 0x45, ReportKind::Transition));
+
+        pump.set_ready();
+        let first = *pump.take().unwrap();
+        assert_eq!(first.data[..2], [0x45, 10]);
+
+        pump.set_ready();
+        let second = *pump.take().unwrap();
+        assert_eq!(second.data[..2], [0x45, 99]);
+
+        pump.set_ready();
+        assert!(pump.take().is_none());
     }
 }

@@ -8,6 +8,8 @@ import android.app.Application;
 import android.app.Dialog;
 import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
 
 import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.StylusButtonMapper;
@@ -276,6 +278,96 @@ public class GameEscapeAndStylusTest {
                 MouseButtonPacket.BUTTON_RIGHT + ":up"), conn.mouseButtons);
     }
 
+    @Test
+    public void stylusButtonTertiaryAndEraserToolRouteThroughStylusMapper() {
+        RecordingConn conn = new RecordingConn();
+        conn.penSupported = true;
+        Game game = createGame(conn);
+        game.inputCaptureProvider.enableCapture();
+        com.limelight.ui.StreamView streamView = new com.limelight.ui.StreamView(game);
+        streamView.layout(0, 0, 1000, 500);
+        ReflectionHelpers.setField(game, "streamView", streamView);
+        PreferenceConfiguration prefs = ReflectionHelpers.getField(game, "prefConfig");
+        prefs.stylusButtonTertiary = StylusButtonMapper.VALUE_KEY_SPACE;
+        prefs.stylusButtonTail = StylusButtonMapper.VALUE_DEFAULT;
+
+        GameMouseInput mouse = new GameMouseInput(game);
+        MotionEvent press = stylusMotion(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.BUTTON_TERTIARY);
+        MotionEvent release = stylusMotion(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.TOOL_TYPE_STYLUS, 0);
+        try {
+            mouse.handleMouseOrStylusEvent(streamView, press, InputDevice.SOURCE_STYLUS, null);
+            mouse.handleMouseOrStylusEvent(streamView, release, InputDevice.SOURCE_STYLUS, null);
+        } finally {
+            press.recycle();
+            release.recycle();
+        }
+        short vkSpace = KeyboardTranslator.translateKeyCode(KeyEvent.KEYCODE_SPACE);
+        assertEquals("Native pen path must route BUTTON_TERTIARY to configured TERTIARY action",
+                Arrays.asList(vkSpace + ":down", vkSpace + ":up"), conn.keys);
+        assertTrue("BUTTON_TERTIARY on stylus must not fire mouse middle click", conn.mouseButtons.isEmpty());
+
+        // Mouse fallback path: BUTTON_TERTIARY still routes through TERTIARY mapping instead of mouse middle click.
+        conn.penSupported = false;
+        conn.keys.clear();
+        conn.mouseButtons.clear();
+        press = stylusMotion(MotionEvent.ACTION_HOVER_MOVE, MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.BUTTON_TERTIARY);
+        release = stylusMotion(MotionEvent.ACTION_HOVER_MOVE, MotionEvent.TOOL_TYPE_STYLUS, 0);
+        try {
+            mouse.handleMouseOrStylusEvent(streamView, press, InputDevice.SOURCE_STYLUS, null);
+            mouse.handleMouseOrStylusEvent(streamView, release, InputDevice.SOURCE_STYLUS, null);
+        } finally {
+            press.recycle();
+            release.recycle();
+        }
+        assertEquals(Arrays.asList(vkSpace + ":down", vkSpace + ":up"), conn.keys);
+        assertTrue(conn.mouseButtons.isEmpty());
+
+        // Eraser tip with default Tail mapping sends native pen eraser packets on pen-capable hosts.
+        conn.penSupported = true;
+        conn.penEvents.clear();
+        conn.keys.clear();
+        MotionEvent eraserDown = stylusMotion(MotionEvent.ACTION_DOWN, MotionEvent.TOOL_TYPE_ERASER, 0);
+        MotionEvent eraserUp = stylusMotion(MotionEvent.ACTION_UP, MotionEvent.TOOL_TYPE_ERASER, 0);
+        try {
+            mouse.handleMouseOrStylusEvent(streamView, eraserDown, InputDevice.SOURCE_STYLUS, null);
+            mouse.handleMouseOrStylusEvent(streamView, eraserUp, InputDevice.SOURCE_STYLUS, null);
+        } finally {
+            eraserDown.recycle();
+            eraserUp.recycle();
+        }
+        assertEquals(2, conn.penEvents.size());
+        assertTrue(conn.keys.isEmpty());
+
+        // Eraser tip with custom Tail mapping skips native pen draw and executes the mapped Tail action.
+        prefs.stylusButtonTail = StylusButtonMapper.VALUE_KEY_SHIFT;
+        conn.penEvents.clear();
+        conn.keys.clear();
+        eraserDown = stylusMotion(MotionEvent.ACTION_DOWN, MotionEvent.TOOL_TYPE_ERASER, 0);
+        eraserUp = stylusMotion(MotionEvent.ACTION_UP, MotionEvent.TOOL_TYPE_ERASER, 0);
+        try {
+            mouse.handleMouseOrStylusEvent(streamView, eraserDown, InputDevice.SOURCE_STYLUS, null);
+            mouse.handleMouseOrStylusEvent(streamView, eraserUp, InputDevice.SOURCE_STYLUS, null);
+        } finally {
+            eraserDown.recycle();
+            eraserUp.recycle();
+        }
+        assertTrue("Custom tail mapping must not inject native pen erase strokes", conn.penEvents.isEmpty());
+        short vkShift = KeyboardTranslator.translateKeyCode(KeyEvent.KEYCODE_SHIFT_LEFT);
+        assertEquals(Arrays.asList(vkShift + ":down", vkShift + ":up"), conn.keys);
+    }
+
+    private static MotionEvent stylusMotion(int action, int toolType, int buttonState) {
+        MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
+        props[0].id = 0;
+        props[0].toolType = toolType;
+        MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
+        coords[0].x = 250f;
+        coords[0].y = 125f;
+        coords[0].pressure = 0.5f;
+        return MotionEvent.obtain(1000, 1000, action, 1, props, coords,
+                0, buttonState, 1, 1, 0, 0, InputDevice.SOURCE_STYLUS, 0);
+    }
+
     private static KeyEvent stylusKey(int keyCode, int action, int repeat) {
         return new KeyEvent(0, 10, action, keyCode, repeat, 0, -1, 0, 0, InputDevice.SOURCE_STYLUS);
     }
@@ -294,7 +386,9 @@ public class GameEscapeAndStylusTest {
     private static final class RecordingConn extends NvConnection {
         final List<String> keys = new ArrayList<>();
         final List<String> mouseButtons = new ArrayList<>();
+        final List<String> penEvents = new ArrayList<>();
         boolean allowInput = true;
+        boolean penSupported = false;
 
         RecordingConn() {
             super(null, new ComputerDetails.AddressTuple("127.0.0.1", 47989), 47984, "test",
@@ -313,6 +407,18 @@ public class GameEscapeAndStylusTest {
 
         @Override public void sendMouseButtonUp(byte button) {
             mouseButtons.add(button + ":up");
+        }
+
+        @Override public void sendMousePosition(short x, short y, short referenceWidth, short referenceHeight) {}
+
+        @Override public int sendPenEvent(byte eventType, byte toolType, byte penButtons, float x, float y,
+                                          float pressureOrDistance, float contactAreaMajor, float contactAreaMinor,
+                                          short rotation, byte tilt) {
+            if (!penSupported) {
+                return com.limelight.nvstream.jni.MoonBridge.LI_ERR_UNSUPPORTED;
+            }
+            penEvents.add(eventType + ":" + toolType + ":" + penButtons);
+            return 0;
         }
     }
 }

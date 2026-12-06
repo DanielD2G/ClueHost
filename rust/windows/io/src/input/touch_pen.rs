@@ -493,7 +493,10 @@ fn pen_frame(
         PEN_FLAG_NONE
     };
     if tool == 2 {
-        pen.penFlags |= PEN_FLAG_ERASER | PEN_FLAG_INVERTED;
+        pen.penFlags |= PEN_FLAG_INVERTED;
+        if pen.pointerInfo.pointerFlags & POINTER_FLAG_INCONTACT != POINTER_FLAG_NONE {
+            pen.penFlags |= PEN_FLAG_ERASER;
+        }
     }
     if event != 5 {
         // Windows has no hover distance, and a pressure of 0 is passed as

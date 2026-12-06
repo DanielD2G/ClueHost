@@ -532,3 +532,35 @@ fn an_active_pen_is_lifted_before_its_device_goes_away() {
         POINTER_FLAG_UPDATE | POINTER_FLAG_CANCELED
     );
 }
+
+#[test]
+fn eraser_sets_inverted_on_hover_and_adds_eraser_flag_on_contact() {
+    let location = POINT { x: 10, y: 20 };
+    let hover = pen_frame(
+        POINTER_PEN_INFO::default(),
+        0,
+        2,
+        0,
+        location,
+        0.,
+        u16::MAX,
+        u8::MAX,
+        u16::MAX,
+    )
+    .unwrap();
+    assert_eq!(hover.penFlags, PEN_FLAG_INVERTED);
+
+    let down = pen_frame(
+        pen_after(hover, 0, false),
+        1,
+        2,
+        0,
+        location,
+        0.5,
+        u16::MAX,
+        u8::MAX,
+        u16::MAX,
+    )
+    .unwrap();
+    assert_eq!(down.penFlags, PEN_FLAG_INVERTED | PEN_FLAG_ERASER);
+}
