@@ -219,12 +219,14 @@ class Plugin:
 
         env = self._effective_env()
         install = detect_installation(env=env)
-        return launch_flatpak(
+        launched = launch_flatpak(
             host_ref=host.cli_ref,
             app_ref=target_app,
             install=install,
             env=env,
         )
+        launched["resumed_directly"] = target_app is not None
+        return launched
 
     async def check_flatpak_update(self) -> dict[str, Any]:
         """Check whether an update is available for Nightjar's Flatpak."""

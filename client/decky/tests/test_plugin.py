@@ -102,6 +102,7 @@ class PluginAsyncTests(unittest.TestCase):
 
                 resumed = asyncio.run(plugin.resume_game("pc-uuid-1"))
                 self.assertTrue(resumed["ok"])
+                self.assertTrue(resumed["resumed_directly"])
                 mock_launch.assert_called_once()
                 _, kwargs = mock_launch.call_args
                 self.assertEqual(kwargs["host_ref"], "pc-uuid-1")
@@ -138,6 +139,7 @@ class PluginAsyncTests(unittest.TestCase):
             ):
                 resumed = asyncio.run(plugin.resume_game("pc-uuid-1"))
                 self.assertTrue(resumed["ok"])
+                self.assertFalse(resumed["resumed_directly"])
                 _, kwargs = mock_launch.call_args
                 self.assertEqual(kwargs["host_ref"], "pc-uuid-1")
                 self.assertIsNone(kwargs["app_ref"])

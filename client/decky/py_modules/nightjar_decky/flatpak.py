@@ -62,6 +62,15 @@ def clean_subprocess_env(env: Mapping[str, str] | None = None) -> dict[str, str]
     return base
 
 
+def flatpak_cli_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return a cleaned env forcing the POSIX `C` locale for stable `flatpak` CLI parsing."""
+    base = clean_subprocess_env(env)
+    base["LC_ALL"] = "C"
+    base["LANG"] = "C"
+    base.pop("LANGUAGE", None)
+    return base
+
+
 def build_session_env(
     user_home: Path,
     *,
@@ -184,7 +193,7 @@ def detect_installation(
     timeout: float = 5.0,
 ) -> FlatpakInstall:
     """Inspect whether Nightjar's Flatpak is installed."""
-    clean_env = clean_subprocess_env(env)
+    clean_env = flatpak_cli_env(env)
     try:
         res = runner([flatpak_bin, "info", FLATPAK_APP_ID], clean_env, timeout)
     except FileNotFoundError:
@@ -264,7 +273,7 @@ def check_update(
         *scope_args,
         "--columns=application,branch,version,commit",
     ]
-    clean_env = clean_subprocess_env(env)
+    clean_env = flatpak_cli_env(env)
     try:
         res = runner(cmd, clean_env, timeout)
     except FileNotFoundError:
@@ -359,7 +368,7 @@ def apply_update(
 
     target = f"{FLATPAK_APP_ID}//{install.branch}" if install.branch else FLATPAK_APP_ID
     cmd = [flatpak_bin, "update", *scope_args, "-y", "--noninteractive", target]
-    clean_env = clean_subprocess_env(env)
+    clean_env = flatpak_cli_env(env)
     try:
         res = runner(cmd, clean_env, timeout)
     except subprocess.TimeoutExpired:

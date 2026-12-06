@@ -237,6 +237,63 @@ class HostProbeTests(unittest.TestCase):
         self.assertIn("mismatch", (res.error or "").lower())
         mock_http.assert_not_called()
 
+    def test_pin_mismatch_probes_remaining_candidates_and_blocks_all_pin_errors_from_http(
+        self,
+    ) -> None:
+        from nightjar_decky.host_probe import _CertificatePinError
+
+        der = b"\x30\x82\x01\x0a"
+        pem = (
+            "-----BEGIN CERTIFICATE-----\n"
+            + base64.b64encode(der).decode("ascii")
+            + "\n-----END CERTIFICATE-----\n"
+        )
+        host = PairedHost(
+            unique_id="host-multi",
+            name="Multi-Addr PC",
+            alias=None,
+            address="192.168.1.50",
+            http_port=47989,
+            https_port=47984,
+            candidate_addresses=("192.168.1.50", "100.64.0.10"),
+            server_certificate=pem,
+            paired=True,
+        )
+        dummy_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+        # First candidate has a reassigned IP (pin mismatch), second succeeds over pinned HTTPS.
+        def fake_https(address: str, _port: int, path: str, **_kwargs: object) -> bytes:
+            if address == "192.168.1.50":
+                raise _CertificatePinError("Pinned host certificate mismatch")
+            if path.startswith("/serverinfo"):
+                return SERVERINFO_BUSY_XML
+            return APPLIST_XML
+
+        with (
+            mock.patch("nightjar_decky.host_probe._fetch_https", side_effect=fake_https),
+            mock.patch("nightjar_decky.host_probe._fetch_http") as mock_http,
+        ):
+            res = probe_host(host, identity=None, ssl_ctx=dummy_ctx)
+        self.assertTrue(res.online)
+        self.assertEqual(res.transport, "https")
+        self.assertEqual(res.active_address, "100.64.0.10")
+        mock_http.assert_not_called()
+
+        # Non-"mismatch" pin errors (missing peer cert / missing TLS socket) also block HTTP fallback.
+        for err in (
+            _CertificatePinError("Peer presented no TLS certificate"),
+            _CertificatePinError("TLS socket unavailable for certificate verification"),
+        ):
+            with (
+                mock.patch("nightjar_decky.host_probe._fetch_https", side_effect=err),
+                mock.patch("nightjar_decky.host_probe._fetch_http") as mock_http,
+            ):
+                blocked = probe_host(host, identity=None, ssl_ctx=dummy_ctx)
+            self.assertFalse(blocked.online)
+            self.assertEqual(blocked.paired_live, False)
+            self.assertEqual(blocked.transport, "https")
+            mock_http.assert_not_called()
+
     def test_loopback_pinned_https_probe_when_openssl_available(self) -> None:
         openssl = shutil.which("openssl")
         if not openssl:

@@ -64,6 +64,7 @@ export interface LaunchResponse {
   pid: number | null;
   argv: string[];
   command: string;
+  resumed_directly?: boolean;
   error: string | null;
 }
 

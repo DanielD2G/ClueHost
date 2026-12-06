@@ -124,6 +124,21 @@ def build_client_ssl_context(identity: ClientIdentity) -> ssl.SSLContext:
     return ctx
 
 
+class _CertificatePinError(ssl.SSLError):
+    """Raised when peer TLS certificate pinning fails for a candidate address."""
+
+
+def _is_pin_error(exc: ssl.SSLError) -> bool:
+    if isinstance(exc, _CertificatePinError):
+        return True
+    msg = str(exc).lower()
+    return (
+        "mismatch" in msg
+        or "no tls certificate" in msg
+        or "certificate verification" in msg
+    )
+
+
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """HTTPSConnection that enforces a pinned server certificate SHA-256 digest."""
 
@@ -144,15 +159,15 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         sock = self.sock
         if not isinstance(sock, ssl.SSLSocket):
             self.close()
-            raise ssl.SSLError("TLS socket unavailable for certificate verification")
+            raise _CertificatePinError("TLS socket unavailable for certificate verification")
         peer_der = sock.getpeercert(binary_form=True)
         if not peer_der:
             self.close()
-            raise ssl.SSLError("Peer presented no TLS certificate")
+            raise _CertificatePinError("Peer presented no TLS certificate")
         actual = hashlib.sha256(peer_der).digest()
         if not hmac.compare_digest(actual, self._expected_sha256):
             self.close()
-            raise ssl.SSLError("Pinned host certificate mismatch")
+            raise _CertificatePinError("Pinned host certificate mismatch")
 
 
 def parse_serverinfo_xml(body: bytes) -> dict[str, Any] | None:
@@ -329,6 +344,7 @@ def probe_host(
 
     # Prefer pinned mutual-TLS HTTPS when paired identity & host cert exist.
     if client_ctx is not None and pinned_sha is not None:
+        pin_failure: tuple[str, str] | None = None
         for addr in addresses:
             try:
                 body = _fetch_https(
@@ -389,22 +405,26 @@ def probe_host(
                 )
             except ssl.SSLError as exc:
                 last_error = str(exc)
-                # Do not fall back to unauthenticated HTTP on a certificate mismatch!
-                if "mismatch" in last_error.lower():
-                    return HostProbeResult(
-                        host=host,
-                        online=False,
-                        paired_live=False,
-                        running_app_id=0,
-                        running_app_name=None,
-                        running_app_uuid=None,
-                        active_address=addr,
-                        transport="https",
-                        apps=host.cached_apps,
-                        error=last_error,
-                    )
+                # Record any pin error so we never downgrade to unauthenticated HTTP, while
+                # still probing the remaining candidate addresses in case an old IP was reassigned.
+                if _is_pin_error(exc) and pin_failure is None:
+                    pin_failure = (addr, last_error)
             except (OSError, socket.timeout, http.client.HTTPException) as exc:
                 last_error = str(exc)
+
+        if pin_failure is not None:
+            return HostProbeResult(
+                host=host,
+                online=False,
+                paired_live=False,
+                running_app_id=0,
+                running_app_name=None,
+                running_app_uuid=None,
+                active_address=pin_failure[0],
+                transport="https",
+                apps=host.cached_apps,
+                error=pin_failure[1],
+            )
 
     # HTTP /serverinfo fallback for hosts where HTTPS is unavailable or identity is absent.
     for addr in addresses:

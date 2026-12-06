@@ -19,6 +19,7 @@ from nightjar_decky.flatpak import (
     check_update,
     clean_subprocess_env,
     detect_installation,
+    flatpak_cli_env,
     parse_flatpak_info,
     parse_remote_updates,
 )
@@ -166,6 +167,49 @@ class FlatpakTests(unittest.TestCase):
         self.assertTrue(applied["updated"])
         self.assertEqual(applied["version"], "7.4.1")
         self.assertIn(f"{FLATPAK_APP_ID}//stable", calls[-2])
+
+    def test_flatpak_cli_commands_force_c_locale_for_non_english_steamos(self) -> None:
+        seen_envs: list[dict[str, str]] = []
+
+        def fake_runner(
+            argv: Sequence[str],
+            env: Mapping[str, str],
+            timeout: float,
+        ) -> subprocess.CompletedProcess[str]:
+            del timeout
+            seen_envs.append(dict(env))
+            cmd = list(argv)
+            if cmd[1] == "info":
+                return subprocess.CompletedProcess(cmd, 0, stdout=SAMPLE_FLATPAK_INFO, stderr="")
+            if cmd[1] == "remote-ls":
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[1] == "update":
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="unexpected")
+
+        localized_env = {
+            "HOME": "/home/deck",
+            "LANG": "de_DE.UTF-8",
+            "LC_ALL": "ja_JP.UTF-8",
+            "LANGUAGE": "tr:de:en",
+            "LD_LIBRARY_PATH": "/tmp/_MEI123",
+        }
+        cli_env = flatpak_cli_env(localized_env)
+        self.assertEqual(cli_env["LC_ALL"], "C")
+        self.assertEqual(cli_env["LANG"], "C")
+        self.assertNotIn("LANGUAGE", cli_env)
+        self.assertNotIn("LD_LIBRARY_PATH", cli_env)
+        # GUI launch helper keeps the user's locale untouched.
+        self.assertEqual(clean_subprocess_env(localized_env)["LANG"], "de_DE.UTF-8")
+
+        detect_installation(runner=fake_runner, env=localized_env)
+        check_update(runner=fake_runner, env=localized_env)
+        apply_update(runner=fake_runner, env=localized_env)
+        self.assertGreaterEqual(len(seen_envs), 5)
+        for passed in seen_envs:
+            self.assertEqual(passed.get("LC_ALL"), "C")
+            self.assertEqual(passed.get("LANG"), "C")
+            self.assertNotIn("LANGUAGE", passed)
 
     def test_build_launch_argv_and_detached_launch(self) -> None:
         self.assertEqual(

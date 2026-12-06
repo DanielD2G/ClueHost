@@ -120,8 +120,12 @@ export function NightjarPanel() {
     try {
       const res = await resumeGame(host.cli_ref, host.running_app_ref);
       if (res.ok) {
-        const title = host.running_app_name ?? host.name;
-        notify("Nightjar", `Resuming ${title}`);
+        if (res.resumed_directly === false) {
+          notify("Nightjar", `Opening ${host.name}`);
+        } else {
+          const title = host.running_app_name ?? host.name;
+          notify("Nightjar", `Resuming ${title}`);
+        }
       } else {
         notify("Resume Failed", res.error ?? "Could not resume stream");
       }
