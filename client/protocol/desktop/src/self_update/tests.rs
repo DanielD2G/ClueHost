@@ -2,7 +2,7 @@ use std::fs::File;
 
 use super::*;
 
-fn folder(name: &str) -> PathBuf {
+pub(super) fn folder(name: &str) -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!("nj-self-update-{}-{}-{name}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     // Windows reuses process ids: an earlier run's folder of the same name may still be there.
@@ -35,12 +35,24 @@ fn a_portable_copy_has_no_asset_and_nothing_to_run() {
 }
 
 #[test]
-fn macos_app_bundle_resolves_to_portable_not_managed() {
-    let exe = Path::new("/Applications/Nightjar.app/Contents/MacOS/nightjar");
+fn a_mac_copy_always_checks_and_is_never_managed() {
+    // No bundle is there, so none can be replaced: the link, on every platform this test runs on.
+    let exe = Path::new("/nowhere/Nightjar.app/Contents/MacOS/nightjar");
     let copy = detect_for_os("macos", exe, None, None, None);
     assert_eq!(copy, CopyKind::Portable);
     assert!(copy.checks(), "macOS .app bundles must check for updates");
     assert_eq!(detect_for_os("linux", exe, None, None, None), CopyKind::Managed);
+    let replaceable = CopyKind::MacApp("/Applications/Nightjar.app".into());
+    assert!(replaceable.checks());
+    let net: Arc<dyn Transport> = Arc::new(crate::update_net::Native::new("test".into()));
+    let steps = Steps::for_copy(&replaceable, net);
+    if cfg!(target_os = "macos") {
+        let steps = steps.expect("Update now");
+        assert_eq!(steps.beside.as_deref(), Some(Path::new("/Applications")), "where the old bundle is left");
+        assert!(steps.own_dir && steps.dir.ends_with("update"), "the download waits in the user's own folder: {}", steps.dir.display());
+    } else {
+        assert!(steps.is_none(), "only a Mac opens a disk image");
+    }
 }
 
 #[test]
@@ -325,6 +337,23 @@ fn only_old_leftovers_of_ours_are_cleared() {
     assert_eq!(left_in(&dir), ["mine.txt", "nightjar-desktop-4.8.0-x86_64.AppImage"]);
 }
 
+/// A Mac's update leaves a folder: the bundle it replaced. Windows opens no folder to set its time.
+#[cfg(not(windows))]
+#[test]
+fn an_old_folder_of_ours_goes_with_what_is_in_it() {
+    let dir = folder("stale-folder");
+    for name in [".nightjar-update-7-0", ".nightjar-update-8-0", "Nightjar.app"] {
+        std::fs::create_dir_all(dir.join(name).join("old").join("Contents")).unwrap();
+        std::fs::write(dir.join(name).join("old").join("Contents").join("Info.plist"), b"x").unwrap();
+    }
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(7200);
+    for name in [".nightjar-update-7-0", "Nightjar.app"] {
+        File::open(dir.join(name)).unwrap().set_modified(long_ago).unwrap();
+    }
+    remove_stale(&dir, false);
+    assert_eq!(left_in(&dir), [".nightjar-update-8-0", "Nightjar.app"], "a young one may be an update that is running, and the app is never ours to remove");
+}
+
 #[test]
 fn beside_an_appimage_the_users_setup_stays() {
     let dir = old_files("beside-appimage");
@@ -347,7 +376,7 @@ fn old_files(name: &str) -> PathBuf {
     dir
 }
 
-fn left_in(dir: &Path) -> Vec<String> {
+pub(super) fn left_in(dir: &Path) -> Vec<String> {
     let mut left: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     left.sort();
     left

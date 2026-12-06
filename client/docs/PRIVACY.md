@@ -195,7 +195,7 @@ Stream content, input, clipboard text, files, shared-folder transfers, USB
 traffic and the microphone go only between this computer and the PC you
 stream from, as on Android. Apart from your PCs, the desktop client contacts:
 
-- `api.github.com` on Windows and in the AppImage, once per launch, to check
+- `api.github.com` on Windows, on a Mac and in the AppImage, once per launch, to check
   for a newer Nightjar release when **Check for updates automatically** is on,
   and once each time you choose **Check now** under **Check for updates now**.
   Nothing is downloaded until you choose **Update now**, which fetches the release from

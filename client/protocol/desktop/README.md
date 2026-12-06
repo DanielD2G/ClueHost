@@ -30,8 +30,16 @@ choose **Open** and confirm. Alternatively, clear the download's quarantine flag
 xattr -dr com.apple.quarantine /Applications/Nightjar.app
 ```
 
-A newer version installs the same way: replace the app in Applications. Settings and paired PCs stay
-in `~/Library/Application Support/Nightjar/`. A Homebrew Cask template and generator for a
+When a newer version is out, the launcher's notice has **Update now**: it downloads the release's
+disk image, checks its size and SHA-256 against GitHub's release, copies the app out of it, replaces
+`Nightjar.app` and starts the new version. Nightjar downloads the image itself, so macOS does not ask
+again before that start. The app has to be where you can replace it: your own copy in a folder you
+can write to, such as Applications for an administrator. A copy started from the disk image or from
+the Downloads folder without having been moved, and a copy in a folder you cannot change, link to the
+release page instead; there a newer version installs as the first one did, by replacing the app in
+Applications. Until a later start removes it, the replaced app waits in a hidden folder beside the
+new one. Settings and paired PCs stay in `~/Library/Application Support/Nightjar/`, where the
+download waits in `update/` too. A Homebrew Cask template and generator for a
 self-hosted tap (`RamazanKara/homebrew-tap`) live under
 [`packaging/homebrew/`](../../packaging/homebrew/README.md).
 
@@ -177,7 +185,7 @@ Every release carries these files. The installer and the packages contain the sa
 | `nightjar-desktop-<version>-x86_64.flatpak` | `flatpak install --user nightjar-desktop-<version>-x86_64.flatpak` (the runtime comes from Flathub); to update, the same with `--reinstall`. For the Steam Deck, see [Steam Deck and Linux handhelds](../../docs/steam-deck.md). | `flatpak uninstall io.github.ramazankara.nightjar` |
 | `nightjar-desktop-<version>-x86_64.AppImage` | Make it executable (`chmod +x`) and run it; nothing is installed. Without FUSE, run it with `--appimage-extract-and-run`. | Delete the file. |
 | `nightjar-desktop-<version>-linux-x86_64.tar.gz` | Unpack it and run `./nightjar`. `share/` holds the desktop entry and icons, laid out as under `/usr/share`. | Delete the folder. |
-| `nightjar-desktop-<version>-macos-universal.dmg` | Open the `.dmg` and drag `Nightjar.app` to Applications; works natively on both Apple Silicon and Intel Macs (macOS 13 and later). The app is not notarized: [allow it once](#install) on first start. | Move `Nightjar.app` to the Trash. |
+| `nightjar-desktop-<version>-macos-universal.dmg` | Open the `.dmg` and drag `Nightjar.app` to Applications; works natively on both Apple Silicon and Intel Macs (macOS 13 and later). The app is not notarized: [allow it once](#install) on first start. Later versions install with **Update now** in the app. | Move `Nightjar.app` to the Trash. |
 
 The `.deb` and `.rpm` install the program in `/opt/nightjar`, `nightjar` in `/usr/bin`, and the desktop entry `io.github.ramazankara.nightjar.desktop`, the hicolor icons and the AppStream metadata in `/usr/share`. They require glibc 2.35 or newer, libopus, libva, libudev, and the ALSA, libX11 and libXext libraries without which SDL3 cannot start, and recommend the libraries SDL3 and PyroWave load at run time (Wayland, PulseAudio, PipeWire, Vulkan, a VA-API driver). The AppImage also carries libopus, plus libva, libva-drm and libdrm as fallbacks: its `AppRun` uses them only where the system has none, so an installed libva still finds the system's VA-API drivers (without one, decoding falls back to software, with a notice). ALSA and X11 come from the system.
 
@@ -287,7 +295,7 @@ Everything below works on Windows and Linux unless a platform is named; the [mac
 
 - Performance overlay in Compact, Statistics and Debug modes, with the host's CPU and GPU readings and pipeline frame rates where offered; the [Stream Doctor](../../docs/stream-health.md) (**Why did my stream stutter?**), which names the cause with the number behind it and offers fixes for this stream with undo; statistics export.
 - Settings presets, including Smooth TV and Wi-Fi / Away; a stream profile kept for each screen (**Profile for this screen**).
-- 15 languages ([translations](../../docs/TRANSLATIONS.md#desktop)); settings search (Ctrl+F); UI zoom, high contrast, reduced motion, and screen readers through UI Automation on Windows and AT-SPI on Linux. PIN lock. On Windows and in the AppImage, an update check once per launch and a one-click update (a portable Windows copy links to the release page).
+- 15 languages ([translations](../../docs/TRANSLATIONS.md#desktop)); settings search (Ctrl+F); UI zoom, high contrast, reduced motion, and screen readers through UI Automation on Windows and AT-SPI on Linux. PIN lock. An update check once per launch, with a one-click update on Windows, in the AppImage and on a Mac (a portable Windows copy, and a Mac copy that cannot replace itself, link to the release page).
 - Early decode for PyroWave, off by default (see [early decode](../../docs/early-decode.md)).
 
 ### Differences from the Android app
@@ -466,8 +474,9 @@ All are off unless set, but for the A/B switches that say otherwise.
 | `src/hosts.rs`, `src/wol.rs` | Host list, mDNS discovery, serverinfo polling, pairing, app lists, cover art, the native library and session; Wake-on-LAN |
 | `src/config.rs` | Settings, identity, paired hosts and saved libraries on disk |
 | `src/pin_lock.rs` | The PIN lock, with the Android app's modes, grace time, backoff and hash format |
-| `src/update_check.rs` | The update check and its notice (Windows, AppImage) |
+| `src/update_check.rs` | The update check and its notice (Windows, AppImage, macOS) |
 | `src/self_update.rs` | Update now: which kind of copy this is, the checked download, the setup or AppImage hand-over |
+| `src/self_update/mac_app.rs` | Update now on a Mac: which bundles can be replaced, the copy out of the release's disk image and its check, the swap and the start of the new one |
 | `src/update_net.rs` | The GET under both: WinHTTP on Windows, ureq elsewhere, redirects judged by `self_update.rs` |
 | `src/crash_dump.rs` | Windows minidumps for unhandled crashes |
 | `src/stream/mod.rs` | The running stream: its state, menu actions, clipboard and the end of the stream |

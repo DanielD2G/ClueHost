@@ -25,6 +25,10 @@ brew install --cask --no-quarantine ramazankara/tap/nightjar
 brew upgrade --cask --no-quarantine nightjar
 ```
 
+The cask says `auto_updates true`: Nightjar's own **Update now** replaces the app in place, which
+Homebrew then leaves to it. A plain `brew upgrade` skips such a cask; naming it, as above, or
+`--greedy` still upgrades it through Homebrew.
+
 ## Signing and official `homebrew-cask`
 
 Nightjar's macOS release builds currently use an ad-hoc signature and are not notarized with an Apple Developer ID certificate. Because macOS Gatekeeper blocks quarantined unsigned/ad-hoc apps, users installing from a self-hosted tap need `--no-quarantine` (or `xattr -dr com.apple.quarantine /Applications/Nightjar.app`). Official `homebrew-cask` requires Apple Developer ID signing and notarization (at least for Apple Silicon); once Nightjar ships notarized macOS builds, the same cask definition without the quarantine caveat can be submitted upstream.

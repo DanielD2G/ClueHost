@@ -279,9 +279,11 @@ impl Installer {
             allow,
             dir: self.dir.clone(),
             own_dir: true,
+            beside: None,
             marker: Some(self.marker()),
             stream_elsewhere: || false,
             setup_running: || false,
+            prepare: None,
             apply: Box::new(move |part, _| {
                 ran.lock().unwrap().push(std::fs::read(part).unwrap());
                 std::fs::remove_file(part).unwrap();
@@ -760,9 +762,11 @@ fn the_appimage_flow_replaces_the_file_with_the_verified_download() {
         allow: local,
         dir: dir.clone(),
         own_dir: false,
+        beside: None,
         marker: None,
         stream_elsewhere: || false,
         setup_running: || false,
+        prepare: None,
         apply: Box::new(move |part, _| {
             self_update::replace_file(part, &copy).map_err(Failure::Apply)?;
             flag.store(true, Ordering::Relaxed);
@@ -775,6 +779,46 @@ fn the_appimage_flow_replaces_the_file_with_the_verified_download() {
     assert_eq!(std::fs::read(&target).unwrap(), bytes);
     assert!(started.load(Ordering::Relaxed));
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "only the new AppImage");
+}
+
+/// A Mac's copy out of the disk image takes seconds, so the download's thread makes it.
+#[test]
+fn what_would_hold_the_launcher_up_is_done_before_it_gets_the_download() {
+    let bytes = body();
+    let served = bytes.clone();
+    let fixture = Fixture::start(move |_, _| Reply::Body(served.clone()));
+    let installer = Installer::new("prepared");
+    let prepared = Arc::new(Mutex::new(Vec::new()));
+    let seen = prepared.clone();
+    let mut steps = installer.steps(native(), local);
+    steps.prepare = Some(Arc::new(move |part, asset, cancel| {
+        let thread = std::thread::current().name().map(str::to_owned);
+        seen.lock().unwrap().push((thread, std::fs::read(part).unwrap().len() as u64 == asset.size, cancel.load(Ordering::SeqCst)));
+        Ok(())
+    }));
+    let mut updates = notice(Ok(asset_at(fixture.url("/image"), &bytes)), Some(steps));
+    updates.update_now();
+    assert!(finish(&mut updates));
+    assert_eq!(*prepared.lock().unwrap(), [(Some("update-download".to_owned()), true, false)], "once, off the launcher's thread, with the whole file");
+    assert_eq!(installer.ran(), [bytes], "and then it is handed over");
+}
+
+#[test]
+fn a_download_that_cannot_be_prepared_is_not_handed_over() {
+    let bytes = body();
+    let served = bytes.clone();
+    let fixture = Fixture::start(move |_, _| Reply::Body(served.clone()));
+    let installer = Installer::new("unprepared");
+    let mut steps = installer.steps(native(), local);
+    steps.prepare = Some(Arc::new(|part, _, _| {
+        std::fs::remove_file(part).unwrap();
+        Err(Failure::Apply("no bundle".into()))
+    }));
+    let mut updates = notice(Ok(asset_at(fixture.url("/image"), &bytes)), Some(steps));
+    updates.update_now();
+    assert!(!finish(&mut updates), "Nightjar stays open");
+    assert_eq!(updates.failure, Some(Failure::Apply("no bundle".into())));
+    assert!(installer.ran().is_empty() && installer.parts() == 0 && !installer.marker().exists());
 }
 
 #[test]
