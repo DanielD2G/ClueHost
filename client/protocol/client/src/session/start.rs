@@ -66,6 +66,15 @@ pub(super) fn microphone_wanted(
     }
 }
 
+/// Sends an immediate audio ping once RTSP PLAY has succeeded so hosts that activate the
+/// session on PLAY register the audio UDP peer right away instead of waiting out the 500 ms
+/// ping interval when the pre-PLAY ping (sent for GFE 3.22) was dropped.
+pub(super) fn ping_audio_after_play(audio_pinger: Option<&net::Pinger>) {
+    if let Some(pinger) = audio_pinger {
+        pinger.handle().ping_now();
+    }
+}
+
 /// The microphone's socket; a failure costs only the microphone, and the listener hears why.
 pub(super) fn open_microphone_socket(
     local: SocketAddr,
@@ -228,6 +237,7 @@ pub(super) fn start(
     });
     listener.stage_complete(Stage::RtspHandshake);
     check_interrupt(Stage::RtspHandshake)?;
+    ping_audio_after_play(parts.audio_pinger.as_ref());
 
     listener.stage_starting(Stage::ControlStreamInit);
     let caps = HostCapabilities {

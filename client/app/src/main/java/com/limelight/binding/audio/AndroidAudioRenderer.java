@@ -56,6 +56,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
     private int loggedUnderruns;
     long lastBufferCheckMs;
     int channelConfig, sampleRate, samplesPerFrame, channels;
+    boolean passthroughPcm;
     private boolean stopped;
     // Buffers that never played, for the problem report: over the 40 ms queue bound, or refused by the output.
     long lateDropped, droppedWrites, nextDropReportAt;
@@ -124,8 +125,14 @@ public class AndroidAudioRenderer implements AudioRenderer {
         return AudioOutputSupport.findPreferredOutputDevice(context, audioOutputDevice);
     }
 
+    boolean isPassthroughPcm() {
+        long[] stats = new long[MoonBridge.AUDIO_STATS_FIELDS];
+        return MoonBridge.getAudioStreamStats(stats)
+                && stats[MoonBridge.AUDIO_STAT_CODEC] == MoonBridge.AUDIO_CODEC_PCM;
+    }
+
     AudioTrack createAudioTrack(int channelConfig, int sampleRate, int bufferSize, boolean lowLatency) {
-        return AudioOutputSupport.createPcmTrack(channelConfig, sampleRate, bufferSize, lowLatency);
+        return AudioOutputSupport.createPcmTrack(channelConfig, sampleRate, bufferSize, lowLatency, passthroughPcm);
     }
 
     @Override
@@ -133,6 +140,8 @@ public class AndroidAudioRenderer implements AudioRenderer {
         this.sampleRate = sampleRate;
         this.samplesPerFrame = samplesPerFrame;
         this.channels = audioConfiguration.channelCount;
+        this.passthroughPcm = isPassthroughPcm();
+        audioTrack.resetSessionState();
         stopped = false;
         stopRequested = false;
         lastBufferCheckMs = 0;
@@ -353,13 +362,20 @@ public class AndroidAudioRenderer implements AudioRenderer {
             queuedFrames = checkLateAndQueuedNativeAudio(length / channels, pendingFrames);
             if (queuedFrames < 0) return;
         } else {
+            audioTrack.checkStalledPlaybackHead(uptimeMillis());
             queuedFrames = outputQueuedFrames();
         }
-        if (!AudioBufferPolicy.dropLate(pendingMs, queuedFrames, reserveFrames, sampleRate)) {
-            if (channels > 0 && driftTrim.trim(pendingFrames, queuedFrames,
+        boolean late = nativeAudio != 0
+                ? AudioBufferPolicy.dropLate(pendingMs, queuedFrames, reserveFrames, sampleRate)
+                : AudioBufferPolicy.dropLateForTrack(pendingMs, queuedFrames, reserveFrames, sampleRate);
+        if (!late) {
+            int trimQueued = nativeAudio != 0
+                    ? queuedFrames
+                    : Math.min(Math.max(0, queuedFrames), Math.max(0, reserveFrames));
+            if (channels > 0 && driftTrim.trim(pendingFrames, trimQueued,
                     reserveFrames, length / channels, sampleRate)) {
                 keepTrimHead(audioData, length);
-                onDriftTrimmed(pendingMs, queuedFrames);
+                onDriftTrimmed(pendingMs, trimQueued);
                 return;
             }
             if (trimHeadSamples > 0) {
@@ -612,10 +628,11 @@ public class AndroidAudioRenderer implements AudioRenderer {
     }
 
     private void tuneBuffer() {
-        long now = SystemClock.uptimeMillis();
-        if (bufferPolicy == null || now - lastBufferCheckMs < 1000) return;
-        lastBufferCheckMs = now;
+        long now = uptimeMillis();
+        if (now - lastBufferCheckMs < 1000) return;
         if (nativeAudio != 0) {
+            if (bufferPolicy == null) return;
+            lastBufferCheckMs = now;
             int[] stats = nativeAudioStats(nativeAudio);
             // Starvation of the ring is the network's or the decoder's: only the reserve grows. Device
             // xruns grow only the device buffer, the callback keeps that one full of whatever it has. Only
@@ -645,7 +662,8 @@ public class AndroidAudioRenderer implements AudioRenderer {
                         AudioBufferPolicy.StallWatch.STALL_WARN_COUNT + " stalls within a minute), its gaps are concealed");
             }
             reportNativeAudio(stats);
-        } else {
+        } else if (audioTrack.current() != null) {
+            lastBufferCheckMs = now;
             audioTrack.tune(now);
         }
     }

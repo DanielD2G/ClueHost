@@ -357,9 +357,31 @@ final class AudioOutputSupport {
         }
     }
 
+    static AudioAttributes pcmAttributes(boolean passthroughPcm, boolean legacyLowLatency) {
+        if (passthroughPcm && !legacyLowLatency) {
+            return AudioPassthrough.attributes();
+        }
+        AudioAttributes.Builder builder = new AudioAttributes.Builder();
+        if (passthroughPcm) {
+            builder.setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE);
+        } else {
+            builder.setUsage(AudioAttributes.USAGE_GAME);
+        }
+        if (legacyLowLatency) {
+            builder.setFlags(AudioAttributes.FLAG_LOW_LATENCY);
+        }
+        return builder.build();
+    }
+
     static AudioTrack createPcmTrack(int channelConfig, int sampleRate, int bufferSize, boolean lowLatency) {
-        AudioAttributes.Builder attributesBuilder = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_GAME);
+        return createPcmTrack(channelConfig, sampleRate, bufferSize, lowLatency, false);
+    }
+
+    static AudioTrack createPcmTrack(int channelConfig, int sampleRate, int bufferSize,
+                                     boolean lowLatency, boolean passthroughPcm) {
+        // Android's fast mixer is stereo-only; never request low latency on multichannel tracks.
+        boolean useLowLatency = lowLatency && channelConfig == AudioFormat.CHANNEL_OUT_STEREO;
         AudioFormat format = new AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(sampleRate)
@@ -367,16 +389,15 @@ final class AudioOutputSupport {
                 .build();
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            if (lowLatency) attributesBuilder.setFlags(AudioAttributes.FLAG_LOW_LATENCY);
-            return new AudioTrack(attributesBuilder.build(), format, bufferSize,
+            return new AudioTrack(pcmAttributes(passthroughPcm, useLowLatency), format, bufferSize,
                     AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
         }
         AudioTrack.Builder trackBuilder = new AudioTrack.Builder()
                 .setAudioFormat(format)
-                .setAudioAttributes(attributesBuilder.build())
+                .setAudioAttributes(pcmAttributes(passthroughPcm, false))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .setBufferSizeInBytes(bufferSize);
-        if (lowLatency) trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
+        if (useLowLatency) trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
         return trackBuilder.build();
     }
 

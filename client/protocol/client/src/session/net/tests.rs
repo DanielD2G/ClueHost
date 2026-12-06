@@ -131,6 +131,31 @@ fn a_rebound_pinger_pings_from_the_new_socket_at_once_and_counts_on() {
 }
 
 #[test]
+fn ping_now_sends_immediately_without_waiting_out_the_interval() {
+    let host = UdpSocket::bind("127.0.0.1:0").unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let client = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let payload = Some(*b"0123456789abcdef");
+    let mut pinger =
+        Pinger::start("TestPing", &client, host.local_addr().unwrap(), payload).unwrap();
+    let mut buffer = [0u8; 64];
+    let (n, from) = host.recv_from(&mut buffer).unwrap();
+    assert_eq!(from, client.local_addr().unwrap());
+    assert_eq!(&buffer[..n], ping_datagram(payload, 1));
+    let waking = Instant::now();
+    pinger.handle().ping_now();
+    let (n, from) = host.recv_from(&mut buffer).unwrap();
+    assert!(
+        waking.elapsed() < PING_INTERVAL,
+        "ping_now waited for the ping interval: {:?}",
+        waking.elapsed()
+    );
+    assert_eq!(from, client.local_addr().unwrap());
+    assert_eq!(&buffer[..n], ping_datagram(payload, 2));
+    pinger.stop();
+}
+
+#[test]
 fn a_failed_receive_waits_a_while_for_the_next_socket_then_gives_up() {
     let stop = AtomicBool::new(false);
     let next = Arc::new(NextSocket::default());

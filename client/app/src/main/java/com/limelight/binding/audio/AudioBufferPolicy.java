@@ -93,6 +93,40 @@ final class AudioBufferPolicy {
     }
 
     /**
+     * Late-packet decision for PCM {@link android.media.AudioTrack}. Unlike AAudio's exact ring
+     * counter, {@code AudioTrack.getPlaybackHeadPosition()} can stay at 0 or lag while an HDMI AVR
+     * re-locks on reconnect, making {@code queuedFrames} exceed {@code reserveFrames}. Clamping
+     * {@code queuedFrames} to {@code reserveFrames} preserves stall-refill headroom when drained
+     * while preventing {@code queuedFrames} alone from permanently latching drops when
+     * {@code pendingMs < LATE_BOUND_MS}.
+     */
+    static boolean dropLateForTrack(int pendingMs, int queuedFrames, int reserveFrames, int sampleRate) {
+        int clampedQueued = Math.min(Math.max(0, queuedFrames), Math.max(0, reserveFrames));
+        return dropLate(pendingMs, clampedQueued, reserveFrames, sampleRate);
+    }
+
+    /**
+     * Whether a PCM {@link android.media.AudioTrack} may request {@code PERFORMANCE_MODE_LOW_LATENCY}.
+     * Android's fast mixer is stereo-only; requesting low latency on multichannel tracks (e.g. Shield TV
+     * Android 11 HDMI 5.1 {@code DirectOutputThread}) breaks direct surround playback.
+     */
+    static boolean allowTrackLowLatency(int channels) {
+        return channels <= 2;
+    }
+
+    /**
+     * Buffer size in bytes for a multichannel ({@code channels > 2}) PCM {@link android.media.AudioTrack}:
+     * at least {@code minBufferBytes} aligned up to a whole audio frame, without inflating capacity
+     * above the active buffer size (which deadlocks API < 31 {@code DirectOutputThread} startThreshold
+     * if later shrunk via {@code setBufferSizeInFrames}).
+     */
+    static int multichannelTrackBufferBytes(int requestedBytes, int minBufferBytes, int frameBytes) {
+        int bytes = Math.max(Math.max(0, requestedBytes), Math.max(0, minBufferBytes));
+        if (frameBytes <= 1) return bytes;
+        return ((bytes + frameBytes - 1) / frameBytes) * frameBytes;
+    }
+
+    /**
      * Smallest buffer, in frames, the path an AudioTrack really got can run without underrunning.
      * A fast (low latency) track keeps the two-packet floor it always had, but holds at least one
      * output burst and a packet: a TV mixes 864 frames at a time, which a 480-frame buffer never has.

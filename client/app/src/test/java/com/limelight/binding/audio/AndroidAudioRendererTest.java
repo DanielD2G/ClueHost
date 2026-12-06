@@ -529,6 +529,35 @@ public class AndroidAudioRendererTest {
         assertEquals(Long.valueOf(0), ReflectionHelpers.<Long>getField(renderer, "driftTrimmed"));
     }
 
+    @Test public void audioTrackDropLateDoesNotLatchWhenQueuedExceedsReserveWithLowPending() {
+        ScriptedRenderer renderer = new ScriptedRenderer(1440, 1440, 1440);
+        ReflectionHelpers.setField(renderer, "sampleRate", 48000);
+        ReflectionHelpers.setField(renderer, "channels", 6);
+        ReflectionHelpers.setField(renderer, "reserveFrames", 3844);
+        // Simulate a lagging playback head reporting 500 ms queued on an 80 ms track.
+        renderer.queuedFrames = 24000;
+        renderer.pendingMs = 0;
+        renderer.playDecodedAudio(new short[1440], 1440);
+        assertEquals(1, renderer.nextResult);
+        assertEquals(Long.valueOf(0), ReflectionHelpers.<Long>getField(renderer, "lateDropped"));
+
+        renderer.pendingMs = 35;
+        renderer.playDecodedAudio(new short[1440], 1440);
+        assertEquals(2, renderer.nextResult);
+        assertEquals(Long.valueOf(0), ReflectionHelpers.<Long>getField(renderer, "lateDropped"));
+
+        // Genuine network backlog >= 40 ms still drops, then recovers once pendingMs falls.
+        renderer.pendingMs = 40;
+        renderer.playDecodedAudio(new short[1440], 1440);
+        assertEquals(2, renderer.nextResult);
+        assertEquals(Long.valueOf(1), ReflectionHelpers.<Long>getField(renderer, "lateDropped"));
+
+        renderer.pendingMs = 10;
+        renderer.playDecodedAudio(new short[1440], 1440);
+        assertEquals(3, renderer.nextResult);
+        assertEquals(Long.valueOf(1), ReflectionHelpers.<Long>getField(renderer, "lateDropped"));
+    }
+
     @Test public void failedRecreationIsRetriedByALaterBuffer() {
         int dead = AudioTrack.ERROR_DEAD_OBJECT;
         ScriptedRenderer renderer = new ScriptedRenderer(dead, dead, 6);
