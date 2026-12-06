@@ -144,7 +144,7 @@ pub enum OpenError {
 
 enum WireCipher {
     Aes(Box<Gcm>),
-    ChaCha(ChaCha),
+    ChaCha(Box<ChaCha>),
 }
 
 /// Seals client messages. One sequence counter runs across every message and channel,
@@ -166,7 +166,7 @@ impl Sealer {
 
     pub fn new_chacha20(key: &[u8; 32]) -> Self {
         Self {
-            cipher: WireCipher::ChaCha(ChaCha::new(key)),
+            cipher: WireCipher::ChaCha(Box::new(ChaCha::new(key))),
             v2: true,
             next_sequence: 0,
         }
@@ -241,7 +241,7 @@ impl Opener {
 
     pub fn new_chacha20(key: &[u8; 32]) -> Self {
         Self {
-            cipher: WireCipher::ChaCha(ChaCha::new(key)),
+            cipher: WireCipher::ChaCha(Box::new(ChaCha::new(key))),
             v2: true,
             replay: ReplayWindow::default(),
             scratch: Vec::new(),
