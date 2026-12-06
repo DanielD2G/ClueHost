@@ -264,6 +264,7 @@ const TOLD_REFUSED: u8 = 16;
 
 impl<C: Clipboard> Sync<C> {
     /// Starts text-only clipboard sync (preserves existing default for hosts without image/file caps).
+    #[cfg(test)]
     pub fn start(clipboard: C) -> (Self, ClientMessage) {
         Self::start_with_caps(clipboard, false, false, false)
     }

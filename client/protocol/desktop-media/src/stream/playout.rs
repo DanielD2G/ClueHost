@@ -138,6 +138,7 @@ fn cushion(
 
 impl Playout {
     /// `device_frames` is how much the device takes at once (0 when unknown), at 48 kHz.
+    #[cfg(test)]
     pub fn new(decoder: AudioDecoder, packet_ms: u32, device_frames: usize) -> Self {
         Self::with_sample_rate(
             decoder,

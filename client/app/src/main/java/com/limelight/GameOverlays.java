@@ -185,7 +185,7 @@ final class GameOverlays {
                             DualScreen.saveSettings(game, editor ->
                                     PerformanceHudConfig.saveCustomPosition(editor, normX, normY));
                             boolean rtl = androidx.core.view.ViewCompat.getLayoutDirection(parent)
-                                    == View.LAYOUT_DIRECTION_RTL;
+                                    == androidx.core.view.ViewCompat.LAYOUT_DIRECTION_RTL;
                             alignOverlayText(com.limelight.ui.OverlayDragController.alignmentSpotForNormalizedX(normX, rtl));
                             placeStreamMenuHint();
                         }
@@ -589,7 +589,7 @@ final class GameOverlays {
         if (com.limelight.ui.OverlayDragController.applyNormalizedPosition(
                 game.performanceOverlayScroll, parent, hudConfig.customNormX, hudConfig.customNormY, marginPx)) {
             boolean rtl = androidx.core.view.ViewCompat.getLayoutDirection(parent)
-                    == View.LAYOUT_DIRECTION_RTL;
+                    == androidx.core.view.ViewCompat.LAYOUT_DIRECTION_RTL;
             alignOverlayText(com.limelight.ui.OverlayDragController.alignmentSpotForNormalizedX(
                     hudConfig.customNormX, rtl));
             return true;

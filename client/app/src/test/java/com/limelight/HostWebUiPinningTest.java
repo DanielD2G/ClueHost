@@ -309,6 +309,7 @@ public class HostWebUiPinningTest {
         Dialog dialog = ShadowDialog.getLatestDialog();
         assertTrue("Cert rejection dialog should be an AlertDialog", dialog instanceof AlertDialog);
         ((AlertDialog) dialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
 
         Intent launched = shadowOf(olderActivity).getNextStartedActivity();
         assertNotNull("Clicking Open in browser must launch external browser intent", launched);

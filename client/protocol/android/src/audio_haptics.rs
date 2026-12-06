@@ -154,7 +154,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_audioHap
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_audioHapticsPushPcm(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _: JClass,
     pcm: JShortArray,
     length: jint,
@@ -186,7 +186,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_audioHap
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_audioHapticsStep(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _: JClass,
     out_ints: JIntArray,
 ) -> jint {

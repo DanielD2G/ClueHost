@@ -670,7 +670,7 @@ impl CaptureLatencyTracker {
         durations.sort_unstable();
         let count = durations.len();
         let median_us = durations[(count - 1) / 2];
-        let p95_idx = (count * 95 + 99) / 100 - 1;
+        let p95_idx = (count * 95).div_ceil(100) - 1;
         let p95_us = durations[p95_idx.min(count - 1)];
 
         Some(CaptureLatencyStats {
