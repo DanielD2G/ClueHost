@@ -1210,8 +1210,10 @@ fn wake_on_lan_disabled_globally_or_per_pc_blocks_start_wake_and_wake() {
 
     // Per-PC override `wake_on_lan: true` re-enables waking this PC even when global is false.
     let mut enable_pc = crate::config::Overrides::default();
-    let mut s_on = crate::config::Settings::default();
-    s_on.wake_on_lan = true;
+    let s_on = crate::config::Settings {
+        wake_on_lan: true,
+        ..crate::config::Settings::default()
+    };
     enable_pc.capture(&s_on, &["wake_on_lan"]);
     hosts.list[0].record.settings = Some(enable_pc);
     assert!(matches!(hosts.start_wake(id, 3), WakeStart::Lan));
@@ -1219,8 +1221,10 @@ fn wake_on_lan_disabled_globally_or_per_pc_blocks_start_wake_and_wake() {
     // Per-PC override `wake_on_lan: false` blocks waking this PC even when global is true.
     hosts.set_wake_on_lan(true);
     let mut disable_pc = crate::config::Overrides::default();
-    let mut s_off = crate::config::Settings::default();
-    s_off.wake_on_lan = false;
+    let s_off = crate::config::Settings {
+        wake_on_lan: false,
+        ..crate::config::Settings::default()
+    };
     disable_pc.capture(&s_off, &["wake_on_lan"]);
     hosts.list[0].record.settings = Some(disable_pc);
     assert!(matches!(hosts.start_wake(id, 4), WakeStart::Disabled));

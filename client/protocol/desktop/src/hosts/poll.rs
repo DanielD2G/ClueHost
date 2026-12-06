@@ -598,8 +598,10 @@ pub(super) fn should_punch_for_tunnel(address: &str, tunnel_active: impl FnOnce(
 /// Whether Play over the internet is allowed for `record`, combining the global setting
 /// (`nightjar_core::internet::enabled()`) with any per-PC override on `record.settings`.
 pub(super) fn internet_enabled_for(record: &HostRecord) -> bool {
-    let mut base = crate::config::Settings::default();
-    base.internet_play = nightjar_core::internet::enabled();
+    let base = crate::config::Settings {
+        internet_play: nightjar_core::internet::enabled(),
+        ..crate::config::Settings::default()
+    };
     record.settings(&base).internet_play
 }
 

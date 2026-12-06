@@ -232,8 +232,10 @@ impl Hosts {
     /// Whether Wake-on-LAN is allowed for `record`, honoring per-PC `wake_on_lan` overrides on top
     /// of the active global/profile setting.
     pub fn wake_on_lan_allowed(&self, record: &HostRecord) -> bool {
-        let mut base = crate::config::Settings::default();
-        base.wake_on_lan = self.wake_on_lan;
+        let base = crate::config::Settings {
+            wake_on_lan: self.wake_on_lan,
+            ..crate::config::Settings::default()
+        };
         record.settings(&base).wake_on_lan
     }
 

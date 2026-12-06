@@ -4191,7 +4191,9 @@ mod tests {
                     && f[3] == SETTING_LIZARD_MODE
                     && f[4] == 0
                     && f[3..3 + usize::from(f[2])]
-                        .chunks_exact(3)
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
                         .all(|t| t[0] != SETTING_STEAM_WATCHDOG_ENABLE)
             }));
         }
