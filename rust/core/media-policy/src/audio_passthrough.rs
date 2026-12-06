@@ -772,10 +772,12 @@ mod tests {
 
     #[test]
     fn negotiated_audio_kbps_accounts_for_pcm_dolby_and_714_opus_hq() {
-        let mut cfg = crate::rtsp::Negotiated::default();
         // Legacy 48 kHz 16-bit 5.1 PCM = 4608 kbps (not 256 kbps Opus fallback).
-        cfg.audio_codec = audio_ext::CODEC_PCM;
-        cfg.audio_channels = 6;
+        let mut cfg = crate::rtsp::Negotiated {
+            audio_codec: audio_ext::CODEC_PCM,
+            audio_channels: 6,
+            ..Default::default()
+        };
         assert_eq!(negotiated_audio_kbps(&cfg), 4_608);
 
         // Hi-Res 96 kHz 24-bit stereo PCM = 4608 kbps.
