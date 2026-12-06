@@ -697,8 +697,8 @@ public class NvHTTPLaunchParityTest {
         assertNull(query(capable, false).queryParameter("rlGamepad"));
 
         // Remote Monitor sessions never emit rlGamepad.
-        NvApp monitor = new NvApp("Remote Monitor", 99, false);
-        monitor.setRole(NvApp.Role.REMOTE_MONITOR);
+        NvApp monitor = new NvApp("Remote Monitor", 2147483505, false);
+        assertEquals(NvApp.Role.REMOTE_MONITOR, monitor.getRole());
         capable.streamConfig = new StreamConfiguration.Builder()
                 .setApp(monitor).setLaunchRefreshRate(60).setEmulatedController("steam").build();
         assertNull(query(capable, false).queryParameter("rlGamepad"));

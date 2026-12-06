@@ -1,6 +1,8 @@
 //! Individual SDL3 gamepad state, physical input reads, and Guide-hold tracking.
 
-use crate::gamepad_types::{clickpad, Mapping, PadSettings, Report};
+use crate::gamepad_types::{
+    clickpad, drops_motion_and_touchpad_for, CTYPE_UNKNOWN, Mapping, PadSettings, Report,
+};
 use crate::pads_view::PadBrand;
 use nightjar_core::input::packets::button;
 use sdl3_sys::everything::*;
