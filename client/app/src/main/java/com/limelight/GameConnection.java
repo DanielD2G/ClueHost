@@ -342,8 +342,22 @@ final class GameConnection {
                 String stuck = stuckStopReport(stopping);
                 if (stuck != null) LimeLog.severe(stuck);
             }, STOP_REPORT_MS);
-        } else if (stoppingBle != null && Looper.myLooper() != Looper.getMainLooper()) {
-            stoppingBle.awaitClose(BLE_CLOSE_WAIT_MS);
+        } else if (stoppingBle != null) {
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                if (!stoppingBle.awaitClose(BLE_CLOSE_WAIT_MS)) {
+                    LimeLog.warning("SteamControllerBle: restore writes still running when the stream stopped");
+                }
+            } else {
+                Thread stopping = new Thread(() -> {
+                    if (!stoppingBle.awaitClose(BLE_CLOSE_WAIT_MS)) {
+                        LimeLog.warning("SteamControllerBle: restore writes still running when the stream stopped");
+                    }
+                }, "Stop BLE");
+                if (game.connectionStopThread == null || !game.connectionStopThread.isAlive()) {
+                    game.connectionStopThread = stopping;
+                }
+                stopping.start();
+            }
         }
     }
 
@@ -364,8 +378,12 @@ final class GameConnection {
         if (bleManager != null) {
             game.steamControllerBleManager = null;
             bleManager.stop();
-            if (!deferAwait && Looper.myLooper() != Looper.getMainLooper()) {
-                bleManager.awaitClose(BLE_CLOSE_WAIT_MS);
+            if (!deferAwait) {
+                if (Looper.myLooper() != Looper.getMainLooper()) {
+                    bleManager.awaitClose(BLE_CLOSE_WAIT_MS);
+                } else {
+                    new Thread(() -> bleManager.awaitClose(BLE_CLOSE_WAIT_MS), "Stop BLE").start();
+                }
             }
         }
         if (game.usbDriverBinder != null) {

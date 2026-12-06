@@ -68,7 +68,14 @@ impl Gamepads {
         if self.sc26_disabled {
             return;
         }
-        let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
+        // Exclude Steam Virtual Gamepad (`28de:11ff`) from reserved SDL slots so a newly linked
+        // physical SC26 claims its slot cleanly before the duplicate virtual pad is evicted below.
+        let used: Vec<u8> = self
+            .pads
+            .iter()
+            .filter(|p| !super::is_steam_virtual_gamepad(p.usb_id.0, p.usb_id.1))
+            .map(|p| p.index)
+            .collect();
         let _ = self.sc26.scan(
             &self.arbitration,
             &used,
@@ -77,6 +84,21 @@ impl Gamepads {
             true,
         );
         self.sc26.probe_needed();
+        if self.suppresses_steam_virtual_gamepad() {
+            let virtual_ids: Vec<SDL_JoystickID> = self
+                .pads
+                .iter()
+                .filter(|p| super::is_steam_virtual_gamepad(p.usb_id.0, p.usb_id.1))
+                .map(|p| p.id)
+                .collect();
+            for id in virtual_ids {
+                eprintln!(
+                    "nightjar: controller {}: closing duplicate Steam Virtual Gamepad (28de:11ff) while physical Steam Controller HID is active",
+                    id.0
+                );
+                let _ = self.removed(id);
+            }
+        }
         self.assign_slots();
     }
 
@@ -141,9 +163,13 @@ impl Gamepads {
             return None;
         }
         let mut used_buf = [0u8; MAX_PADS];
-        let used_len = self.pads.len().min(MAX_PADS);
-        for (dst, pad) in used_buf[..used_len].iter_mut().zip(&self.pads) {
-            *dst = pad.index;
+        let mut used_len = 0;
+        for pad in &self.pads {
+            if !super::is_steam_virtual_gamepad(pad.usb_id.0, pad.usb_id.1) && used_len < MAX_PADS
+            {
+                used_buf[used_len] = pad.index;
+                used_len += 1;
+            }
         }
         let before_scan = self.sc26.count();
         let (scan_removed, scan_removed_indices, scan_cancelled) = self.sc26.scan_ex(
@@ -154,6 +180,8 @@ impl Gamepads {
             false,
         );
         self.sc26.probe_needed();
+        let mut suppressed_slots = Vec::new();
+        self.evict_steam_virtual_gamepads(&mut with_queue, &mut suppressed_slots);
         if !scan_removed_indices.is_empty() || self.sc26.count() != before_scan {
             self.assign_slots();
         }
@@ -161,6 +189,7 @@ impl Gamepads {
         let mut drained = self.sc26.drain_reports(self.motion);
         let after_drain = self.sc26.count();
         let drain_removed_any = after_drain < before_drain || !drained.removed_slots.is_empty();
+        self.evict_steam_virtual_gamepads(&mut with_queue, &mut suppressed_slots);
         if drained.linked_any || after_drain > before_drain {
             self.assign_slots();
         }
@@ -180,12 +209,19 @@ impl Gamepads {
         }
 
         let needs_announce = send_live && self.sc26.has_unannounced();
-        if !scan_removed.is_empty() || drained.has_host_work(send_live) || needs_announce {
+        if !scan_removed.is_empty()
+            || !suppressed_slots.is_empty()
+            || drained.has_host_work(send_live)
+            || needs_announce
+        {
             let mask = self.active_mask();
             let motion = self.motion;
             let mut drained = Some(drained);
             with_queue(&mut |q| {
                 for &slot in &scan_removed {
+                    self.send_removed(slot, q);
+                }
+                for &slot in &suppressed_slots {
                     self.send_removed(slot, q);
                 }
                 if needs_announce {
@@ -204,6 +240,32 @@ impl Gamepads {
             self.assign_slots();
         }
         action
+    }
+
+    fn evict_steam_virtual_gamepads(
+        &mut self,
+        with_queue: &mut impl FnMut(&mut dyn FnMut(&mut InputQueue)),
+        suppressed: &mut Vec<u8>,
+    ) {
+        if !self.suppresses_steam_virtual_gamepad() {
+            return;
+        }
+        let virtual_ids: Vec<SDL_JoystickID> = self
+            .pads
+            .iter()
+            .filter(|p| super::is_steam_virtual_gamepad(p.usb_id.0, p.usb_id.1))
+            .map(|p| p.id)
+            .collect();
+        for id in virtual_ids {
+            eprintln!(
+                "nightjar: controller {}: closing duplicate Steam Virtual Gamepad (28de:11ff) while physical Steam Controller HID is active",
+                id.0
+            );
+            with_queue(&mut |q| self.release_mouse(id, q));
+            if let Some(slot) = self.removed(id) {
+                suppressed.push(slot);
+            }
+        }
     }
 
     fn push_sc26_event(&mut self, event: SDL_Event) {

@@ -156,20 +156,47 @@ pub(crate) fn waits_for(held: u32, combo: u32) -> bool {
     combo != 0 && held & !combo == 0
 }
 
-/// Environment override (`=1`) to force direct SC26 raw-HID claiming inside Gamescope, or (`=0`)
-/// to disable it anywhere (`nightjar#236`).
+/// Environment override (`=1`) to force direct SC26 raw-HID claiming inside Gamescope or Steam,
+/// or (`=0`) to disable it anywhere (`nightjar#236`, `nightjar#298`).
 pub const SC26_HID_ENV: &str = "NIGHTJAR_SC26_HID";
 
+/// Pure check for Steam-launch environment variables indicating that local Steam Input owns
+/// connected controllers (`SteamAppId`, `SteamGameId`, or `ENABLE_STEAM_INPUT`).
+pub(crate) fn launched_in_steam_for(
+    steam_app_id: Option<&str>,
+    steam_game_id: Option<&str>,
+    enable_steam_input: Option<&str>,
+) -> bool {
+    let active = |v: Option<&str>| {
+        v.map(str::trim)
+            .is_some_and(|s| !s.is_empty() && s != "0")
+    };
+    active(steam_app_id) || active(steam_game_id) || active(enable_steam_input)
+}
+
+pub(crate) fn launched_in_steam() -> bool {
+    launched_in_steam_for(
+        std::env::var("SteamAppId").ok().as_deref(),
+        std::env::var("SteamGameId").ok().as_deref(),
+        std::env::var("ENABLE_STEAM_INPUT").ok().as_deref(),
+    )
+}
+
 /// Pure decision for whether Nightjar may claim a physical Steam Controller (2026) directly via
-/// `SDL_hid_*` (`/dev/hidraw*`). Inside Gamescope (SteamOS / Bazzite Gaming Mode), Steam Input
-/// already owns the physical controller and translates it into mouse, gamepad, and overlay events;
-/// opening `/dev/hidraw*` alongside Steam Input causes double inputs and bypasses the Steam
-/// Overlay (`nightjar#236`).
-pub(crate) fn sc26_direct_hid_allowed_for(gamescope: bool, env_value: Option<&str>) -> bool {
+/// `SDL_hid_*` / hidraw. Inside Gamescope (SteamOS / Bazzite Gaming Mode) or when launched from
+/// Steam (`SteamAppId` / `SteamGameId` / `ENABLE_STEAM_INPUT`), local Steam Input already owns the
+/// physical controller and translates it into gamepad/mouse/overlay events; opening raw HID
+/// alongside Steam Input causes double inputs and bypasses the Steam Overlay (`nightjar#236`,
+/// `nightjar#298`).
+pub(crate) fn sc26_direct_hid_allowed_for(
+    gamescope: bool,
+    in_steam: bool,
+    env_value: Option<&str>,
+) -> bool {
     match env_value.map(str::trim) {
         Some("1") => true,
         Some("0") => false,
-        _ => !gamescope,
+        _ => !gamescope && !in_steam,
     }
 }
 
@@ -178,7 +205,58 @@ pub(crate) fn sc26_direct_hid_allowed() -> bool {
     let gamescope = crate::handheld::gamescope();
     #[cfg(not(target_os = "linux"))]
     let gamescope = false;
-    sc26_direct_hid_allowed_for(gamescope, std::env::var(SC26_HID_ENV).ok().as_deref())
+    sc26_direct_hid_allowed_for(
+        gamescope,
+        launched_in_steam(),
+        std::env::var(SC26_HID_ENV).ok().as_deref(),
+    )
+}
+
+/// Returns whether `(vid, pid)` is Steam Input's virtual gamepad (`28de:11ff`).
+pub(crate) fn is_steam_virtual_gamepad(vid: u16, pid: u16) -> bool {
+    vid == steam_deck_imu::VALVE_VENDOR_ID
+        && pid == steam_deck_imu::STEAM_VIRTUAL_GAMEPAD_PRODUCT_ID
+}
+
+/// Windows: checks whether a local Steam client process is currently running on this PC by
+/// reading `HKCU\Software\Valve\Steam\ActiveProcess\pid` and confirming that PID is alive
+/// (`nightjar#298`).
+#[cfg(target_os = "windows")]
+pub fn local_steam_running() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, STILL_ACTIVE};
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::core::w;
+
+    let mut pid = 0u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: constant NUL-terminated wide strings; `pid` and `size` are valid stack locals.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Valve\Steam\ActiveProcess"),
+            w!("pid"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(std::ptr::from_mut(&mut pid).cast()),
+            Some(&mut size),
+        )
+    };
+    if status != ERROR_SUCCESS || pid == 0 {
+        return false;
+    }
+    // SAFETY: `OpenProcess` returns an owned process handle closed unconditionally below.
+    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return false;
+    };
+    let mut code = 0u32;
+    // SAFETY: `handle` is open and `code` is a valid out pointer.
+    let ok = unsafe { GetExitCodeProcess(handle, &mut code) }.is_ok();
+    // SAFETY: `handle` is open and closed once here.
+    let _ = unsafe { CloseHandle(handle) };
+    ok && code == STILL_ACTIVE.0 as u32
 }
 
 impl Gamepads {
@@ -212,7 +290,7 @@ impl Gamepads {
             static LOGGED: std::sync::Once = std::sync::Once::new();
             LOGGED.call_once(|| {
                 eprintln!(
-                    "nightjar: Steam Controller direct HID skipped under gamescope (Steam Input manages it; set {SC26_HID_ENV}=1 to force)"
+                    "nightjar: Steam Controller direct HID skipped (Steam Input manages it; set {SC26_HID_ENV}=1 to force)"
                 );
             });
         }
@@ -259,6 +337,26 @@ impl Gamepads {
     /// True while at least one physical SC26 HID controller is currently linked and active.
     pub fn has_sc26(&self) -> bool {
         self.sc26.count() > 0
+    }
+
+    /// True while direct SC26 HID owns a linked physical Steam Controller and must suppress
+    /// duplicate Steam Virtual Gamepad (`28de:11ff`) handles from local Steam Input.
+    pub(crate) fn suppresses_steam_virtual_gamepad(&self) -> bool {
+        !self.sc26_disabled && (self.has_sc26() || self.sc26.launch_mask() != 0)
+    }
+
+    /// Human-readable names of every connected controller (SDL gamepads and linked physical SC26).
+    pub fn connected_names(&self) -> Vec<&str> {
+        self.pads
+            .iter()
+            .map(|pad| pad.name.as_str())
+            .chain(self.sc26.connected_names())
+            .collect()
+    }
+
+    /// Total number of connected controllers (SDL gamepads and linked physical SC26).
+    pub fn connected_count(&self) -> usize {
+        self.pads.len() + self.sc26.count()
     }
 
     /// Drains queued synthetic SDL events produced by physical SC26 transitions since the last call.
@@ -308,6 +406,13 @@ impl Gamepads {
                 );
                 self.assign_slots();
             }
+            return Ok(());
+        }
+        if is_steam_virtual_gamepad(pre_vid, pre_pid) && self.suppresses_steam_virtual_gamepad() {
+            eprintln!(
+                "nightjar: controller {}: ignoring Steam Virtual Gamepad (28de:11ff) while physical Steam Controller HID is active",
+                id.0
+            );
             return Ok(());
         }
         let mut used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();

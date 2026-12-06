@@ -121,7 +121,7 @@ pub(crate) struct Sc26ChordState {
 
 /// How often the manager rescans for hotplugged physical SC26 HID endpoints.
 const RESCAN_INTERVAL: Duration = Duration::from_secs(1);
-/// How often a Bluetooth LE SC26 link refreshes lizard-off / watchdog-off / IMU settings.
+/// How often a Bluetooth LE SC26 link refreshes lizard-off / IMU settings.
 const BLE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
 /// Upper bound on HID reports drained per tick so a flood never starves the event loop.
 const MAX_REPORTS_PER_TICK: usize = 32;
@@ -586,8 +586,8 @@ fn query_feature_reply(
     None
 }
 
-/// Initializes a freshly opened SC26 HID handle (disabling lizard mode and the Steam watchdog)
-/// and queries firmware attributes (`0x83`, `0xF2`, `0xAE`) for `0x5500_0008`.
+/// Initializes a freshly opened SC26 HID handle (disabling lizard mode while keeping the firmware
+/// Steam watchdog enabled) and queries firmware attributes (`0x83`, `0xF2`, `0xAE`) for `0x5500_0008`.
 fn init_and_probe(dev: &mut dyn HidDevice, pid: u16) -> AttributesBuilder {
     let _ = dev.send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
     let _ = dev.send_feature_report(&sc26_hid::build_link_settings_request(true, false));
@@ -1889,6 +1889,14 @@ impl Sc26Manager {
     /// Number of currently linked physical SC26 controllers (excludes idle wireless pucks).
     pub fn count(&self) -> usize {
         self.controllers.iter().filter(|c| c.linked).count()
+    }
+
+    /// Human-readable names of currently linked physical SC26 controllers (excludes idle wireless pucks).
+    pub fn connected_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.controllers
+            .iter()
+            .filter(|c| c.linked)
+            .map(|c| sc26_hid::product_name(c.info.pid))
     }
 
     /// Total open SC26 HID handles, including idle wireless puck receivers waiting for a controller.
@@ -4070,7 +4078,7 @@ mod tests {
                 .any(|p| pkt_magic(p) == magic::CONTROLLER_TOUCH && p[11] == 1)
         );
 
-        // 1 s later, keep-alive refreshes clear-mappings + lizard=0 + watchdog=0.
+        // 1 s later, keep-alive refreshes clear-mappings + lizard=0 without disabling watchdog 71.
         let before_ka = state.lock().unwrap().sent_features.len();
         let _ = mgr.drain_reports_at(true, t0 + Duration::from_secs(2));
         {
@@ -4079,11 +4087,12 @@ mod tests {
             assert!(added.iter().any(|f| f[1] == CMD_CLEAR_DIGITAL_MAPPINGS));
             assert!(added.iter().any(|f| {
                 f[1] == STEAM_SETTINGS_SET_VALUES
-                    && f[2] == 9
+                    && f[2] == 6
                     && f[3] == SETTING_LIZARD_MODE
                     && f[4] == 0
-                    && f[9] == SETTING_STEAM_WATCHDOG_ENABLE
-                    && f[10] == 0
+                    && f[3..3 + usize::from(f[2])]
+                        .chunks_exact(3)
+                        .all(|t| t[0] != SETTING_STEAM_WATCHDOG_ENABLE)
             }));
         }
 
@@ -4146,7 +4155,12 @@ mod tests {
                 .any(|f| f[1] == CMD_SET_DEFAULT_DIGITAL_MAPPINGS)
         );
         assert!(st.sent_features.last().is_some_and(|f| {
-            f[1] == STEAM_SETTINGS_SET_VALUES && f[3] == SETTING_LIZARD_MODE && f[4] == 1
+            f[1] == STEAM_SETTINGS_SET_VALUES
+                && f[2] == 9
+                && f[3] == SETTING_LIZARD_MODE
+                && f[4] == 1
+                && f[9] == SETTING_STEAM_WATCHDOG_ENABLE
+                && f[10] == 1
         }));
     }
 

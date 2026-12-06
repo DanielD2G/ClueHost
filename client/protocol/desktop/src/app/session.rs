@@ -247,11 +247,20 @@ impl App {
         } else {
             None
         };
-        let pad = handheld::gamescope().then(|| {
-            let style = crate::glyphs::Style::of_brands(self.pads.pads.iter().map(gamepad::Pad::brand));
-            pad_menu_hint(self.pads.menu_combo(), self.pads.quit_combo(), |combo| style.quit_combo(combo))
-        }).flatten();
-        let toast = start_toast(warning, (!notices.is_empty()).then_some(notices.as_str()), pad);
+        let pad = handheld::gamescope()
+            .then(|| {
+                let style =
+                    crate::glyphs::Style::of_brands(self.pads.pads.iter().map(gamepad::Pad::brand));
+                pad_menu_hint(self.pads.menu_combo(), self.pads.quit_combo(), |combo| {
+                    style.quit_combo(combo)
+                })
+            })
+            .flatten();
+        let toast = start_toast(
+            warning,
+            (!notices.is_empty()).then_some(notices.as_str()),
+            pad,
+        );
         streaming.show_toast(toast);
         // Controllers this PC has no player slot for: said below the start's own notice.
         if let Some(refused) = self.pads.refused_notice() {
@@ -259,8 +268,21 @@ impl App {
         }
         // Controllers connected here while a settings layer has Controllers Off: said with the layer,
         // so a PC's or game's own Off is not mistaken for a controller the PC lost.
-        if let Some(off) = streaming.controllers_off_notice(self.pads.pads.len()) {
+        if let Some(off) = streaming.controllers_off_notice(self.pads.connected_count()) {
             streaming.add_toast(off);
+        }
+        #[cfg(target_os = "windows")]
+        if settings.controllers
+            && streaming.facts.role != nightjar_core::http::AppRole::RemoteMonitor
+            && self.pads.has_sc26()
+            && gamepad::local_steam_running()
+        {
+            eprintln!(
+                "nightjar: Steam is running on this PC alongside a Steam Controller; close Steam or disable its Desktop Layout to avoid double inputs"
+            );
+            streaming.add_toast(tr(
+                "Steam is running on this PC alongside your Steam Controller, which can cause double inputs. Close Steam on this PC or turn off Steam’s Desktop Layout for this controller.",
+            ));
         }
         // Leaving for Settings or triggering a host update would close Nightjar instead where the
         // stream's end closes it.
@@ -1111,7 +1133,11 @@ pub(crate) const HDR_OFF_NOTE: &str =
 /// The toast a stream starts with: a network warning, the PyroWave fallback and what became of
 /// 4:4:4 and 10-bit SDR, else the way to the Control Center: `pad`, the controller's
 /// ([`pad_menu_hint`], under gamescope), or the stream hotkeys.
-pub(crate) fn start_toast(warning: Option<&str>, color: Option<&str>, pad: Option<String>) -> String {
+pub(crate) fn start_toast(
+    warning: Option<&str>,
+    color: Option<&str>,
+    pad: Option<String>,
+) -> String {
     let lines: Vec<&str> = warning.into_iter().chain(color).collect();
     if !lines.is_empty() {
         lines.join("\n")
@@ -1123,7 +1149,11 @@ pub(crate) fn start_toast(warning: Option<&str>, color: Option<&str>, pad: Optio
 /// Under gamescope, where the controller is the input and Steam keeps the Guide button, the
 /// start toast names the chosen "Buttons to show/hide the Control Center" (`name`, as the controller
 /// names its buttons); None when it is Unset (the hotkeys then), or the same as the quit combo.
-pub(crate) fn pad_menu_hint(menu: crate::config::GamepadMenuCombo, quit: crate::config::GamepadQuitCombo, name: impl Fn(crate::config::GamepadQuitCombo) -> String) -> Option<String> {
+pub(crate) fn pad_menu_hint(
+    menu: crate::config::GamepadMenuCombo,
+    quit: crate::config::GamepadQuitCombo,
+    name: impl Fn(crate::config::GamepadQuitCombo) -> String,
+) -> Option<String> {
     use crate::config::GamepadMenuCombo;
     match (menu, menu.quit()) {
         (GamepadMenuCombo::Unset, _) => None,

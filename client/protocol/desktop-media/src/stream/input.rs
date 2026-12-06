@@ -341,7 +341,7 @@ impl Streaming {
                         if let Some(refused) = pads.refused_notice() {
                             self.show_toast(refused);
                         }
-                    } else if let Some(off) = self.controllers_off_notice(pads.pads.len()) {
+                    } else if let Some(off) = self.controllers_off_notice(pads.connected_count()) {
                         self.add_toast(off);
                     }
                 }

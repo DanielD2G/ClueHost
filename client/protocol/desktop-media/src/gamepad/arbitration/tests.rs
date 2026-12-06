@@ -148,11 +148,20 @@ fn poll_sc26_never_locks_or_wakes_input_queue_when_empty_or_idle() {
 }
 
 #[test]
-fn sc26_direct_hid_is_skipped_under_gamescope_unless_overridden() {
-    assert!(super::super::sc26_direct_hid_allowed_for(false, None));
-    assert!(!super::super::sc26_direct_hid_allowed_for(true, None));
-    assert!(super::super::sc26_direct_hid_allowed_for(true, Some("1")));
-    assert!(!super::super::sc26_direct_hid_allowed_for(false, Some("0")));
+fn sc26_direct_hid_is_skipped_under_gamescope_or_steam_unless_overridden() {
+    assert!(super::super::sc26_direct_hid_allowed_for(false, false, None));
+    assert!(!super::super::sc26_direct_hid_allowed_for(true, false, None));
+    assert!(!super::super::sc26_direct_hid_allowed_for(false, true, None));
+    assert!(!super::super::sc26_direct_hid_allowed_for(true, true, None));
+    assert!(super::super::sc26_direct_hid_allowed_for(true, false, Some("1")));
+    assert!(super::super::sc26_direct_hid_allowed_for(false, true, Some("1")));
+    assert!(!super::super::sc26_direct_hid_allowed_for(false, false, Some("0")));
+
+    assert!(!super::super::launched_in_steam_for(None, None, None));
+    assert!(!super::super::launched_in_steam_for(Some(""), Some("0"), Some("0")));
+    assert!(super::super::launched_in_steam_for(Some("480"), None, None));
+    assert!(super::super::launched_in_steam_for(None, Some("1234567890"), None));
+    assert!(super::super::launched_in_steam_for(None, None, Some("1")));
 }
 
 #[test]
@@ -796,4 +805,140 @@ fn arbitrate_syncs_sc26_worker_even_after_sc26_disabled_toggle() {
         "Gamepads::arbitrate must wait for SC26 worker CloseAll/UpdateArbitration ack even when sc26_disabled"
     );
     pads.close_all();
+}
+
+#[test]
+fn sc26_suppresses_steam_virtual_gamepad_and_reports_connected_names() {
+    use std::sync::{Arc, Mutex};
+
+    use crate::config::Settings;
+    use crate::steam_controller_2026::{HidBackend, HidDevice, HidDeviceInfo, Sc26Manager};
+    use nightjar_policy::sc26_hid::{
+        HID_VENDOR_USAGE_PAGE, SC26_BLE_PRODUCT_ID, SC26_PUCK_PRODUCT_ID, VALVE_VENDOR_ID,
+    };
+
+    const STEAM_VIRTUAL_PAD: (u16, u16) = (0x28DE, 0x11FF);
+
+    struct MockDev;
+    impl HidDevice for MockDev {
+        fn read_timeout(&mut self, _buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
+            Ok(0)
+        }
+        fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn get_feature_report(&mut self, _buf: &mut [u8]) -> Result<usize, String> {
+            Ok(0)
+        }
+    }
+    struct MockBackend(Arc<Mutex<Vec<HidDeviceInfo>>>);
+    impl HidBackend for MockBackend {
+        fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+            self.0.lock().unwrap().clone()
+        }
+        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
+            Ok(Box::new(MockDev))
+        }
+    }
+
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread; virtual joysticks are detached before teardown.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let devices = Arc::new(Mutex::new(Vec::<HidDeviceInfo>::new()));
+        let steam_vpad = virtual_pad(STEAM_VIRTUAL_PAD);
+        let xbox = virtual_pad(XBOX);
+
+        // 1. With an idle wireless puck (no linked controller), 28de:11ff is NOT suppressed and
+        //    connected_names/count do not list the idle puck.
+        devices.lock().unwrap().push(HidDeviceInfo {
+            path: "puck://idle".into(),
+            vid: VALVE_VENDOR_ID,
+            pid: SC26_PUCK_PRODUCT_ID,
+            usage_page: HID_VENDOR_USAGE_PAGE,
+            interface_number: 2,
+            busid: None,
+        });
+        let mut pads = Gamepads {
+            sc26: Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&devices)))),
+            ..Default::default()
+        };
+        pads.prepare_sc26_announce();
+        assert_eq!(pads.connected_count(), 0);
+        assert!(pads.connected_names().is_empty());
+        pads.added(steam_vpad).unwrap();
+        assert_eq!(pads.pads.len(), 1, "idle puck must not suppress 28de:11ff");
+        assert_eq!(pads.connected_count(), 1);
+        pads.close_all();
+
+        // 2. With a linked SC26 BLE controller, connected_names includes it, 28de:11ff is
+        //    suppressed in added(), and non-virtual pads (Xbox) still open alongside it.
+        *devices.lock().unwrap() = vec![HidDeviceInfo {
+            path: "ble://sc26".into(),
+            vid: VALVE_VENDOR_ID,
+            pid: SC26_BLE_PRODUCT_ID,
+            usage_page: HID_VENDOR_USAGE_PAGE,
+            interface_number: -1,
+            busid: None,
+        }];
+        let mut pads = Gamepads {
+            sc26: Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&devices)))),
+            ..Default::default()
+        };
+        pads.prepare_sc26_announce();
+        assert!(pads.has_sc26());
+        assert_eq!(pads.connected_count(), 1);
+        assert_eq!(pads.connected_names(), vec!["Steam Controller (Bluetooth)"]);
+        assert_eq!(pads.launch_mask(&Settings::default()), 0x1);
+
+        pads.added(steam_vpad).unwrap();
+        assert!(
+            pads.pads.is_empty(),
+            "Steam Virtual Gamepad (28de:11ff) must be suppressed while SC26 HID is active"
+        );
+        assert_eq!(pads.connected_count(), 1);
+        assert_eq!(pads.launch_mask(&Settings::default()), 0x1);
+
+        pads.added(xbox).unwrap();
+        assert_eq!(pads.pads.len(), 1);
+        assert_eq!(pads.connected_count(), 2);
+        let names = pads.connected_names();
+        assert!(names.contains(&"Steam Controller (Bluetooth)"));
+        assert!(names.contains(&"Nightjar arbitration pad"));
+        pads.close_all();
+
+        // 3. If 28de:11ff arrived BEFORE SC26 opened, prepare_sc26_announce evicts the duplicate
+        //    Steam Virtual Gamepad and keeps only the physical SC26 at slot 0.
+        devices.lock().unwrap().clear();
+        let mut pads = Gamepads {
+            sc26: Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&devices)))),
+            ..Default::default()
+        };
+        pads.added(steam_vpad).unwrap();
+        assert_eq!(pads.pads.len(), 1);
+        devices.lock().unwrap().push(HidDeviceInfo {
+            path: "ble://sc26".into(),
+            vid: VALVE_VENDOR_ID,
+            pid: SC26_BLE_PRODUCT_ID,
+            usage_page: HID_VENDOR_USAGE_PAGE,
+            interface_number: -1,
+            busid: None,
+        });
+        pads.prepare_sc26_announce();
+        assert!(
+            pads.pads.is_empty(),
+            "existing 28de:11ff must be evicted once physical SC26 links"
+        );
+        assert_eq!(pads.connected_count(), 1);
+        assert_eq!(pads.connected_names(), vec!["Steam Controller (Bluetooth)"]);
+        assert_eq!(pads.active_mask(), 0x1);
+
+        pads.close_all();
+        SDL_DetachVirtualJoystick(steam_vpad);
+        SDL_DetachVirtualJoystick(xbox);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
 }
