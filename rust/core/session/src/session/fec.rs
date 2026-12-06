@@ -30,8 +30,11 @@ impl<P, A> Session<P, A> {
             // Parsing and sent-frame/block validation above succeeded. The
             // additional controller fence rejects feedback from an older rate.
             if let Ok(status) = rubylight_wire::fec_status::Status::parse(payload) {
-                let received = u32::from(status.received_data) + u32::from(status.received_parity);
+                let status_received =
+                    u32::from(status.received_data) + u32::from(status.received_parity);
                 let lost = u32::from(status.missing_before_highest);
+                let sent_since = self.take_audio_redundancy_sent_packets();
+                let received = sent_since.saturating_sub(lost).max(status_received);
                 let active =
                     self.audio_redundancy
                         .lock()
@@ -329,9 +332,29 @@ impl<P, A> Session<P, A> {
             current
         }
     }
-    /// Updates statistical FEC when reports stop arriving; call regularly.
-    /// Returns the `(old, new)` percentage to log, at most once a second.
+    fn take_audio_redundancy_sent_packets(&self) -> u32 {
+        let current = self.stats.packets.load(Ordering::Relaxed);
+        let prev = self
+            .audio_redundancy_sent_packets
+            .swap(current, Ordering::Relaxed);
+        current.saturating_sub(prev).min(u64::from(u32::MAX)) as u32
+    }
+    /// Advances loss-gated audio redundancy with clean sent packets since the last tick/report,
+    /// so `RELEASE_AFTER` disengages on a clean link even when zero `0x5502` reports arrive.
+    pub fn tick_audio_redundancy(&self, now: Instant) -> bool {
+        if !self.config.audio_redundancy {
+            return false;
+        }
+        let sent_since = self.take_audio_redundancy_sent_packets();
+        let active = self.audio_redundancy.lock().unwrap().tick(now, sent_since);
+        self.audio_redundancy_active
+            .store(active, Ordering::Relaxed);
+        active
+    }
+    /// Updates statistical FEC and loss-gated audio redundancy when reports stop arriving;
+    /// call regularly. Returns the `(old, new)` percentage to log, at most once a second.
     pub fn tick_fec(&self, now: Instant) -> Option<(usize, usize)> {
+        self.tick_audio_redundancy(now);
         if !self.client_fec_on.load(Ordering::Acquire) {
             return None;
         }

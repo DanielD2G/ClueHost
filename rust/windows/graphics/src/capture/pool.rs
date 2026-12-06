@@ -378,10 +378,13 @@ impl GpuPool {
     }
     /// [`Self::shared`] with `D3D11_BIND_RENDER_TARGET` so a GPU pass can
     /// render directly into a pooled texture without an extra copy.
-    pub(crate) fn shared_rtv() -> Self {
+    /// When `signal` is supplied, `clear_textures()` and `Drop` evict every
+    /// pooled texture from `Compute::opened` via `signal.forget(tex)`.
+    pub(crate) fn shared_rtv(signal: Option<crate::compute::D3d11Signal>) -> Self {
         let mut pool = Self::default();
-        pool.shared = true;
+        pool.shared = signal.is_some();
         pool.render_target = true;
+        pool.d3d11_signal = signal.map(Some);
         pool
     }
     /// Obtain a free pooled texture of `width` x `height` in `format`, or
@@ -625,7 +628,7 @@ impl GpuPool {
 
     /// Signal the shared D3D11->D3D12 fence after a D3D11 copy into a shared
     /// pool texture, retrying creation once if the cached `Compute` was retired.
-    fn signal_shared_d3d11(&mut self, gpu: &Device) -> Option<crate::compute::Ready> {
+    pub(crate) fn signal_shared_d3d11(&mut self, gpu: &Device) -> Option<crate::compute::Ready> {
         let mut current = self.d3d11_signal.take().flatten();
         let ready = resolve_shared_signal(
             &mut current,

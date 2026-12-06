@@ -377,6 +377,9 @@ impl AudioRedundancy {
     pub const WINDOW: Duration = Duration::from_secs(2);
     /// Lost packets per thousand in a window that engage Auto: 1 %.
     pub const ENGAGE_PERMILLE: u64 = 10;
+    /// Minimum lost packets within one [`Self::WINDOW`] required to engage Auto so an
+    /// isolated single-packet drop cannot false-trigger redundancy.
+    pub const MIN_WINDOW_LOSS: u64 = 2;
     /// How long Auto stays engaged after the last loss.
     pub const RELEASE_AFTER: Duration = Duration::from_secs(30);
     /// The share of the video bitrate audio, repeat included, may take.
@@ -421,6 +424,13 @@ impl AudioRedundancy {
         }
     }
 
+    /// Advance time with `clean_packets` sent without loss since the last update so
+    /// [`Self::WINDOW`] closes and [`Self::RELEASE_AFTER`] disengages even when the client
+    /// emits zero `0x5502` reports on a clean link.
+    pub fn tick(&mut self, now: Instant, clean_packets: u32) -> bool {
+        self.report(now, clean_packets, 0)
+    }
+
     /// One loss report from the client: `received` packets arrived and `lost` did not since
     /// the last. Returns whether the packetizer repeats packets from now on.
     pub fn report(&mut self, now: Instant, received: u32, lost: u32) -> bool {
@@ -428,20 +438,19 @@ impl AudioRedundancy {
             return self.active();
         }
         let start = *self.window_start.get_or_insert(now);
+        // Retire a stale window if more than two windows passed with no updates so isolated
+        // drops far apart never accumulate into the same window.
+        if now.saturating_duration_since(start) >= Self::WINDOW * 2 {
+            self.evaluate_window(now);
+        }
         self.received += u64::from(received);
         self.lost += u64::from(lost);
         if lost > 0 && self.active {
             self.last_loss = Some(now);
         }
+        let start = *self.window_start.get_or_insert(now);
         if now.saturating_duration_since(start) >= Self::WINDOW {
-            let total = self.received + self.lost;
-            if total > 0 && self.lost * 1000 >= Self::ENGAGE_PERMILLE * total {
-                self.active = true;
-                self.last_loss = Some(now);
-            }
-            self.window_start = Some(now);
-            self.received = 0;
-            self.lost = 0;
+            self.evaluate_window(now);
         }
         if self.active
             && self
@@ -451,6 +460,59 @@ impl AudioRedundancy {
             self.active = false;
         }
         self.active()
+    }
+
+    fn evaluate_window(&mut self, now: Instant) {
+        let total = self.received + self.lost;
+        if total > 0
+            && self.lost >= Self::MIN_WINDOW_LOSS
+            && self.lost * 1000 >= Self::ENGAGE_PERMILLE * total
+        {
+            self.active = true;
+            self.last_loss = Some(now);
+        }
+        self.window_start = Some(now);
+        self.received = 0;
+        self.lost = 0;
+    }
+}
+
+/// Negotiated wire audio bitrate in kbit/s for budget decisions (such as [`AudioRedundancy`]).
+/// Covers Hi-Res and legacy 48 kHz PCM, Dolby AC-3 / E-AC-3, and all Opus layouts including
+/// 7.1.4 HQ.
+pub fn negotiated_audio_kbps(config: &crate::rtsp::Negotiated) -> u32 {
+    match config.audio_codec {
+        audio_ext::CODEC_PCM => config
+            .audio_pcm_format()
+            .unwrap_or(PcmFormat::LEGACY)
+            .kbps(config.audio_channels),
+        audio_ext::CODEC_AC3 => {
+            Codec::Ac3
+                .bitrate_for_quality(
+                    config.audio_channels,
+                    config.audio_quality,
+                    config.audio_unchunked,
+                )
+                .unwrap_or(640_000)
+                / 1000
+        }
+        audio_ext::CODEC_EAC3 => {
+            Codec::Eac3
+                .bitrate_for_quality(
+                    config.audio_channels,
+                    config.audio_quality,
+                    config.audio_unchunked,
+                )
+                .unwrap_or(1_536_000)
+                / 1000
+        }
+        _ => crate::audio::OpusLayout::select(
+            usize::from(config.audio_channels),
+            config.audio_quality,
+            None,
+        )
+        .map(|layout| (layout.bitrate as u32) / 1000)
+        .unwrap_or_else(|_| crate::rtsp::webrtc_audio_kbps(config.audio_channels)),
     }
 }
 
@@ -686,6 +748,59 @@ mod tests {
         assert!(AudioRedundancy::new(AudioRedundancyMode::On, true, 1_536, 1_000).active());
         let mut policy = pcm(10_000);
         assert!(!policy.report(Instant::now(), 0, 1_000));
+    }
+
+    #[test]
+    fn auto_redundancy_releases_via_tick_without_fec_reports_and_ignores_isolated_drops() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut policy = AudioRedundancy::new(AudioRedundancyMode::Auto, true, 128, 50_000);
+
+        // Isolated single-packet drops separated by > 2 s must never false-trigger Auto.
+        assert!(!policy.report(at(0), 19, 1));
+        assert!(!policy.report(at(10_000), 19, 1));
+        assert!(!policy.tick(at(12_000), 1_000));
+
+        // Sustained 2% loss engages Auto.
+        assert!(!policy.report(at(12_500), 980, 20));
+        assert!(policy.tick(at(14_000), 0));
+
+        // Clean link sends zero 0x5502 reports; periodic ticks must still release after 30 s.
+        assert!(policy.tick(at(43_999), 1_000));
+        assert!(!policy.tick(at(44_000), 1_000));
+    }
+
+    #[test]
+    fn negotiated_audio_kbps_accounts_for_pcm_dolby_and_714_opus_hq() {
+        let mut cfg = crate::rtsp::Negotiated::default();
+        // Legacy 48 kHz 16-bit 5.1 PCM = 4608 kbps (not 256 kbps Opus fallback).
+        cfg.audio_codec = audio_ext::CODEC_PCM;
+        cfg.audio_channels = 6;
+        assert_eq!(negotiated_audio_kbps(&cfg), 4_608);
+
+        // Hi-Res 96 kHz 24-bit stereo PCM = 4608 kbps.
+        cfg.audio_channels = 2;
+        cfg.audio_pcm_rate_hz = 96_000;
+        cfg.audio_pcm_bits = 24;
+        assert_eq!(negotiated_audio_kbps(&cfg), 4_608);
+
+        // Dolby AC-3 5.1 HQ = 640 kbps; E-AC-3 7.1 HQ chunked = 1024 kbps.
+        cfg.audio_pcm_rate_hz = 0;
+        cfg.audio_pcm_bits = 0;
+        cfg.audio_codec = audio_ext::CODEC_AC3;
+        cfg.audio_channels = 6;
+        cfg.audio_quality = true;
+        assert_eq!(negotiated_audio_kbps(&cfg), 640);
+        cfg.audio_codec = audio_ext::CODEC_EAC3;
+        cfg.audio_channels = 8;
+        cfg.audio_unchunked = false;
+        assert_eq!(negotiated_audio_kbps(&cfg), 1_024);
+
+        // 7.1.4 (12ch) Opus HQ = 3072 kbps (never falls back to 128 kbps).
+        cfg.audio_codec = audio_ext::CODEC_OPUS;
+        cfg.audio_channels = 12;
+        cfg.audio_quality = true;
+        assert_eq!(negotiated_audio_kbps(&cfg), 3_072);
     }
 
     #[test]
