@@ -934,7 +934,6 @@ impl App {
         // Sync the HDR calibration swapchain BEFORE `gui.run` so any renderer recreation
         // (and its egui font-atlas rebuild) happens before building the frame's UI output,
         // never between `gui.run` and `paint_if_changed`.
-        #[cfg(windows)]
         self.sync_hdr_calibration_swapchain();
         let was_calibrating = self.launcher.screen == Screen::HdrCalibration;
         if was_calibrating {
@@ -988,9 +987,10 @@ impl App {
             crate::blend_title_bar(self.window, self.title_bar, *theme::ON_SURFACE);
         }
         let renderer = self.renderer;
-        // On a PQ renderer the launcher draws its white at the compositor's SDR white.
+        // On a PQ renderer the launcher draws its white at the compositor's SDR white,
+        // except during HDR calibration where exact 1:1 absolute PQ nits must be preserved.
         #[cfg(target_os = "linux")]
-        let rescaled = sdl::launcher_white(renderer, self.streaming.is_none());
+        let rescaled = sdl::launcher_white(renderer, self.streaming.is_none() && !was_calibrating);
         #[cfg(not(target_os = "linux"))]
         let rescaled = false;
         // The latency benchmark's frames each reach the screen, paced by V-Sync, as Android's
@@ -1038,15 +1038,12 @@ impl App {
             self.command(command);
         }
         // Apply post-frame HDR calibration screen transitions AFTER `paint_if_changed`/present so
-        // recreating the Windows D3D11 swapchain never wipes egui's font atlas mid-frame.
+        // recreating the swapchain never wipes egui's font atlas mid-frame.
         let now_calibrating = self.launcher.screen == Screen::HdrCalibration;
         if !now_calibrating {
             self.hdr_cal_painter.release();
         }
-        #[cfg(windows)]
         let swapchain_switched = self.sync_hdr_calibration_swapchain();
-        #[cfg(not(windows))]
-        let swapchain_switched = false;
         if now_calibrating {
             self.launcher.hdr_calibration_output_hdr = sdl::hdr_available(self.renderer);
         }

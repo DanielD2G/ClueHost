@@ -196,6 +196,9 @@ struct App {
     /// Linux's renderer as it was made ([`RendererState`]).
     #[cfg(target_os = "linux")]
     renderer_state: RendererState,
+    /// Unix (macOS / Linux / SteamOS) HDR calibration swapchain transition state.
+    #[cfg(unix)]
+    hdr_calibration_swapchain: UnixHdrCalibrationSwapchain,
     /// Why this stream's switch to the GPU renderer failed, for the check that refuses it.
     gpu_failure: Option<String>,
     /// The Graphics card setting last applied: a change is applied once, with nothing streaming.
@@ -696,6 +699,8 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
             (gpu && sdl::renderer_name(renderer) != "gpu")
                 .then(|| sdl::gpu_renderer_failure().unwrap_or_else(|| format!("SDL made {:?} instead", sdl::renderer_name(renderer)))),
         ),
+        #[cfg(unix)]
+        hdr_calibration_swapchain: UnixHdrCalibrationSwapchain::default(),
         gpu_failure: None,
         #[cfg(windows)]
         graphics_card: settings.graphics_card,

@@ -109,6 +109,9 @@ pub struct SystemTray {
     tx: Sender<TrayEvent>,
     waker: Waker,
     last_copy: Option<MenuCopy>,
+    /// Set once `PlatformTray::create` fails while `want_active` stays true so we log once
+    /// instead of retrying at 60–240 Hz; cleared when `want_active` toggles back to `false`.
+    create_failed: bool,
 }
 
 impl SystemTray {
@@ -120,6 +123,7 @@ impl SystemTray {
             tx,
             waker,
             last_copy: None,
+            create_failed: false,
         }
     }
 
@@ -130,18 +134,35 @@ impl SystemTray {
 
     /// Synchronizes tray presence and menu/tooltip text with `want_active` and wake relay status.
     pub fn sync(&mut self, want_active: bool, wake_enabled: bool, wake_status: &WakeRelayView) {
+        self.sync_with(want_active, wake_enabled, wake_status, PlatformTray::create);
+    }
+
+    fn sync_with<F>(
+        &mut self,
+        want_active: bool,
+        wake_enabled: bool,
+        wake_status: &WakeRelayView,
+        create: F,
+    ) where
+        F: FnOnce(MenuCopy, Sender<TrayEvent>, Waker) -> Result<PlatformTray, String>,
+    {
         if !want_active {
             self.destroy();
+            self.create_failed = false;
             return;
         }
         let copy = MenuCopy::current(wake_enabled, wake_status);
         if self.backend.is_none() {
-            match PlatformTray::create(copy.clone(), self.tx.clone(), self.waker.clone()) {
+            if self.create_failed {
+                return;
+            }
+            match create(copy.clone(), self.tx.clone(), self.waker.clone()) {
                 Ok(backend) => {
                     self.backend = Some(backend);
                     self.last_copy = Some(copy);
                 }
                 Err(why) => {
+                    self.create_failed = true;
                     eprintln!("nightjar: system tray unavailable: {why}");
                 }
             }
@@ -804,5 +825,40 @@ mod tests {
             wake_relay_tray_label(true, &conflict).as_deref(),
             Some("Wake relay: running externally")
         );
+    }
+
+    #[test]
+    fn failed_tray_creation_latches_until_setting_toggles_off_and_on() {
+        let waker: Waker = std::sync::Arc::new(|| {});
+        let mut tray = SystemTray::new(waker);
+        let status = WakeRelayView::default();
+        let mut attempts = 0usize;
+
+        // Simulating 60-240 Hz per-frame sync calls when OS tray is unavailable: only tries once.
+        for _ in 0..10 {
+            tray.sync_with(true, false, &status, |_, _, _| {
+                attempts += 1;
+                Err("no status notifier".into())
+            });
+        }
+        assert_eq!(attempts, 1);
+        assert!(!tray.is_active());
+
+        // Disabling `minimize_to_tray` clears the latch without attempting creation.
+        tray.sync_with(false, false, &status, |_, _, _| {
+            attempts += 1;
+            Err("unexpected".into())
+        });
+        assert_eq!(attempts, 1);
+
+        // Re-enabling tries once more and latches again on failure.
+        for _ in 0..5 {
+            tray.sync_with(true, false, &status, |_, _, _| {
+                attempts += 1;
+                Err("still unavailable".into())
+            });
+        }
+        assert_eq!(attempts, 2);
+        assert!(!tray.is_active());
     }
 }
