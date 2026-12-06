@@ -5038,7 +5038,7 @@ mod tests {
     #[test]
     fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
         use crate::config::Settings;
-        use crate::gamepad_types::{CTYPE_PS, CTYPE_UNKNOWN, CTYPE_XBOX};
+        use crate::gamepad_types::{CTYPE_UNKNOWN, CTYPE_XBOX};
         use nightjar_core::input::packets::capability;
         use rubylight_protocol::steam_controller::{
             LI_CCAP_STEAM_ATTRIBUTES, LI_CCAP_STEAM_HAPTIC, LI_CCAP_STEAM_SETTINGS,
@@ -5090,7 +5090,7 @@ mod tests {
         mgr.announce_all(mgr.active_mask(), true, &mut q);
         let xbox_pkts = drain(&mut q);
         assert!(
-            xbox_pkts.iter().all(|p| SteamAttributes::decode(p).is_none()),
+            xbox_pkts.iter().all(|p| SteamAttributes::decode(p).is_err()),
             "non-Steam override must not send SteamAttributes"
         );
         let arrival = xbox_pkts

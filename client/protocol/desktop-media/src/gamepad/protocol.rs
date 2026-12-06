@@ -1278,7 +1278,9 @@ mod tests {
     #[test]
     fn emulated_controller_override_applies_to_launch_controllers_and_arrival() {
         use crate::config::Settings;
+        use crate::gamepad_types::CTYPE_STEAM;
         use nightjar_core::control::HostCapabilities;
+        use nightjar_core::input::InputQueue;
         use nightjar_core::input::packets::magic;
 
         let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();

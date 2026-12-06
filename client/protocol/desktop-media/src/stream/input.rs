@@ -812,14 +812,16 @@ mod mic_only_tests {
         ] {
             let held = SDL_Keymod(base_other.0 | src_mod.0);
             let (out_scan, out_mod) = swap_macos_modifier_key(src_scan, held);
-            assert_eq!(out_scan, dst_scan);
-            assert_eq!(out_mod, SDL_Keymod(base_other.0 | dst_mod.0));
+            assert_eq!(out_scan.0, dst_scan.0);
+            assert_eq!(out_mod.0, base_other.0 | dst_mod.0);
             // Involution: swapping twice restores original scancode and modifier bits.
-            assert_eq!(swap_macos_modifier_key(out_scan, out_mod), (src_scan, held));
+            let (back_scan, back_mod) = swap_macos_modifier_key(out_scan, out_mod);
+            assert_eq!((back_scan.0, back_mod.0), (src_scan.0, held.0));
         }
         // Unrelated scancodes stay untouched, and both LGUI + LALT held simultaneously both stay set.
         let both = SDL_Keymod(SDL_KMOD_LGUI.0 | SDL_KMOD_LALT.0 | SDL_KMOD_RCTRL.0);
-        assert_eq!(swap_macos_modifier_key(SDL_SCANCODE_A, both), (SDL_SCANCODE_A, both));
+        let (a_scan, a_mod) = swap_macos_modifier_key(SDL_SCANCODE_A, both);
+        assert_eq!((a_scan.0, a_mod.0), (SDL_SCANCODE_A.0, both.0));
     }
 
     #[test]
