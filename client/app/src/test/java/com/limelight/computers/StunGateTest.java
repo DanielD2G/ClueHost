@@ -18,7 +18,9 @@ import org.robolectric.shadows.ShadowNetworkCapabilities;
 import org.robolectric.shadows.ShadowNetworkInfo;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Verifies Android's VPN-bypass STUN network selector skips VPN and cellular transports while
@@ -56,5 +58,30 @@ public class StunGateTest {
         shadow.setNetworkCapabilities(wifi, capsWithTransport(NetworkCapabilities.TRANSPORT_WIFI));
 
         assertEquals(wifi, ComputerManagerService.stunNetwork(connMgr));
+    }
+
+    @Test
+    public void hasActiveVpnDetectsFullAndSplitTunnelVpnAndHonorsExclusion() {
+        ConnectivityManager connMgr = (ConnectivityManager) RuntimeEnvironment.getApplication()
+                .getSystemService(Context.CONNECTIVITY_SERVICE);
+        ShadowConnectivityManager shadow = Shadows.shadowOf(connMgr);
+        shadow.clearAllNetworks();
+
+        NetworkInfo info = ShadowNetworkInfo.newInstance(
+                NetworkInfo.DetailedState.CONNECTED, ConnectivityManager.TYPE_WIFI, 0, true, NetworkInfo.State.CONNECTED);
+        Network wifi = ShadowNetwork.newInstance(20);
+        shadow.addNetwork(wifi, info);
+        shadow.setNetworkCapabilities(wifi, capsWithTransport(NetworkCapabilities.TRANSPORT_WIFI));
+        shadow.setActiveNetworkInfo(info);
+
+        assertFalse(ComputerManagerService.hasActiveVpn(connMgr, null));
+
+        // Split-tunnel WireGuard: VPN network is active alongside Wi-Fi (even when Wi-Fi is default).
+        Network wg = ShadowNetwork.newInstance(21);
+        shadow.addNetwork(wg, info);
+        shadow.setNetworkCapabilities(wg, capsWithTransport(NetworkCapabilities.TRANSPORT_VPN));
+
+        assertTrue(ComputerManagerService.hasActiveVpn(connMgr, null));
+        assertFalse(ComputerManagerService.hasActiveVpn(connMgr, wg));
     }
 }

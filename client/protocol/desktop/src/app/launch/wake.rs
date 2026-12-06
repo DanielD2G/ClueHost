@@ -11,24 +11,49 @@ pub(crate) struct WakeContext<'a> {
     pub(crate) launcher: &'a mut ui::Launcher,
 }
 
+/// Effective Wake-on-LAN setting for `record`, resolving global -> active profile -> per-PC override.
+pub(crate) fn wake_on_lan_enabled_for(
+    launcher: &ui::Launcher,
+    record: Option<&config::HostRecord>,
+) -> bool {
+    let base = launcher.profiles.settings(
+        &launcher.settings,
+        launcher.network.kind(&launcher.profiles.home_wifi),
+    );
+    record.map_or(base.wake_on_lan, |r| r.settings(&base).wake_on_lan)
+}
+
 pub(crate) fn wake_step_at(ctx: &mut WakeContext<'_>, now: Instant) {
     let Some(waking) = ctx.waking.current() else {
         return;
     };
-    if !ctx.launcher.settings.wake_on_lan {
-        ctx.hosts.cancel_wake();
-        ctx.waking.end();
-        ctx.away.clear();
-        return;
-    }
     let (id, run) = (waking.host, waking.run);
+    let base_wake = ctx
+        .launcher
+        .profiles
+        .settings(
+            &ctx.launcher.settings,
+            ctx.launcher.network.kind(&ctx.launcher.profiles.home_wifi),
+        )
+        .wake_on_lan;
+    ctx.hosts.set_wake_on_lan(base_wake);
     let Some(host) = ctx.hosts.get(id) else {
         ctx.hosts.cancel_wake();
         ctx.waking.end();
         ctx.away.clear();
         return;
     };
-    let (host_reach, host_name) = (host.reach, host.display_name().to_owned());
+    let (host_reach, host_name, wake_allowed) = (
+        host.reach,
+        host.display_name().to_owned(),
+        wake_on_lan_enabled_for(ctx.launcher, Some(&host.record)),
+    );
+    if !wake_allowed {
+        ctx.hosts.cancel_wake();
+        ctx.waking.end();
+        ctx.away.clear();
+        return;
+    }
     if ctx.away.active {
         if host_reach == hosts::Reach::Online {
             ctx.hosts.cancel_wake();

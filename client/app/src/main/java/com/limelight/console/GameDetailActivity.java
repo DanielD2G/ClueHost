@@ -182,6 +182,7 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
     /** Why Play cannot start the game on this page. */
     String whyNot(GameDetailModel m) {
         if (m.blockedNote() != 0) return getString(m.blockedNote(), m.hostName);
+        if (m.canWake() && !WakeOnLanSender.isEnabled(this)) return getString(R.string.wol_disabled);
         return getString(m.canWake() ? R.string.wol_no_mac : R.string.error_pc_offline);
     }
 
@@ -424,9 +425,9 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
         return GameDetailView.chipsDescription(chips);
     }
 
-    /** The PC is away and a wake packet can be sent to it (it has a MAC address); otherwise Play stays greyed out. */
+    /** The PC is away and a wake packet can be sent to it (Wake-on-LAN is on and it has a MAC address); otherwise Play stays greyed out. */
     boolean wakeable(GameDetailModel m) {
-        return m.canWake() && HostWaker.canWake(this, currentHost());
+        return m.canWake() && WakeOnLanSender.isEnabled(this) && HostWaker.canWake(this, currentHost());
     }
 
     /** Draws the page again from what it has, so notes that depended on the wait (waiting for the PC) clear. */

@@ -2,8 +2,8 @@
 //! atomic `0o600` writes, `.bad` backup, unreadable refusal, DER<->PEM, and migration idempotency.
 
 use super::*;
-use crate::http::identity::tests::fixture;
 use crate::http::ClientIdentity;
+use crate::http::identity::tests::fixture;
 use nightjar_policy::http::ServerInfo;
 use std::collections::BTreeMap;
 
@@ -61,7 +61,10 @@ fn host_store_upsert_detects_changes_preserves_extra_and_does_not_resurrect_dele
     entry.extra.insert("custom".into(), serde_json::json!(42));
 
     assert!(store.upsert(entry.clone()).unwrap());
-    assert!(!store.upsert(entry.clone()).unwrap(), "identical upsert is a no-op");
+    assert!(
+        !store.upsert(entry.clone()).unwrap(),
+        "identical upsert is a no-op"
+    );
 
     let loaded = store.get_by_uuid("u1").unwrap();
     assert_eq!(loaded, entry);
@@ -120,8 +123,12 @@ fn host_store_upsert_preserves_all_desktop_shared_fields_and_pinned_endpoint() {
     desktop.shared.full_chroma.refused = true;
     desktop.shared.internet_play = Some("{\"version\":1}".into());
     desktop.pinned_endpoint = EndpointSlot::new("10.0.0.5", 48000);
-    desktop.extra.insert("pace".into(), serde_json::json!({"pace_mbps": 150}));
-    desktop.extra.insert("future_field".into(), serde_json::json!("kept"));
+    desktop
+        .extra
+        .insert("pace".into(), serde_json::json!({"pace_mbps": 150}));
+    desktop
+        .extra
+        .insert("future_field".into(), serde_json::json!("kept"));
     assert!(store.upsert(desktop).unwrap());
 
     let mut android_update = HostEntry::default();
@@ -136,8 +143,14 @@ fn host_store_upsert_preserves_all_desktop_shared_fields_and_pinned_endpoint() {
 
     let loaded = store.get_by_uuid("pc-desk").unwrap();
     assert_eq!(loaded.shared.name, "Rig-Renamed");
-    assert_eq!(loaded.local_endpoint, EndpointSlot::new("192.168.1.9", 47989));
-    assert_eq!(loaded.ipv6_endpoint, EndpointSlot::new("2001:db8::9", 47989));
+    assert_eq!(
+        loaded.local_endpoint,
+        EndpointSlot::new("192.168.1.9", 47989)
+    );
+    assert_eq!(
+        loaded.ipv6_endpoint,
+        EndpointSlot::new("2001:db8::9", 47989)
+    );
     assert_eq!(loaded.shared.alias.as_deref(), Some("Main Rig"));
     assert_eq!(loaded.shared.https_port, 47984);
     assert_eq!(loaded.shared.other_addresses, vec!["10.0.0.5"]);
@@ -150,9 +163,15 @@ fn host_store_upsert_preserves_all_desktop_shared_fields_and_pinned_endpoint() {
     assert!(loaded.shared.notices.contains("PYROWAVE_FALLBACK"));
     assert_eq!(loaded.shared.full_chroma.modes, Some(3));
     assert!(loaded.shared.full_chroma.refused);
-    assert_eq!(loaded.shared.internet_play.as_deref(), Some("{\"version\":1}"));
+    assert_eq!(
+        loaded.shared.internet_play.as_deref(),
+        Some("{\"version\":1}")
+    );
     assert_eq!(loaded.pinned_endpoint, EndpointSlot::new("10.0.0.5", 48000));
-    assert_eq!(loaded.extra.get("future_field"), Some(&serde_json::json!("kept")));
+    assert_eq!(
+        loaded.extra.get("future_field"),
+        Some(&serde_json::json!("kept"))
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -167,12 +186,22 @@ fn host_meta_store_dedups_capabilities_and_imports_once() {
     assert!(!meta.save_capabilities("pc", &json).unwrap());
 
     let mut legacy_notices = BTreeMap::new();
-    legacy_notices.insert("pc".into(), serde_json::json!("PYROWAVE_FALLBACK,PACKED_UNAVAILABLE"));
-    assert!(meta.import_legacy_source("HostNotices", &legacy_notices).unwrap());
+    legacy_notices.insert(
+        "pc".into(),
+        serde_json::json!("PYROWAVE_FALLBACK,PACKED_UNAVAILABLE"),
+    );
+    assert!(
+        meta.import_legacy_source("HostNotices", &legacy_notices)
+            .unwrap()
+    );
     assert!(!meta.claim_notice("pc", "PYROWAVE_FALLBACK").unwrap());
     assert!(meta.forget("pc").unwrap());
     // Re-importing the same source does not resurrect forgotten notices.
-    assert!(!meta.import_legacy_source("HostNotices", &legacy_notices).unwrap());
+    assert!(
+        !meta
+            .import_legacy_source("HostNotices", &legacy_notices)
+            .unwrap()
+    );
     assert!(meta.claim_notice("pc", "PYROWAVE_FALLBACK").unwrap());
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -233,6 +262,7 @@ fn poll_host_tries_internet_play_mapped_ipv4_while_state_is_unknown_without_punc
     use std::net::TcpListener;
     use std::sync::Arc;
 
+    let _internet = crate::internet::test_lock_enabled(true);
     let dir = temp_dir("mapped-unknown");
     let mgr = HostManager::open(&dir, Some(Arc::new(fixture()))).unwrap();
     mgr.set_stun_resolver(Arc::new(|_| None));
@@ -259,7 +289,10 @@ fn poll_host_tries_internet_play_mapped_ipv4_while_state_is_unknown_without_punc
 
     // State starts at Unknown, where punches_now(...) is false; mapped IPv4 from internet_play
     // must still be probed and bring the host Online without punching.
-    assert_eq!(mgr.get_snapshot("pc-mapped").unwrap().state, HostReachState::Unknown);
+    assert_eq!(
+        mgr.get_snapshot("pc-mapped").unwrap().state,
+        HostReachState::Unknown
+    );
     assert!(mgr.poll_host("pc-mapped", true));
     let snap = mgr.get_snapshot("pc-mapped").unwrap();
     assert_eq!(snap.state, HostReachState::Online);
@@ -303,10 +336,8 @@ fn poll_host_sets_another_certificate_on_cert_mismatch_and_plain_http_does_not_c
     let tls_srv = std::thread::spawn(move || {
         let (sock, _) = tls_listener.accept().unwrap();
         let _ = sock.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-        let mut tls = rustls::StreamOwned::new(
-            rustls::ServerConnection::new(server_cfg).unwrap(),
-            sock,
-        );
+        let mut tls =
+            rustls::StreamOwned::new(rustls::ServerConnection::new(server_cfg).unwrap(), sock);
         while tls.conn.is_handshaking() {
             if tls.conn.complete_io(&mut tls.sock).is_err() {
                 break;
@@ -410,14 +441,23 @@ fn apply_server_info_sets_local_ip_and_external_ip_preserving_127_guard() {
         .unwrap()
     };
     apply_server_info(&mut snap, &info, 47989, &cand);
-    assert_eq!(snap.entry.local_endpoint, EndpointSlot::new("192.168.1.50", 47989));
-    assert_eq!(snap.entry.remote_endpoint, EndpointSlot::new("198.51.100.42", 48123));
+    assert_eq!(
+        snap.entry.local_endpoint,
+        EndpointSlot::new("192.168.1.50", 47989)
+    );
+    assert_eq!(
+        snap.entry.remote_endpoint,
+        EndpointSlot::new("198.51.100.42", 48123)
+    );
 
     // Loopback LocalIP (127.*) must never overwrite the real LAN endpoint.
     let mut loopback = info.clone();
     loopback.local_ip = Some("127.0.0.1".into());
     apply_server_info(&mut snap, &loopback, 47989, &cand);
-    assert_eq!(snap.entry.local_endpoint, EndpointSlot::new("192.168.1.50", 47989));
+    assert_eq!(
+        snap.entry.local_endpoint,
+        EndpointSlot::new("192.168.1.50", 47989)
+    );
 }
 
 #[test]
@@ -459,12 +499,18 @@ fn reset_network_state_respects_at_ms_guard_and_emits_snapshot() {
 
     // Older transition before the successful poll must NOT revert Online -> Unknown.
     mgr.reset_network_state(true, before_poll_ms);
-    assert_eq!(mgr.get_snapshot("pc-net").unwrap().state, HostReachState::Online);
+    assert_eq!(
+        mgr.get_snapshot("pc-net").unwrap().state,
+        HostReachState::Online
+    );
     assert!(emitted.lock().unwrap().is_empty());
 
     // Newer transition after the successful poll MUST revert Online -> Offline (available=false) and emit.
     mgr.reset_network_state(false, after_poll_ms);
-    assert_eq!(mgr.get_snapshot("pc-net").unwrap().state, HostReachState::Offline);
+    assert_eq!(
+        mgr.get_snapshot("pc-net").unwrap().state,
+        HostReachState::Offline
+    );
     assert_eq!(*emitted.lock().unwrap(), vec![HostReachState::Offline]);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -705,7 +751,13 @@ fn desktop_poll_addresses_and_away_address_preserve_order_and_internet_paths() {
     .unwrap();
     assert_eq!(
         desktop_poll_addresses(&shared, Some(&reply)),
-        vec!["192.168.1.5", "10.0.0.5", "2001:db8::9", "203.0.113.10", "198.51.100.7"]
+        vec![
+            "192.168.1.5",
+            "10.0.0.5",
+            "2001:db8::9",
+            "203.0.113.10",
+            "198.51.100.7"
+        ]
     );
     assert!(away_address(&shared, Some(&reply), "203.0.113.10"));
     assert!(away_address(&shared, Some(&reply), "2001:db8::9"));
@@ -743,8 +795,14 @@ fn poll_saves_only_changes_and_remove_tombstones_cleanly() {
     mgr.store().upsert(initial.clone()).unwrap();
     mgr.reload_from_store();
 
-    assert!(mgr.poll_host("pc-save", true), "first poll updates name + online state");
-    assert!(!mgr.poll_host("pc-save", true), "identical second poll reports no change");
+    assert!(
+        mgr.poll_host("pc-save", true),
+        "first poll updates name + online state"
+    );
+    assert!(
+        !mgr.poll_host("pc-save", true),
+        "identical second poll reports no change"
+    );
 
     mgr.remove_computer("pc-save").unwrap();
     mgr.wait_for_polling_stopped();

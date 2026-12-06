@@ -2,10 +2,12 @@
 //! renaming, network-change reset, and unit tests for [`super::manager::HostManager`].
 
 use std::io;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
-use nightjar_policy::hosts::{EndpointSlot, HostReachState, probe_plan_with_extras, punches_now};
+use nightjar_policy::hosts::{
+    EndpointSlot, HostReachState, filter_probe_plan_for_vpn, probe_plan_with_extras, punches_now,
+};
 
 use crate::http::{ServerInfo, certificate_sha256_der, pem_decode_certificate};
 use crate::internet;
@@ -182,7 +184,11 @@ impl HostManager {
         let uuid = win.info.unique_id.clone();
         let mut taken_tunnel = None;
         let snap = {
-            let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _rem_guard = self
+                .inner
+                .removal_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let mut snap = self.upsert_tuple(candidate);
             if let Some(arc) = self.get_tuple(&uuid) {
                 let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
@@ -190,7 +196,12 @@ impl HostManager {
                     return snap;
                 }
                 t.poll_state.record_poll_success(self.now_ms());
-                apply_server_info(&mut t.snapshot, &win.info, win.candidate.port, &win.candidate);
+                apply_server_info(
+                    &mut t.snapshot,
+                    &win.info,
+                    win.candidate.port,
+                    &win.candidate,
+                );
                 t.snapshot.state = HostReachState::Online;
                 t.snapshot.another_certificate = false;
                 t.snapshot.unreachable = None;
@@ -240,7 +251,11 @@ impl HostManager {
         {
             return Ok(false);
         }
-        let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _rem_guard = self
+            .inner
+            .removal_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if let Some(saved) = self.inner.store.get_by_uuid(&uuid)
             && let Some(saved_der) = saved.server_certificate_der()
             && incoming_der.as_deref() != Some(saved_der.as_slice())
@@ -260,7 +275,12 @@ impl HostManager {
         let cert_der = self
             .get_snapshot(uuid)
             .and_then(|s| s.entry.server_certificate_der())
-            .or_else(|| self.inner.store.get_by_uuid(uuid).and_then(|e| e.server_certificate_der()));
+            .or_else(|| {
+                self.inner
+                    .store
+                    .get_by_uuid(uuid)
+                    .and_then(|e| e.server_certificate_der())
+            });
         let existing_sha = cert_der.map(|der| certificate_sha256_der(&der));
         nightjar_policy::hosts::invite_claims_known_pc(existing_sha, link_fp_sha256)
     }
@@ -286,13 +306,21 @@ impl HostManager {
             }
             self.inner.pool.clear();
             if let Some(h) = handle {
-                let mut stopping = self.inner.stopping_threads.lock().unwrap_or_else(|e| e.into_inner());
+                let mut stopping = self
+                    .inner
+                    .stopping_threads
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 stopping.retain(|existing| !existing.is_finished());
                 stopping.push(h);
             }
         }
         let taken_tunnel = {
-            let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _rem_guard = self
+                .inner
+                .removal_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let _ = self.inner.store.delete_by_uuid(uuid)?;
             let _ = self.inner.meta.forget(uuid)?;
             internet::take(uuid)
@@ -307,7 +335,11 @@ impl HostManager {
         f: impl FnOnce(&mut ManagedTuple) -> io::Result<()>,
     ) -> io::Result<()> {
         let snap = {
-            let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _rem_guard = self
+                .inner
+                .removal_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if let Some(arc) = self.get_tuple(uuid) {
                 let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
                 if t.removal_tombstone {
@@ -341,7 +373,11 @@ impl HostManager {
 
     pub fn forget_certificate(&self, uuid: &str) -> io::Result<()> {
         let (snap, taken_tunnel) = {
-            let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _rem_guard = self
+                .inner
+                .removal_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let snap = if let Some(arc) = self.get_tuple(uuid) {
                 let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
                 if t.removal_tombstone {
@@ -409,7 +445,11 @@ impl HostManager {
 
     /// Imports or clears stored `internet_play` JSON for `uuid` (e.g. legacy Android migration).
     pub fn import_internet_play(&self, uuid: &str, reply_json: Option<&str>) -> io::Result<()> {
-        let _rem_guard = self.inner.removal_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _rem_guard = self
+            .inner
+            .removal_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if let Some(arc) = self.get_tuple(uuid) {
             let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
             if t.removal_tombstone {
@@ -480,7 +520,12 @@ impl HostManager {
             .collect();
         // Cancel all in-flight polls upfront so per-host `network_lock` waits do not stall.
         for arc in &arcs {
-            if let Some(c) = arc.lock().unwrap_or_else(|e| e.into_inner()).active_cancel.take() {
+            if let Some(c) = arc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .active_cancel
+                .take()
+            {
                 c.cancel();
             }
         }
@@ -538,13 +583,17 @@ impl HostManager {
         let cert_der = candidate.server_certificate_der();
         let slots = candidate.slots();
         let active_port = active_endpoint.as_ref().map(|e| e.port);
-        let probes = probe_plan_with_extras(
-            &slots,
-            &candidate.shared.other_addresses,
-            candidate.shared.http_port,
-            initial_state == HostReachState::Online,
-            active_port,
-            candidate.shared.https_port,
+        let vpn_active = self.inner.vpn_active.load(Ordering::Acquire);
+        let probes = filter_probe_plan_for_vpn(
+            probe_plan_with_extras(
+                &slots,
+                &candidate.shared.other_addresses,
+                candidate.shared.http_port,
+                initial_state == HostReachState::Online,
+                active_port,
+                candidate.shared.https_port,
+            ),
+            vpn_active,
         );
         let expected_uuid = (!uuid.is_empty()).then_some(uuid.as_str());
         let likely_online = initial_state == HostReachState::Online;
@@ -562,6 +611,9 @@ impl HostManager {
 
         if winner.is_none()
             && slots.pinned.is_none()
+            && crate::internet::enabled()
+            && !vpn_active
+            && !self.inner.vpn_active.load(Ordering::Acquire)
             && let Some(reply_json) = candidate.shared.internet_play.as_deref()
         {
             let active_is_tunnel = active_endpoint
@@ -706,12 +758,24 @@ pub(super) fn merge_entry_in_memory(dst: &mut HostEntry, src: HostEntry) {
     if src.shared.mac.is_some() {
         dst.shared.mac = src.shared.mac;
     }
-    replace_slot_keeping_other(&mut dst.local_endpoint, src.local_endpoint, &mut dst.shared.other_addresses);
-    replace_slot_keeping_other(&mut dst.manual_endpoint, src.manual_endpoint, &mut dst.shared.other_addresses);
+    replace_slot_keeping_other(
+        &mut dst.local_endpoint,
+        src.local_endpoint,
+        &mut dst.shared.other_addresses,
+    );
+    replace_slot_keeping_other(
+        &mut dst.manual_endpoint,
+        src.manual_endpoint,
+        &mut dst.shared.other_addresses,
+    );
     if src.ipv6_endpoint.is_some() {
         dst.ipv6_endpoint = src.ipv6_endpoint;
     }
-    replace_slot_keeping_other(&mut dst.remote_endpoint, src.remote_endpoint, &mut dst.shared.other_addresses);
+    replace_slot_keeping_other(
+        &mut dst.remote_endpoint,
+        src.remote_endpoint,
+        &mut dst.shared.other_addresses,
+    );
     for addr in src.shared.other_addresses {
         if !addr.is_empty() && !dst.shared.other_addresses.contains(&addr) {
             dst.shared.other_addresses.push(addr);
@@ -745,7 +809,12 @@ impl HostManager {
             Some(win) => {
                 t.poll_state.record_poll_success(now_ms);
                 let prev = t.snapshot.clone();
-                apply_server_info(&mut t.snapshot, &win.info, win.candidate.port, &win.candidate);
+                apply_server_info(
+                    &mut t.snapshot,
+                    &win.info,
+                    win.candidate.port,
+                    &win.candidate,
+                );
                 t.snapshot.state = HostReachState::Online;
                 t.snapshot.another_certificate = false;
                 t.snapshot.unreachable = None;
@@ -785,9 +854,9 @@ impl HostManager {
                 (t.snapshot != prev, stop_internet)
             }
             None => {
-                let offline_now =
-                    t.poll_state
-                        .record_poll_failure(initial_state == HostReachState::Unknown);
+                let offline_now = t
+                    .poll_state
+                    .record_poll_failure(initial_state == HostReachState::Unknown);
                 let prev_state = t.snapshot.state;
                 let prev_cert_flag = t.snapshot.another_certificate;
                 let prev_unreach = t.snapshot.unreachable.clone();

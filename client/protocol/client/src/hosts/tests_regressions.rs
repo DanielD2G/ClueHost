@@ -39,7 +39,9 @@ fn host_manager_clear_mutations_persist_across_reload() {
     entry.shared.internet_play = Some(r#"{"version":1}"#.into());
     entry.local_endpoint = EndpointSlot::new("192.168.1.20", 47989);
     entry.pinned_endpoint = EndpointSlot::new("100.64.0.20", 47989);
-    entry.extra.insert("future".into(), serde_json::json!("preserved"));
+    entry
+        .extra
+        .insert("future".into(), serde_json::json!("preserved"));
     entry.sync_shared_from_slots();
     mgr.store().upsert(entry.clone()).unwrap();
     mgr.upsert_tuple(entry);
@@ -177,13 +179,7 @@ fn execute_pair_checked_does_not_trust_unauthenticated_http_pair_status() {
         .unwrap()
         .with_https_port(https_port);
     client.pin_server_certificate_der(Some(pinned_der));
-    let outcome = execute_pair_checked(
-        &client,
-        &PairSecret::Pin("1234".into()),
-        true,
-        false,
-        &[],
-    );
+    let outcome = execute_pair_checked(&client, &PairSecret::Pin("1234".into()), true, false, &[]);
     assert!(
         outcome.is_err(),
         "plain HTTP PairStatus=1 after cert mismatch must never short-circuit as already paired: {outcome:?}"
@@ -230,7 +226,11 @@ fn removed_host_is_not_resurrected_by_mutations() {
 #[test]
 fn reset_network_state_and_invalidate_cancel_blocked_poll_promptly() {
     for use_reset in [true, false] {
-        let dir = temp_dir(if use_reset { "cancel-reset" } else { "cancel-inv" });
+        let dir = temp_dir(if use_reset {
+            "cancel-reset"
+        } else {
+            "cancel-inv"
+        });
         let mgr = HostManager::open(&dir, Some(Arc::new(fixture()))).unwrap();
         mgr.set_stun_resolver(Arc::new(|_| None));
 
@@ -325,10 +325,7 @@ fn three_plus_endpoints_preserved_in_other_addresses_and_probed() {
     assert!(mgr.poll_host("pc-multi", true));
     let online = mgr.get_snapshot("pc-multi").unwrap();
     assert_eq!(online.state, HostReachState::Online);
-    assert_eq!(
-        online.active_endpoint,
-        EndpointSlot::new("127.0.0.1", port)
-    );
+    assert_eq!(online.active_endpoint, EndpointSlot::new("127.0.0.1", port));
 
     srv.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -362,10 +359,16 @@ fn meta_and_wake_stores_refuse_corrupt_overwrite_and_clear_guard_after_good_read
     let wol = crate::wol::WakeTargetsStore::open(&dir);
     std::fs::write(wol.path(), b"{bad").unwrap();
     assert!(wol.manual("u1").is_empty());
-    assert!(wol.store_manual("u1", &["aa:bb:cc:dd:ee:01".into()]).is_err());
+    assert!(
+        wol.store_manual("u1", &["aa:bb:cc:dd:ee:01".into()])
+            .is_err()
+    );
     std::fs::remove_file(wol.path()).unwrap();
     assert!(wol.manual("u1").is_empty());
-    assert!(wol.store_manual("u1", &["aa:bb:cc:dd:ee:01".into()]).is_ok());
+    assert!(
+        wol.store_manual("u1", &["aa:bb:cc:dd:ee:01".into()])
+            .is_ok()
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -466,13 +469,19 @@ fn poll_commits_before_blocking_stun_drops_locks_for_listener_and_backs_off_stun
     let online_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let online_flag = Arc::clone(&online_seen);
     let mgr_for_cb = mgr.clone();
-    mgr.set_listener(Some(Arc::new(move |snap: &super::manager::HostSnapshot| {
-        if snap.state == HostReachState::Online {
-            // Re-entering public snapshot/removal paths inside listener must not deadlock.
-            assert!(mgr_for_cb.get_snapshot(&snap.entry.shared.unique_id).is_some());
-            online_flag.store(true, std::sync::atomic::Ordering::Release);
-        }
-    })));
+    mgr.set_listener(Some(Arc::new(
+        move |snap: &super::manager::HostSnapshot| {
+            if snap.state == HostReachState::Online {
+                // Re-entering public snapshot/removal paths inside listener must not deadlock.
+                assert!(
+                    mgr_for_cb
+                        .get_snapshot(&snap.entry.shared.unique_id)
+                        .is_some()
+                );
+                online_flag.store(true, std::sync::atomic::Ordering::Release);
+            }
+        },
+    )));
 
     let stun_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let stun_calls_cb = Arc::clone(&stun_calls);
@@ -505,7 +514,9 @@ fn poll_commits_before_blocking_stun_drops_locks_for_listener_and_backs_off_stun
 
     assert!(mgr.poll_host("pc-stun", true));
     assert!(
-        stun_entered_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        stun_entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap(),
         "listener must see Online before blocking STUN resolver runs"
     );
     assert_eq!(stun_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -543,7 +554,8 @@ fn applist_poller_reports_updated_unchanged_failed_and_stops_promptly() {
     let port = listener.local_addr().unwrap().port();
 
     let srv = std::thread::spawn(move || {
-        let xml = r#"<root status_code="200"><App><AppTitle>Alpha</AppTitle><ID>1</ID></App></root>"#;
+        let xml =
+            r#"<root status_code="200"><App><AppTitle>Alpha</AppTitle><ID>1</ID></App></root>"#;
         let reply = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}",
             xml.len()
@@ -600,7 +612,11 @@ fn applist_poller_reports_updated_unchanged_failed_and_stops_promptly() {
     std::thread::sleep(Duration::from_millis(40));
     let started = Instant::now();
     handle.stop();
-    assert!(started.elapsed() < Duration::from_secs(1), "stop took {:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "stop took {:?}",
+        started.elapsed()
+    );
     let _ = srv.join();
 }
 
@@ -678,7 +694,8 @@ fn parallel_poll_direct_cancellable_wakes_and_exits_immediately_on_cancel() {
         (t0, a1, a2)
     });
 
-    let outcome = parallel_poll_direct_cancellable(&pool, &candidates, None, None, true, Some(&cancel));
+    let outcome =
+        parallel_poll_direct_cancellable(&pool, &candidates, None, None, true, Some(&cancel));
     let (cancelled_at, a1, a2) = trigger.join().unwrap();
     let wake_latency = cancelled_at.elapsed();
     let _ = rel_tx.send(());
@@ -775,5 +792,166 @@ fn stale_pre_roam_stun_rejected_across_reset_network_state() {
         None,
         "stale pre-roam STUN result must not persist to hosts.json"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn poll_host_and_poll_over_the_internet_skip_wan_when_internet_play_disabled() {
+    use super::poll::poll_over_the_internet_cancellable;
+    use crate::internet::Tried;
+
+    let _internet = crate::internet::test_lock_enabled(false);
+    let dir = temp_dir("internet-disabled");
+    let mgr = HostManager::open(&dir, Some(Arc::new(fixture()))).unwrap();
+    mgr.set_stun_resolver(Arc::new(|_| None));
+
+    // Unreachable local port (guaranteed immediate ECONNREFUSED).
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_port = closed.local_addr().unwrap().port();
+    drop(closed);
+
+    // Non-blocking WAN listener representing `externalIpv4`: must receive zero connections.
+    let wan_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let wan_port = wan_listener.local_addr().unwrap().port();
+    wan_listener.set_nonblocking(true).unwrap();
+
+    let secret_hex = "42".repeat(32);
+    let reply_json = format!(
+        r#"{{"version":1,"enabled":true,"externalIpv4":"127.0.0.1","mappedPorts":true,"secret":"{secret_hex}","ports":{{"http":{wan_port},"https":47984,"rtsp":48010,"video":47998,"audio":48000,"control":47999,"mic":48002}}}}"#
+    );
+
+    let mut entry = HostEntry::default();
+    entry.shared.unique_id = "pc-internet-off".into();
+    entry.shared.name = "SleepPC".into();
+    entry.local_endpoint = EndpointSlot::new("127.0.0.1", closed_port);
+    entry.shared.internet_play = Some(reply_json.clone());
+    entry.sync_shared_from_slots();
+    mgr.upsert_tuple(entry);
+
+    // Repeated polls transition the host to Offline without touching WAN or starting a tunnel.
+    for _ in 0..4 {
+        let _ = mgr.poll_host("pc-internet-off", true);
+    }
+    let snap = mgr.get_snapshot("pc-internet-off").unwrap();
+    assert_eq!(snap.state, HostReachState::Offline);
+    assert!(
+        matches!(wan_listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "WAN externalIpv4 must not be probed while Play over the internet is disabled"
+    );
+    assert!(!crate::internet::active("pc-internet-off"));
+
+    // Defense-in-depth: direct `poll_over_the_internet_cancellable` also refuses without probing.
+    let pool = HostClientPool::new(Arc::new(fixture()));
+    let fail = poll_over_the_internet_cancellable(
+        &pool,
+        "pc-internet-off",
+        &reply_json,
+        Some("pc-internet-off"),
+        None,
+        &[],
+        Tried {
+            lan: true,
+            ipv6: false,
+            mapped: false,
+        },
+        false,
+        true,
+        None,
+    )
+    .expect_err("poll_over_the_internet_cancellable must refuse when internet play is off");
+    assert!(
+        fail.reason.contains("off in Nightjar's settings"),
+        "unexpected refusal reason: {}",
+        fail.reason
+    );
+    assert!(
+        matches!(wan_listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "direct poll_over_the_internet_cancellable must not open WAN TCP sockets when disabled"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn poll_host_skips_wan_remote_and_internet_play_when_vpn_active_but_keeps_remote_only() {
+    let _internet = crate::internet::test_lock_enabled(true);
+    let dir = temp_dir("vpn-skip-wan");
+    let mgr = HostManager::open(&dir, Some(Arc::new(fixture()))).unwrap();
+    mgr.set_stun_resolver(Arc::new(|_| None));
+    mgr.set_vpn_active(true);
+
+    // Sleeping LAN host: local endpoint refuses, while Remote slot and internet_play externalIpv4
+    // point at listening sockets that must never receive a SYN or punch while VPN is active.
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_port = closed.local_addr().unwrap().port();
+    drop(closed);
+
+    let wan_remote = TcpListener::bind("127.0.0.1:0").unwrap();
+    let wan_remote_port = wan_remote.local_addr().unwrap().port();
+    wan_remote.set_nonblocking(true).unwrap();
+
+    let wan_internet = TcpListener::bind("127.0.0.1:0").unwrap();
+    let wan_internet_port = wan_internet.local_addr().unwrap().port();
+    wan_internet.set_nonblocking(true).unwrap();
+
+    let secret_hex = "77".repeat(32);
+    let reply_json = format!(
+        r#"{{"version":1,"enabled":true,"externalIpv4":"127.0.0.1","mappedPorts":true,"secret":"{secret_hex}","ports":{{"http":{wan_internet_port},"https":47984,"rtsp":48010,"video":47998,"audio":48000,"control":47999,"mic":48002}}}}"#
+    );
+
+    let mut sleeping = HostEntry::default();
+    sleeping.shared.unique_id = "pc-vpn-sleep".into();
+    sleeping.shared.name = "SleepOverWg".into();
+    sleeping.local_endpoint = EndpointSlot::new("127.0.0.1", closed_port);
+    sleeping.remote_endpoint = EndpointSlot::new("127.0.0.1", wan_remote_port);
+    sleeping.shared.internet_play = Some(reply_json);
+    sleeping.sync_shared_from_slots();
+    mgr.upsert_tuple(sleeping);
+
+    for _ in 0..4 {
+        let _ = mgr.poll_host("pc-vpn-sleep", true);
+    }
+    let sleep_snap = mgr.get_snapshot("pc-vpn-sleep").unwrap();
+    assert_eq!(sleep_snap.state, HostReachState::Offline);
+    assert!(
+        matches!(wan_remote.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "Remote WAN slot must be skipped during VPN polling when a Local slot is configured"
+    );
+    assert!(
+        matches!(wan_internet.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "internet_play WAN fallback must be skipped while VPN is active"
+    );
+    assert!(
+        !crate::internet::active("pc-vpn-sleep"),
+        "UDP hole-punch tunnel must not start while VPN is active"
+    );
+
+    // Remote-only host (no Local or Manual slot): Remote remains reachable even while VPN is active.
+    let remote_only_srv_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let remote_only_port = remote_only_srv_listener.local_addr().unwrap().port();
+    let srv = std::thread::spawn(move || {
+        let (mut sock, _) = remote_only_srv_listener.accept().unwrap();
+        reply_http_xml(
+            &mut sock,
+            r#"<root status_code="200"><hostname>RemoteOnlyPC</hostname><uniqueid>pc-vpn-remote-only</uniqueid><state>MJ_SERVER_FREE</state><PairStatus>0</PairStatus><HttpsPort>47984</HttpsPort></root>"#,
+        );
+    });
+
+    let mut remote_only = HostEntry::default();
+    remote_only.shared.unique_id = "pc-vpn-remote-only".into();
+    remote_only.shared.name = "RemoteOnlyPC".into();
+    remote_only.remote_endpoint = EndpointSlot::new("127.0.0.1", remote_only_port);
+    remote_only.sync_shared_from_slots();
+    mgr.upsert_tuple(remote_only);
+
+    assert!(mgr.poll_host("pc-vpn-remote-only", true));
+    let remote_snap = mgr.get_snapshot("pc-vpn-remote-only").unwrap();
+    assert_eq!(remote_snap.state, HostReachState::Online);
+    assert_eq!(
+        remote_snap.active_endpoint,
+        EndpointSlot::new("127.0.0.1", remote_only_port)
+    );
+
+    srv.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

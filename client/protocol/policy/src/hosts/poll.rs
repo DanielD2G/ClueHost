@@ -2,9 +2,13 @@
 //! port reuse rules, internet punch triggers, and unpair certificate clearing decisions shared
 //! across Nightjar Android and Desktop.
 
+use std::net::{IpAddr, Ipv6Addr};
+
 use serde::{Deserialize, Serialize};
 
-use super::address::{DEFAULT_HTTP_PORT, EndpointSlot, HostSlots, public_ipv4};
+use super::address::{
+    DEFAULT_HTTP_PORT, EndpointSlot, HostSlots, is_overlay_ip, is_site_local_ip, public_ipv4,
+};
 
 /// Interval between consecutive serverinfo polls on Android (`ComputerManagerService`).
 pub const SERVERINFO_POLL_PERIOD_MS: u64 = 1_500;
@@ -229,6 +233,54 @@ pub fn probe_plan_with_extras(
             https_port,
         });
     }
+    plan
+}
+
+fn is_wan_ipv6(address: &str) -> bool {
+    let trimmed = address.trim();
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    let without_scope = unbracketed.split_once('%').map_or(unbracketed, |(a, _)| a);
+    let Ok(ip) = without_scope.parse::<Ipv6Addr>() else {
+        return false;
+    };
+    let ip_addr = IpAddr::V6(ip);
+    let is_link_local = (ip.segments()[0] & 0xffc0) == 0xfe80;
+    !ip.is_loopback()
+        && !ip.is_unspecified()
+        && !is_link_local
+        && !is_site_local_ip(ip_addr)
+        && !is_overlay_ip(ip_addr)
+}
+
+/// Filters out public WAN candidates (`CandidateSlot::Remote` and global public IPv6
+/// `CandidateSlot::Ipv6`) when an OS VPN is active and the host already has at least one
+/// non-WAN (`Local`, `Manual`, or private/overlay/link-local `Ipv6`) candidate.
+///
+/// Preserves explicit [`CandidateSlot::Pinned`] candidates and preserves WAN candidates when
+/// they are the host's only configured addresses (e.g. a remote-only host reached over VPN).
+pub fn filter_probe_plan_for_vpn(
+    mut plan: Vec<ProbeCandidate>,
+    vpn_active: bool,
+) -> Vec<ProbeCandidate> {
+    if !vpn_active || plan.iter().any(|c| c.slot == CandidateSlot::Pinned) {
+        return plan;
+    }
+    let has_non_wan = plan.iter().any(|c| match c.slot {
+        CandidateSlot::Local | CandidateSlot::Manual => true,
+        CandidateSlot::Ipv6 => !is_wan_ipv6(&c.address),
+        CandidateSlot::Remote | CandidateSlot::Pinned => false,
+    });
+    if !has_non_wan {
+        return plan;
+    }
+    plan.retain(|c| match c.slot {
+        CandidateSlot::Remote => false,
+        CandidateSlot::Ipv6 => !is_wan_ipv6(&c.address),
+        CandidateSlot::Local | CandidateSlot::Manual | CandidateSlot::Pinned => true,
+    });
     plan
 }
 

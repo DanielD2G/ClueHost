@@ -1,18 +1,18 @@
 //! Host worker events (`Event`), per-PC background worker lanes, mDNS discovery, STUN lookup and polling.
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::mpsc::channel;
 use std::sync::Arc;
+use std::sync::mpsc::channel;
 use std::time::Instant;
 
 use nightjar_core::http::native_api::session::{ActionId, Session};
 use nightjar_core::http::{App, InfoPath, PcPower, ServerInfo, StreamMove};
 
-use crate::config::HostRecord;
 use super::{
-    client_for, poll_error, Art, Hosts, Lane, NativeRead, PcJob, PcPowerStep, PollFailure, Reach,
-    SleepStep, UpdateStep, ANOTHER_PC_ANSWERS, MDNS_SERVICE, RECHECK_WINDOW,
+    ANOTHER_PC_ANSWERS, Art, Hosts, Lane, MDNS_SERVICE, NativeRead, PcJob, PcPowerStep,
+    PollFailure, RECHECK_WINDOW, Reach, SleepStep, UpdateStep, client_for, poll_error,
 };
+use crate::config::HostRecord;
 
 pub enum Event {
     Info {
@@ -234,7 +234,12 @@ impl Hosts {
     /// Runs `work` on PC `id`'s worker for `lane`, started on its first request: the lane's
     /// requests wait for each other rather than each starting a thread. False when no worker
     /// could take it.
-    pub(super) fn run_on(&mut self, id: u64, lane: Lane, work: impl FnOnce() -> Option<Event> + Send + 'static) -> bool {
+    pub(super) fn run_on(
+        &mut self,
+        id: u64,
+        lane: Lane,
+        work: impl FnOnce() -> Option<Event> + Send + 'static,
+    ) -> bool {
         // The demo library never reaches for a network, even by accident.
         if cfg!(feature = "demo-library") {
             return true;
@@ -253,16 +258,18 @@ impl Hosts {
             Lane::Asked => "pc-worker",
             Lane::Background => "pc-poller",
         };
-        let started = std::thread::Builder::new().name(name.into()).spawn(move || {
-            for job in queue {
-                if let Some(event) = job() {
-                    if sender.send(event).is_err() {
-                        return;
+        let started = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                for job in queue {
+                    if let Some(event) = job() {
+                        if sender.send(event).is_err() {
+                            return;
+                        }
+                        waker();
                     }
-                    waker();
                 }
-            }
-        });
+            });
         let accepted = started.is_ok() && jobs.send(job).is_ok();
         if accepted {
             self.pc_workers.insert((id, lane), jobs);
@@ -357,9 +364,14 @@ impl Hosts {
     pub(super) fn due(&self, now: Instant, shown: bool, waking: Option<u64>) -> Vec<u64> {
         self.list
             .iter()
-            .filter(|h| shown || Some(h.id) == waking || h.recheck_until.is_some_and(|until| now < until))
+            .filter(|h| {
+                shown || Some(h.id) == waking || h.recheck_until.is_some_and(|until| now < until)
+            })
             .filter(|h| !h.polling && h.background_poll.is_none())
-            .filter(|h| h.last_poll.is_none_or(|t| now.saturating_duration_since(t) >= h.poll_interval(now)))
+            .filter(|h| {
+                h.last_poll
+                    .is_none_or(|t| now.saturating_duration_since(t) >= h.poll_interval(now))
+            })
             .map(|h| h.id)
             .collect()
     }
@@ -437,11 +449,14 @@ impl Hosts {
         let likely_online = host.reach == Reach::Online;
         let away = host.reach == Reach::Offline;
         let poll = move || {
+            let internet_enabled = internet_enabled_for(&record);
             let mut failure = PollFailure::default();
             let mut tried = Vec::new();
-            for address in poll_addresses(&record) {
-                let result = client_for(&identity, &record, &address)
-                    .and_then(|c| c.server_info_checked(likely_online).map_err(|e| poll_error(&e)));
+            for address in poll_addresses_for(&record, internet_enabled) {
+                let result = client_for(&identity, &record, &address).and_then(|c| {
+                    c.server_info_checked(likely_online)
+                        .map_err(|e| poll_error(&e))
+                });
                 match result {
                     Ok((info, path)) => {
                         return Some(Event::Info {
@@ -450,7 +465,7 @@ impl Hosts {
                             address,
                             path,
                             result: Ok(Box::new(info)),
-                        })
+                        });
                     }
                     Err(e) => {
                         tried.push(address);
@@ -462,28 +477,41 @@ impl Hosts {
             // the PC reads as away (`punches_now`), or while its stored address is a tunnel or a
             // tunnel is already active/punching (for example right after redeeming a punched invite).
             let punch = punches_now(away, || {
-                should_punch_for_tunnel(&record.address, || nightjar_core::internet::active(&record.unique_id))
+                should_punch_for_tunnel(&record.address, || {
+                    nightjar_core::internet::active(&record.unique_id)
+                })
             });
-            if let Some(reply) = internet_reply(&record).filter(|_| record.pinned_address.is_none() && punch) {
+            if internet_enabled
+                && record.pinned_address.is_none()
+                && punch
+                && let Some(reply) = internet_reply(&record)
+            {
                 let asked = |address: String| tried.contains(&address);
                 let tried = nightjar_core::internet::Tried {
                     lan: asked(record.address.clone()),
                     ipv6: reply.ipv6.iter().any(|ip| asked(ip.to_string())),
                     mapped: reply.external_ipv4.is_some_and(|ip| asked(ip.to_string())),
                 };
-                let punched = nightjar_core::internet::punch(&record.unique_id, &reply, tried).and_then(|at| {
-                    let address = at.ip().to_string();
-                    client_for(&identity, &record, &address)
-                        .and_then(|c| c.server_info_checked(true).map_err(|e| poll_error(&e)))
-                        .map(|info| (address, info))
-                        .map_err(|e| {
-                            failure.another_pc |= e == ANOTHER_PC_ANSWERS;
-                            nightjar_core::internet::unreachable(&reply, tried, Some(e))
-                        })
-                });
+                let punched = nightjar_core::internet::punch(&record.unique_id, &reply, tried)
+                    .and_then(|at| {
+                        let address = at.ip().to_string();
+                        client_for(&identity, &record, &address)
+                            .and_then(|c| c.server_info_checked(true).map_err(|e| poll_error(&e)))
+                            .map(|info| (address, info))
+                            .map_err(|e| {
+                                failure.another_pc |= e == ANOTHER_PC_ANSWERS;
+                                nightjar_core::internet::unreachable(&reply, tried, Some(e))
+                            })
+                    });
                 match punched {
                     Ok((address, (info, path))) => {
-                        return Some(Event::Info { id, seq, address, path, result: Ok(Box::new(info)) })
+                        return Some(Event::Info {
+                            id,
+                            seq,
+                            address,
+                            path,
+                            result: Ok(Box::new(info)),
+                        });
                     }
                     Err(words) => failure.failed(words),
                 }
@@ -526,15 +554,23 @@ impl Hosts {
     pub(crate) fn insert_test_cover(&mut self, app: i32, ctx: &egui::Context) {
         let id = self.list[0].id;
         Arc::make_mut(&mut self.list[0].art_versions).insert(app, "v1".into());
-        self.sender.send(Event::Art {
-            id,
-            app,
-            version: "v1".into(),
-            image: Some(egui::ColorImage::filled([30, 40], egui::Color32::from_rgb(20, 200, 20))),
-            ambient: Some(egui::ColorImage::filled([16, 16], egui::Color32::from_rgb(10, 40, 20))),
-            prepared: None,
-            sized: Some(1.0),
-        }).expect("art channel");
+        self.sender
+            .send(Event::Art {
+                id,
+                app,
+                version: "v1".into(),
+                image: Some(egui::ColorImage::filled(
+                    [30, 40],
+                    egui::Color32::from_rgb(20, 200, 20),
+                )),
+                ambient: Some(egui::ColorImage::filled(
+                    [16, 16],
+                    egui::Color32::from_rgb(10, 40, 20),
+                )),
+                prepared: None,
+                sized: Some(1.0),
+            })
+            .expect("art channel");
         self.drain(ctx);
     }
 
@@ -559,12 +595,24 @@ pub(super) fn should_punch_for_tunnel(address: &str, tunnel_active: impl FnOnce(
     nightjar_policy::hosts::is_tunnel_address(address) || tunnel_active()
 }
 
+/// Whether Play over the internet is allowed for `record`, combining the global setting
+/// (`nightjar_core::internet::enabled()`) with any per-PC override on `record.settings`.
+pub(super) fn internet_enabled_for(record: &HostRecord) -> bool {
+    let mut base = crate::config::Settings::default();
+    base.internet_play = nightjar_core::internet::enabled();
+    record.settings(&base).internet_play
+}
+
 /// The addresses a poll tries in turn.
 pub(crate) fn poll_addresses(record: &HostRecord) -> Vec<String> {
-    nightjar_core::hosts::poll::desktop_poll_addresses(
-        &record.to_shared_fields(),
-        internet_reply(record).as_ref(),
-    )
+    poll_addresses_for(record, true)
+}
+
+/// The addresses a poll tries in turn, omitting cached `internet_play` WAN endpoints when
+/// `internet_enabled` is false.
+pub(crate) fn poll_addresses_for(record: &HostRecord, internet_enabled: bool) -> Vec<String> {
+    let reply = internet_enabled.then(|| internet_reply(record)).flatten();
+    nightjar_core::hosts::poll::desktop_poll_addresses(&record.to_shared_fields(), reply.as_ref())
 }
 
 /// The PC's stored internet play reply, read again.

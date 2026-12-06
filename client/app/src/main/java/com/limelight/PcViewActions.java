@@ -10,6 +10,7 @@ import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
+import com.limelight.nvstream.wol.WakeOnLanSender;
 import com.limelight.nvstream.wol.WakeTargets;
 import com.limelight.preferences.AddComputerManually;
 import com.limelight.preferences.HostStreamSettings;
@@ -113,7 +114,9 @@ final class PcViewActions {
                 return true;
 
             case HostMenu.WAKE:
-                view.doWakeOnLan(computer.details);
+                if (WakeOnLanSender.isEnabled(view)) {
+                    view.doWakeOnLan(computer.details);
+                }
                 return true;
 
             case HostMenu.SLEEP:
@@ -213,7 +216,7 @@ final class PcViewActions {
                 break;
             case WAKING:
             case OFFLINE:
-                if (WakeTargets.hasMac(view, computer.details)) {
+                if (WakeOnLanSender.isEnabled(view) && WakeTargets.hasMac(view, computer.details)) {
                     view.doWakeOnLan(computer.details);
                 } else {
                     view.showComputerMenu(computer);

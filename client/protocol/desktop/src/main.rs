@@ -47,26 +47,26 @@ mod crates;
 pub use crates::*;
 
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use nightjar_core::http::native_api::session::ActionId;
 use nightjar_core::http::ClientIdentity;
+use nightjar_core::http::native_api::session::ActionId;
 use sdl3_sys::everything::*;
 
+use app::*;
 use config::{DecoderPreference, Store, WindowMode};
 use gamepad::Gamepads;
 use gui::{Gui, Scale};
 use hosts::{Apps, Event as HostEvent, Hosts};
 use media::Hardware;
 use shortcuts::{Action, Scope};
+pub(crate) use startup::blend_title_bar;
+use startup::*;
 use stream::{ConnectFailed, Connecting, Display, Exit, LaunchPlan, Streaming};
 use strings::{tr, trf};
 use ui::{Combo, Command, ConnectingView, Dialog, Launcher, Screen, View};
-use app::*;
-pub(crate) use startup::blend_title_bar;
-use startup::*;
 
 struct App {
     window: *mut SDL_Window,
@@ -260,7 +260,9 @@ fn main() {
             eprintln!("nightjar: --check-pyrowave needs a report file");
             std::process::exit(64);
         };
-        std::process::exit(stream::pyrowave_mode::package_check(std::path::Path::new(&report)));
+        std::process::exit(stream::pyrowave_mode::package_check(std::path::Path::new(
+            &report,
+        )));
     }
     // Frontends start a stream directly (see `cli`); a release build has no console to print to.
     let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -328,7 +330,10 @@ fn main() {
             cli::use_parent_console();
             // Not println!: a reader that is gone already (PowerShell does not wait for a window
             // program behind `>`) is no reason to panic.
-            let _ = std::io::Write::write_all(&mut std::io::stdout(), format!("Nightjar {VERSION}\n").as_bytes());
+            let _ = std::io::Write::write_all(
+                &mut std::io::stdout(),
+                format!("Nightjar {VERSION}\n").as_bytes(),
+            );
             return;
         }
         Err(e) => {
@@ -376,7 +381,15 @@ fn main() {
         Err(e) => eprintln!("nightjar: crash dumps off: no logs folder: {e}"),
     }
     let error_box = cli::shows_error_box(launch.as_ref());
-    if let Err(e) = run(launch, open_play::Started { at_sign_in, after_setup }, link, disable_ui_gamepad) {
+    if let Err(e) = run(
+        launch,
+        open_play::Started {
+            at_sign_in,
+            after_setup,
+        },
+        link,
+        disable_ui_gamepad,
+    ) {
         eprintln!("nightjar: {e}");
         if error_box {
             message_box(SDL_MESSAGEBOX_ERROR, &e);
@@ -389,21 +402,35 @@ fn main() {
     if let Some(replay) = gpu_adapters::restart_requested() {
         logpipe::shutdown();
         if let Err(e) = gpu_adapters::restart(if replay { &raw } else { &[] }) {
-            message_box(SDL_MESSAGEBOX_ERROR, &format!("Nightjar could not start again: {e}"));
+            message_box(
+                SDL_MESSAGEBOX_ERROR,
+                &format!("Nightjar could not start again: {e}"),
+            );
         }
     }
 }
 
-fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<String>, cli_disable_ui_gamepad: bool) -> Result<(), String> {
+fn run(
+    launch: Option<cli::Launch>,
+    started: open_play::Started,
+    link: Option<String>,
+    cli_disable_ui_gamepad: bool,
+) -> Result<(), String> {
     startup::register_hooks();
     startup::init_sdl()?;
     #[cfg(feature = "demo-library")]
     demo_driver::require_sandbox()?;
     let store = Store::open().map_err(|e| format!("No config directory: {e}"))?;
     // The first screen's process owns the files; the second only reads them.
-    let store = if second_screen::this_process() { store.read_only() } else { store };
-    let host_store = nightjar_core::hosts::HostStore::open(store.dir()).with_read_only(store.is_read_only());
-    let identity_store = nightjar_core::hosts::IdentityStore::open(store.dir()).with_read_only(store.is_read_only());
+    let store = if second_screen::this_process() {
+        store.read_only()
+    } else {
+        store
+    };
+    let host_store =
+        nightjar_core::hosts::HostStore::open(store.dir()).with_read_only(store.is_read_only());
+    let identity_store =
+        nightjar_core::hosts::IdentityStore::open(store.dir()).with_read_only(store.is_read_only());
     let settings = store.settings();
     // Whole frames under VRR Automatic starts on Windows V-Sync for a monitor an earlier run found
     // not refreshing on present, and this run keeps the monitors it finds (`stream::scan_sync`).
@@ -420,27 +447,46 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
     stream::scan_sync::restore(&store.scan_untrusted().displays);
     let profiles = store.profiles();
     let mappings = store.controller_mappings();
-    let hosts = host_store.load_records::<config::HostRecord, _>(config::keep_readable_settings_value);
+    let hosts =
+        host_store.load_records::<config::HostRecord, _>(config::keep_readable_settings_value);
     let (gpu, vulkan_video) = startup::choose_renderer_gpu(&settings, &hosts, &profiles);
 
     // The GPU before the renderer: Windows applies Nightjar's graphics preference at a start, so
     // a preference that changed now ends this start for a new one (once).
     #[cfg(windows)]
     if !second_screen::this_process()
-        && gpu_adapters::choose_at_start(settings.graphics_card, any_yuv444_asked(&store, &settings), store.dir())
+        && gpu_adapters::choose_at_start(
+            settings.graphics_card,
+            any_yuv444_asked(&store, &settings),
+            store.dir(),
+        )
     {
         return Ok(());
     }
-    let hdr_asked = any_hdr_asked(&settings, hosts.iter()
-        .flat_map(|host| host.settings.iter().chain(host.app_settings.values()))
-        .chain(profiles.entries.iter().map(|profile| &profile.settings)));
+    let hdr_asked = any_hdr_asked(
+        &settings,
+        hosts
+            .iter()
+            .flat_map(|host| host.settings.iter().chain(host.app_settings.values()))
+            .chain(profiles.entries.iter().map(|profile| &profile.settings)),
+    );
     sdl::set_hdr_asked(hdr_asked);
-    let OpenedWindow { window, renderer, wake_event, launcher_mode, defer_fullscreen } = startup::open_window_and_renderer(&store, &settings, gpu, vulkan_video)?;
+    let OpenedWindow {
+        window,
+        renderer,
+        wake_event,
+        launcher_mode,
+        defer_fullscreen,
+    } = startup::open_window_and_renderer(&store, &settings, gpu, vulkan_video)?;
     // usbipd-win's administrator prompts open over this window, never behind a fullscreen stream.
     #[cfg(windows)]
     // SAFETY: a live window, on the main thread; the property is SDL's HWND for it.
     nightjar_desktop_media::usb_windows::set_prompt_window(unsafe {
-        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, std::ptr::null_mut())
+        SDL_GetPointerProperty(
+            SDL_GetWindowProperties(window),
+            SDL_PROP_WINDOW_WIN32_HWND_POINTER,
+            std::ptr::null_mut(),
+        )
     } as isize);
 
     let waker: hosts::Waker = Arc::new(move || {
@@ -511,21 +557,41 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
     }
     // A frontend's start ends with its stream, and a link waiting behind it would be lost: the
     // link starts its own window then.
-    if launch.is_none() && !cfg!(feature = "demo-library")
-        && let Err(e) = link_channel::listen(links.clone(), waker.clone()) {
-            eprintln!("nightjar: pairing links do not come to this window: {e}");
-        }
+    if launch.is_none()
+        && !cfg!(feature = "demo-library")
+        && let Err(e) = link_channel::listen(links.clone(), waker.clone())
+    {
+        eprintln!("nightjar: pairing links do not come to this window: {e}");
+    }
     #[cfg(not(feature = "demo-library"))]
-    let records = host_store.load_records::<config::HostRecord, _>(config::keep_readable_settings_value);
+    let records =
+        host_store.load_records::<config::HostRecord, _>(config::keep_readable_settings_value);
     #[cfg(feature = "demo-library")]
     let records = ui::demo::records();
     // An install from before Home's setup card that has a PC paired made its first pairing long ago.
-    if records.iter().any(|record| record.server_certificate.is_some()) && launcher.paired_before_setup_card()
-        && let Err(e) = store.save_settings(&launcher.settings) {
-            eprintln!("nightjar: saving settings failed: {e}");
-        }
+    if records
+        .iter()
+        .any(|record| record.server_certificate.is_some())
+        && launcher.paired_before_setup_card()
+        && let Err(e) = store.save_settings(&launcher.settings)
+    {
+        eprintln!("nightjar: saving settings failed: {e}");
+    }
     // The demo library looks for nobody, and the second screen streams from the first's PC.
-    let mut hosts = if cfg!(feature = "demo-library") || second_screen::this_process() { Hosts::without_discovery(records, waker.clone()) } else { Hosts::new(records, waker.clone()) };
+    let mut hosts = if cfg!(feature = "demo-library") || second_screen::this_process() {
+        Hosts::without_discovery(records, waker.clone())
+    } else {
+        Hosts::new(records, waker.clone())
+    };
+    hosts.set_wake_on_lan(
+        launcher
+            .profiles
+            .settings(
+                &launcher.settings,
+                launcher.network.kind(&launcher.profiles.home_wifi),
+            )
+            .wake_on_lan,
+    );
     let cli = match launch {
         Some(_) if std::env::var_os("NIGHTJAR_AUTOSTREAM").is_some() => {
             return Err("--host and NIGHTJAR_AUTOSTREAM both ask for a stream; give one".into());
@@ -542,13 +608,18 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
     if !cfg!(feature = "demo-library") && !second_screen::this_process() {
         let agent = format!("Nightjar/{} ({})", VERSION, std::env::consts::OS);
         let keys = game_info::load_keys(store.dir());
-        hosts.set_game_info(std::sync::Arc::new(game_info::GameInfo::new(store.dir(), keys, Box::new(game_info::Https(update_net::Native::new(agent))))));
+        hosts.set_game_info(std::sync::Arc::new(game_info::GameInfo::new(
+            store.dir(),
+            keys,
+            Box::new(game_info::Https(update_net::Native::new(agent))),
+        )));
     }
     launcher.game_info_keys = hosts.game_info_keys();
     {
         // Open on Home when it is on and some PC has a library to show.
         let hosts_view = hosts.ui_view();
-        let sources: Vec<console::Source> = hosts_view.list.iter().map(console::Source::of).collect();
+        let sources: Vec<console::Source> =
+            hosts_view.list.iter().map(console::Source::of).collect();
         if console::opens_on_home(settings.console_home, &sources) {
             launcher.go(Screen::Home);
         }
@@ -567,14 +638,23 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         None
     } else {
         match identity_store.identity() {
-            Ok(Some(saved)) => match ClientIdentity::from_pem(saved.unique_id, &saved.certificate_pem, &saved.private_key_pem) {
+            Ok(Some(saved)) => match ClientIdentity::from_pem(
+                saved.unique_id,
+                &saved.certificate_pem,
+                &saved.private_key_pem,
+            ) {
                 Ok(identity) => {
                     launcher.identity_ready = true;
                     Some(identity)
                 }
                 Err(e) => {
-                    eprintln!("nightjar: stored identity unusable ({e}); not creating a new one over it");
-                    let reason = format!("{} ({e})", crate::strings::tr(crate::strings::PAIRING_KEY_UNREADABLE));
+                    eprintln!(
+                        "nightjar: stored identity unusable ({e}); not creating a new one over it"
+                    );
+                    let reason = format!(
+                        "{} ({e})",
+                        crate::strings::tr(crate::strings::PAIRING_KEY_UNREADABLE)
+                    );
                     launcher.notify(crate::strings::tr("No pairing key"), reason.clone());
                     launcher.identity_error = Some(reason);
                     identity_unreadable = true;
@@ -584,7 +664,10 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
             Ok(None) => None,
             Err(e) => {
                 eprintln!("nightjar: {e}; not creating a new pairing key");
-                let reason = format!("{} ({e})", crate::strings::tr(crate::strings::PAIRING_KEY_UNREADABLE));
+                let reason = format!(
+                    "{} ({e})",
+                    crate::strings::tr(crate::strings::PAIRING_KEY_UNREADABLE)
+                );
                 launcher.notify(crate::strings::tr("No pairing key"), reason.clone());
                 launcher.identity_error = Some(reason);
                 identity_unreadable = true;
@@ -599,7 +682,10 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
     pads.mappings = mappings;
     pads.configure(&settings);
     let updates = update_check::Updates::start(
-        settings.check_updates && !cfg!(feature = "demo-library") && cli.is_none() && std::env::var_os("NIGHTJAR_AUTOSTREAM").is_none(),
+        settings.check_updates
+            && !cfg!(feature = "demo-library")
+            && cli.is_none()
+            && std::env::var_os("NIGHTJAR_AUTOSTREAM").is_none(),
         waker.clone(),
         store.dir().join("update-skipped.txt"),
     );
@@ -607,7 +693,11 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         &store,
         &mut launcher,
         &hosts,
-        open_play::opened_by_player(cli.is_some(), std::env::var_os("NIGHTJAR_AUTOSTREAM").is_some(), opened_by_link),
+        open_play::opened_by_player(
+            cli.is_some(),
+            std::env::var_os("NIGHTJAR_AUTOSTREAM").is_some(),
+            opened_by_link,
+        ),
         started,
     );
     let store_dir = store.dir().to_path_buf();
@@ -697,8 +787,11 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         renderer_state: RendererState::for_launcher(
             settings.renderer,
             vulkan_video,
-            (gpu && sdl::renderer_name(renderer) != "gpu")
-                .then(|| sdl::gpu_renderer_failure().unwrap_or_else(|| format!("SDL made {:?} instead", sdl::renderer_name(renderer)))),
+            (gpu && sdl::renderer_name(renderer) != "gpu").then(|| {
+                sdl::gpu_renderer_failure().unwrap_or_else(|| {
+                    format!("SDL made {:?} instead", sdl::renderer_name(renderer))
+                })
+            }),
         ),
         // Linux & macOS (Unix): Windows manages calibration swapchain switching in `win_renderer.rs`.
         #[cfg(unix)]
@@ -750,7 +843,12 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         if !app.running {
             break;
         }
-        app.updates.hold(app.streaming.is_some() || app.attempts.is_connecting() || app.network_launch.is_some() || app.probe.is_some());
+        app.updates.hold(
+            app.streaming.is_some()
+                || app.attempts.is_connecting()
+                || app.network_launch.is_some()
+                || app.probe.is_some(),
+        );
         if app.streaming.is_some() {
             // The stream watches the network itself (`RoamWatch`), and the launcher's pages are
             // not on screen to show it.
