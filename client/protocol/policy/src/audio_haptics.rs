@@ -546,19 +546,18 @@ impl AudioHapticsDsp {
             return 0.0;
         }
         let n = self.onset_count as f32;
-        let mut sum = 0.0f32;
-        for i in 0..self.onset_count {
-            sum += self.onset_intervals_ms[i];
-        }
+        let sum: f32 = self.onset_intervals_ms[..self.onset_count].iter().sum();
         let mean = sum / n;
         if !(240.0..=1_050.0).contains(&mean) {
             return 0.0;
         }
-        let mut var = 0.0f32;
-        for i in 0..self.onset_count {
-            let d = self.onset_intervals_ms[i] - mean;
-            var += d * d;
-        }
+        let var: f32 = self.onset_intervals_ms[..self.onset_count]
+            .iter()
+            .map(|&v| {
+                let d = v - mean;
+                d * d
+            })
+            .sum();
         let std = (var / n).sqrt();
         let cv = std / mean;
         // Tight tempo regularity (cv < 0.28) indicates rhythmic music; high cv indicates game impacts.
