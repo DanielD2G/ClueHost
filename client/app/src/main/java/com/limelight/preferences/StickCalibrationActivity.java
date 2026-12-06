@@ -210,6 +210,9 @@ public class StickCalibrationActivity extends NightjarActivity
         savedCalibration = GamepadStickCalibration.load(this, dev.getVendorId(), dev.getProductId(),
                 dev.getName(), dev.getDescriptor());
         restartWizard();
+        if (primaryButton != null && primaryButton.isEnabled()) {
+            primaryButton.requestFocus();
+        }
     }
 
     private void selectUsbController(AbstractController controller) {
@@ -222,6 +225,9 @@ public class StickCalibrationActivity extends NightjarActivity
         savedCalibration = GamepadStickCalibration.load(this, controller.getVendorId(),
                 controller.getProductId(), null, null);
         restartWizard();
+        if (primaryButton != null && primaryButton.isEnabled()) {
+            primaryButton.requestFocus();
+        }
     }
 
     private void restartWizard() {

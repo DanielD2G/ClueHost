@@ -16,6 +16,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 
 import static org.junit.Assert.*;
@@ -38,10 +39,10 @@ public class StickCalibrationActivityTest {
 
     @Test
     public void usbGamepadButtonsAdvanceSaveAndCloseWithoutHeldButtonSpam() {
-        StickCalibrationActivity activity = Robolectric.buildActivity(StickCalibrationActivity.class)
-                .create().start().resume().get();
         FakeUsbPad pad = new FakeUsbPad(7);
-        try {
+        try (ActivityController<StickCalibrationActivity> controller =
+                     Robolectric.buildActivity(StickCalibrationActivity.class).setup()) {
+            StickCalibrationActivity activity = controller.get();
             activity.deviceAdded(pad);
             shadowOf(Looper.getMainLooper()).idle();
             assertEquals(0, activity.currentStepForTest());
