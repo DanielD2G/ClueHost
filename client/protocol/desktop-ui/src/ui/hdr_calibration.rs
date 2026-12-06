@@ -14,6 +14,9 @@ impl Launcher {
     /// Initializes an interactive calibration session for the current display and opens the
     /// full-screen calibration page.
     pub fn open_hdr_calibration(&mut self) {
+        if self.tv {
+            return;
+        }
         let existing = self.hdr_calibration_store.get(&self.current_display_id);
         self.hdr_calibration = nightjar_policy::hdr_calibration::CalibrationSession::new(existing);
         self.open(Screen::HdrCalibration);

@@ -14,6 +14,7 @@ const HIDDEN: &[&str] = &[
     // Video
     "lower_bitrate",
     "hdr_format",
+    "hdr_calibration",
     "prefer_yuv444",
     "sdr_10bit",
     "frame_warp",
@@ -143,5 +144,15 @@ pub(in crate::ui) fn effective_tv_mouse_mode(tv: bool, mode: crate::config::Mous
         crate::config::MouseMode::Capture
     } else {
         mode
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tv_hides_unimplemented_hdr_calibration() {
+        assert!(hides("hdr_calibration"));
     }
 }
