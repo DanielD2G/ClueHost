@@ -27,4 +27,11 @@
     <string name="hdr_calibration_fine_down_cd">下げる</string>
     <string name="hdr_calibration_fine_up_cd">上げる</string>
     <string name="hdr_calibration_coarse_up_cd">大きく上げる</string>
+    <string name="hdr_calibration_enter_values">数値を入力</string>
+    <string name="hdr_calibration_enter_values_title">輝度値を入力</string>
+    <string name="hdr_calibration_enter_min_label">最小輝度 / 黒レベル (0.000–0.500 nits)</string>
+    <string name="hdr_calibration_enter_peak_label">ピーク輝度 (200–4000 nits)</string>
+    <string name="hdr_calibration_enter_fall_label">全画面持続輝度 (100–2000 nits)</string>
+    <string name="hdr_calibration_enter_apply">適用</string>
+    <string name="hdr_calibration_enter_invalid">有効な輝度値（nits）を入力してください。</string>
 </resources>

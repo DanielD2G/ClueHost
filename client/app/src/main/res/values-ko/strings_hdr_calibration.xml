@@ -27,4 +27,11 @@
     <string name="hdr_calibration_fine_down_cd">감소</string>
     <string name="hdr_calibration_fine_up_cd">증가</string>
     <string name="hdr_calibration_coarse_up_cd">크게 증가</string>
+    <string name="hdr_calibration_enter_values">값 입력</string>
+    <string name="hdr_calibration_enter_values_title">휘도 값 입력</string>
+    <string name="hdr_calibration_enter_min_label">최소 휘도 / 블랙 레벨 (0.000–0.500 nits)</string>
+    <string name="hdr_calibration_enter_peak_label">최대 밝기 (200–4000 nits)</string>
+    <string name="hdr_calibration_enter_fall_label">전체 화면 지속 밝기 (100–2000 nits)</string>
+    <string name="hdr_calibration_enter_apply">적용</string>
+    <string name="hdr_calibration_enter_invalid">유효한 휘도 값(nits)을 입력하세요.</string>
 </resources>

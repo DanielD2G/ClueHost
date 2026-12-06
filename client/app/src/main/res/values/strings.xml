@@ -59,6 +59,9 @@
     <string name="wol_waking_pc">Waking PC…</string>
     <string name="wol_waking_msg">Wait a few seconds.\nIf the PC stays asleep, check Wake-on-LAN.</string>
     <string name="wol_fail">Failed to send Wake-On-LAN packets</string>
+    <string name="wol_disabled">Wake-on-LAN is turned off in Settings</string>
+    <string name="title_wake_on_lan">Wake-on-LAN</string>
+    <string name="summary_wake_on_lan">Allows Nightjar to send Wake-on-LAN packets to wake sleeping PCs. Turn off to prevent all Wake-on-LAN packets.</string>
 
     <!-- Unpair messages -->
     <string name="unpairing">Unpairing…</string>
@@ -280,6 +283,8 @@
     <string name="pyrowave_check_failed">Not supported: GPU check failed</string>
     <string name="title_enable_hdr">HDR</string>
     <string name="summary_enable_hdr">Enables HDR for brighter highlights and wider color. Requires an HDR display and HDR enabled on the PC.</string>
+    <string name="title_hdr_max_brightness">Maximize screen brightness in HDR</string>
+    <string name="summary_hdr_max_brightness">Temporarily raises screen brightness to maximum while an HDR stream is active, then restores your normal brightness on SDR, pause, or exit.</string>
     <string name="title_full_range">Full color range</string>
     <string name="summary_full_range">Requests full 0-255 color range. Leave off unless both PC and display use full range, or blacks and highlights may clip.</string>
 

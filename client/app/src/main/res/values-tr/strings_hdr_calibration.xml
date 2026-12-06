@@ -27,4 +27,11 @@
     <string name="hdr_calibration_fine_down_cd">Azalt</string>
     <string name="hdr_calibration_fine_up_cd">Artır</string>
     <string name="hdr_calibration_coarse_up_cd">Büyük adım artır</string>
+    <string name="hdr_calibration_enter_values">Değer gir</string>
+    <string name="hdr_calibration_enter_values_title">Parlaklık değerlerini girin</string>
+    <string name="hdr_calibration_enter_min_label">Siyah seviyesi (0,000–0,500 nit)</string>
+    <string name="hdr_calibration_enter_peak_label">Tepe parlaklık (200–4000 nit)</string>
+    <string name="hdr_calibration_enter_fall_label">Tam ekran sürekli parlaklık (100–2000 nit)</string>
+    <string name="hdr_calibration_enter_apply">Uygula</string>
+    <string name="hdr_calibration_enter_invalid">Nit cinsinden geçerli parlaklık değerleri girin.</string>
 </resources>

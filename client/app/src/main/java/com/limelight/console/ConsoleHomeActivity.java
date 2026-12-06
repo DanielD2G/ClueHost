@@ -795,6 +795,10 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
 
     private void openHost(HomeModel.HostCard card) {
         if (!card.online) {
+            if (!WakeOnLanSender.isEnabled(this)) {
+                openHosts();
+                return;
+            }
             // A PC that is away is woken from here; one that cannot be (no MAC address yet) goes to the list of PCs.
             if (!wake.wake(card.uuid)) {
                 openHosts();

@@ -707,4 +707,9 @@
     <string name="webui_auth_title">登录 %1$s</string>
     <string name="webui_auth_user_hint">用户名</string>
     <string name="webui_auth_pass_hint">密码</string>
+    <string name="title_hdr_max_brightness">HDR 时最大化屏幕亮度</string>
+    <string name="summary_hdr_max_brightness">在 HDR 串流活动期间临时将屏幕亮度调至最高，并在切换回 SDR、暂停或退出时恢复正常亮度。</string>
+    <string name="title_wake_on_lan">网络唤醒 (Wake-on-LAN)</string>
+    <string name="summary_wake_on_lan">允许 Nightjar 发送网络唤醒 (Wake-on-LAN) 数据包以唤醒休眠中的电脑。关闭后将阻止发送任何网络唤醒数据包。</string>
+    <string name="wol_disabled">网络唤醒 (Wake-on-LAN) 已在设置中关闭</string>
 </resources>

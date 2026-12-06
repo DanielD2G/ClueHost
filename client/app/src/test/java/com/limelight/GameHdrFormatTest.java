@@ -75,4 +75,34 @@ public class GameHdrFormatTest {
         assertEquals(before, refusals());
         assertFalse(staticOnly(game));
     }
+
+    @Test
+    public void hdrMaxBrightnessSetsWindowBrightnessInForegroundHdrAndRestoresOnPauseOrSdr() {
+        Context context = RuntimeEnvironment.getApplication();
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .putBoolean("checkbox_hdr_max_brightness", true).commit();
+        try {
+            Game game = created("auto");
+            game.foreground = true;
+            game.streamHdr = true;
+            game.videoOutput.updateHdrMaxBrightness();
+            assertEquals(1.0f, game.getWindow().getAttributes().screenBrightness, 0.001f);
+
+            // Leaving foreground restores system brightness.
+            game.foreground = false;
+            game.videoOutput.updateHdrMaxBrightness();
+            assertEquals(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE,
+                    game.getWindow().getAttributes().screenBrightness, 0.001f);
+
+            // SDR streams never force max brightness even when the toggle is enabled.
+            game.foreground = true;
+            game.streamHdr = false;
+            game.videoOutput.updateHdrMaxBrightness();
+            assertEquals(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE,
+                    game.getWindow().getAttributes().screenBrightness, 0.001f);
+        } finally {
+            PreferenceManager.getDefaultSharedPreferences(context).edit()
+                    .remove("checkbox_hdr_max_brightness").commit();
+        }
+    }
 }

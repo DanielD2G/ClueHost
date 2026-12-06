@@ -2034,3 +2034,6 @@
 ["Apply", "適用"]
 ["Mute in background", "バックグラウンドでミュート"]
 ["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "別のアプリやウィンドウが前面にある間はストリームの音を消し、戻るとすぐに音が戻ります。ストリームを流したまま別の作業をするときにオンにします。"]
+["Allows Nightjar to send Wake-on-LAN packets to wake sleeping PCs. Turn off to prevent all Wake-on-LAN packets.", "Nightjar がスリープ中の PC を起動するために Wake-on-LAN パケットを送信できるようにします。オフにするとすべての Wake-on-LAN パケットを送信しません。"]
+["Wake-on-LAN is turned off in Settings.", "設定で Wake-on-LAN がオフになっています。"]
+["Wake-on-LAN", "Wake-on-LAN"]

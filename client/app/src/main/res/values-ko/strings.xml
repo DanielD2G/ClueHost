@@ -707,4 +707,9 @@
     <string name="webui_auth_title">%1$s에 로그인</string>
     <string name="webui_auth_user_hint">사용자 이름</string>
     <string name="webui_auth_pass_hint">비밀번호</string>
+    <string name="title_hdr_max_brightness">HDR에서 화면 밝기 최대화</string>
+    <string name="summary_hdr_max_brightness">HDR 스트림이 활성화된 동안 화면 밝기를 일시적으로 최대로 높이고, SDR 전환·일시 중지·종료 시 원래 밝기로 복원합니다.</string>
+    <string name="title_wake_on_lan">Wake-on-LAN</string>
+    <string name="summary_wake_on_lan">Nightjar가 절전 중인 PC를 깨우기 위해 Wake-on-LAN 패킷을 보내도록 허용합니다. 끄면 모든 Wake-on-LAN 패킷 전송을 차단합니다.</string>
+    <string name="wol_disabled">설정에서 Wake-on-LAN이 꺼져 있습니다</string>
 </resources>

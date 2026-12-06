@@ -222,6 +222,9 @@ pub struct Settings {
     /// IPv6 and a forwarded port, reach a PC that offers it through a punched path
     /// (`nightjar_core::internet`). On by default: at home the local network answers first.
     pub internet_play: bool,
+    /// Wake-on-LAN (Android's `checkbox_wake_on_lan`): allow Nightjar to send Wake-on-LAN
+    /// magic packets when waking a sleeping PC. On by default.
+    pub wake_on_lan: bool,
     /// USB forwarding (Experimental): attach USB devices plugged in here to the PC from the
     /// stream controls (src/usb.rs). Off by default.
     pub usb_forwarding: bool,

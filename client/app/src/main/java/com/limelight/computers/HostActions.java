@@ -242,6 +242,10 @@ public final class HostActions {
 
     public void wake(final ComputerDetails computer) {
         final Context app = activity.getApplicationContext();
+        if (!WakeOnLanSender.isEnabled(app)) {
+            Toast.makeText(activity, R.string.wol_disabled, Toast.LENGTH_SHORT).show();
+            return;
+        }
         wake(computer, pc -> {
                     WakeRelayKeys.Kept kept = new WakeRelayKeys(app).load(pc.uuid);
                     return new AwayWake.Seen(kept, kept != null && AwayWake.onPcNetwork(app, pc));

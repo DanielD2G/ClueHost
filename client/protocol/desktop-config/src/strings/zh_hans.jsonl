@@ -2034,3 +2034,6 @@
 ["Apply", "应用"]
 ["Mute in background", "后台时静音"]
 ["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "其他应用或窗口位于前台时将串流静音；切回后声音立即恢复。如果你在串流运行时去做别的事，请开启。"]
+["Allows Nightjar to send Wake-on-LAN packets to wake sleeping PCs. Turn off to prevent all Wake-on-LAN packets.", "允许 Nightjar 发送网络唤醒 (Wake-on-LAN) 数据包以唤醒休眠中的电脑。关闭后将阻止发送任何网络唤醒数据包。"]
+["Wake-on-LAN is turned off in Settings.", "网络唤醒 (Wake-on-LAN) 已在设置中关闭。"]
+["Wake-on-LAN", "网络唤醒 (Wake-on-LAN)"]

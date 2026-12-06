@@ -27,4 +27,11 @@
     <string name="hdr_calibration_fine_down_cd">Zmniejsz</string>
     <string name="hdr_calibration_fine_up_cd">Zwiększ</string>
     <string name="hdr_calibration_coarse_up_cd">Zwiększ znacznie</string>
+    <string name="hdr_calibration_enter_values">Wpisz wartości</string>
+    <string name="hdr_calibration_enter_values_title">Wpisz wartości luminancji</string>
+    <string name="hdr_calibration_enter_min_label">Poziom czerni (0,000–0,500 nitów)</string>
+    <string name="hdr_calibration_enter_peak_label">Jasność szczytowa (200–4000 nitów)</string>
+    <string name="hdr_calibration_enter_fall_label">Jasność ciągła pełnoekranowa (100–2000 nitów)</string>
+    <string name="hdr_calibration_enter_apply">Zastosuj</string>
+    <string name="hdr_calibration_enter_invalid">Wpisz prawidłowe wartości luminancji w nitach.</string>
 </resources>

@@ -371,6 +371,7 @@ const SAME_IN_ENGLISH: &[&str] = &[
     "5.1 surround", "7.1 surround", "7.1.4 surround", "Game Bar", "Collection", "Online", "Desktop", "Renderer", "PC",
     "Low Latency Mode", "Smooth Motion", "PyroWave", "USB", "Decoder", "Image", "System", "Frame Warp", "RTX HDR", "RTX Video",
     "Online · {}", "Internet (IPv6)", "Controller", "Details", "Standard", "Genre", "Genres", "{} h", "Vibration", "Installation",
+    "Wake-on-LAN",
 ];
 
 #[test]

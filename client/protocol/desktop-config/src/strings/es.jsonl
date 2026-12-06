@@ -2034,3 +2034,6 @@
 ["Apply", "Aplicar"]
 ["Mute in background", "Silenciar en segundo plano"]
 ["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Silencia la transmisión mientras otra app o ventana está en primer plano; el sonido vuelve cuando regresas. Actívalo si dejas una transmisión en marcha mientras haces otra cosa."]
+["Allows Nightjar to send Wake-on-LAN packets to wake sleeping PCs. Turn off to prevent all Wake-on-LAN packets.", "Permite a Nightjar enviar paquetes Wake-on-LAN para despertar PCs en reposo. Desactívalo para bloquear todos los paquetes Wake-on-LAN."]
+["Wake-on-LAN is turned off in Settings.", "Wake-on-LAN está desactivado en Ajustes."]
+["Wake-on-LAN", "Wake-on-LAN"]

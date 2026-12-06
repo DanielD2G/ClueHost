@@ -1369,7 +1369,10 @@ jobs:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
-            echo "::notice::HOMEBREW_TAP_TOKEN is not set; skipping push to RamazanKara/homebrew-tap (Casks/nightjar.rb is available as the homebrew-cask artifact)"
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set; RamazanKara/homebrew-tap was NOT updated for v${VERSION} (Casks/nightjar.rb is available as the homebrew-cask artifact)"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              printf '### Warning: Homebrew tap not updated\n\n`HOMEBREW_TAP_TOKEN` is not configured, so `RamazanKara/homebrew-tap` was not updated to `v%s`. Download `Casks/nightjar.rb` from the `homebrew-cask` workflow artifact or configure `HOMEBREW_TAP_TOKEN`.\n' "$VERSION" >> "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 -w0)"

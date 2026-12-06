@@ -199,6 +199,15 @@
                 android:text="@string/hdr_calibration_reset_step" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/hdr_cal_enter_values"
+                style="@style/Widget.Nightjar.Button.Text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_xs"
+                android:minHeight="@dimen/touch_target"
+                android:text="@string/hdr_calibration_enter_values" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/hdr_cal_clear"
                 style="@style/Widget.Nightjar.Button.Text"
                 android:layout_width="wrap_content"

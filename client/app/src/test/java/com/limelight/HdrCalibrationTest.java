@@ -234,4 +234,28 @@ public class HdrCalibrationTest {
         assertNull(HdrCalibrationStore.patternFromReply(Json.parseObject("{\"ok\":\"not-an-object\"}")));
         assertNull(HdrCalibrationStore.patternFromReply(Json.parseObject("{\"ok\":{\"step\":0}}")));
     }
+
+    @Test
+    public void directNumericInputParsesClampsAndAppliesCalibrationVolume() {
+        HdrCalibrationStore.Volume base = HdrCalibrationStore.Volume.DEFAULT;
+        assertEquals(new HdrCalibrationStore.Volume(200, 600, 400),
+                HdrCalibrationActivity.parseNumericVolume("0.200", "600", "400", base));
+        // European decimal comma and blank fallback fields.
+        assertEquals(new HdrCalibrationStore.Volume(2, 800, 400),
+                HdrCalibrationActivity.parseNumericVolume("0,002", "800", "", base));
+        // Out-of-range values clamp cleanly; negative or non-numeric values reject.
+        assertEquals(new HdrCalibrationStore.Volume(500, 4000, 2000),
+                HdrCalibrationActivity.parseNumericVolume("9.0", "9000", "5000", base));
+        assertNull(HdrCalibrationActivity.parseNumericVolume("-0.1", "800", "400", base));
+        assertNull(HdrCalibrationActivity.parseNumericVolume("0.002", "abc", "400", base));
+
+        try (ActivityController<HdrCalibrationActivity> controller =
+                     Robolectric.buildActivity(HdrCalibrationActivity.class).setup()) {
+            HdrCalibrationActivity activity = controller.get();
+            assertTrue(activity.applyNumericValues("0.002", "800", "400"));
+            assertEquals(new HdrCalibrationStore.Volume(2, 800, 400), activity.currentVolume());
+            assertFalse(activity.applyNumericValues("bad", "800", "400"));
+            assertEquals(new HdrCalibrationStore.Volume(2, 800, 400), activity.currentVolume());
+        }
+    }
 }

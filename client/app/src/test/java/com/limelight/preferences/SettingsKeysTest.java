@@ -280,6 +280,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_thermal_protection", new Read(false, true, c -> c.thermalProtection));
         reads.put(AutoBitrateChoice.SETTINGS_KEY, new Read("pc", "keep", c -> c.keepBitrate));
         reads.put("checkbox_enable_hdr", new Read(false, true, c -> c.enableHdr));
+        reads.put("checkbox_hdr_max_brightness", new Read(false, true, c -> c.hdrMaxBrightness));
         reads.put("checkbox_enable_sdr_10bit", new Read(false, true, c -> c.enableSdr10Bit));
         reads.put("checkbox_vrr", new Read(false, true, c -> c.vrr));
         reads.put("checkbox_content_rate_frame_rate", new Read(false, true, c -> c.contentRateFrameRate));
@@ -418,6 +419,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_roaming_metered", new Read(false, true, c -> c.roamingMetered));
         reads.put("jumbo_frames", new Read(false, true, c -> c.jumboFrames));
         reads.put("checkbox_internet_play", new Read(true, false, c -> c.internetPlay));
+        reads.put("checkbox_wake_on_lan", new Read(true, false, c -> c.wakeOnLan));
         reads.put("checkbox_frame_warp", new Read(false, true, c -> c.frameWarp));
         return reads;
     }
@@ -553,5 +555,21 @@ public class SettingsKeysTest {
         assertEquals("list_mobile_bitrate_kbps", PreferenceConfiguration.MOBILE_BITRATE_PREF_STRING);
         assertEquals("pc1/uuid:game", AppStreamSettings.lookupKey("pc1", "game", 3));
         assertEquals("pc1/id:3", AppStreamSettings.lookupKey("pc1", null, 3));
+    }
+
+    @Test
+    public void disabledWakeOnLanPreventsSendingPackets() {
+        Application app = RuntimeEnvironment.getApplication();
+        assertTrue(com.limelight.nvstream.wol.WakeOnLanSender.isEnabled(app));
+
+        prefs().edit().putBoolean(PreferenceConfiguration.WAKE_ON_LAN_PREF_STRING, false).commit();
+        assertFalse(com.limelight.nvstream.wol.WakeOnLanSender.isEnabled(app));
+
+        com.limelight.nvstream.http.ComputerDetails pc = new com.limelight.nvstream.http.ComputerDetails();
+        pc.uuid = "pc";
+        pc.macAddress = "02:7c:16:b4:13:4f";
+        pc.localAddress = new com.limelight.nvstream.http.ComputerDetails.AddressTuple("192.168.4.20", 47989);
+        assertThrows(com.limelight.nvstream.wol.WakeOnLanSender.DisabledException.class,
+                () -> com.limelight.nvstream.wol.WakeOnLanSender.sendWolPacket(app, pc));
     }
 }

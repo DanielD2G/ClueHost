@@ -167,6 +167,11 @@ public class ShortcutTrampoline extends Activity {
         if (stopped || wakeEnded || isFinishing() || isDestroyed()) {
             return;
         }
+        if (!WakeOnLanSender.isEnabled(this)) {
+            wakeEnded = true;
+            fail(getString(R.string.wol_disabled));
+            return;
+        }
         if (waker == null) {
             waker = new HostWaker(new Handler(Looper.getMainLooper()), task -> new Thread(task, "Wake on LAN").start(),
                     host -> {

@@ -194,6 +194,7 @@ settings_fields!(
     bool roaming_metered,
     bool jumbo_frames,
     bool internet_play,
+    bool wake_on_lan,
     bool usb_forwarding,
     bool clipboard_sync,
     bool keyboard_follows_text_fields,

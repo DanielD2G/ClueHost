@@ -670,6 +670,24 @@ final class GameVideoOutput {
         }
         View root = game.findViewById(android.R.id.content);
         if (root != null) ViewCompat.requestApplyInsets(root);
+        updateHdrMaxBrightness();
+    }
+
+    /**
+     * Raises window brightness to maximum while an HDR stream is active in the foreground when
+     * {@code checkbox_hdr_max_brightness} is enabled, and restores system brightness otherwise.
+     */
+    void updateHdrMaxBrightness() {
+        android.view.Window window = getVideoWindow();
+        if (window == null || game.prefConfig == null) return;
+        boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && game.isInPictureInPictureMode();
+        boolean maximize = game.prefConfig.hdrMaxBrightness && game.streamHdr && game.foreground && !inPip;
+        float target = maximize ? 1.0f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        WindowManager.LayoutParams attrs = window.getAttributes();
+        if (attrs != null && attrs.screenBrightness != target) {
+            attrs.screenBrightness = target;
+            window.setAttributes(attrs);
+        }
     }
 
     /**

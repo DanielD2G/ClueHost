@@ -707,4 +707,9 @@
     <string name="webui_auth_title">Đăng nhập vào %1$s</string>
     <string name="webui_auth_user_hint">Tên người dùng</string>
     <string name="webui_auth_pass_hint">Mật khẩu</string>
+    <string name="title_hdr_max_brightness">Tối đa hóa độ sáng màn hình khi bật HDR</string>
+    <string name="summary_hdr_max_brightness">Tạm thời tăng độ sáng màn hình lên mức tối đa khi đang phát luồng HDR, sau đó khôi phục độ sáng bình thường khi chuyển sang SDR, tạm dừng hoặc thoát.</string>
+    <string name="title_wake_on_lan">Wake-on-LAN</string>
+    <string name="summary_wake_on_lan">Cho phép Nightjar gửi gói Wake-on-LAN để đánh thức PC đang ngủ. Tắt để chặn hoàn toàn mọi gói Wake-on-LAN.</string>
+    <string name="wol_disabled">Wake-on-LAN đang tắt trong Cài đặt</string>
 </resources>

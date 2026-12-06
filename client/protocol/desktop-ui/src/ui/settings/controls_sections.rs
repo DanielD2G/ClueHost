@@ -292,6 +292,9 @@ pub(super) fn draw_controls_sections(
     setting_row(ui, s, rows, &["internet_play"], "Play over the internet", "Connect to your PC from outside your home network without port forwarding. Connect once on your home network first.", |ui, s| {
         toggle(ui, &mut s.internet_play)
     });
+    setting_row(ui, s, rows, &["wake_on_lan"], "Wake-on-LAN", "Allows Nightjar to send Wake-on-LAN packets to wake sleeping PCs. Turn off to prevent all Wake-on-LAN packets.", |ui, s| {
+        toggle(ui, &mut s.wake_on_lan)
+    });
     setting_row(ui, s, rows, &["hide_connection_warnings"], "Hide connection warnings", "Hides in-stream poor connection banners once your network is already tuned.", |ui, s| {
         toggle(ui, &mut s.hide_connection_warnings)
     });

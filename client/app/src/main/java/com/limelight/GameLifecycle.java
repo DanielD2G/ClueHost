@@ -136,6 +136,7 @@ final class GameLifecycle {
             }
         }
         game.videoOutput.updateCompositorHeartbeat();
+        game.videoOutput.updateHdrMaxBrightness();
         game.overlays.updateHardwareMetricsPolling();
     }
 
@@ -359,6 +360,7 @@ final class GameLifecycle {
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) followFocusForAudio(true);
         game.videoOutput.updateCompositorHeartbeat();
+        game.videoOutput.updateHdrMaxBrightness();
         game.videoOutput.armHdrRecomposition();
         if (game.streamRecovery.resumeStoppedStreamIfNeeded()) {
             game.recoveryCancelledOnPause = false;
@@ -400,6 +402,7 @@ final class GameLifecycle {
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) followFocusForAudio(false);
         game.videoOutput.updateCompositorHeartbeat();
+        game.videoOutput.updateHdrMaxBrightness();
         game.recoveryCancelledOnPause = game.recoveryHandoffInProgress || game.pendingRecovery != null
                 || (game.streamRecovery.isRecoveryAttempt() && game.connecting);
         game.streamRecovery.cancelAutomaticRecovery();

@@ -2034,3 +2034,6 @@
 ["Apply", "Áp dụng"]
 ["Mute in background", "Tắt tiếng khi ở nền"]
 ["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Tắt tiếng luồng phát khi một ứng dụng hoặc cửa sổ khác ở phía trước; âm thanh trở lại khi bạn quay lại. Bật nếu bạn để luồng chạy trong khi làm việc khác."]
+["Allows Nightjar to send Wake-on-LAN packets to wake sleeping PCs. Turn off to prevent all Wake-on-LAN packets.", "Cho phép Nightjar gửi gói Wake-on-LAN để đánh thức PC đang ngủ. Tắt để chặn hoàn toàn mọi gói Wake-on-LAN."]
+["Wake-on-LAN is turned off in Settings.", "Wake-on-LAN đang tắt trong Cài đặt."]
+["Wake-on-LAN", "Wake-on-LAN"]

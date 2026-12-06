@@ -73,6 +73,7 @@ const HIDDEN: &[&str] = &[
     "network_grace_ms",
     "jumbo_frames",
     "internet_play",
+    "wake_on_lan",
     "hide_connection_warnings",
     "compact_overlay_device_info",
     "floating_stream_button",

@@ -194,6 +194,7 @@ final class StreamSettingsDisplayOptions {
             LimeLog.info("Excluding HDR toggle based on display capabilities");
             fragment.removeSetting("checkbox_enable_hdr");
             fragment.removeSetting(HdrFormatChoice.PREF_KEY);
+            fragment.removeSetting(PreferenceConfiguration.HDR_MAX_BRIGHTNESS_PREF_STRING);
         } else if (PreferenceConfiguration.isShieldAtvFirmwareWithBrokenHdr()) {
             LimeLog.info("Disabling HDR toggle on old broken SHIELD TV firmware");
             hdr.setEnabled(false);

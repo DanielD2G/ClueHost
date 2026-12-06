@@ -27,4 +27,11 @@
     <string name="hdr_calibration_fine_down_cd">Verringern</string>
     <string name="hdr_calibration_fine_up_cd">Erhöhen</string>
     <string name="hdr_calibration_coarse_up_cd">Stark erhöhen</string>
+    <string name="hdr_calibration_enter_values">Werte eingeben</string>
+    <string name="hdr_calibration_enter_values_title">Helligkeitswerte eingeben</string>
+    <string name="hdr_calibration_enter_min_label">Schwarzwert (0,000–0,500 Nits)</string>
+    <string name="hdr_calibration_enter_peak_label">Spitzenhelligkeit (200–4000 Nits)</string>
+    <string name="hdr_calibration_enter_fall_label">Vollbild-Dauerhelligkeit (100–2000 Nits)</string>
+    <string name="hdr_calibration_enter_apply">Anwenden</string>
+    <string name="hdr_calibration_enter_invalid">Gib gültige Helligkeitswerte in Nits ein.</string>
 </resources>

@@ -27,4 +27,11 @@
     <string name="hdr_calibration_fine_down_cd">Diminuir</string>
     <string name="hdr_calibration_fine_up_cd">Aumentar</string>
     <string name="hdr_calibration_coarse_up_cd">Aumentar bastante</string>
+    <string name="hdr_calibration_enter_values">Inserir valores</string>
+    <string name="hdr_calibration_enter_values_title">Inserir valores de luminância</string>
+    <string name="hdr_calibration_enter_min_label">Nível de preto (0,000–0,500 nits)</string>
+    <string name="hdr_calibration_enter_peak_label">Brilho máximo (200–4000 nits)</string>
+    <string name="hdr_calibration_enter_fall_label">Brilho contínuo em tela cheia (100–2000 nits)</string>
+    <string name="hdr_calibration_enter_apply">Aplicar</string>
+    <string name="hdr_calibration_enter_invalid">Insira valores de luminância válidos em nits.</string>
 </resources>

@@ -134,6 +134,13 @@ impl App {
             Command::ApprovePairing { host, request, name, pin } => self.hosts.approve_pairing(host, request, name, pin),
             Command::DenyPairing { host, request, name } => self.hosts.deny_pairing(host, request, name),
             Command::Wake(host) => {
+                if !self.launcher.settings.wake_on_lan {
+                    self.launcher.notify(
+                        tr("Could not wake the PC"),
+                        tr("Wake-on-LAN is turned off in Settings."),
+                    );
+                    return;
+                }
                 if self.waking.start(host, Instant::now()) {
                     let run = self.waking.current().map_or(0, |w| w.run);
                     match self.hosts.start_wake(host, run) {

@@ -707,4 +707,9 @@
     <string name="webui_auth_title">Se connecter à %1$s</string>
     <string name="webui_auth_user_hint">Nom d\'utilisateur</string>
     <string name="webui_auth_pass_hint">Mot de passe</string>
+    <string name="title_hdr_max_brightness">Maximiser la luminosité de l\'écran en HDR</string>
+    <string name="summary_hdr_max_brightness">Augmente temporairement la luminosité de l\'écran au maximum pendant un stream HDR actif, puis rétablit votre luminosité normale en SDR, en pause ou à la fermeture.</string>
+    <string name="title_wake_on_lan">Wake-on-LAN</string>
+    <string name="summary_wake_on_lan">Autorise Nightjar à envoyer des paquets Wake-on-LAN pour réveiller les PC en veille. Désactivez cette option pour bloquer tout paquet Wake-on-LAN.</string>
+    <string name="wol_disabled">Wake-on-LAN est désactivé dans les réglages</string>
 </resources>

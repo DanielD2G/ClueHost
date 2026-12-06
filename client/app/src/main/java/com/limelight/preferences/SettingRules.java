@@ -76,6 +76,7 @@ final class SettingRules {
                         context.getString(R.string.title_adaptive_quality_setting));
             }
             case HdrFormatChoice.PREF_KEY:
+            case PreferenceConfiguration.HDR_MAX_BRIGHTNESS_PREF_STRING:
                 return prefs.getBoolean("checkbox_enable_hdr", false) ? null :
                         context.getString(R.string.tag_unused_without, context.getString(R.string.title_enable_hdr));
             case "adaptive_quality_mode":

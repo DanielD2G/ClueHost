@@ -10,6 +10,7 @@ import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -17,6 +18,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -29,8 +32,11 @@ import androidx.core.view.WindowInsetsCompat;
 import com.limelight.preferences.StreamScreen;
 import com.limelight.ui.DpadEchoFilter;
 import com.limelight.ui.HdrCalibrationPatternView;
+import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.utils.HdrCalibrationStore;
 import com.limelight.utils.UiHelper;
+
+import java.util.Locale;
 
 public class HdrCalibrationActivity extends AppCompatActivity {
     private static final float STICK_THRESHOLD = 0.6f;
@@ -56,6 +62,7 @@ public class HdrCalibrationActivity extends AppCompatActivity {
     private Button btnCoarseUp;
     private Button btnBack;
     private Button btnReset;
+    private Button btnEnterValues;
     private Button btnClear;
     private Button btnNext;
 
@@ -105,6 +112,7 @@ public class HdrCalibrationActivity extends AppCompatActivity {
         btnCoarseUp = findViewById(R.id.hdr_cal_coarse_up);
         btnBack = findViewById(R.id.hdr_cal_back);
         btnReset = findViewById(R.id.hdr_cal_reset);
+        btnEnterValues = findViewById(R.id.hdr_cal_enter_values);
         btnClear = findViewById(R.id.hdr_cal_clear);
         btnNext = findViewById(R.id.hdr_cal_next);
 
@@ -136,6 +144,9 @@ public class HdrCalibrationActivity extends AppCompatActivity {
         btnCoarseUp.setOnClickListener(v -> stepValue(1, true));
         btnBack.setOnClickListener(v -> goBackOrCancel());
         btnReset.setOnClickListener(v -> resetCurrentStep());
+        btnEnterValues.setOnClickListener(v -> showNumericInputDialog());
+        valueReadout.setOnClickListener(v -> showNumericInputDialog());
+        summaryReadout.setOnClickListener(v -> showNumericInputDialog());
         btnClear.setOnClickListener(v -> clearSavedCalibration());
         btnNext.setOnClickListener(v -> goNextOrSave());
 
@@ -295,7 +306,7 @@ public class HdrCalibrationActivity extends AppCompatActivity {
         return focused == btnCoarseDown || focused == btnFineDown
                 || focused == btnFineUp || focused == btnCoarseUp
                 || focused == btnBack || focused == btnReset
-                || focused == btnClear || focused == btnNext;
+                || focused == btnEnterValues || focused == btnClear || focused == btnNext;
     }
 
     private boolean detectHdrDisplaySupport() {
@@ -348,6 +359,91 @@ public class HdrCalibrationActivity extends AppCompatActivity {
         volume = HdrCalibrationStore.Volume.DEFAULT;
         applyState(HdrCalibrationStore.pattern(currentStep, volume));
         Toast.makeText(this, R.string.hdr_calibration_cleared_toast, Toast.LENGTH_SHORT).show();
+    }
+
+    /** Parses direct numeric nits entries (accepting '.' or ','); returns null on invalid numbers. */
+    static HdrCalibrationStore.Volume parseNumericVolume(
+            String minText, String peakText, String fallText, HdrCalibrationStore.Volume fallback) {
+        HdrCalibrationStore.Volume base = fallback == null ? HdrCalibrationStore.Volume.DEFAULT : fallback;
+        Double minNits = parseNonNegative(minText, base.minNits());
+        Double peakNits = parseNonNegative(peakText, base.peakNits);
+        Double fallNits = parseNonNegative(fallText, base.maxFallNits);
+        if (minNits == null || peakNits == null || fallNits == null) {
+            return null;
+        }
+        int minMillinits = (int) Math.round(minNits * 1000.0);
+        int peak = (int) Math.round(peakNits);
+        int fall = (int) Math.round(fallNits);
+        return new HdrCalibrationStore.Volume(minMillinits, peak, fall);
+    }
+
+    private static Double parseNonNegative(String raw, double fallback) {
+        if (raw == null) return fallback;
+        String trimmed = raw.trim().replace(',', '.');
+        if (trimmed.isEmpty()) return fallback;
+        try {
+            double value = Double.parseDouble(trimmed);
+            if (!Double.isFinite(value) || value < 0.0) return null;
+            return value;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    boolean applyNumericValues(String minText, String peakText, String fallText) {
+        HdrCalibrationStore.Volume parsed = parseNumericVolume(minText, peakText, fallText, volume);
+        if (parsed == null) {
+            Toast.makeText(this, R.string.hdr_calibration_enter_invalid, Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        applyState(HdrCalibrationStore.pattern(currentStep, parsed));
+        return true;
+    }
+
+    void showNumericInputDialog() {
+        int padH = getResources().getDimensionPixelSize(R.dimen.space_l);
+        int padV = getResources().getDimensionPixelSize(R.dimen.space_s);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(padH, padV, padH, padV);
+
+        EditText minInput = addNumericField(container, R.string.hdr_calibration_enter_min_label,
+                String.format(Locale.US, "%.3f", volume.minNits()), true);
+        EditText peakInput = addNumericField(container, R.string.hdr_calibration_enter_peak_label,
+                Integer.toString(volume.peakNits), false);
+        EditText fallInput = addNumericField(container, R.string.hdr_calibration_enter_fall_label,
+                Integer.toString(volume.maxFallNits), false);
+
+        EditText initial = currentStep == HdrCalibrationStore.STEP_MIN_LUMINANCE ? minInput
+                : (currentStep == HdrCalibrationStore.STEP_PEAK_LUMINANCE ? peakInput : fallInput);
+        initial.requestFocus();
+        initial.selectAll();
+
+        new NavigationDialogBuilder(this)
+                .setTitle(R.string.hdr_calibration_enter_values_title)
+                .setView(container)
+                .setPositiveButton(R.string.hdr_calibration_enter_apply, (dialog, which) ->
+                        applyNumericValues(
+                                minInput.getText().toString(),
+                                peakInput.getText().toString(),
+                                fallInput.getText().toString()))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private EditText addNumericField(LinearLayout parent, int labelRes, String initialValue, boolean decimal) {
+        TextView label = new TextView(this);
+        label.setText(labelRes);
+        label.setPadding(0, getResources().getDimensionPixelSize(R.dimen.space_xs), 0, 0);
+        parent.addView(label);
+
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER
+                | (decimal ? InputType.TYPE_NUMBER_FLAG_DECIMAL : 0));
+        input.setSingleLine(true);
+        input.setText(initialValue);
+        parent.addView(input);
+        return input;
     }
 
     private void applyState(HdrCalibrationStore.PatternState next) {

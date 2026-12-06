@@ -707,4 +707,9 @@
     <string name="webui_auth_title">%1$s oturumu aç</string>
     <string name="webui_auth_user_hint">Kullanıcı adı</string>
     <string name="webui_auth_pass_hint">Parola</string>
+    <string name="title_hdr_max_brightness">HDR\'de ekran parlaklığını en üst düzeye çıkar</string>
+    <string name="summary_hdr_max_brightness">Etkin bir HDR akışı sırasında ekran parlaklığını geçici olarak en üst düzeye çıkarır; SDR\'ye geçildiğinde, duraklatıldığında veya çıkıldığında normal parlaklığı geri yükler.</string>
+    <string name="title_wake_on_lan">Wake-on-LAN</string>
+    <string name="summary_wake_on_lan">Nightjar\'ın uyuyan bilgisayarları uyandırmak için Wake-on-LAN paketleri göndermesine izin verir. Tüm Wake-on-LAN paketlerini engellemek için kapatın.</string>
+    <string name="wol_disabled">Wake-on-LAN Ayarlar\'da kapalı</string>
 </resources>

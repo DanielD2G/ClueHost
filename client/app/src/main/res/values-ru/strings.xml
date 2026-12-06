@@ -707,4 +707,9 @@
     <string name="webui_auth_title">Вход в %1$s</string>
     <string name="webui_auth_user_hint">Имя пользователя</string>
     <string name="webui_auth_pass_hint">Пароль</string>
+    <string name="title_hdr_max_brightness">Максимальная яркость экрана в HDR</string>
+    <string name="summary_hdr_max_brightness">Временно устанавливает максимальную яркость экрана во время активного HDR-потока и возвращает обычную яркость при переходе в SDR, паузе или выходе.</string>
+    <string name="title_wake_on_lan">Wake-on-LAN</string>
+    <string name="summary_wake_on_lan">Позволяет Nightjar отправлять пакеты Wake-on-LAN для пробуждения спящих ПК. Отключите, чтобы полностью запретить отправку пакетов Wake-on-LAN.</string>
+    <string name="wol_disabled">Wake-on-LAN отключён в настройках</string>
 </resources>

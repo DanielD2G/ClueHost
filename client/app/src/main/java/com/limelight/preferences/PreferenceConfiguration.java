@@ -98,6 +98,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     /** The on-screen controls add a Steam Controller's trackpads, back buttons and grip touch. */
     public boolean oscSteamControls;
     public boolean enableHdr;
+    /** Temporarily set the stream window to maximum screen brightness while streaming HDR. */
+    public boolean hdrMaxBrightness;
     /** Ask for 10-bit SDR when HDR is not streamed (see Sdr10Policy). Global only: not part of a PC's profile. */
     public boolean enableSdr10Bit;
     public boolean enablePip;
@@ -231,6 +233,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean jumboFrames;
     /** Play over the internet: a punched path to a PC that offers it, after every direct path. */
     public boolean internetPlay;
+    /** Whether Nightjar is allowed to send Wake-on-LAN magic packets. */
+    public boolean wakeOnLan = true;
     public boolean virtualDisplay, enableYuv444, vrr;
     public boolean contentRateFrameRate;
     public int virtualDisplayScale;

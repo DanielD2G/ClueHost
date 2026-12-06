@@ -2034,3 +2034,6 @@
 ["Apply", "Uygula"]
 ["Mute in background", "Arka planda sessize al"]
 ["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Başka bir uygulama veya pencere öndeyken akışın sesini kapatır; geri döndüğünüzde ses geri gelir. Akış açıkken başka bir şeyle uğraşıyorsanız açın."]
+["Allows Nightjar to send Wake-on-LAN packets to wake sleeping PCs. Turn off to prevent all Wake-on-LAN packets.", "Nightjar'ın uyuyan bilgisayarları uyandırmak için Wake-on-LAN paketleri göndermesine izin verir. Tüm Wake-on-LAN paketlerini engellemek için kapatın."]
+["Wake-on-LAN is turned off in Settings.", "Wake-on-LAN Ayarlar'da kapalı."]
+["Wake-on-LAN", "Wake-on-LAN"]

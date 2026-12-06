@@ -707,4 +707,9 @@
     <string name="webui_auth_title">%1$s にサインイン</string>
     <string name="webui_auth_user_hint">ユーザー名</string>
     <string name="webui_auth_pass_hint">パスワード</string>
+    <string name="title_hdr_max_brightness">HDR 時に画面の明るさを最大にする</string>
+    <string name="summary_hdr_max_brightness">HDR ストリーム再生中のみ画面の明るさを一時的に最大にし、SDR 切り替え・一時停止・終了時に元の明るさへ戻します。</string>
+    <string name="title_wake_on_lan">Wake-on-LAN</string>
+    <string name="summary_wake_on_lan">Nightjar がスリープ中の PC を起動するために Wake-on-LAN パケットを送信できるようにします。オフにするとすべての Wake-on-LAN パケットを送信しません。</string>
+    <string name="wol_disabled">設定で Wake-on-LAN がオフになっています</string>
 </resources>

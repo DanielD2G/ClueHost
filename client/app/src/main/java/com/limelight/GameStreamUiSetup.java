@@ -349,6 +349,7 @@ final class GameStreamUiSetup {
             if (refusal != HdrPolicy.Refusal.NONE) { willStreamHdr = false; game.overlays.refuseHdr(refusal); }
         }
         game.streamHdr = willStreamHdr;
+        game.videoOutput.updateHdrMaxBrightness();
 
         if (mediaStream && game.prefConfig.pyroWaveUnavailable) {
             game.messages.notice(game.getIntent().getStringExtra(Game.EXTRA_PC_UUID),

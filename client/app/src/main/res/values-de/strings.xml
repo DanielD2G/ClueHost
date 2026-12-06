@@ -707,4 +707,9 @@
     <string name="webui_auth_title">Bei %1$s anmelden</string>
     <string name="webui_auth_user_hint">Benutzername</string>
     <string name="webui_auth_pass_hint">Passwort</string>
+    <string name="title_hdr_max_brightness">Bildschirmhelligkeit bei HDR maximieren</string>
+    <string name="summary_hdr_max_brightness">Erhöht die Bildschirmhelligkeit während eines aktiven HDR-Streams vorübergehend auf das Maximum und stellt sie bei SDR, Pause oder Beenden wieder her.</string>
+    <string name="title_wake_on_lan">Wake-on-LAN</string>
+    <string name="summary_wake_on_lan">Erlaubt Nightjar, Wake-on-LAN-Pakete zum Aufwecken ruhender PCs zu senden. Ausschalten, um alle Wake-on-LAN-Pakete zu verhindern.</string>
+    <string name="wol_disabled">Wake-on-LAN ist in den Einstellungen deaktiviert</string>
 </resources>

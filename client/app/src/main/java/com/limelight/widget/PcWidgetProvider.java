@@ -306,6 +306,10 @@ public class PcWidgetProvider extends AppWidgetProvider {
                     showToast(appContext, appContext.getString(R.string.scut_pc_gone));
                     return;
                 }
+                if (!WakeOnLanSender.isEnabled(appContext)) {
+                    showToast(appContext, appContext.getString(R.string.wol_disabled));
+                    return;
+                }
                 if (!WakeTargets.hasMac(appContext, computer)) {
                     showToast(appContext, appContext.getString(R.string.wol_fail));
                     return;

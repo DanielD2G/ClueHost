@@ -1007,6 +1007,12 @@ type = "String"
 value = "checkbox_enable_hdr"
 
 [[android_const]]
+name = "HDR_MAX_BRIGHTNESS_PREF_STRING"
+vis = "package"
+type = "String"
+value = "checkbox_hdr_max_brightness"
+
+[[android_const]]
 name = "THERMAL_PROTECTION_PREF_STRING"
 vis = "package"
 type = "String"
@@ -1527,6 +1533,12 @@ name = "INTERNET_PLAY_PREF_STRING"
 vis = "public"
 type = "String"
 value = "checkbox_internet_play"
+
+[[android_const]]
+name = "WAKE_ON_LAN_PREF_STRING"
+vis = "public"
+type = "String"
+value = "checkbox_wake_on_lan"
 
 [[android_const]]
 name = "VIRTUAL_DISPLAY_PREF_STRING"
@@ -2156,6 +2168,15 @@ tier = "more"
 kind = "action"
 scope = "global"
 advice = "Opens an interactive 3-step HDR display calibration tool (minimum luminance / black floor, 10% window peak brightness, and full-frame sustained luminance). Saves the measured luminance volume per display and sends it to hosts that advertise `HdrCalibrationVersion` (Rubylight 7.4+) to configure virtual display HDR metadata and tone mapping."
+
+[[android_setting]]
+key = "checkbox_hdr_max_brightness"
+category = "category_basic_settings"
+tier = "more"
+kind = "bool"
+xml_default = "false"
+scope = "global"
+advice = "Off by default. Temporarily sets the stream window to maximum screen brightness while an HDR stream is active in the foreground so panels that scale HDR headroom with the system brightness slider reach their full peak luminance, then restores your normal brightness on SDR, pause, picture-in-picture, or exit."
 
 [[android_setting]]
 key = "more_video"
@@ -3536,6 +3557,16 @@ desktop_key = "internet_play"
 advice = "On by default. Away from home, Nightjar reaches a PC that offers Play over the internet (Rubylight with the option on) without port forwarding: it tries the local network, then the PC's IPv6 address, then a forwarded port, and only then a direct internet path that both sides punch through their routers, found through a public peer-to-peer directory that holds only encrypted notes (see Privacy). Connect once on the PC's network so it can give this device its key. At home nothing changes: the local network answers first. The host list shows the path in use. Turn it off to never look up or punch a path."
 
 [[android_setting]]
+key = "checkbox_wake_on_lan"
+category = "category_streaming_connection"
+tier = "more"
+kind = "bool"
+xml_default = "true"
+scope = "global"
+desktop_key = "wake_on_lan"
+advice = "On by default. Turn it off to prevent Nightjar from sending any Wake-on-LAN magic packets (manual wake actions, shortcuts, widgets, or launching an offline PC)."
+
+[[android_setting]]
 key = "checkbox_disable_warnings"
 category = "category_streaming_connection"
 tier = "more"
@@ -4542,6 +4573,14 @@ default_expr = "true"
 scope = "global"
 override_allowed = false
 android_key = "checkbox_internet_play"
+
+[[desktop_setting]]
+key = "wake_on_lan"
+rust_type = "bool"
+default_expr = "true"
+scope = "global"
+override_allowed = false
+android_key = "checkbox_wake_on_lan"
 
 [[desktop_setting]]
 key = "usb_forwarding"

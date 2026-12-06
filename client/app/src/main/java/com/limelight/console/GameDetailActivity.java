@@ -468,6 +468,10 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
             scheduleReload();
             return;
         }
+        if (!WakeOnLanSender.isEnabled(this)) {
+            openPlay.wakeFailed(R.string.wol_disabled, null);
+            return;
+        }
         if (!HostWaker.canWake(this, computer)) {
             openPlay.wakeFailed(R.string.wol_no_mac, null);
             return;
