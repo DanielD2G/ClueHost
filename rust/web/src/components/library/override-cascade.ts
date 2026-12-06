@@ -51,6 +51,18 @@ export const CASCADE_GROUPS: readonly CascadeGroup[] = [
     ],
   },
   {
+    id: 'hdr',
+    title: 'HDR and RTX HDR',
+    keys: [
+      'hdr_peak_brightness',
+      'rtx_hdr',
+      'rtx_hdr_sdr_brightness',
+      'rtx_hdr_contrast',
+      'rtx_hdr_saturation',
+      'rtx_hdr_middle_gray',
+    ],
+  },
+  {
     id: 'stream',
     title: 'Stream and codec',
     keys: [
