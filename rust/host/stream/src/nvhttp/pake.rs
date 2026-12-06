@@ -594,7 +594,10 @@ mod tests {
         let started: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let session_id = started["session_id"].as_str().unwrap().to_owned();
         let host_msg = hex::decode(started["host_msg_hex"].as_str().unwrap()).unwrap();
-        let host_confirm = hex::decode(started["host_confirm_hex"].as_str().unwrap()).unwrap();
+        let host_confirm: [u8; 32] = hex::decode(started["host_confirm_hex"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
         let client_confirm = client_pake.finish(&host_msg, &host_confirm).unwrap();
 
         let finish_resp = pake_finish(

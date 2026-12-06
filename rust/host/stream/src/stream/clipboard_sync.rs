@@ -117,6 +117,30 @@ pub(crate) enum Item {
     Files(FileOffer),
 }
 
+#[cfg(test)]
+impl Item {
+    fn frame(self, token: u32) -> Frame {
+        let (kind, payload) = match self {
+            Item::Text(text) => (KIND_TEXT, text.into_bytes()),
+            Item::Png(png) => (KIND_PNG, png),
+            Item::TextAndPng { png, .. } => (KIND_PNG, png),
+            Item::BlobRef { reference, .. } => (
+                KIND_REF,
+                reference.encode_json().unwrap_or_default().into_bytes(),
+            ),
+            Item::Files(offer) => (
+                KIND_FILES,
+                offer.encode_json().unwrap_or_default().into_bytes(),
+            ),
+        };
+        Frame {
+            kind,
+            token,
+            payload,
+        }
+    }
+}
+
 /// Why a frame from the device was not put on the clipboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
@@ -644,7 +668,7 @@ struct Watch<C> {
 }
 
 impl<C: Clipboard> Watch<C> {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn new(clipboard: C, allowed: Allowed) -> Self {
         Self::for_device(
             clipboard,
@@ -917,7 +941,7 @@ impl<C: Clipboard> Watch<C> {
         Ok(frames)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn poll(&mut self) -> Result<Option<Frame>> {
         Ok(self.poll_frames()?.into_iter().next())
     }
