@@ -2032,3 +2032,5 @@
 ["Enter value", "Wert eingeben"]
 ["Range: {}", "Bereich: {}"]
 ["Apply", "Anwenden"]
+["Mute in background", "Im Hintergrund stummschalten"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Schaltet den Stream-Ton stumm, solange eine andere App oder ein anderes Fenster im Vordergrund ist; der Ton kehrt zurück, sobald du zurückwechselst. Schalte es ein, wenn ein Stream weiterläuft, während du etwas anderes machst."]

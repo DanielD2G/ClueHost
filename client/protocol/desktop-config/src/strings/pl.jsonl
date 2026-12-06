@@ -2032,3 +2032,5 @@
 ["Enter value", "Wprowadź wartość"]
 ["Range: {}", "Zakres: {}"]
 ["Apply", "Zastosuj"]
+["Mute in background", "Wycisz w tle"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Wycisza strumień, gdy na pierwszym planie jest inna aplikacja lub okno; dźwięk wraca po powrocie. Włącz, jeśli zostawiasz działający strumień i robisz coś innego."]

@@ -2032,3 +2032,5 @@
 ["Enter value", "Введите значение"]
 ["Range: {}", "Диапазон: {}"]
 ["Apply", "Применить"]
+["Mute in background", "Без звука в фоне"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Выключает звук потока, пока на переднем плане другое приложение или окно; звук возвращается, когда вы вернётесь. Включите, если оставляете поток работать, пока заняты другим."]

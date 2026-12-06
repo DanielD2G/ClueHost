@@ -27,6 +27,8 @@ final class GameLifecycle {
     private final Game game;
     private boolean restoreInputOnResume;
     private boolean wasInPictureInPicture;
+    // What followFocusForAudio last told the engine, for tests and the log.
+    private boolean backgroundMuted;
 
     GameLifecycle(Game game) {
         this.game = game;
@@ -226,6 +228,22 @@ final class GameLifecycle {
         }
     }
 
+    /**
+     * Mute in background: the stream's sound plays as silence while another app is in front (split screen, a
+     * freeform window, picture-in-picture or another app over it) and comes back when the stream is in front
+     * again. In front is the top resumed activity on Android 10+, where every visible activity is resumed, and
+     * the resumed one before. Dialogs, the Control Center and the notification shade leave the stream in front.
+     */
+    void followFocusForAudio(boolean inFront) {
+        boolean muted = !inFront && game.prefConfig != null && game.prefConfig.muteOnFocusLoss;
+        // Every screen sets it whenever it gains or loses the front: a stream screen that takes over from another
+        // (a recovery hand-off) never trusts an older screen to have cleared it.
+        if (!com.limelight.nvstream.jni.NightjarJni.isAvailable()) return;
+        if (muted != backgroundMuted) LimeLog.info("Mute in background: " + (muted ? "silenced" : "sound back"));
+        backgroundMuted = muted;
+        com.limelight.nvstream.jni.NightjarJni.setBackgroundAudioMuted(muted);
+    }
+
     void onMultiWindowModeChanged(boolean isInMultiWindowMode) {
         reapplySystemKeys();
         game.videoOutput.configureStreamWindow();
@@ -251,6 +269,7 @@ final class GameLifecycle {
     }
 
     void onDestroy() {
+        followFocusForAudio(true);
         DualScreen.end(game);
         game.safeArea.detach();
         if (game.nativeMenuThread != null) game.nativeMenuThread.shutdownNow();
@@ -338,6 +357,7 @@ final class GameLifecycle {
         if (game.audioHapticsEngine != null) {
             game.audioHapticsEngine.setPaused(false);
         }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) followFocusForAudio(true);
         game.videoOutput.updateCompositorHeartbeat();
         game.videoOutput.armHdrRecomposition();
         if (game.streamRecovery.resumeStoppedStreamIfNeeded()) {
@@ -378,6 +398,7 @@ final class GameLifecycle {
         if (game.audioHapticsEngine != null) {
             game.audioHapticsEngine.setPaused(true);
         }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) followFocusForAudio(false);
         game.videoOutput.updateCompositorHeartbeat();
         game.recoveryCancelledOnPause = game.recoveryHandoffInProgress || game.pendingRecovery != null
                 || (game.streamRecovery.isRecoveryAttempt() && game.connecting);

@@ -2032,3 +2032,5 @@
 ["Enter value", "Введіть значення"]
 ["Range: {}", "Діапазон: {}"]
 ["Apply", "Застосувати"]
+["Mute in background", "Без звуку у фоні"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Вимикає звук потоку, поки на передньому плані інший застосунок або вікно; звук повертається, щойно ви повернетеся. Увімкніть, якщо залишаєте потік працювати, поки робите щось інше."]

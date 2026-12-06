@@ -2032,3 +2032,5 @@
 ["Enter value", "値を入力"]
 ["Range: {}", "範囲: {}"]
 ["Apply", "適用"]
+["Mute in background", "バックグラウンドでミュート"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "別のアプリやウィンドウが前面にある間はストリームの音を消し、戻るとすぐに音が戻ります。ストリームを流したまま別の作業をするときにオンにします。"]

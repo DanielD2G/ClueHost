@@ -2032,3 +2032,5 @@
 ["Enter value", "Inserir valor"]
 ["Range: {}", "Intervalo: {}"]
 ["Apply", "Aplicar"]
+["Mute in background", "Silenciar em segundo plano"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Silencia a transmissão enquanto outro app ou janela está em primeiro plano; o som volta quando você retorna. Ative se você deixa uma transmissão rodando enquanto faz outra coisa."]
