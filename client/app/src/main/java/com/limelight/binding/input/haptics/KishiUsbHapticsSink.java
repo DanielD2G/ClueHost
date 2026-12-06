@@ -15,6 +15,8 @@ import com.limelight.LimeLog;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
@@ -75,6 +77,7 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
     private volatile Runnable failureListener;
 
     private final Thread worker;
+    private final CountDownLatch shutdownLatch = new CountDownLatch(1);
     private Thread testThread;
 
     private KishiUsbHapticsSink(
@@ -402,7 +405,9 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
                 nextDeadlineNs += PACKET_PERIOD_NS;
             }
         } finally {
-            if (motorsEnabled && operational) {
+            // Clear interrupt status from stop()/stopAsync() so clean motor-off transfers run reliably.
+            Thread.interrupted();
+            if (shouldDisableMotorsOnShutdown(motorsEnabled, failed)) {
                 sendPacket(usbRequest, txBuf, silence);
                 setMotorsEnabled(connection, hapticsInterface.getId(), false);
             }
@@ -410,6 +415,7 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
             updateTesting(false);
             usbRequest.close();
             releaseQuietly(connection, hapticsInterface);
+            shutdownLatch.countDown();
             if (failed && !stopped) {
                 Runnable onFail = failureListener;
                 if (onFail != null) {
@@ -417,6 +423,15 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
                 }
             }
         }
+    }
+
+    /**
+     * Returns whether the output worker's {@code finally} block should send a silence packet and
+     * disable Kishi motors. True whenever motors were armed and the USB transport did not fail,
+     * including during a clean {@link #stop()} where {@code operational} has already been cleared.
+     */
+    static boolean shouldDisableMotorsOnShutdown(boolean motorsEnabled, boolean failed) {
+        return motorsEnabled && !failed;
     }
 
     private boolean sendPacket(UsbRequest request, ByteBuffer txBuf, byte[] packet) {
@@ -497,8 +512,8 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
         }
     }
 
-    @Override
-    public void stop() {
+    /** Signals the output worker to shut down and release interface 3 without blocking the caller. */
+    public void stopAsync() {
         cancelTest();
         synchronized (queueLock) {
             if (stopped) {
@@ -511,12 +526,24 @@ public final class KishiUsbHapticsSink implements WaveformHapticsSink {
         }
         worker.interrupt();
         LockSupport.unpark(worker);
-        if (Thread.currentThread() != worker) {
-            try {
-                worker.join(300);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+    }
+
+    /** Waits boundedly off the worker thread for interface 3 release and connection close. */
+    public boolean awaitShutdown(long timeoutMs) {
+        if (Thread.currentThread() == worker) {
+            return shutdownLatch.getCount() == 0;
         }
+        try {
+            return shutdownLatch.await(Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return shutdownLatch.getCount() == 0;
+        }
+    }
+
+    @Override
+    public void stop() {
+        stopAsync();
+        awaitShutdown(300L);
     }
 }

@@ -545,7 +545,8 @@ final class GameStreamUiSetup {
             game.usbWaveformCompanion = new com.limelight.binding.input.haptics.UsbWaveformCompanion(
                     game,
                     game.controllerHandler,
-                    dev -> game.usbForwarding != null && game.usbForwarding.isForwarded(dev));
+                    dev -> (game.usbForwarding != null && game.usbForwarding.isForwarded(dev))
+                            || com.limelight.binding.usb.UsbForwarding.isForwardingDevice(dev));
             game.usbWaveformCompanion.start();
             if (mediaStream && !game.prefConfig.muteAudio) {
                 game.audioHapticsEngine = new com.limelight.binding.audio.AudioHapticsEngine(

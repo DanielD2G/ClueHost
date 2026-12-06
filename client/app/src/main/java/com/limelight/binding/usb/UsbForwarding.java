@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat;
 import com.limelight.LimeLog;
 import com.limelight.R;
 import com.limelight.binding.input.driver.UsbDriverService;
+import com.limelight.binding.input.haptics.UsbWaveformCompanion;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
@@ -146,7 +147,10 @@ public final class UsbForwarding {
     private final Opener opener;
     private final ExecutorService worker;
     private final Messages messages;
-    private DeviceReleaser deviceReleaser = UsbDriverService::releaseActiveDevice;
+    private DeviceReleaser deviceReleaser = device -> {
+        UsbDriverService.releaseActiveDevice(device);
+        UsbWaveformCompanion.releaseActiveDevice(device);
+    };
     long releaseWaitMs = 4000L;
     private final Handler main = new Handler(Looper.getMainLooper());
     // By usbfs path, while it is forwarded or being attached.
@@ -172,6 +176,7 @@ public final class UsbForwarding {
                     open(device);
                 } else {
                     UsbDriverService.onForwardingEnded(device);
+                    UsbWaveformCompanion.onForwardingEnded(device);
                     say(R.string.usb_forwarding_permission_denied, name(device));
                 }
             }
@@ -383,6 +388,7 @@ public final class UsbForwarding {
             // Samsung Knox policies throw this instead of denying.
             asking.remove(device.getDeviceName());
             UsbDriverService.onForwardingEnded(device);
+            UsbWaveformCompanion.onForwardingEnded(device);
             LimeLog.severe("USB: no permission request for " + device.getDeviceName() + ": " + e);
             messages.show(context.getText(R.string.error_usb_prohibited));
         }
@@ -404,6 +410,7 @@ public final class UsbForwarding {
         asking.clear();
         if (activeInstances.isEmpty()) {
             UsbDriverService.clearForwardingHolds();
+            UsbWaveformCompanion.clearForwardingHolds();
         }
         // An attach still on its way finds its entry gone, detaches what it attached and closes. The detaches
         // queued above still run: the stream's stop waits for them (awaitDetaches) before the connection ends.
@@ -464,8 +471,10 @@ public final class UsbForwarding {
         long waitMs = releaseWaitMs;
         worker.execute(() -> {
             // Wait off the main thread for any in-process USB input driver (e.g. Steam Controller 2026)
-            // to finish releasing its interfaces BEFORE opening the usbfs file descriptor (nightjar#242).
-            if (!UsbDriverService.awaitDeviceRelease(device, waitMs)) {
+            // and any output-only waveform companion (e.g. Razer Kishi interface 3) to finish releasing
+            // their interfaces BEFORE opening the usbfs file descriptor (nightjar#242).
+            if (!UsbDriverService.awaitDeviceRelease(device, waitMs)
+                    || !UsbWaveformCompanion.awaitDeviceRelease(device, waitMs)) {
                 LimeLog.warning("USB: timed out waiting for driver release on " + path);
                 main.post(() -> attached(path, entry, MoonBridge.USB_BUSY, false));
                 return;
@@ -525,6 +534,7 @@ public final class UsbForwarding {
         Forwarded entry = forwarded.get(path);
         if (entry == null) {
             UsbDriverService.onForwardingEnded(device);
+            UsbWaveformCompanion.onForwardingEnded(device);
             return;
         }
         if (entry.requestId != PENDING) detach(entry.requestId, null);
@@ -575,6 +585,7 @@ public final class UsbForwarding {
         Connection conn = entry.connection;
         if (!entry.attaching && conn != null) conn.close();
         UsbDriverService.onForwardingEnded(entry.device);
+        UsbWaveformCompanion.onForwardingEnded(entry.device);
     }
 
     private String reasonText(String reason) {
