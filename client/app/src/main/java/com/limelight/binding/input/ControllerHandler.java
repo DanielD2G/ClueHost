@@ -681,7 +681,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public boolean external, reservedControllerNumber;
         public float leftStickDeadzoneRadius, rightStickDeadzoneRadius, stickOuterDeadzone, triggerDeadzone;
         public volatile boolean assignedControllerNumber;
-        public short controllerNumber;
+        public volatile short controllerNumber;
         public ControllerAxisMap axisMap = new ControllerAxisMap();
         public final ControllerAxisMap.Report mappedReport = new ControllerAxisMap.Report();
         public GamepadStickCalibration stickCalibration = GamepadStickCalibration.IDENTITY;

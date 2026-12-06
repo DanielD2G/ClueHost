@@ -11,6 +11,8 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.preference.PreferenceManager;
 
+import com.limelight.binding.input.GamepadStickCalibration;
+
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -20,8 +22,10 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -388,5 +392,38 @@ public class ClientBackupTest {
         autoMgr.setAutoSyncEnabled(false);
         assertTrue(cleared.get());
         assertFalse(autoMgr.getFolderSyncState().autoSyncEnabled);
+    }
+
+    @Test
+    public void stickCalibrationStoreIsIncludedInBackupAndRestore() throws Exception {
+        assertTrue(ClientBackupManager.PROFILE_STORES.contains(GamepadStickCalibration.PREFS_NAME));
+        SharedPreferences stickPrefs = context.getSharedPreferences(
+                GamepadStickCalibration.PREFS_NAME, Context.MODE_PRIVATE);
+        stickPrefs.edit().putString("vid:054c:pid:0ce6", "{\"lx\":0.02}").commit();
+
+        String encrypted = manager.exportEncrypted("stick-pass".toCharArray(), false, FAST_TEST_ITERATIONS);
+        stickPrefs.edit().clear().commit();
+        assertNull(stickPrefs.getString("vid:054c:pid:0ce6", null));
+
+        ClientBackupManager.RestoreResult res = manager.restoreEncrypted(
+                encrypted, "stick-pass".toCharArray(), false);
+        assertEquals(1, res.profilesApplied);
+        assertEquals("{\"lx\":0.02}", stickPrefs.getString("vid:054c:pid:0ce6", null));
+    }
+
+    @Test
+    public void readUtf8BoundedEnforcesMaximumBackupSize() throws Exception {
+        byte[] ok = new byte[128];
+        Arrays.fill(ok, (byte) 'a');
+        assertEquals(128, ClientBackupManager.readUtf8Bounded(new ByteArrayInputStream(ok), 128).length());
+
+        byte[] tooBig = new byte[129];
+        Arrays.fill(tooBig, (byte) 'b');
+        try {
+            ClientBackupManager.readUtf8Bounded(new ByteArrayInputStream(tooBig), 128);
+            fail("Expected IOException when backup stream exceeds max size");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("128"));
+        }
     }
 }

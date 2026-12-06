@@ -15,13 +15,17 @@ import android.os.Looper;
 import com.limelight.LimeLog;
 import com.limelight.binding.input.ControllerHandler;
 import com.limelight.binding.input.driver.DualSenseController;
+import com.limelight.binding.input.driver.UsbDriverService;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.function.Predicate;
 
 /**
@@ -37,6 +41,9 @@ public final class UsbWaveformCompanion {
     private static final String ACTION_WAVEFORM_USB_PERMISSION =
             "com.limelight.WAVEFORM_HAPTICS_USB_PERMISSION";
 
+    private static final CopyOnWriteArraySet<UsbWaveformCompanion> activeInstances =
+            new CopyOnWriteArraySet<>();
+
     private final Context appContext;
     private final UsbManager usbManager;
     private final InputManager inputManager;
@@ -48,6 +55,8 @@ public final class UsbWaveformCompanion {
 
     private final Map<String, UsbDevice> discoveredDevices = new HashMap<>();
     private final Map<String, CompanionBinding> activeCompanions = new HashMap<>();
+    private final Map<String, KishiUsbHapticsSink> stoppingCompanions = new ConcurrentHashMap<>();
+    private final Set<String> forwardedDeviceKeys = Collections.synchronizedSet(new HashSet<>());
     private final Map<String, Long> routeTokens = new HashMap<>();
 
     private volatile Runnable onRoutesChanged;
@@ -73,9 +82,23 @@ public final class UsbWaveformCompanion {
                 return;
             }
             String action = intent.getAction();
-            if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)
-                    || UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)
-                    || ACTION_WAVEFORM_USB_PERMISSION.equals(action)) {
+            if (ACTION_WAVEFORM_USB_PERMISSION.equals(action)) {
+                UsbDevice dev = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                if (granted && dev != null && DualSenseController.canClaimDevice(dev)) {
+                    // Hand off newly permitted DualSense to UsbDriverService so it opens
+                    // DualSenseController with waveform haptics instead of remaining INITIALIZING.
+                    UsbDriverService.claimDualSenseForWaveform(dev);
+                }
+                refresh();
+            } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)
+                    || UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                    UsbDevice dev = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                    if (dev != null && dev.getDeviceName() != null) {
+                        forwardedDeviceKeys.remove(dev.getDeviceName());
+                    }
+                }
                 refresh();
             }
         }
@@ -141,6 +164,7 @@ public final class UsbWaveformCompanion {
             return;
         }
         started = true;
+        activeInstances.add(this);
         IntentFilter filter = new IntentFilter();
         filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
         filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
@@ -169,6 +193,8 @@ public final class UsbWaveformCompanion {
             return;
         }
         stopped = true;
+        activeInstances.remove(this);
+        forwardedDeviceKeys.clear();
         if (controllerHandler != null) {
             controllerHandler.setSlotTopologyListener(null);
         }
@@ -201,9 +227,106 @@ public final class UsbWaveformCompanion {
             }
         }
         activeCompanions.clear();
+        stoppingCompanions.clear();
         discoveredDevices.clear();
         routeTokens.clear();
         catalog.clear();
+    }
+
+    /**
+     * Releases any active Kishi interface-3 companion for {@code device} across all active
+     * in-process instances and holds it unclaimed while USB forwarding owns the device.
+     */
+    public static void releaseActiveDevice(UsbDevice device) {
+        if (device == null) {
+            return;
+        }
+        for (UsbWaveformCompanion companion : activeInstances) {
+            companion.releaseDeviceForForwarding(device);
+        }
+    }
+
+    /**
+     * Waits boundedly off the main thread for any tearing-down Kishi interface-3 companion on
+     * {@code device} to finish {@code releaseInterface} and {@code close} before usbfs attach.
+     */
+    public static boolean awaitDeviceRelease(UsbDevice device, long timeoutMs) {
+        if (device == null) {
+            return true;
+        }
+        boolean allReleased = true;
+        for (UsbWaveformCompanion companion : activeInstances) {
+            if (!companion.awaitDeviceReleaseLocal(device, timeoutMs)) {
+                allReleased = false;
+            }
+        }
+        return allReleased;
+    }
+
+    /** Clears forwarding holds for {@code device} and refreshes routes if still attached. */
+    public static void onForwardingEnded(UsbDevice device) {
+        if (device == null || device.getDeviceName() == null) {
+            return;
+        }
+        String key = device.getDeviceName();
+        for (UsbWaveformCompanion companion : activeInstances) {
+            if (companion.forwardedDeviceKeys.remove(key)) {
+                companion.mainHandler.post(companion::refresh);
+            }
+        }
+    }
+
+    /** Clears all forwarding holds across active instances and refreshes attached devices. */
+    public static void clearForwardingHolds() {
+        for (UsbWaveformCompanion companion : activeInstances) {
+            boolean cleared;
+            synchronized (companion.forwardedDeviceKeys) {
+                cleared = !companion.forwardedDeviceKeys.isEmpty();
+                companion.forwardedDeviceKeys.clear();
+            }
+            if (cleared) {
+                companion.mainHandler.post(companion::refresh);
+            }
+        }
+    }
+
+    synchronized void releaseDeviceForForwarding(UsbDevice device) {
+        if (stopped || device == null || device.getDeviceName() == null) {
+            return;
+        }
+        String key = device.getDeviceName();
+        forwardedDeviceKeys.add(key);
+        CompanionBinding binding = activeCompanions.remove(key);
+        if (binding != null) {
+            binding.sink.setOnFailure(null);
+            binding.sink.setOnTestStateChanged(null);
+            binding.sink.setOnPlaybackChanged(null);
+            controllerHandler.unregisterCompanionWaveformSink(binding.playerSlot, binding.sink);
+            controllerHandler.setHardwareWaveformActive(binding.playerSlot, false);
+            stoppingCompanions.put(key, binding.sink);
+            binding.sink.stopAsync();
+            catalog.updateAvailability(
+                    key, binding.token, WaveformBackendRegistry.Availability.BUSY,
+                    binding.playerSlot, false, false);
+            catalog.updateActivity(key, binding.token, false, false);
+            notifyChanged();
+        }
+    }
+
+    boolean awaitDeviceReleaseLocal(UsbDevice device, long timeoutMs) {
+        if (device == null || device.getDeviceName() == null) {
+            return true;
+        }
+        String key = device.getDeviceName();
+        KishiUsbHapticsSink stopping = stoppingCompanions.get(key);
+        if (stopping == null) {
+            return true;
+        }
+        boolean finished = stopping.awaitShutdown(timeoutMs);
+        if (finished) {
+            stoppingCompanions.remove(key, stopping);
+        }
+        return finished;
     }
 
     /** Re-scans attached USB devices and updates passive route snapshots and Kishi companions. */
@@ -237,7 +360,7 @@ public final class UsbWaveformCompanion {
             seenKeys.add(key);
             discoveredDevices.put(key, dev);
 
-            boolean forwarded = isForwarded.test(dev);
+            boolean forwarded = forwardedDeviceKeys.contains(key) || isForwarded.test(dev);
             if (WaveformBackendRegistry.PROFILE_DUALSENSE_USB.equals(candidate.capability.profileId)) {
                 updateDualSenseRouteLocked(dev, candidate, forwarded, activeDualSenses.get(key), dualSenseSlots.get(key));
             } else if (WaveformBackendRegistry.PROFILE_RAZER_KISHI_USB.equals(candidate.capability.profileId)) {
@@ -507,6 +630,9 @@ public final class UsbWaveformCompanion {
             return false;
         }
         if (usbManager.hasPermission(dev)) {
+            if (DualSenseController.canClaimDevice(dev)) {
+                UsbDriverService.claimDualSenseForWaveform(dev);
+            }
             refresh();
             return true;
         }

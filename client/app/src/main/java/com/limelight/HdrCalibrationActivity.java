@@ -7,6 +7,7 @@ package com.limelight;
 
 import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Display;
@@ -107,21 +108,7 @@ public class HdrCalibrationActivity extends AppCompatActivity {
         btnClear = findViewById(R.id.hdr_cal_clear);
         btnNext = findViewById(R.id.hdr_cal_next);
 
-        StreamScreen screen = StreamScreen.of(this);
-        displayId = screen != null ? screen.id : StreamScreen.BUILT_IN;
-        displayLabel = screen != null ? screen.label(this) : getString(R.string.profiles_screen_built_in);
-        displayBadge.setText(displayLabel);
-
-        hdrDisplaySupported = detectHdrDisplaySupport();
-        if (hdrDisplaySupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            getWindow().setColorMode(ActivityInfo.COLOR_MODE_HDR);
-        }
-        patternView.setHdrOutputEnabled(hdrDisplaySupported);
-        sdrNotice.setVisibility(hdrDisplaySupported ? View.GONE : View.VISIBLE);
-
-        HdrCalibrationStore.Volume saved = HdrCalibrationStore.get(this, displayId);
-        hasSavedCalibration = saved != null;
-        volume = saved != null ? saved : HdrCalibrationStore.Volume.DEFAULT;
+        refreshDisplayContext(true);
 
         hudCard.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
                 patternView.setHudBottomInsetPx(Math.max(0, patternView.getHeight() - hudCard.getTop())));
@@ -164,6 +151,46 @@ public class HdrCalibrationActivity extends AppCompatActivity {
                         | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                         | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_FULLSCREEN);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        hideSystemBars();
+        if (refreshDisplayContext(false)) {
+            applyState(HdrCalibrationStore.pattern(currentStep, volume));
+        }
+    }
+
+    /**
+     * Refreshes the active display ID, label, and HDR capability (for example when a foldable
+     * device folds or unfolds mid-calibration). Returns true if the active display identity
+     * changed and saved calibration state was reloaded for the new panel.
+     */
+    private boolean refreshDisplayContext(boolean initialLoad) {
+        StreamScreen screen = StreamScreen.of(this);
+        String nextDisplayId = screen != null ? screen.id : StreamScreen.BUILT_IN;
+        String nextDisplayLabel = screen != null ? screen.label(this) : getString(R.string.profiles_screen_built_in);
+        boolean displayChanged = initialLoad || !nextDisplayId.equals(displayId);
+
+        displayId = nextDisplayId;
+        displayLabel = nextDisplayLabel;
+        displayBadge.setText(displayLabel);
+
+        hdrDisplaySupported = detectHdrDisplaySupport();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getWindow().setColorMode(hdrDisplaySupported
+                    ? ActivityInfo.COLOR_MODE_HDR : ActivityInfo.COLOR_MODE_DEFAULT);
+        }
+        patternView.setHdrOutputEnabled(hdrDisplaySupported);
+        sdrNotice.setVisibility(hdrDisplaySupported ? View.GONE : View.VISIBLE);
+
+        if (displayChanged) {
+            HdrCalibrationStore.Volume saved = HdrCalibrationStore.get(this, displayId);
+            hasSavedCalibration = saved != null;
+            volume = saved != null ? saved : HdrCalibrationStore.Volume.DEFAULT;
+        }
+        return displayChanged;
     }
 
     @Override

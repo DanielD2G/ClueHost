@@ -224,4 +224,15 @@ public class WaveformHapticsTest {
         assertEquals(0, silentLevel.low);
         assertEquals(0, silentLevel.high);
     }
+
+    @Test
+    public void kishiShutdownDisablesMotorsOnCleanStopAndSkipsOnTransportFailure() {
+        assertTrue("Clean stop with armed motors must silence and disable motors",
+                KishiUsbHapticsSink.shouldDisableMotorsOnShutdown(true, false));
+        assertFalse("Failed USB transport must not block trying to write motor-off",
+                KishiUsbHapticsSink.shouldDisableMotorsOnShutdown(true, true));
+        assertFalse("Disarmed motors need no shutdown control transfer",
+                KishiUsbHapticsSink.shouldDisableMotorsOnShutdown(false, false));
+        assertFalse(KishiUsbHapticsSink.shouldDisableMotorsOnShutdown(false, true));
+    }
 }

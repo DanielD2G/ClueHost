@@ -22,7 +22,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_pc_label"
-            android:textAppearance="@style/TextAppearance.Nightjar.Title"
+            android:textAppearance="@style/TextAppearance.Nightjar.Widget.Title"
             android:textColor="#FFF5F7FA" />
 
         <TextView
@@ -31,7 +31,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:text="@string/app_name"
-            android:textAppearance="@style/TextAppearance.Nightjar.Caption"
+            android:textAppearance="@style/TextAppearance.Nightjar.Widget.Caption"
             android:textColor="#FFFF7596" />
     </LinearLayout>
 
@@ -42,7 +42,7 @@
         android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textAppearance="@style/TextAppearance.Nightjar.Caption"
+        android:textAppearance="@style/TextAppearance.Nightjar.Widget.Caption"
         android:textColor="#FFB5BAC9" />
 
     <LinearLayout
@@ -63,7 +63,7 @@
             android:paddingStart="8dp"
             android:paddingEnd="8dp"
             android:text="@string/widget_action_quick_launch"
-            android:textAppearance="@style/TextAppearance.Nightjar.Label"
+            android:textAppearance="@style/TextAppearance.Nightjar.Widget.Label"
             android:textColor="#FFFFFFFF" />
 
         <TextView
@@ -79,7 +79,7 @@
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:text="@string/widget_action_library"
-            android:textAppearance="@style/TextAppearance.Nightjar.Label"
+            android:textAppearance="@style/TextAppearance.Nightjar.Widget.Label"
             android:textColor="#FFF5F7FA" />
 
         <TextView
@@ -95,7 +95,7 @@
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:text="@string/widget_action_wake"
-            android:textAppearance="@style/TextAppearance.Nightjar.Label"
+            android:textAppearance="@style/TextAppearance.Nightjar.Widget.Label"
             android:textColor="#FFFF7596" />
     </LinearLayout>
 </LinearLayout>

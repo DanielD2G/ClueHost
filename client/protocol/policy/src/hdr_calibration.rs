@@ -587,6 +587,12 @@ impl CalibrationStore {
             .displays
             .keys()
             .find(|stored| DisplayMatcher::new(stored, "").is_some_and(|m| m.matches(&query)))
+            .or_else(|| {
+                self.displays.keys().find(|stored| {
+                    DisplayMatcher::new(stored, "")
+                        .is_some_and(|m| m.matches_builtin_fallback(&query))
+                })
+            })
             .cloned();
         if let Some(key) = matched {
             self.displays.remove(&key);
@@ -712,6 +718,12 @@ mod tests {
         let mut edited = loaded;
         assert!(edited.remove("external:LG-C3"));
         assert_eq!(edited.get("external:lg-c3"), None);
+
+        // Removing a foldable panel ID must also clear the generic "builtin" fallback entry.
+        assert!(edited.remove("builtin:1920x1080"));
+        assert_eq!(edited.get("builtin:1920x1080"), None);
+        assert_eq!(edited.get("builtin"), None);
+        assert!(!edited.remove("builtin:1920x1080"));
 
         // Reject unsupported schema version.
         assert_eq!(

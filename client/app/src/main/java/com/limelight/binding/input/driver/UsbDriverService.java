@@ -50,6 +50,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
     private final Set<Integer> claimedControllerIds = ConcurrentHashMap.newKeySet();
     private final ReentrantReadWriteLock reportLock = new ReentrantReadWriteLock();
     private final Set<String> forwardedDevices = Collections.synchronizedSet(new HashSet<>());
+    private final Set<String> waveformPermittedDevices = Collections.synchronizedSet(new HashSet<>());
 
     private volatile UsbDriverListener listener;
     private UsbDriverStateListener stateListener;
@@ -223,7 +224,9 @@ public class UsbDriverService extends Service implements UsbDriverListener {
                 }, 1000);
             }
             else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
-                forwardedDevices.remove(deviceKey(device));
+                String key = deviceKey(device);
+                forwardedDevices.remove(key);
+                waveformPermittedDevices.remove(key);
                 if (pendingPermissions.remove(device.getDeviceId()) && stateListener != null) {
                     stateListener.onUsbPermissionPromptCompleted();
                 }
@@ -330,6 +333,54 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         }
     }
 
+    /**
+     * Triggers any active in-process {@link UsbDriverService} to bind/open a newly permitted
+     * DualSense controller with waveform haptics enabled (e.g. after the user granted USB
+     * permission from the Waveform Haptics sheet).
+     */
+    public static boolean claimDualSenseForWaveform(UsbDevice device) {
+        if (device == null || !DualSenseController.canClaimDevice(device)) {
+            return false;
+        }
+        boolean dispatched = false;
+        for (UsbDriverService service : activeServices) {
+            dispatched |= service.claimPermittedDualSenseForWaveform(device);
+        }
+        return dispatched;
+    }
+
+    boolean claimPermittedDualSenseForWaveform(UsbDevice device) {
+        if (!started || device == null || !DualSenseController.canClaimDevice(device)) {
+            return false;
+        }
+        String key = deviceKey(device);
+        waveformPermittedDevices.add(key);
+        handler.post(() -> {
+            if (!started || usbManager == null || !usbManager.hasPermission(device)) {
+                return;
+            }
+            if (forwardedDevices.contains(key) || UsbForwarding.isForwardingDevice(device)) {
+                return;
+            }
+            for (AbstractController controller : controllers) {
+                if (isControllerForDevice(controller, device)) {
+                    if (controller instanceof DualSenseController
+                            && !((DualSenseController) controller).isWaveformReady()) {
+                        unclaimController(controller);
+                        controller.stop();
+                        new Thread(() -> {
+                            AbstractController.awaitUsbWorker(device.getDeviceName(), 2000L);
+                            handler.post(() -> handleUsbDeviceState(device));
+                        }, "DualSenseWaveformReopen").start();
+                    }
+                    return;
+                }
+            }
+            handleUsbDeviceState(device);
+        });
+        return true;
+    }
+
     private static String deviceKey(UsbDevice device) {
         if (device == null) return "";
         String name = device.getDeviceName();
@@ -395,7 +446,9 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         }
 
         // Are we able to operate it?
-        if (shouldClaimDevice(this, device, prefConfig)) {
+        boolean waveformOverride = DualSenseController.canClaimDevice(device)
+                && waveformPermittedDevices.contains(deviceKey(device));
+        if (shouldClaimDevice(this, device, prefConfig) || waveformOverride) {
             // Do we have permission yet?
             if (!usbManager.hasPermission(device)) {
                 // Let's ask for permission
@@ -457,8 +510,10 @@ public class UsbDriverService extends Service implements UsbDriverListener {
                 controller = new SteamController2026Driver(device, connection, nextDeviceId++, this);
             }
             else if (DualSenseController.canClaimDevice(device)) {
+                boolean enableWaveform = waveformOverride
+                        || PreferenceConfiguration.readPreferences(this).usbDualSenseHaptics;
                 controller = new DualSenseController(device, connection, nextDeviceId++, this,
-                        PreferenceConfiguration.readPreferences(this).usbDualSenseHaptics ? usbManager : null);
+                        enableWaveform ? usbManager : null);
             }
             else if (SwitchProController.canClaimDevice(device)) {
                 controller = new SwitchProController(device, connection, nextDeviceId++, this);
@@ -618,6 +673,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
     private void stop() {
         activeServices.remove(this);
         forwardedDevices.clear();
+        waveformPermittedDevices.clear();
         reportLock.writeLock().lock();
         try {
             if (!started) {

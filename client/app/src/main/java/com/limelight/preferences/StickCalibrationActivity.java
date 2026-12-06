@@ -70,6 +70,7 @@ public class StickCalibrationActivity extends NightjarActivity
     private int currentStep = STEP_CENTER;
     private float rawLx, rawLy, rawRx, rawRy;
     private int lastHat;
+    private int lastUsbButtons;
     private boolean hasSignal;
 
     private boolean usbBound;
@@ -159,6 +160,7 @@ public class StickCalibrationActivity extends NightjarActivity
         usbBound = bindService(new Intent(this, UsbDriverService.class), usbConnection, Context.BIND_AUTO_CREATE);
         selectInitialController();
         render();
+        primaryButton.requestFocus();
     }
 
     @Override
@@ -195,6 +197,7 @@ public class StickCalibrationActivity extends NightjarActivity
             return;
         }
         usbController = null;
+        lastUsbButtons = 0;
         device = dev;
         Set<Integer> axes = new TreeSet<>();
         for (InputDevice.MotionRange range : dev.getMotionRanges()) {
@@ -207,6 +210,9 @@ public class StickCalibrationActivity extends NightjarActivity
         savedCalibration = GamepadStickCalibration.load(this, dev.getVendorId(), dev.getProductId(),
                 dev.getName(), dev.getDescriptor());
         restartWizard();
+        if (primaryButton != null && primaryButton.isEnabled()) {
+            primaryButton.requestFocus();
+        }
     }
 
     private void selectUsbController(AbstractController controller) {
@@ -215,9 +221,13 @@ public class StickCalibrationActivity extends NightjarActivity
         }
         device = null;
         usbController = controller;
+        lastUsbButtons = 0;
         savedCalibration = GamepadStickCalibration.load(this, controller.getVendorId(),
                 controller.getProductId(), null, null);
         restartWizard();
+        if (primaryButton != null && primaryButton.isEnabled()) {
+            primaryButton.requestFocus();
+        }
     }
 
     private void restartWizard() {
@@ -447,7 +457,48 @@ public class StickCalibrationActivity extends NightjarActivity
                 return;
             }
             recordSample(leftStickX, leftStickY, rightStickX, rightStickY);
+            handleUsbButtons(buttonFlags);
         });
+    }
+
+    /**
+     * Edge-triggered USB gamepad navigation for devices claimed by {@link UsbDriverService}
+     * (where Android's kernel input driver is detached and {@link #dispatchKeyEvent} receives no
+     * gamepad events).
+     */
+    void handleUsbButtons(int buttonFlags) {
+        int newlyPressed = buttonFlags & ~lastUsbButtons;
+        lastUsbButtons = buttonFlags;
+        if (newlyPressed == 0) {
+            return;
+        }
+        int dpadMask = ControllerPacket.UP_FLAG | ControllerPacket.DOWN_FLAG
+                | ControllerPacket.LEFT_FLAG | ControllerPacket.RIGHT_FLAG;
+        if ((newlyPressed & dpadMask) != 0) {
+            moveFocusForHat(newlyPressed & dpadMask);
+        }
+        if ((newlyPressed & ControllerPacket.A_FLAG) != 0) {
+            View focused = getCurrentFocus();
+            if (focused != null && focused.isClickable()) {
+                focused.performClick();
+            } else if (primaryButton != null && primaryButton.isEnabled()) {
+                onPrimaryAction();
+            }
+        } else if ((newlyPressed & ControllerPacket.PLAY_FLAG) != 0) {
+            if (primaryButton != null && primaryButton.isEnabled()) {
+                onPrimaryAction();
+            }
+        } else if ((newlyPressed & (ControllerPacket.B_FLAG | ControllerPacket.BACK_FLAG)) != 0) {
+            if (currentStep == STEP_RANGE) {
+                restartWizard();
+            } else {
+                finish();
+            }
+        }
+    }
+
+    int currentStepForTest() {
+        return currentStep;
     }
 
     @Override
@@ -464,6 +515,7 @@ public class StickCalibrationActivity extends NightjarActivity
         handler.post(() -> {
             if (usbController == controller) {
                 usbController = null;
+                lastUsbButtons = 0;
                 restartWizard();
                 selectInitialController();
             }

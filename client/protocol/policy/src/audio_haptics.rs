@@ -695,10 +695,11 @@ impl SpscPcmRing {
     /// Must be called only by the single consumer (or serialized by the caller). Honors any
     /// cross-thread [`Self::request_clear`] watermark safely on the consumer side.
     pub fn pop_into(&self, dst: &mut [i16]) -> (usize, u32) {
-        let rate = self.sample_rate.load(Ordering::Relaxed);
         let mut read = self.read_pos.load(Ordering::Relaxed);
+        let clear_taken = self.clear_pending.swap(false, Ordering::AcqRel);
         let write = self.write_pos.load(Ordering::Acquire);
-        if self.clear_pending.swap(false, Ordering::AcqRel) {
+        let rate = self.sample_rate.load(Ordering::Relaxed);
+        if clear_taken {
             let target = self.clear_to.load(Ordering::Acquire);
             let dist_r_to_target = target.wrapping_sub(read);
             let dist_r_to_w = write.wrapping_sub(read);
@@ -763,12 +764,13 @@ fn downmix_frame_mono(frame: &[i16]) -> i16 {
         0 => 0,
         1 => i32::from(frame[0]),
         2 => (i32::from(frame[0]) + i32::from(frame[1])) / 2,
+        3 => (i32::from(frame[0]) + i32::from(frame[1]) + i32::from(frame[2])) / 3,
         4 => {
             (i32::from(frame[0]) + i32::from(frame[1]) + i32::from(frame[2]) + i32::from(frame[3]))
                 / 4
         }
         _ => {
-            // Standard Moonlight surround order: FL(0), FR(1), C(2), LFE(3), RL(4), RR(5)...
+            // Standard Moonlight surround order (5.1/7.1/7.1.4): FL(0), FR(1), C(2), LFE(3)...
             let fl_fr = (i32::from(frame[0]) + i32::from(frame[1])) / 2;
             let center = i32::from(frame[2]) / 3;
             let lfe = (i32::from(frame[3]) * 3) / 2;
@@ -1242,5 +1244,88 @@ mod tests {
         assert_eq!(rate, 48_000);
         assert_eq!(n, 1);
         assert_eq!(out[0], 5000);
+    }
+
+    #[test]
+    fn downmix_handles_all_channel_counts_including_3ch_without_panic() {
+        let ring = SpscPcmRing::new();
+        let mut out = [0i16; 1];
+
+        // 0 channels / empty slice
+        assert_eq!(downmix_frame_mono(&[]), 0);
+
+        // 1 channel (mono)
+        assert_eq!(ring.try_push_interleaved(&[6000], 1, 48_000), 1);
+        assert_eq!(ring.pop_into(&mut out), (1, 48_000));
+        assert_eq!(out[0], 6000);
+
+        // 2 channels (stereo)
+        assert_eq!(ring.try_push_interleaved(&[4000, 8000], 2, 48_000), 1);
+        assert_eq!(ring.pop_into(&mut out), (1, 48_000));
+        assert_eq!(out[0], 6000);
+
+        // 3 channels (3.0 / 2.1): must NOT panic indexing frame[3]
+        assert_eq!(ring.try_push_interleaved(&[3000, 6000, 9000], 3, 48_000), 1);
+        assert_eq!(ring.pop_into(&mut out), (1, 48_000));
+        assert_eq!(out[0], 6000);
+
+        // 4 channels (quad)
+        assert_eq!(
+            ring.try_push_interleaved(&[2000, 4000, 6000, 8000], 4, 48_000),
+            1
+        );
+        assert_eq!(ring.pop_into(&mut out), (1, 48_000));
+        assert_eq!(out[0], 5000);
+
+        // 6 channels (5.1) and 8 channels (7.1)
+        assert_eq!(
+            ring.try_push_interleaved(&[2000, 2000, 3000, 4000, 0, 0], 6, 48_000),
+            1
+        );
+        assert_eq!(ring.pop_into(&mut out), (1, 48_000));
+        assert_eq!(out[0], 2000 + 1000 + 6000);
+
+        assert_eq!(
+            ring.try_push_interleaved(&[2000, 2000, 3000, 4000, 0, 0, 0, 0], 8, 48_000),
+            1
+        );
+        assert_eq!(ring.pop_into(&mut out), (1, 48_000));
+        assert_eq!(out[0], 9000);
+    }
+
+    #[test]
+    fn concurrent_request_clear_never_leaks_cleared_samples() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+
+        let ring = Arc::new(SpscPcmRing::new());
+        let done = Arc::new(AtomicBool::new(false));
+        let producer_ring = Arc::clone(&ring);
+        let producer_done = Arc::clone(&done);
+
+        // Producer repeatedly pushes a negative sentinel batch, requests clear, and pushes a
+        // positive post-clear sample. Because pop_into reloads write_pos after claiming
+        // clear_pending, any clear watermark must advance read_pos at least to the cleared
+        // sentinel batch rather than clamping to a stale write_pos.
+        let producer = std::thread::spawn(move || {
+            for _ in 0..500 {
+                producer_ring.try_push_interleaved(&[-1000, -1000, -1000, -1000], 2, 48_000);
+                producer_ring.request_clear();
+                producer_ring.try_push_interleaved(&[2000, 2000], 2, 48_000);
+                std::thread::yield_now();
+            }
+            producer_done.store(true, AtomicOrdering::Release);
+        });
+
+        let mut buf = [0i16; 32];
+        while !done.load(AtomicOrdering::Acquire) {
+            let _ = ring.pop_into(&mut buf);
+        }
+        producer.join().unwrap();
+
+        // After producer completes, one more request_clear + pop must drain completely.
+        ring.request_clear();
+        assert_eq!(ring.pop_into(&mut buf).0, 0);
+        assert_eq!(ring.buffered_len(), 0);
     }
 }

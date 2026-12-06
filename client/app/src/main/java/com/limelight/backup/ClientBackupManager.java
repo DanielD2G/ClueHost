@@ -21,6 +21,7 @@ import android.provider.DocumentsContract;
 
 import com.limelight.BuildConfig;
 import com.limelight.LimeLog;
+import com.limelight.binding.input.GamepadStickCalibration;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -67,6 +68,8 @@ public final class ClientBackupManager {
     public static final int PAYLOAD_SCHEMA_VERSION = 1;
     public static final String BACKUP_FILENAME = "nightjar-backup.njbackup";
     public static final String BACKUP_MIME_TYPE = "application/octet-stream";
+    /** Maximum accepted backup envelope size (8 MiB) to guard against OOM on huge accidental picks. */
+    public static final int MAX_BACKUP_FILE_BYTES = 8 * 1024 * 1024;
 
     static final String SYNC_PREFS = "NightjarBackupSync";
     private static final String KEY_FOLDER_URI = "folder_uri";
@@ -85,7 +88,8 @@ public final class ClientBackupManager {
             "LowerBitrate",
             "ControllerButtonMaps",
             "ControllerAxisMaps",
-            "nightjar_gyro_mapping"
+            "nightjar_gyro_mapping",
+            GamepadStickCalibration.PREFS_NAME
     ));
 
     /** Named SharedPreferences stores holding custom touch and on-screen controller layouts. */
@@ -575,14 +579,23 @@ public final class ClientBackupManager {
             if (in == null) {
                 throw new IOException("Could not open input stream for backup URI");
             }
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                out.write(buf, 0, n);
-            }
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            return readUtf8Bounded(in, MAX_BACKUP_FILE_BYTES);
         }
+    }
+
+    static String readUtf8Bounded(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            total += n;
+            if (total > maxBytes) {
+                throw new IOException("Backup file exceeds maximum supported size (" + maxBytes + " bytes)");
+            }
+            out.write(buf, 0, n);
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
 
     private JSONObject buildPayload(boolean includePairingIdentity) throws JSONException {

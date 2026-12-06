@@ -423,13 +423,21 @@ final class GameHostActions {
         ComputerDetails details = game.conn != null ? game.conn.getHostDetails() : null;
         java.security.cert.X509Certificate cert = details != null ? details.serverCert : null;
         String hostName = details != null ? details.displayName() : game.getIntent().getStringExtra(Game.EXTRA_PC_NAME);
+        String hostUuid = details != null && details.uuid != null
+                ? details.uuid : game.getIntent().getStringExtra(Game.EXTRA_PC_UUID);
+        String consoleCertSha256 = com.limelight.nativeapi.NativeCapabilities.consoleCertSha256(
+                com.limelight.nativeapi.KnownCapabilities.of(hostUuid));
         AlertDialog dialog = new NavigationDialogBuilder(game).setTitle(R.string.host_administration_menu)
                 .setMessage(game.getString(R.string.host_administration_help, url) + "\n\n" +
                         game.getString(R.string.stream_web_ui_leaves))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.host_administration_open, (prompt, which) -> game.streamMenuAction = () -> {
-                    if (cert != null) {
-                        game.startActivity(HostWebUiActivity.createIntent(game, url, hostName, cert));
+                    if (cert != null || consoleCertSha256 != null) {
+                        Intent webUi = HostWebUiActivity.createIntent(game, url, hostName, cert, consoleCertSha256);
+                        if (hostUuid != null && !hostUuid.isEmpty()) {
+                            webUi.putExtra(HostWebUiActivity.EXTRA_HOST_UUID, hostUuid);
+                        }
+                        game.startActivity(webUi);
                     } else {
                         try {
                             game.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));

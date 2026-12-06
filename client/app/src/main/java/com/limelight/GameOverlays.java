@@ -46,6 +46,7 @@ final class GameOverlays {
     private View.OnLayoutChangeListener overlayLayoutListener;
     private View.OnLayoutChangeListener customPosParentLayoutListener;
     private android.view.ViewGroup customPosParent;
+    private android.view.ViewTreeObserver.OnPreDrawListener pendingCustomPosPreDraw;
 
     private final Runnable expireStreamMenuHint = () -> dismissStreamMenuHint(true);
     private HardwareMetrics hardwareMetrics;
@@ -183,6 +184,9 @@ final class GameOverlays {
                             hudConfig = hudConfig.withCustomPosition(normX, normY);
                             DualScreen.saveSettings(game, editor ->
                                     PerformanceHudConfig.saveCustomPosition(editor, normX, normY));
+                            boolean rtl = androidx.core.view.ViewCompat.getLayoutDirection(parent)
+                                    == View.LAYOUT_DIRECTION_RTL;
+                            alignOverlayText(com.limelight.ui.OverlayDragController.alignmentSpotForNormalizedX(normX, rtl));
                             placeStreamMenuHint();
                         }
 
@@ -211,6 +215,7 @@ final class GameOverlays {
         if (attachedOverlayScroll != null && overlayLayoutListener != null) {
             attachedOverlayScroll.removeOnLayoutChangeListener(overlayLayoutListener);
         }
+        clearPendingCustomPosPreDraw();
         if (customPosParent != null && customPosParentLayoutListener != null) {
             customPosParent.removeOnLayoutChangeListener(customPosParentLayoutListener);
         }
@@ -354,7 +359,11 @@ final class GameOverlays {
             return;
         }
         game.prefConfig.enablePerfOverlay = !game.prefConfig.enablePerfOverlay;
-        game.performanceOverlayScroll.setVisibility(game.prefConfig.enablePerfOverlay && !game.isHidingOverlays ? View.VISIBLE : View.GONE);
+        boolean visibleNow = game.prefConfig.enablePerfOverlay && !game.isHidingOverlays;
+        game.performanceOverlayScroll.setVisibility(visibleNow ? View.VISIBLE : View.GONE);
+        if (visibleNow) {
+            reapplyCustomOverlayPosition();
+        }
         // A hidden overlay lays out no bounds to hear about; the hint returns to the top here.
         placeStreamMenuHint();
         boolean shown = game.prefConfig.enablePerfOverlay;
@@ -513,22 +522,79 @@ final class GameOverlays {
             placeStreamMenuHint();
         };
         game.performanceOverlayScroll.addOnLayoutChangeListener(overlayLayoutListener);
-        applyCustomOverlayPositionIfNeeded(parent, customMargin);
+        reapplyCustomOverlayPosition();
     }
 
-    private void applyCustomOverlayPositionIfNeeded(android.view.ViewGroup parent, int marginPx) {
+    /**
+     * Re-applies persisted normalized free-drag HUD coordinates whenever the overlay transitions
+     * back to {@link View#VISIBLE} (e.g. after toggle or exiting PiP) so orientation/fold changes
+     * that occurred while hidden never leave the HUD stranded off-screen.
+     */
+    void reapplyCustomOverlayPosition() {
         if (hudConfig == null || !hudConfig.customPositionEnabled || game.externalPresentation != null) {
             return;
         }
-        if (dragController != null && dragController.isDragging()) {
+        View overlay = game.performanceOverlayScroll;
+        if (overlay == null || overlay.getVisibility() != View.VISIBLE
+                || !(overlay.getParent() instanceof android.view.ViewGroup parent)) {
             return;
+        }
+        int customMargin = Math.round(10f * overlay.getResources().getDisplayMetrics().density);
+        if (applyCustomOverlayPositionIfNeeded(parent, customMargin)) {
+            placeStreamMenuHint();
+        }
+        clearPendingCustomPosPreDraw();
+        // Schedule a one-shot pre-draw pass too so newly shown overlays or pending orientation/PiP
+        // layout passes clamp cleanly before the first rendered frame.
+        android.view.ViewTreeObserver vto = overlay.getViewTreeObserver();
+        if (vto.isAlive()) {
+            android.view.ViewTreeObserver.OnPreDrawListener listener = new android.view.ViewTreeObserver.OnPreDrawListener() {
+                @Override
+                public boolean onPreDraw() {
+                    if (pendingCustomPosPreDraw == this) {
+                        pendingCustomPosPreDraw = null;
+                    }
+                    android.view.ViewTreeObserver current = overlay.getViewTreeObserver();
+                    if (current.isAlive()) {
+                        current.removeOnPreDrawListener(this);
+                    }
+                    if (applyCustomOverlayPositionIfNeeded(parent, customMargin)) {
+                        placeStreamMenuHint();
+                    }
+                    return true;
+                }
+            };
+            pendingCustomPosPreDraw = listener;
+            vto.addOnPreDrawListener(listener);
+        }
+    }
+
+    private void clearPendingCustomPosPreDraw() {
+        if (pendingCustomPosPreDraw != null && attachedOverlayScroll != null) {
+            android.view.ViewTreeObserver vto = attachedOverlayScroll.getViewTreeObserver();
+            if (vto.isAlive()) {
+                vto.removeOnPreDrawListener(pendingCustomPosPreDraw);
+            }
+        }
+        pendingCustomPosPreDraw = null;
+    }
+
+    private boolean applyCustomOverlayPositionIfNeeded(android.view.ViewGroup parent, int marginPx) {
+        if (hudConfig == null || !hudConfig.customPositionEnabled || game.externalPresentation != null) {
+            return false;
+        }
+        if (dragController != null && dragController.isDragging()) {
+            return false;
         }
         if (com.limelight.ui.OverlayDragController.applyNormalizedPosition(
                 game.performanceOverlayScroll, parent, hudConfig.customNormX, hudConfig.customNormY, marginPx)) {
-            alignOverlayText(hudConfig.customNormX > 0.65f
-                    ? com.limelight.ui.OverlayPlacement.Spot.TOP_END
-                    : com.limelight.ui.OverlayPlacement.Spot.TOP_START);
+            boolean rtl = androidx.core.view.ViewCompat.getLayoutDirection(parent)
+                    == View.LAYOUT_DIRECTION_RTL;
+            alignOverlayText(com.limelight.ui.OverlayDragController.alignmentSpotForNormalizedX(
+                    hudConfig.customNormX, rtl));
+            return true;
         }
+        return false;
     }
 
     // Lines of different widths hug the side the overlay sits on. Set only when the side changes.

@@ -32,23 +32,31 @@ final class ControllerUsbRouter {
         this.expireFallbackRunnable = handler::expireAuthoredFallbackRumble;
     }
 
-    /** The USB pads that play as this controller, or null once the handler has stopped. */
+    /**
+     * The USB pads that play as this controller, or null once the handler has stopped.
+     *
+     * <p>Reads {@link ControllerHandler#usbDeviceContexts} ({@link java.util.concurrent.ConcurrentHashMap})
+     * without acquiring {@code synchronized (handler)} so callers holding {@code handler.rumbleLock}
+     * cannot invert lock ordering with {@code synchronized (handler)} disconnect paths.
+     */
     List<AbstractController> usbPadsOf(short controllerNumber) {
-        synchronized (handler) {
-            if (handler.stopped) {
-                return null;
-            }
-            List<AbstractController> pads = Collections.emptyList();
-            for (ControllerHandler.UsbDeviceContext deviceContext : handler.usbDeviceContexts.values()) {
-                if (deviceContext.assignedControllerNumber && deviceContext.controllerNumber == controllerNumber) {
-                    if (pads.isEmpty()) {
-                        pads = new ArrayList<>(1);
-                    }
-                    pads.add(deviceContext.device);
-                }
-            }
-            return pads;
+        if (handler.stopped) {
+            return null;
         }
+        List<AbstractController> pads = Collections.emptyList();
+        for (ControllerHandler.UsbDeviceContext deviceContext : handler.usbDeviceContexts.values()) {
+            if (deviceContext.assignedControllerNumber && deviceContext.controllerNumber == controllerNumber) {
+                AbstractController device = deviceContext.device;
+                if (device == null) {
+                    continue;
+                }
+                if (pads.isEmpty()) {
+                    pads = new ArrayList<>(1);
+                }
+                pads.add(device);
+            }
+        }
+        return pads;
     }
 
     void handleControllerAudio(int kind, byte[] payload) {
@@ -332,6 +340,13 @@ final class ControllerUsbRouter {
                 boolean prevStart = context.usbStartDown;
                 context.usbStartDown = startPressed;
                 if (startPressed && !prevStart) {
+                    // Cancel any in-flight tap holdover from a prior rapid Start release so the
+                    // fresh press does not leak PLAY_FLAG while the radial hold timer is armed.
+                    if (context.usbStartTapEnd != null) {
+                        handler.mainThreadHandler.removeCallbacks(context.usbStartTapEnd);
+                        context.usbStartTapEnd = null;
+                    }
+                    context.usbStartTapping = false;
                     StartRadialWheelState.StartDownAction action = wheel.onStartDown(context, false);
                     if (action != StartRadialWheelState.StartDownAction.PASS) {
                         buttons &= ~ControllerPacket.PLAY_FLAG;
