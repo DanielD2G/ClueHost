@@ -686,6 +686,13 @@
             android:dialogMessage="@string/summary_seekbar_vibrate_fallback_strength"
             android:text="@string/suffix_seekbar_vibrate_fallback_strength"
             android:title="@string/title_seekbar_vibrate_fallback_strength"/>
+        <com.limelight.preferences.MaterialListPreference
+            android:key="list_steam_haptics_target"
+            android:title="@string/title_list_steam_haptics_target"
+            android:dialogMessage="@string/summary_list_steam_haptics_target"
+            android:entries="@array/audio_haptics_target_names"
+            android:entryValues="@array/audio_haptics_target_values"
+            android:defaultValue="controller" />
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_mouse_emulation"
             android:title="@string/title_checkbox_mouse_emulation"

@@ -641,10 +641,11 @@ final class StreamSettingsRowBindings {
 
     private static void pruneUnsupportedHardwareRows(StreamSettingsFragment fragment, PreferenceScreen screen,
             StreamSettings activity) {
-        // A TV does not turn.
+        // A TV does not turn and has no handheld vibration motor.
         if (activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
             fragment.removeSetting(StreamOrientation.PREF);
             fragment.removeSetting(PicturePosition.PREF);
+            fragment.removeSetting(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING);
         }
 
         // Mobile data rows only where there is mobile data, unless a value set earlier still acts (roaming's
@@ -722,13 +723,15 @@ final class StreamSettingsRowBindings {
         }
 
         // Remove the vibration options if the device can't vibrate
-        if (!((Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE)).hasVibrator()) {
+        Vibrator vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+        if (vibrator == null || !vibrator.hasVibrator()) {
             fragment.removeSetting("checkbox_vibrate_fallback");
             fragment.removeSetting("seekbar_vibrate_fallback_strength");
+            fragment.removeSetting(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING);
             // The entire OSC category may have already been removed by the touchscreen check above
             fragment.removeSetting("checkbox_vibrate_osc");
         } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-                !((Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE)).hasAmplitudeControl()) {
+                !vibrator.hasAmplitudeControl()) {
             // Remove the vibration strength selector of the device doesn't have amplitude control
             fragment.removeSetting("seekbar_vibrate_fallback_strength");
         }

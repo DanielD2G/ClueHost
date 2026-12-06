@@ -524,6 +524,41 @@ public class SettingsStructureTest {
     }
 
     @Test
+    public void steamHapticsTargetIsHiddenOnTvAndDevicesWithoutAVibrator() {
+        touchscreen();
+        // Standard phone with vibrator: shown in Controller > Controllers.
+        android.os.Vibrator vibrator = (android.os.Vibrator)
+                RuntimeEnvironment.getApplication().getSystemService(android.content.Context.VIBRATOR_SERVICE);
+        shadowOf(vibrator).setHasVibrator(true);
+        shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
+                .setSystemFeature(PackageManager.FEATURE_LEANBACK, false);
+        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+            PreferenceScreen prefs = open(controller.get(), StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
+            assertNotNull(prefs.findPreference(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING));
+        }
+
+        // Android TV: hidden.
+        shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
+                .setSystemFeature(PackageManager.FEATURE_LEANBACK, true);
+        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+            PreferenceScreen prefs = open(controller.get(), StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
+            assertNull(prefs.findPreference(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING));
+        } finally {
+            shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
+                    .setSystemFeature(PackageManager.FEATURE_LEANBACK, false);
+        }
+
+        // Device without vibrator: hidden.
+        shadowOf(vibrator).setHasVibrator(false);
+        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+            PreferenceScreen prefs = open(controller.get(), StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
+            assertNull(prefs.findPreference(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING));
+        } finally {
+            shadowOf(vibrator).setHasVibrator(true);
+        }
+    }
+
+    @Test
     public void touchModeHelpKeepsThePickerOpen() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();

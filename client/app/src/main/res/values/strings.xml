@@ -181,6 +181,8 @@
     <string name="title_seekbar_vibrate_fallback_strength">Device vibration strength</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Intensity of device rumble fallback.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
+    <string name="title_list_steam_haptics_target">Steam haptics output</string>
+    <string name="summary_list_steam_haptics_target">Choose where Steam Controller haptics play: the controller itself, this device\'s vibration motor, or both at once.</string>
     <string name="title_seekbar_deadzone">Stick dead zone</string>
     <string name="summary_seekbar_deadzone">Ignores small stick movement near the center. Raise to fix stick drift; games may still apply their own dead zone.</string>
     <string name="suffix_seekbar_deadzone">%</string>

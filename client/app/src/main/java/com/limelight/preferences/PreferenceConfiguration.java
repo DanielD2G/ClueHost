@@ -176,9 +176,15 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     /** Offer Input-only over a small stream on PCs whose host has no Input-only mode. */
     public boolean inputOnlyAnyHost;
     public boolean unlockFps;
+    public static final String STEAM_HAPTICS_TARGET_CONTROLLER = "controller";
+    public static final String STEAM_HAPTICS_TARGET_DEVICE = "device";
+    public static final String STEAM_HAPTICS_TARGET_BOTH = "both";
+
     public boolean vibrateOsc;
     public boolean vibrateFallbackToDevice;
     public int vibrateFallbackToDeviceStrength;
+    /** Where Steam Controller haptics ({@code 0x5504}) play: "controller", "device", or "both". */
+    public String steamHapticsTarget = DEFAULT_STEAM_HAPTICS_TARGET;
     public boolean touchscreenTrackpad;
     public int touchMode;
     public int trackpadSpeed, mouseSpeed, localCursorSpeed;
@@ -383,6 +389,13 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public MicProcessing micProcessing() {
         return new MicProcessing(MicProcessing.Echo.of(micEcho), micNoiseSuppression, micAutoGain, micGainPercent,
                 MicProcessing.EchoEngine.of(micEchoEngine));
+    }
+
+    /** Normalizes {@code list_steam_haptics_target} to "controller", "device", or "both" (default "controller"). */
+    public static String normalizeSteamHapticsTarget(String value) {
+        if (STEAM_HAPTICS_TARGET_DEVICE.equals(value)) return STEAM_HAPTICS_TARGET_DEVICE;
+        if (STEAM_HAPTICS_TARGET_BOTH.equals(value)) return STEAM_HAPTICS_TARGET_BOTH;
+        return DEFAULT_STEAM_HAPTICS_TARGET;
     }
 
     /** The stored Hold Guide to open the stream menu time in ms; the default for anything else. */

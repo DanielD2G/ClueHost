@@ -326,6 +326,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_report_device_battery", new Read(false, true, c -> c.reportDeviceBattery));
         reads.put("checkbox_vibrate_fallback", new Read(false, true, c -> c.vibrateFallbackToDevice));
         reads.put("seekbar_vibrate_fallback_strength", new Read(100, 150, c -> c.vibrateFallbackToDeviceStrength));
+        reads.put("list_steam_haptics_target", new Read("controller", "device", c -> c.steamHapticsTarget));
         reads.put("checkbox_usb_driver", new Read(true, false, c -> c.usbDriver));
         reads.put("checkbox_usb_bind_all", new Read(false, true, c -> c.bindAllUsb));
         reads.put("checkbox_usb_dualsense", new Read(false, true, c -> c.usbDualSense));
@@ -555,6 +556,18 @@ public class SettingsKeysTest {
         assertEquals("list_mobile_bitrate_kbps", PreferenceConfiguration.MOBILE_BITRATE_PREF_STRING);
         assertEquals("pc1/uuid:game", AppStreamSettings.lookupKey("pc1", "game", 3));
         assertEquals("pc1/id:3", AppStreamSettings.lookupKey("pc1", null, 3));
+    }
+
+    @Test
+    public void steamHapticsTargetDefaultsToControllerAndNormalizesUnknownValues() {
+        Application app = RuntimeEnvironment.getApplication();
+        assertEquals("controller", PreferenceConfiguration.readPreferences(app).steamHapticsTarget);
+        for (String value : new String[] {"controller", "device", "both"}) {
+            prefs().edit().putString(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING, value).commit();
+            assertEquals(value, PreferenceConfiguration.readPreferences(app).steamHapticsTarget);
+        }
+        prefs().edit().putString(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING, "bogus").commit();
+        assertEquals("controller", PreferenceConfiguration.readPreferences(app).steamHapticsTarget);
     }
 
     @Test

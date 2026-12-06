@@ -49,6 +49,11 @@ abstract class AbstractSteamController2026Driver extends AbstractController {
     }
 
     @Override
+    public boolean supportsNativeSteamHaptic() {
+        return true;
+    }
+
+    @Override
     public void rumbleTriggers(short leftTrigger, short rightTrigger) {
         // SC26 has no separate trigger motors.
     }

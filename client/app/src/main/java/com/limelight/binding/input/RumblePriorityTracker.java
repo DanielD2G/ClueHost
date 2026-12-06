@@ -27,6 +27,7 @@ public final class RumblePriorityTracker {
     public enum Source {
         NONE,
         HOST,
+        STEAM_HAPTICS,
         HARDWARE_WAVEFORM,
         AUTHORED_FALLBACK,
         COOLDOWN,
@@ -49,6 +50,10 @@ public final class RumblePriorityTracker {
         short hostLow;
         short hostHigh;
         long lastHostActiveMs = Long.MIN_VALUE;
+
+        short steamLow;
+        short steamHigh;
+        long lastSteamActiveMs = Long.MIN_VALUE;
 
         short authoredFallbackLow;
         short authoredFallbackHigh;
@@ -80,6 +85,26 @@ public final class RumblePriorityTracker {
         s.hostHigh = high;
         if (low != 0 || high != 0 || wasActive) {
             s.lastHostActiveMs = nowMs;
+        }
+    }
+
+    /** Records synthesized Steam haptic ({@code 0x5504}) motor output for a non-SC26 controller slot. */
+    public void setSteamHaptics(short controllerNumber, short low, short high, long nowMs) {
+        SlotState s = slot(controllerNumber);
+        boolean wasActive = s.steamLow != 0 || s.steamHigh != 0;
+        s.steamLow = low;
+        s.steamHigh = high;
+        if (low != 0 || high != 0 || wasActive) {
+            s.lastSteamActiveMs = nowMs;
+        }
+    }
+
+    /** Clears synthesized Steam haptic state across all slots. */
+    public void clearSteamHaptics() {
+        for (SlotState s : slots.values()) {
+            s.steamLow = 0;
+            s.steamHigh = 0;
+            s.lastSteamActiveMs = Long.MIN_VALUE;
         }
     }
 
@@ -148,6 +173,9 @@ public final class RumblePriorityTracker {
             if (s.hostLow != 0 || s.hostHigh != 0) {
                 return new ResolvedRumble(s.hostLow, s.hostHigh, Source.HOST);
             }
+            if (s.steamLow != 0 || s.steamHigh != 0) {
+                return new ResolvedRumble(s.steamLow, s.steamHigh, Source.STEAM_HAPTICS);
+            }
             if (s.hardwareWaveformActive) {
                 return new ResolvedRumble((short) 0, (short) 0, Source.HARDWARE_WAVEFORM);
             }
@@ -157,9 +185,7 @@ public final class RumblePriorityTracker {
                 return new ResolvedRumble(
                         s.authoredFallbackLow, s.authoredFallbackHigh, Source.AUTHORED_FALLBACK);
             }
-            if (s.lastHostActiveMs != Long.MIN_VALUE
-                    && (nowMs - s.lastHostActiveMs) >= 0L
-                    && (nowMs - s.lastHostActiveMs) < AUTHORED_COOLDOWN_MS) {
+            if (inCooldown(s.lastHostActiveMs, nowMs) || inCooldown(s.lastSteamActiveMs, nowMs)) {
                 return new ResolvedRumble((short) 0, (short) 0, Source.COOLDOWN);
             }
         }
@@ -169,11 +195,20 @@ public final class RumblePriorityTracker {
         return new ResolvedRumble((short) 0, (short) 0, Source.NONE);
     }
 
-    /** Clears secondary (audio-to-haptics + fallback) state across all slots. */
+    private static boolean inCooldown(long lastActiveMs, long nowMs) {
+        return lastActiveMs != Long.MIN_VALUE
+                && (nowMs - lastActiveMs) >= 0L
+                && (nowMs - lastActiveMs) < AUTHORED_COOLDOWN_MS;
+    }
+
+    /** Clears secondary (audio-to-haptics + fallback + Steam haptics) state across all slots. */
     public void clearSecondary() {
         audioLow = 0;
         audioHigh = 0;
         for (SlotState s : slots.values()) {
+            s.steamLow = 0;
+            s.steamHigh = 0;
+            s.lastSteamActiveMs = Long.MIN_VALUE;
             s.authoredFallbackLow = 0;
             s.authoredFallbackHigh = 0;
             s.authoredFallbackExpiresMs = Long.MIN_VALUE;

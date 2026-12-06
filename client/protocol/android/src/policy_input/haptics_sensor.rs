@@ -1,13 +1,16 @@
 //! JNI exports for `nightjar_policy::rumble` and `nightjar_policy::controller::haptics_sensor`.
 
 use jni::JNIEnv;
-use jni::objects::{JClass, JFloatArray, JIntArray, JLongArray, JString};
+use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, JLongArray, JString};
 use jni::sys::{JNI_FALSE, jboolean, jbyte, jfloat, jint, jlong, jshort};
 use nightjar_policy::controller::haptics_sensor::{
     DeviceVibratorAction, GyroLivenessTracker, GyroMapping, MotionFilter, PauseTransition,
     RumbleState, checks_gyro_liveness, clamp_sensor_rate_hz, dual_vibrator_amplitudes,
     evaluate_battery_update, quad_vibrator_amplitudes, sampling_period_us, sce_battery_reading,
     single_vibrator_plan, usb_motion_rate,
+};
+use nightjar_policy::controller::steam_haptics::{
+    DeviceHapticEvent, DevicePulseKind, decode_steam_haptic,
 };
 use nightjar_policy::rumble::{
     RumbleFeel, pwm_timings, scale_motor, shape, shape_amplitude, single_motor_amplitude,
@@ -633,6 +636,65 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_evaluate
     };
     write_ints(&mut env, &out, &[i32::from(li_state), i32::from(li_pct)]);
     jbool(true)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_decodeSteamHaptic(
+    mut env: JNIEnv,
+    _: JClass,
+    report: JByteArray,
+    out: JIntArray,
+) -> jint {
+    if out.is_null() || !env.get_array_length(&out).is_ok_and(|n| n >= 7) {
+        return 0;
+    }
+    if report.is_null() {
+        write_ints(&mut env, &out, &[0, 0, 0, 0, 0, 0, 0]);
+        return 0;
+    }
+    let Ok(bytes) = env.convert_byte_array(&report) else {
+        write_ints(&mut env, &out, &[0, 0, 0, 0, 0, 0, 0]);
+        return 0;
+    };
+    let Some(decoded) = decode_steam_haptic(&bytes) else {
+        write_ints(&mut env, &out, &[0, 0, 0, 0, 0, 0, 0]);
+        return 0;
+    };
+    let (kind, dev_amp, dev_dur) = match decoded.device {
+        DeviceHapticEvent::Stop => (1, 0, 0),
+        DeviceHapticEvent::Pulse {
+            duration_ms,
+            amplitude,
+            kind: DevicePulseKind::Tick,
+        } => (2, i32::from(amplitude), i32::from(duration_ms)),
+        DeviceHapticEvent::Pulse {
+            duration_ms,
+            amplitude,
+            kind: DevicePulseKind::Click,
+        } => (3, i32::from(amplitude), i32::from(duration_ms)),
+        DeviceHapticEvent::Pulse {
+            duration_ms,
+            amplitude,
+            kind: DevicePulseKind::Pulse,
+        } => (4, i32::from(amplitude), i32::from(duration_ms)),
+        DeviceHapticEvent::Continuous { amplitude, hold_ms } => {
+            (5, i32::from(amplitude), hold_ms as i32)
+        }
+    };
+    write_ints(
+        &mut env,
+        &out,
+        &[
+            kind,
+            i32::from(decoded.motor.sides),
+            i32::from(decoded.motor.low),
+            i32::from(decoded.motor.high),
+            decoded.motor.hold_ms as i32,
+            dev_amp,
+            dev_dur,
+        ],
+    );
+    kind
 }
 
 #[cfg(test)]

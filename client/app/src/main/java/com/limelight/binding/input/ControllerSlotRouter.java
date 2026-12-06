@@ -175,7 +175,10 @@ final class ControllerSlotRouter {
                 stillAssigned, handler.deviceVibratorForPlayerOne);
         if ((rumbleRelease & 1) != 0) {
             handler.deviceVibratorForPlayerOne = false;
-            handler.deviceVibrator.cancel();
+            handler.rumble.clearStandardDeviceRumble();
+            if (handler.deviceVibrator != null) {
+                handler.deviceVibrator.cancel();
+            }
         }
 
         // If we reserved a controller number, remove that reservation
@@ -509,6 +512,9 @@ final class ControllerSlotRouter {
     short onscreenPadCapabilities() {
         short caps = (short) (ControllerHandler.onscreenPadCapabilities(handler.steamControlsSession)
                 | onscreenDeviceMotionCapabilities());
+        if (onscreenPadType() == MoonBridge.LI_CTYPE_STEAM) {
+            caps |= SteamControls.LI_CCAP_STEAM_HAPTIC;
+        }
         if (handler.prefConfig.reportDeviceBattery && handler.lifecycle.hasDeviceBattery()) {
             caps |= MoonBridge.LI_CCAP_BATTERY_STATE;
         }
@@ -593,6 +599,9 @@ final class ControllerSlotRouter {
                 boolean isSc26 = com.limelight.binding.input.driver.SteamController2026Driver.isSc26Controller(context.device);
                 if (isSc26) {
                     caps = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(type, caps);
+                } else if (type == MoonBridge.LI_CTYPE_STEAM) {
+                    caps &= ~com.limelight.binding.input.driver.SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES;
+                    caps |= SteamControls.LI_CCAP_STEAM_HAPTIC;
                 }
                 short scopedCaps = withSteamControls(context.controllerNumber, caps, context.buttonMap);
                 if (isSc26) {

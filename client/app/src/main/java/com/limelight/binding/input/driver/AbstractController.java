@@ -186,6 +186,9 @@ public abstract class AbstractController {
 
     public void steamHaptic(byte[] report) {}
 
+    /** Whether this driver natively replays raw Steam Controller {@code 0x5504} haptic reports. */
+    public boolean supportsNativeSteamHaptic() { return false; }
+
     public void steamSettings(byte command, byte[] triples) {}
 
     public byte[] readSteamAttributesPacket(byte controllerNumber) { return null; }

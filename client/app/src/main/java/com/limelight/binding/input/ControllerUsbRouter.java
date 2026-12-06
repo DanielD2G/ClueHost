@@ -134,14 +134,10 @@ final class ControllerUsbRouter {
     }
 
     void handleSteamHaptic(short controllerNumber, byte[] report) {
-        if (handler.stopped || !handler.rumbleAllowed || report == null) {
+        if (handler.stopped || !handler.rumbleAllowed || report == null || report.length == 0) {
             return;
         }
-        for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.values()) {
-            if (context.assignedControllerNumber && context.controllerNumber == controllerNumber) {
-                context.device.steamHaptic(report);
-            }
-        }
+        handler.rumble.handleSteamHaptic(controllerNumber, report);
     }
 
     void handleSteamSettings(short controllerNumber, byte command, byte[] triples) {

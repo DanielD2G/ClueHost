@@ -11,11 +11,14 @@ import android.os.Vibrator;
 import android.os.VibratorManager;
 
 import com.limelight.binding.input.driver.AbstractController;
+import com.limelight.binding.input.haptics.SteamHapticsDecoder;
 import com.limelight.binding.input.haptics.UsbRumbleSink;
 import com.limelight.nvstream.jni.NightjarInputJni;
+import com.limelight.preferences.PreferenceConfiguration;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,16 +29,88 @@ import java.util.Set;
  * with focus pause/resume handling for {@link ControllerHandler}.
  */
 final class ControllerRumbleRouter {
+    /** SC26 both-pads-off command (0x82, side=2, cmd=0, gain=0) sent to active native SC26 pads on focus pause. */
+    private static final byte[] STEAM_HAPTIC_BOTH_OFF = new byte[] {(byte) 0x82, 2, 0, 0};
+
+    private static final class SteamMotorHold {
+        short leftMag;
+        long leftUntilMs = Long.MIN_VALUE;
+        short rightMag;
+        long rightUntilMs = Long.MIN_VALUE;
+
+        void apply(int sides, short low, short high, int holdMs, long nowMs) {
+            if ((sides & SteamHapticsDecoder.SIDE_LEFT) != 0) {
+                if (low == 0 || holdMs <= 0) {
+                    leftMag = 0;
+                    leftUntilMs = Long.MIN_VALUE;
+                } else {
+                    leftMag = low;
+                    leftUntilMs = nowMs + holdMs;
+                }
+            }
+            if ((sides & SteamHapticsDecoder.SIDE_RIGHT) != 0) {
+                if (high == 0 || holdMs <= 0) {
+                    rightMag = 0;
+                    rightUntilMs = Long.MIN_VALUE;
+                } else {
+                    rightMag = high;
+                    rightUntilMs = nowMs + holdMs;
+                }
+            }
+        }
+
+        short lowAt(long nowMs) {
+            if (leftMag != 0 && leftUntilMs != Long.MIN_VALUE && nowMs < leftUntilMs) {
+                return leftMag;
+            }
+            leftMag = 0;
+            leftUntilMs = Long.MIN_VALUE;
+            return 0;
+        }
+
+        short highAt(long nowMs) {
+            if (rightMag != 0 && rightUntilMs != Long.MIN_VALUE && nowMs < rightUntilMs) {
+                return rightMag;
+            }
+            rightMag = 0;
+            rightUntilMs = Long.MIN_VALUE;
+            return 0;
+        }
+
+        long nextDeadline(long nowMs) {
+            long min = Long.MAX_VALUE;
+            if (leftMag != 0 && leftUntilMs != Long.MIN_VALUE && leftUntilMs > nowMs) {
+                min = Math.min(min, leftUntilMs);
+            }
+            if (rightMag != 0 && rightUntilMs != Long.MIN_VALUE && rightUntilMs > nowMs) {
+                min = Math.min(min, rightUntilMs);
+            }
+            return min;
+        }
+    }
+
     private final ControllerHandler handler;
     private final int[] rumblePauseOut = new int[81];
     private final int[] rumbleAmpOut = new int[4];
     private final long[] rumbleSingleOut = new long[3];
+    private final int[] steamDecodeOut = new int[SteamHapticsDecoder.OUT_LEN];
     // Under handler.rumbleLock: while the stream has no focus the motors stay off, and the host's latest
     // levels per controller number ({low, high, left trigger, right trigger}) come back with focus.
     private boolean rumblePaused;
-    // Under handler.rumbleLock: arbitrates host rumble, hardware waveforms, authored fallback, and audio-to-haptics.
+    // Under handler.rumbleLock: arbitrates host rumble, Steam haptics, hardware waveforms, authored fallback, and audio-to-haptics.
     final RumblePriorityTracker priority = new RumblePriorityTracker();
     private final Map<Short, Long> lastSecondarySent = new HashMap<>();
+    private final Map<Short, SteamMotorHold> steamSlotMotors = new HashMap<>();
+    private final Set<Short> steamNativeActiveSlots = new HashSet<>();
+    private boolean standardDeviceRumbleActive;
+    private boolean steamDeviceActive;
+    private boolean steamDeviceContinuous;
+    private long steamDeviceUntilMs = Long.MIN_VALUE;
+    private Vibrator cachedPrimitiveVibrator;
+    private boolean supportsLowTickPrimitive;
+    private boolean supportsTickPrimitive;
+    private boolean supportsClickPrimitive;
+    private final Runnable expireSteamHapticsRunnable = () -> expireSteamHaptics(SystemClock.uptimeMillis());
 
     ControllerRumbleRouter(ControllerHandler handler) {
         this.handler = handler;
@@ -60,8 +135,11 @@ final class ControllerRumbleRouter {
                 for (UsbRumbleSink sink : handler.companionRumbleSinks.values()) {
                     sink.rumble((short) 0, (short) 0);
                 }
+                handler.backgroundThreadHandler.removeCallbacks(expireSteamHapticsRunnable);
+                Set<Short> stoppedUsbSlots = new HashSet<>();
                 for (int i = 0; i < count; i++) {
                     short controllerNumber = (short) rumblePauseOut[1 + i];
+                    stoppedUsbSlots.add(controllerNumber);
                     List<AbstractController> usbPads = handler.usb.usbPadsOf(controllerNumber);
                     if (usbPads == null || usbPads.isEmpty()) continue;
                     synchronized (handler.usbRumbleLock) {
@@ -72,7 +150,39 @@ final class ControllerRumbleRouter {
                         }
                     }
                 }
-                handler.deviceVibrator.cancel();
+                for (short slot : steamSlotMotors.keySet()) {
+                    if (stoppedUsbSlots.contains(slot)) continue;
+                    List<AbstractController> usbPads = handler.usb.usbPadsOf(slot);
+                    if (usbPads == null || usbPads.isEmpty()) continue;
+                    synchronized (handler.usbRumbleLock) {
+                        if (handler.stopped) return;
+                        for (AbstractController pad : usbPads) {
+                            if (!pad.supportsNativeSteamHaptic()) {
+                                pad.rumble((short) 0, (short) 0);
+                            }
+                        }
+                    }
+                }
+                for (short slot : steamNativeActiveSlots) {
+                    List<AbstractController> usbPads = handler.usb.usbPadsOf(slot);
+                    if (usbPads == null || usbPads.isEmpty()) continue;
+                    for (AbstractController pad : usbPads) {
+                        if (pad.supportsNativeSteamHaptic()) {
+                            pad.steamHaptic(STEAM_HAPTIC_BOTH_OFF);
+                        }
+                    }
+                }
+                steamSlotMotors.clear();
+                steamNativeActiveSlots.clear();
+                priority.clearSteamHaptics();
+                standardDeviceRumbleActive = false;
+                steamDeviceActive = false;
+                steamDeviceContinuous = false;
+                steamDeviceUntilMs = Long.MIN_VALUE;
+                priority.setDeviceHostRumble(false, SystemClock.uptimeMillis());
+                if (handler.deviceVibrator != null) {
+                    handler.deviceVibrator.cancel();
+                }
                 lastSecondarySent.clear();
             }
             else if (kind == 2) {
@@ -299,21 +409,316 @@ final class ControllerRumbleRouter {
                 handler.prefConfig.vibrateFallbackToDevice, handler.prefConfig.vibrateFallbackToDeviceStrength,
                 rumbleSingleOut);
         if (route == 1) {
-            priority.setDeviceHostRumble(rumbleSingleOut[0] != 0, nowMs);
+            standardDeviceRumbleActive = rumbleSingleOut[0] != 0;
+            priority.setDeviceHostRumble(standardDeviceRumbleActive || steamDeviceActive, nowMs);
             vibrateSinglePlan(handler.deviceVibrator, (int) rumbleSingleOut[0], rumbleSingleOut[1], rumbleSingleOut[2]);
             if (handler.stopped) handler.deviceVibrator.cancel();
         }
         else if (route == 2) {
             handler.deviceVibratorForPlayerOne = true;
-            priority.setDeviceHostRumble(rumbleSingleOut[0] != 0, nowMs);
+            standardDeviceRumbleActive = rumbleSingleOut[0] != 0;
+            priority.setDeviceHostRumble(standardDeviceRumbleActive || steamDeviceActive, nowMs);
             vibrateSinglePlan(handler.deviceVibrator, (int) rumbleSingleOut[0], rumbleSingleOut[1], rumbleSingleOut[2]);
             if (handler.stopped) handler.deviceVibrator.cancel();
         }
         if (lowFreqMotor == 0 && highFreqMotor == 0) {
             RumblePriorityTracker.ResolvedRumble fallback = priority.resolve(controllerNumber, nowMs);
-            if (fallback.source == RumblePriorityTracker.Source.AUTHORED_FALLBACK) {
+            if (fallback.source == RumblePriorityTracker.Source.STEAM_HAPTICS
+                    || fallback.source == RumblePriorityTracker.Source.AUTHORED_FALLBACK) {
                 applySecondaryToSlotLocked(controllerNumber, fallback.low, fallback.high);
             }
+        }
+    }
+
+    /** Routes raw Steam Controller {@code 0x5504} haptics according to {@code list_steam_haptics_target}. */
+    void handleSteamHaptic(short controllerNumber, byte[] report) {
+        handleSteamHaptic(controllerNumber, report, SystemClock.uptimeMillis());
+    }
+
+    /** Deterministic-clock overload of {@link #handleSteamHaptic(short, byte[])} for unit tests. */
+    void handleSteamHaptic(short controllerNumber, byte[] report, long nowMs) {
+        if (handler.stopped || !handler.rumbleAllowed || report == null || report.length == 0) {
+            return;
+        }
+        String target = PreferenceConfiguration.normalizeSteamHapticsTarget(handler.prefConfig.steamHapticsTarget);
+        boolean targetsController = !PreferenceConfiguration.STEAM_HAPTICS_TARGET_DEVICE.equals(target);
+        boolean targetsDevice = !PreferenceConfiguration.STEAM_HAPTICS_TARGET_CONTROLLER.equals(target);
+
+        synchronized (handler.rumbleLock) {
+            if (handler.stopped || rumblePaused || !handler.rumbleAllowed) {
+                return;
+            }
+            List<AbstractController> usbPads = handler.usb.usbPadsOf(controllerNumber);
+            if (usbPads == null) {
+                return;
+            }
+            boolean hasNativeSc26 = false;
+            for (AbstractController pad : usbPads) {
+                if (pad.supportsNativeSteamHaptic()) {
+                    hasNativeSc26 = true;
+                    if (targetsController) {
+                        pad.steamHaptic(report);
+                        steamNativeActiveSlots.add(controllerNumber);
+                    }
+                }
+            }
+
+            boolean synthesizeForController = targetsController
+                    && !hasNativeSc26
+                    && hasNonSc26RumbleControllerLocked(controllerNumber, usbPads);
+            if (!targetsDevice && !synthesizeForController) {
+                return;
+            }
+
+            int kind = SteamHapticsDecoder.decode(report, steamDecodeOut);
+            if (kind == SteamHapticsDecoder.KIND_IGNORE) {
+                return;
+            }
+            int sides = steamDecodeOut[SteamHapticsDecoder.IDX_SIDES];
+            short low = (short) steamDecodeOut[SteamHapticsDecoder.IDX_LOW];
+            short high = (short) steamDecodeOut[SteamHapticsDecoder.IDX_HIGH];
+            int motorHoldMs = steamDecodeOut[SteamHapticsDecoder.IDX_MOTOR_HOLD_MS];
+            int deviceAmp = steamDecodeOut[SteamHapticsDecoder.IDX_DEVICE_AMPLITUDE];
+            int deviceDurationMs = steamDecodeOut[SteamHapticsDecoder.IDX_DEVICE_DURATION_MS];
+
+            if (synthesizeForController) {
+                SteamMotorHold hold = steamSlotMotors.get(controllerNumber);
+                if (hold == null) {
+                    hold = new SteamMotorHold();
+                    steamSlotMotors.put(controllerNumber, hold);
+                }
+                hold.apply(sides, low, high, motorHoldMs, nowMs);
+                short effLow = hold.lowAt(nowMs);
+                short effHigh = hold.highAt(nowMs);
+                if (effLow == 0 && effHigh == 0) {
+                    steamSlotMotors.remove(controllerNumber);
+                }
+                priority.setSteamHaptics(controllerNumber, effLow, effHigh, nowMs);
+                RumblePriorityTracker.ResolvedRumble resolved = priority.resolve(controllerNumber, nowMs);
+                if (resolved.source != RumblePriorityTracker.Source.HOST) {
+                    applySecondaryToSlotLocked(controllerNumber, resolved.low, resolved.high);
+                }
+            }
+
+            if (targetsDevice) {
+                applySteamDeviceHapticLocked(kind, deviceAmp, deviceDurationMs, nowMs);
+            }
+
+            rescheduleSteamHapticsExpiryLocked(nowMs);
+        }
+    }
+
+    /** Expires elapsed Steam haptic motor and device holds, stopping motors cleanly. */
+    void expireSteamHaptics(long nowMs) {
+        synchronized (handler.rumbleLock) {
+            if (handler.stopped || rumblePaused) {
+                return;
+            }
+            if (!steamSlotMotors.isEmpty()) {
+                Iterator<Map.Entry<Short, SteamMotorHold>> it = steamSlotMotors.entrySet().iterator();
+                while (it.hasNext()) {
+                    Map.Entry<Short, SteamMotorHold> entry = it.next();
+                    short slot = entry.getKey();
+                    SteamMotorHold hold = entry.getValue();
+                    short effLow = hold.lowAt(nowMs);
+                    short effHigh = hold.highAt(nowMs);
+                    if (effLow == 0 && effHigh == 0) {
+                        it.remove();
+                    }
+                    priority.setSteamHaptics(slot, effLow, effHigh, nowMs);
+                    RumblePriorityTracker.ResolvedRumble resolved = priority.resolve(slot, nowMs);
+                    if (resolved.source != RumblePriorityTracker.Source.HOST) {
+                        applySecondaryToSlotLocked(slot, resolved.low, resolved.high);
+                    }
+                }
+            }
+            if (steamDeviceActive && steamDeviceUntilMs != Long.MIN_VALUE && nowMs >= steamDeviceUntilMs) {
+                boolean wasContinuous = steamDeviceContinuous;
+                steamDeviceActive = false;
+                steamDeviceContinuous = false;
+                steamDeviceUntilMs = Long.MIN_VALUE;
+                priority.setDeviceHostRumble(standardDeviceRumbleActive, nowMs);
+                if (wasContinuous && !standardDeviceRumbleActive && handler.deviceVibrator != null) {
+                    handler.deviceVibrator.cancel();
+                }
+            }
+            rescheduleSteamHapticsExpiryLocked(nowMs);
+        }
+    }
+
+    /** Removes any scheduled Steam haptic expiry callback without blocking on {@code rumbleLock}. */
+    void cancelPendingSteamHaptics() {
+        handler.backgroundThreadHandler.removeCallbacks(expireSteamHapticsRunnable);
+    }
+
+    private boolean hasNonSc26RumbleControllerLocked(short controllerNumber, List<AbstractController> usbPads) {
+        if (handler.companionRumbleSinks.containsKey(controllerNumber)) {
+            return true;
+        }
+        for (ControllerHandler.InputDeviceContext ctx : handler.inputDeviceContexts.values()) {
+            if (ctx.assignedControllerNumber && ctx.controllerNumber == controllerNumber && hasInputDeviceMotor(ctx)) {
+                return true;
+            }
+        }
+        for (AbstractController pad : usbPads) {
+            if (!pad.supportsNativeSteamHaptic()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void applySteamDeviceHapticLocked(int kind, int amplitude, int durationMs, long nowMs) {
+        Vibrator vibrator = handler.deviceVibrator;
+        if (vibrator == null || !vibrator.hasVibrator()) {
+            return;
+        }
+        if (kind == SteamHapticsDecoder.KIND_STOP) {
+            boolean wasActive = steamDeviceActive;
+            steamDeviceActive = false;
+            steamDeviceContinuous = false;
+            steamDeviceUntilMs = Long.MIN_VALUE;
+            if (wasActive) {
+                priority.setDeviceHostRumble(standardDeviceRumbleActive, nowMs);
+                if (!standardDeviceRumbleActive) {
+                    vibrator.cancel();
+                }
+            }
+            return;
+        }
+        int shapedAmp = RumblePolicy.shapeAmplitude(amplitude, handler.rumbleFeel);
+        if (shapedAmp <= 0) {
+            return;
+        }
+        long clampedDurationMs = Math.max(1L, durationMs);
+        boolean continuous = kind == SteamHapticsDecoder.KIND_CONTINUOUS;
+        steamDeviceActive = true;
+        steamDeviceContinuous = continuous;
+        steamDeviceUntilMs = nowMs + clampedDurationMs;
+        priority.setDeviceHostRumble(true, nowMs);
+
+        if (kind == SteamHapticsDecoder.KIND_TICK || kind == SteamHapticsDecoder.KIND_CLICK) {
+            vibrateDeviceSteamPulse(vibrator, kind, shapedAmp, clampedDurationMs);
+        } else if (kind == SteamHapticsDecoder.KIND_PULSE) {
+            vibrateDeviceSteamOneShot(vibrator, shapedAmp, clampedDurationMs);
+        } else {
+            vibrateDeviceSteamContinuous(vibrator, shapedAmp, clampedDurationMs);
+        }
+        if (handler.stopped) {
+            vibrator.cancel();
+        }
+    }
+
+    private void refreshDevicePrimitives(Vibrator vibrator) {
+        if (vibrator == cachedPrimitiveVibrator) {
+            return;
+        }
+        cachedPrimitiveVibrator = vibrator;
+        supportsLowTickPrimitive = false;
+        supportsTickPrimitive = false;
+        supportsClickPrimitive = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            supportsTickPrimitive = safeSupportsPrimitive(vibrator, VibrationEffect.Composition.PRIMITIVE_TICK);
+            supportsClickPrimitive = safeSupportsPrimitive(vibrator, VibrationEffect.Composition.PRIMITIVE_CLICK);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            supportsLowTickPrimitive = safeSupportsPrimitive(vibrator, VibrationEffect.Composition.PRIMITIVE_LOW_TICK);
+        }
+    }
+
+    @TargetApi(30)
+    private static boolean safeSupportsPrimitive(Vibrator vibrator, int primitiveId) {
+        try {
+            return vibrator.areAllPrimitivesSupported(primitiveId);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private void vibrateDeviceSteamPulse(Vibrator vibrator, int kind, int amplitude, long fallbackDurationMs) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            refreshDevicePrimitives(vibrator);
+            int primitive = -1;
+            if (kind == SteamHapticsDecoder.KIND_TICK) {
+                if (supportsLowTickPrimitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    primitive = VibrationEffect.Composition.PRIMITIVE_LOW_TICK;
+                } else if (supportsTickPrimitive) {
+                    primitive = VibrationEffect.Composition.PRIMITIVE_TICK;
+                }
+            } else if (kind == SteamHapticsDecoder.KIND_CLICK && supportsClickPrimitive) {
+                primitive = VibrationEffect.Composition.PRIMITIVE_CLICK;
+            }
+            if (primitive != -1) {
+                float scale = Math.max(0.05f, Math.min(1.0f, amplitude / 255.0f));
+                VibrationEffect effect = VibrationEffect.startComposition()
+                        .addPrimitive(primitive, scale)
+                        .compose();
+                vibrateWithRumbleAttributes(vibrator, effect);
+                return;
+            }
+        }
+        vibrateDeviceSteamOneShot(vibrator, amplitude, fallbackDurationMs);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void vibrateDeviceSteamOneShot(Vibrator vibrator, int amplitude, long durationMs) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            int amp = vibrator.hasAmplitudeControl() ? amplitude : VibrationEffect.DEFAULT_AMPLITUDE;
+            vibrateWithRumbleAttributes(vibrator, VibrationEffect.createOneShot(durationMs, amp));
+            return;
+        }
+        AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .build();
+        vibrator.vibrate(durationMs, audioAttributes);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void vibrateDeviceSteamContinuous(Vibrator vibrator, int amplitude, long holdMs) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (vibrator.hasAmplitudeControl()) {
+                vibrateWithRumbleAttributes(vibrator, VibrationEffect.createOneShot(holdMs, amplitude));
+                return;
+            }
+            long[] pwm = RumblePolicy.pwmTimings(amplitude, handler.rumbleFeel);
+            if (pwm[0] > 0) {
+                vibrateWithRumbleAttributes(vibrator, VibrationEffect.createWaveform(new long[]{0, pwm[0], pwm[1]}, 0));
+            } else {
+                vibrateWithRumbleAttributes(vibrator, VibrationEffect.createOneShot(holdMs, VibrationEffect.DEFAULT_AMPLITUDE));
+            }
+            return;
+        }
+        AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .build();
+        vibrator.vibrate(holdMs, audioAttributes);
+    }
+
+    @TargetApi(26)
+    @SuppressWarnings("deprecation")
+    private static void vibrateWithRumbleAttributes(Vibrator vibrator, VibrationEffect effect) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            vibrator.vibrate(effect, rumbleVibrationAttributes());
+        } else {
+            AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .build();
+            vibrator.vibrate(effect, audioAttributes);
+        }
+    }
+
+    private void rescheduleSteamHapticsExpiryLocked(long nowMs) {
+        handler.backgroundThreadHandler.removeCallbacks(expireSteamHapticsRunnable);
+        long nextDeadline = Long.MAX_VALUE;
+        for (SteamMotorHold hold : steamSlotMotors.values()) {
+            nextDeadline = Math.min(nextDeadline, hold.nextDeadline(nowMs));
+        }
+        if (steamDeviceActive && steamDeviceUntilMs != Long.MIN_VALUE && steamDeviceUntilMs > nowMs) {
+            nextDeadline = Math.min(nextDeadline, steamDeviceUntilMs);
+        }
+        if (nextDeadline != Long.MAX_VALUE) {
+            long delayMs = Math.max(1L, nextDeadline - nowMs);
+            handler.backgroundThreadHandler.postDelayed(expireSteamHapticsRunnable, delayMs);
         }
     }
 
@@ -387,18 +792,42 @@ final class ControllerRumbleRouter {
         submitAudioHapticsRumble((short) 0, (short) 0, nowMs);
     }
 
+    /** Clears standard player-one device fallback flag when the player-one slot disconnects. */
+    void clearStandardDeviceRumble() {
+        synchronized (handler.rumbleLock) {
+            standardDeviceRumbleActive = false;
+            priority.setDeviceHostRumble(steamDeviceActive, SystemClock.uptimeMillis());
+        }
+    }
+
     /** Clears secondary and priority tracking for one released controller slot. */
     void resetSlot(short controllerNumber) {
         synchronized (handler.rumbleLock) {
+            steamSlotMotors.remove(controllerNumber);
+            steamNativeActiveSlots.remove(controllerNumber);
             priority.resetSlot(controllerNumber);
             lastSecondarySent.remove(controllerNumber);
+            rescheduleSteamHapticsExpiryLocked(SystemClock.uptimeMillis());
         }
     }
 
     /** Clears all secondary rumble bookkeeping (on stream teardown / Quick Suspend). */
     void clearSecondaryState() {
+        handler.backgroundThreadHandler.removeCallbacks(expireSteamHapticsRunnable);
         synchronized (handler.rumbleLock) {
+            boolean wasSteamDevice = steamDeviceActive;
+            steamSlotMotors.clear();
+            steamNativeActiveSlots.clear();
+            steamDeviceActive = false;
+            steamDeviceContinuous = false;
+            steamDeviceUntilMs = Long.MIN_VALUE;
             priority.clearSecondary();
+            if (wasSteamDevice) {
+                priority.setDeviceHostRumble(standardDeviceRumbleActive, SystemClock.uptimeMillis());
+                if (!standardDeviceRumbleActive && handler.deviceVibrator != null) {
+                    handler.deviceVibrator.cancel();
+                }
+            }
             lastSecondarySent.clear();
         }
     }
@@ -454,9 +883,22 @@ final class ControllerRumbleRouter {
             lastSecondarySent.put(controllerNumber, packed);
         }
 
+        boolean droveCompanion = false;
         for (ControllerHandler.InputDeviceContext deviceContext : handler.inputDeviceContexts.values()) {
             if (deviceContext.assignedControllerNumber && deviceContext.controllerNumber == controllerNumber) {
+                if (handler.companionRumbleSinks.containsKey(controllerNumber)) {
+                    droveCompanion = true;
+                }
                 applyDirectMotorsToInputDevice(deviceContext, low, high);
+            }
+        }
+        if (!droveCompanion) {
+            UsbRumbleSink companion = handler.companionRumbleSinks.get(controllerNumber);
+            if (companion != null) {
+                companion.rumble(feel(low), feel(high));
+                if (handler.stopped) {
+                    companion.rumble((short) 0, (short) 0);
+                }
             }
         }
         List<AbstractController> usbPads = handler.usb.usbPadsOf(controllerNumber);

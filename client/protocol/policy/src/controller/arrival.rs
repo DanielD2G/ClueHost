@@ -44,9 +44,12 @@ pub const ONSCREEN_PAD_BUTTONS: u32 = button::A
 pub const STEAM_CONTROLS_BUTTONS: u32 =
     button::PADDLE1 | button::PADDLE2 | button::PADDLE3 | button::PADDLE4;
 
-/// Arrival capabilities added by `SteamControls` (`GRIP_SENSE | STICK_TOUCH | SC26_BUTTONS`).
-pub const STEAM_CONTROLS_CAPABILITIES: u16 =
-    sc::LI_CCAP_GRIP_SENSE | sc::LI_CCAP_STICK_TOUCH | sc::LI_CCAP_SC26_BUTTONS;
+/// Arrival capabilities added by `SteamControls`
+/// (`GRIP_SENSE | STICK_TOUCH | STEAM_HAPTIC | SC26_BUTTONS`).
+pub const STEAM_CONTROLS_CAPABILITIES: u16 = sc::LI_CCAP_GRIP_SENSE
+    | sc::LI_CCAP_STICK_TOUCH
+    | sc::LI_CCAP_STEAM_HAPTIC
+    | sc::LI_CCAP_SC26_BUTTONS;
 
 /// Trigger pull threshold (`0xF0`) matching `SteamControls.TRIGGER_CLICK_THRESHOLD`.
 pub const TRIGGER_CLICK_THRESHOLD: u8 = 0xF0;
@@ -298,6 +301,13 @@ pub fn carries_steam_controls(
     steam_controls && !onscreen_own_player && controller_number == 0
 }
 
+fn forced_non_steam(connect_as: u8) -> bool {
+    matches!(
+        crate::controller::maps::lenient_connect_as(connect_as),
+        controller_type::XBOX | controller_type::PS | controller_type::NINTENDO
+    )
+}
+
 pub fn with_steam_controls_capabilities(
     steam_controls: bool,
     onscreen_own_player: bool,
@@ -308,7 +318,12 @@ pub fn with_steam_controls_capabilities(
     if !carries_steam_controls(steam_controls, onscreen_own_player, controller_number) {
         return capabilities;
     }
-    arrival_capabilities(capabilities | STEAM_CONTROLS_CAPABILITIES, connect_as)
+    let extra = if forced_non_steam(connect_as) {
+        STEAM_CONTROLS_CAPABILITIES & !sc::LI_CCAP_STEAM_HAPTIC
+    } else {
+        STEAM_CONTROLS_CAPABILITIES
+    };
+    arrival_capabilities(capabilities | extra, connect_as)
 }
 
 pub fn with_steam_controls_buttons(
@@ -561,10 +576,14 @@ pub fn compute_input_device_arrival(
         supported_buttons |= button::TOUCHPAD;
     }
     let mut caps = arrival_capabilities(base_capabilities, connect_as);
-    // Bit 0x4000 means PS speaker on LI_CTYPE_PS and SC26 firmware attributes on LI_CTYPE_STEAM.
-    // Never reinterpret a non-Steam pad's 0x4000 bit as LI_CCAP_STEAM_ATTRIBUTES when pinned as Steam.
-    if reported_type == controller_type::STEAM && detected_type != controller_type::STEAM {
-        caps &= !sc::LI_CCAP_STEAM_ATTRIBUTES;
+    if reported_type == controller_type::STEAM {
+        // Bit 0x4000 means PS speaker on LI_CTYPE_PS and SC26 firmware attributes on LI_CTYPE_STEAM.
+        // Never reinterpret a non-Steam pad's 0x4000 bit as LI_CCAP_STEAM_ATTRIBUTES when pinned as Steam.
+        if detected_type != controller_type::STEAM {
+            caps &= !sc::LI_CCAP_STEAM_ATTRIBUTES;
+        }
+        // Android owns Steam haptic routing (0x5504 -> SC26 / motor synthesis / phone LRA).
+        caps |= sc::LI_CCAP_STEAM_HAPTIC;
     }
     let reported_capabilities = with_steam_controls_capabilities(
         steam_controls_session,
@@ -662,9 +681,37 @@ mod tests {
             button::TOUCHPAD | STEAM_CONTROLS_BUTTONS
         );
         assert_eq!(onscreen_pad_capabilities(true), STEAM_CONTROLS_CAPABILITIES);
+        assert_ne!(
+            STEAM_CONTROLS_CAPABILITIES & sc::LI_CCAP_STEAM_HAPTIC,
+            0
+        );
         assert!(carries_steam_controls(true, false, 0));
         assert!(!carries_steam_controls(true, true, 0));
         assert!(!carries_steam_controls(true, false, 1));
+
+        // Automatic and Steam keep LI_CCAP_STEAM_HAPTIC; forced Xbox/PS/Nintendo omit it.
+        assert_ne!(
+            with_steam_controls_capabilities(true, false, 0, 0, controller_type::UNKNOWN)
+                & sc::LI_CCAP_STEAM_HAPTIC,
+            0
+        );
+        assert_ne!(
+            with_steam_controls_capabilities(true, false, 0, 0, controller_type::STEAM)
+                & sc::LI_CCAP_STEAM_HAPTIC,
+            0
+        );
+        for forced in [
+            controller_type::XBOX,
+            controller_type::PS,
+            controller_type::NINTENDO,
+        ] {
+            assert_eq!(
+                with_steam_controls_capabilities(true, false, 0, 0, forced)
+                    & sc::LI_CCAP_STEAM_HAPTIC,
+                0,
+                "forced non-Steam {forced} must not advertise LI_CCAP_STEAM_HAPTIC"
+            );
+        }
 
         // Pinned to Xbox drops touchpad & motion, keeps non-touchpad Steam caps.
         let caps = arrival_capabilities(
@@ -791,10 +838,13 @@ mod tests {
             0,
         );
         assert_eq!(ps_pinned.reported_type, controller_type::STEAM);
-        assert_eq!(ps_pinned.reported_capabilities, rich_caps);
+        assert_eq!(
+            ps_pinned.reported_capabilities,
+            rich_caps | sc::LI_CCAP_STEAM_HAPTIC
+        );
         assert!(!ps_pinned.motion_overrides);
 
-        // A real Steam Controller keeps LI_CCAP_STEAM_ATTRIBUTES when connect_as == STEAM.
+        // A real Steam Controller keeps LI_CCAP_STEAM_ATTRIBUTES and LI_CCAP_STEAM_HAPTIC when connect_as == STEAM.
         let real_steam = compute_input_device_arrival(
             controller_type::STEAM,
             ONSCREEN_PAD_BUTTONS,
@@ -810,7 +860,7 @@ mod tests {
         assert_eq!(real_steam.reported_type, controller_type::STEAM);
         assert_eq!(
             real_steam.reported_capabilities,
-            rich_caps | sc::LI_CCAP_STEAM_ATTRIBUTES
+            rich_caps | sc::LI_CCAP_STEAM_ATTRIBUTES | sc::LI_CCAP_STEAM_HAPTIC
         );
     }
 

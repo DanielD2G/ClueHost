@@ -103,10 +103,13 @@ final class ControllerContextLifecycle {
         handler.defaultContext.destroy();
         if (handler.handheldContext != handler.defaultContext) handler.handheldContext.destroy();
         handler.deviceVibratorForPlayerOne = false;
+        handler.rumble.cancelPendingSteamHaptics();
         // Post secondary-state clear off the main thread so stop() never blocks on rumbleLock
         // while a slow HID/SCE rumble call is still in flight.
         handler.backgroundThreadHandler.post(handler.rumble::clearSecondaryState);
-        handler.deviceVibrator.cancel();
+        if (handler.deviceVibrator != null) {
+            handler.deviceVibrator.cancel();
+        }
     }
 
     void destroyHandler() {
@@ -635,6 +638,9 @@ final class ControllerContextLifecycle {
         boolean isSc26 = com.limelight.binding.input.driver.SteamController2026Driver.isSc26Controller(context.device);
         if (isSc26) {
             capabilities = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(type, capabilities);
+        } else if (type == MoonBridge.LI_CTYPE_STEAM) {
+            capabilities &= ~com.limelight.binding.input.driver.SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES;
+            capabilities |= SteamControls.LI_CCAP_STEAM_HAPTIC;
         }
         handler.conn.sendControllerIdentityEvent((byte) context.controllerNumber, context.vendorId, context.productId);
         short arrivalCaps = handler.slots.withSteamControls((short) context.controllerNumber, capabilities, context.buttonMap);
