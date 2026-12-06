@@ -143,7 +143,7 @@ pub enum OpenError {
 }
 
 enum WireCipher {
-    Aes(Gcm),
+    Aes(Box<Gcm>),
     ChaCha(ChaCha),
 }
 
@@ -158,7 +158,7 @@ pub struct Sealer {
 impl Sealer {
     pub fn new(key: &Key, v2: bool) -> Self {
         Self {
-            cipher: WireCipher::Aes(Gcm::new(key)),
+            cipher: WireCipher::Aes(Box::new(Gcm::new(key))),
             v2,
             next_sequence: 0,
         }
@@ -232,7 +232,7 @@ pub struct Opener {
 impl Opener {
     pub fn new(key: &Key, v2: bool) -> Self {
         Self {
-            cipher: WireCipher::Aes(Gcm::new(key)),
+            cipher: WireCipher::Aes(Box::new(Gcm::new(key))),
             v2,
             replay: ReplayWindow::default(),
             scratch: Vec::new(),

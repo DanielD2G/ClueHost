@@ -216,9 +216,11 @@ fn confirm_audio_quality_and_dolby_sdp_audio_quality_negotiation() {
     );
 
     // Stereo Dolby selects AudioQuality:1 at >= 15 Mbps, and respects explicit dolby_audio_quality: Some(false).
-    let mut cfg = crate::sdp::StreamConfig::default();
-    cfg.bitrate_kbps = 20_000;
-    cfg.audio = crate::sdp::AudioConfiguration::STEREO;
+    let cfg = crate::sdp::StreamConfig {
+        bitrate_kbps: 20_000,
+        audio: crate::sdp::AudioConfiguration::STEREO,
+        ..Default::default()
+    };
     let params = crate::sdp::SdpParams {
         config: &cfg,
         address: "127.0.0.1".parse().unwrap(),

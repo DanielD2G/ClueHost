@@ -178,13 +178,16 @@ impl ServerCertVerifier for ObservingVerifier {
     }
 }
 
+/// Shared slot storing the leaf server certificate DER bytes observed during a SPAKE2 handshake.
+pub(crate) type ObservedServerCert = Arc<std::sync::Mutex<Option<Vec<u8>>>>;
+
 /// TLS config used once before SPAKE2 pairing to observe the host's certificate DER bytes
 /// (verifying `expected_fingerprint` if provided) before pinning it for `/access/v1/pake/*`.
 pub(crate) fn tls_config_observe_server_cert(
     expected_fingerprint: Option<[u8; 32]>,
     client_certificate: &[u8],
     client_key_pkcs8: &[u8],
-) -> Result<(Arc<ClientConfig>, Arc<std::sync::Mutex<Option<Vec<u8>>>>), Error> {
+) -> Result<(Arc<ClientConfig>, ObservedServerCert), Error> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let observed = Arc::new(std::sync::Mutex::new(None));
     let verifier = ObservingVerifier {

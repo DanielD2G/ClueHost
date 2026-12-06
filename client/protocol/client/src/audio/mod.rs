@@ -65,7 +65,7 @@ pub struct AudioStats {
 /// How an encrypted audio stream's packets are opened: legacy Moonlight AES-128-CBC or
 /// authenticated AEAD (`x-rl-audio.aead:1`) with sliding replay protection.
 enum AudioDecryptor {
-    Cbc(aes::Aes128, u32),
+    Cbc(Box<aes::Aes128>, u32),
     Aead(Box<rubylight_wire::aead_media::AudioAeadOpener>),
 }
 
@@ -97,7 +97,7 @@ impl AudioReceiver {
             queue: AudioQueue::new(config.packet_duration_ms),
             decryptor: config.encryption.map(|e| {
                 AudioDecryptor::Cbc(
-                    aes::Aes128::new(&e.key.into()),
+                    Box::new(aes::Aes128::new(&e.key.into())),
                     u32::from_be_bytes([e.iv[0], e.iv[1], e.iv[2], e.iv[3]]),
                 )
             }),
@@ -271,7 +271,7 @@ impl AudioReceiver {
                 iv[..4].copy_from_slice(&key_id.wrapping_add(u32::from(seq)).to_be_bytes());
                 plain.clear();
                 plain.extend_from_slice(payload);
-                let cipher = cbc::Decryptor::<&aes::Aes128>::inner_iv_init(cipher, &iv.into());
+                let cipher = cbc::Decryptor::<&aes::Aes128>::inner_iv_init(cipher.as_ref(), &iv.into());
                 match cipher.decrypt_padded_mut::<Pkcs7>(plain) {
                     Ok(opus) => out(AudioOutput::Packet(opus)),
                     Err(_) => stats.decrypt_failures += 1,
