@@ -175,6 +175,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     ControllerHandler controllerHandler;
     com.limelight.binding.audio.AudioHapticsEngine audioHapticsEngine;
     com.limelight.binding.input.haptics.UsbWaveformCompanion usbWaveformCompanion;
+    com.limelight.binding.input.haptics.UsbRumbleCompanion usbRumbleCompanion;
     KeyboardTranslator keyboardTranslator;
     KeyboardOverlay keyboardOverlay;
     PcKeyboardOverlay pcKeyboard;

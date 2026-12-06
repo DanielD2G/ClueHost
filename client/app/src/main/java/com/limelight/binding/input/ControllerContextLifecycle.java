@@ -19,6 +19,7 @@ import android.widget.Toast;
 
 import com.limelight.LimeLog;
 import com.limelight.R;
+import com.limelight.binding.input.haptics.UsbRumbleSink;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarInputJni;
 
@@ -93,6 +94,10 @@ final class ControllerContextLifecycle {
         handler.usbDeviceContexts.clear();
         handler.waveformControllers.clear();
         handler.companionWaveformSinks.clear();
+        for (UsbRumbleSink sink : new ArrayList<>(handler.companionRumbleSinks.values())) {
+            sink.stop();
+        }
+        handler.companionRumbleSinks.clear();
         handler.inputDeviceContexts.clear();
         handler.joyCon.clear();
         handler.defaultContext.destroy();
@@ -387,6 +392,9 @@ final class ControllerContextLifecycle {
         }
         if (handler.sceManager.isRecognizedDevice(context.inputDevice)) {
             capabilities |= MoonBridge.LI_CCAP_RUMBLE | MoonBridge.LI_CCAP_BATTERY_STATE;
+        }
+        if (handler.companionRumbleSinks.containsKey(context.controllerNumber)) {
+            capabilities |= MoonBridge.LI_CCAP_RUMBLE;
         }
         if (handler.prefConfig.reportDeviceBattery && hasDeviceBattery()) {
             capabilities |= MoonBridge.LI_CCAP_BATTERY_STATE;

@@ -52,6 +52,7 @@ public final class UsbWaveformCompanion {
     private final WaveformBackendRegistry registry = new WaveformBackendRegistry();
     private final WaveformBackendRegistry.RouteCatalog catalog = new WaveformBackendRegistry.RouteCatalog();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable slotTopologyListener = () -> mainHandler.post(this::refresh);
 
     private final Map<String, UsbDevice> discoveredDevices = new HashMap<>();
     private final Map<String, CompanionBinding> activeCompanions = new HashMap<>();
@@ -174,7 +175,7 @@ public final class UsbWaveformCompanion {
             inputManager.registerInputDeviceListener(inputDeviceListener, mainHandler);
         }
         if (controllerHandler != null) {
-            controllerHandler.setSlotTopologyListener(() -> mainHandler.post(this::refresh));
+            controllerHandler.addSlotTopologyListener(slotTopologyListener);
         }
         refresh();
     }
@@ -196,7 +197,7 @@ public final class UsbWaveformCompanion {
         activeInstances.remove(this);
         forwardedDeviceKeys.clear();
         if (controllerHandler != null) {
-            controllerHandler.setSlotTopologyListener(null);
+            controllerHandler.removeSlotTopologyListener(slotTopologyListener);
         }
         if (started) {
             started = false;

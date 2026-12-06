@@ -24,6 +24,7 @@ import com.limelight.binding.audio.AndroidAudioRenderer;
 import com.limelight.binding.input.driver.AbstractController;
 import com.limelight.binding.input.driver.DualSenseController;
 import com.limelight.binding.input.driver.UsbDriverListener;
+import com.limelight.binding.input.haptics.UsbRumbleSink;
 import com.limelight.binding.input.haptics.WaveformHapticsSink;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.ControllerPacket;
@@ -39,6 +40,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 
@@ -120,6 +122,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     final ConcurrentHashMap<Integer, UsbDeviceContext> usbDeviceContexts = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Short, AbstractController> waveformControllers = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Short, WaveformHapticsSink> companionWaveformSinks = new ConcurrentHashMap<>();
+    final ConcurrentHashMap<Short, UsbRumbleSink> companionRumbleSinks = new ConcurrentHashMap<>();
     final Set<Integer> failedUsbDevices = ConcurrentHashMap.newKeySet();
     final AtomicIntegerArray controllerSlotsWithInput = new AtomicIntegerArray(MAX_GAMEPADS);
 
@@ -170,7 +173,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     ModelListener modelListener;
     java.util.List<String[]> controllerModels = java.util.Collections.emptyList();
     Runnable controllerAddedListener;
-    private volatile Runnable slotTopologyListener;
+    private final CopyOnWriteArrayList<Runnable> slotTopologyListeners = new CopyOnWriteArrayList<>();
     volatile PadCapture padCapture;
     volatile RadialWheelHost radialWheelHost;
     final AtomicInteger captureGeneration = new AtomicInteger();
@@ -378,6 +381,30 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         rumble.setHardwareWaveformActive(controllerNumber, active, SystemClock.uptimeMillis());
     }
 
+    /** Whether rumble is enabled by the session's vibration preference. */
+    public boolean isRumbleAllowed() {
+        return rumbleAllowed;
+    }
+
+    /** Registers an output-only USB rumble companion (e.g. GameSir Android mode) for a player slot. */
+    public void registerCompanionRumbleSink(short controllerNumber, UsbRumbleSink sink) {
+        if (controllerNumber < 0 || sink == null || stopped) {
+            return;
+        }
+        companionRumbleSinks.put(controllerNumber, sink);
+        resendControllerArrivals();
+    }
+
+    /** Unregisters an output-only USB rumble companion for a player slot. */
+    public void unregisterCompanionRumbleSink(short controllerNumber, UsbRumbleSink sink) {
+        if (controllerNumber < 0 || sink == null) {
+            return;
+        }
+        if (companionRumbleSinks.remove(controllerNumber, sink) && !stopped) {
+            resendControllerArrivals();
+        }
+    }
+
     /** Registers an output-only USB waveform companion (e.g. Razer Kishi) for a player slot. */
     public void registerCompanionWaveformSink(short controllerNumber, WaveformHapticsSink sink) {
         if (controllerNumber < 0 || sink == null || stopped) {
@@ -456,13 +483,21 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     }
 
     /** Registers a listener notified asynchronously when controller slot assignments change. */
-    public void setSlotTopologyListener(Runnable listener) {
-        slotTopologyListener = listener;
+    public void addSlotTopologyListener(Runnable listener) {
+        if (listener != null) {
+            slotTopologyListeners.addIfAbsent(listener);
+        }
+    }
+
+    /** Unregisters a previously added slot topology listener. */
+    public void removeSlotTopologyListener(Runnable listener) {
+        if (listener != null) {
+            slotTopologyListeners.remove(listener);
+        }
     }
 
     void notifySlotTopologyChanged() {
-        Runnable listener = slotTopologyListener;
-        if (listener != null) {
+        for (Runnable listener : slotTopologyListeners) {
             listener.run();
         }
     }

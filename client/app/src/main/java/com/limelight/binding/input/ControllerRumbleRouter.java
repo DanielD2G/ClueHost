@@ -11,6 +11,7 @@ import android.os.Vibrator;
 import android.os.VibratorManager;
 
 import com.limelight.binding.input.driver.AbstractController;
+import com.limelight.binding.input.haptics.UsbRumbleSink;
 import com.limelight.nvstream.jni.NightjarInputJni;
 
 import java.util.HashMap;
@@ -55,6 +56,9 @@ final class ControllerRumbleRouter {
             if (kind == 1) {
                 for (ControllerHandler.InputDeviceContext deviceContext : handler.inputDeviceContexts.values()) {
                     deviceContext.cancelMotors();
+                }
+                for (UsbRumbleSink sink : handler.companionRumbleSinks.values()) {
+                    sink.rumble((short) 0, (short) 0);
                 }
                 for (int i = 0; i < count; i++) {
                     short controllerNumber = (short) rumblePauseOut[1 + i];
@@ -427,6 +431,9 @@ final class ControllerRumbleRouter {
     }
 
     private boolean hasInputDeviceMotor(ControllerHandler.InputDeviceContext ctx) {
+        if (ctx.assignedControllerNumber && handler.companionRumbleSinks.containsKey(ctx.controllerNumber)) {
+            return true;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ctx.vibratorManager != null) {
             return true;
         }
@@ -467,6 +474,16 @@ final class ControllerRumbleRouter {
 
     private void applyDirectMotorsToInputDevice(
             ControllerHandler.InputDeviceContext deviceContext, short low, short high) {
+        UsbRumbleSink companion = deviceContext.assignedControllerNumber
+                ? handler.companionRumbleSinks.get(deviceContext.controllerNumber)
+                : null;
+        if (companion != null) {
+            companion.rumble(feel(low), feel(high));
+            if (handler.stopped) {
+                companion.rumble((short) 0, (short) 0);
+            }
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && deviceContext.vibratorManager != null) {
             if (deviceContext.quadVibrators) {
                 rumbleQuadVibrators(deviceContext.vibratorManager,
@@ -485,6 +502,16 @@ final class ControllerRumbleRouter {
     }
 
     private boolean applyInputDeviceRumble(ControllerHandler.InputDeviceContext deviceContext) {
+        UsbRumbleSink companion = deviceContext.assignedControllerNumber
+                ? handler.companionRumbleSinks.get(deviceContext.controllerNumber)
+                : null;
+        if (companion != null) {
+            companion.rumble(feel(deviceContext.lowFreqMotor), feel(deviceContext.highFreqMotor));
+            if (handler.stopped) {
+                companion.rumble((short) 0, (short) 0);
+            }
+            return true;
+        }
         boolean applied = false;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && deviceContext.vibratorManager != null) {
             if (deviceContext.quadVibrators) {

@@ -325,6 +325,10 @@ final class GameLifecycle {
             game.usbWaveformCompanion.stop();
             game.usbWaveformCompanion = null;
         }
+        if (game.usbRumbleCompanion != null) {
+            game.usbRumbleCompanion.stop();
+            game.usbRumbleCompanion = null;
+        }
         if (game.controllerHandler != null) {
             game.controllerHandler.destroy();
         }
