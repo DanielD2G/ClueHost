@@ -712,4 +712,9 @@
     <string name="title_wake_on_lan">Wake-on-LAN</string>
     <string name="summary_wake_on_lan">Erlaubt Nightjar, Wake-on-LAN-Pakete zum Aufwecken ruhender PCs zu senden. Ausschalten, um alle Wake-on-LAN-Pakete zu verhindern.</string>
     <string name="wol_disabled">Wake-on-LAN ist in den Einstellungen deaktiviert</string>
+    <string name="title_list_steam_haptics_target">Ausgabe für Steam-Haptik</string>
+    <string name="summary_list_steam_haptics_target">Wähle aus, wo die Steam-Controller-Haptik abgespielt wird: auf dem Controller selbst, über den Vibrationsmotor dieses Geräts oder auf beiden gleichzeitig.</string>
+    <string name="title_list_emulated_controller">Emulierter Controller</string>
+    <string name="summary_list_emulated_controller">Wähle aus, welchen Controllertyp Spiele auf dem PC sehen. Automatisch nutzt die PC-Einstellung und den eigenen Typ jedes Controllers.</string>
+    <string name="emulated_controller_auto">Automatisch</string>
 </resources>

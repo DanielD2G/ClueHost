@@ -712,4 +712,9 @@
     <string name="title_wake_on_lan">Wake-on-LAN</string>
     <string name="summary_wake_on_lan">Cho phép Nightjar gửi gói Wake-on-LAN để đánh thức PC đang ngủ. Tắt để chặn hoàn toàn mọi gói Wake-on-LAN.</string>
     <string name="wol_disabled">Wake-on-LAN đang tắt trong Cài đặt</string>
+    <string name="title_list_steam_haptics_target">Đầu ra phản hồi rung Steam</string>
+    <string name="summary_list_steam_haptics_target">Chọn nơi phát phản hồi rung của Steam Controller: chính tay cầm, mô-tơ rung của thiết bị này hoặc cả hai cùng lúc.</string>
+    <string name="title_list_emulated_controller">Tay cầm mô phỏng</string>
+    <string name="summary_list_emulated_controller">Chọn loại tay cầm mà trò chơi nhìn thấy trên PC. Tự động dùng cài đặt của PC và loại gốc của từng tay cầm.</string>
+    <string name="emulated_controller_auto">Tự động</string>
 </resources>

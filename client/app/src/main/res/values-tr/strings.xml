@@ -712,4 +712,9 @@
     <string name="title_wake_on_lan">Wake-on-LAN</string>
     <string name="summary_wake_on_lan">Nightjar\'ın uyuyan bilgisayarları uyandırmak için Wake-on-LAN paketleri göndermesine izin verir. Tüm Wake-on-LAN paketlerini engellemek için kapatın.</string>
     <string name="wol_disabled">Wake-on-LAN Ayarlar\'da kapalı</string>
+    <string name="title_list_steam_haptics_target">Steam dokunsal çıkışı</string>
+    <string name="summary_list_steam_haptics_target">Steam Controller dokunsal geri bildiriminin nerede oynatılacağını seçin: kontrolcünün kendisi, bu cihazın titreşim motoru veya her ikisi aynı anda.</string>
+    <string name="title_list_emulated_controller">Öykünülen kontrolcü</string>
+    <string name="summary_list_emulated_controller">Bilgisayardaki oyunların hangi kontrolcü türünü göreceğini seçin. Otomatik, bilgisayarın ayarını ve her kontrolcünün kendi türünü kullanır.</string>
+    <string name="emulated_controller_auto">Otomatik</string>
 </resources>

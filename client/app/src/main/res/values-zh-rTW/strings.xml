@@ -712,4 +712,9 @@
     <string name="title_wake_on_lan">網路喚醒 (Wake-on-LAN)</string>
     <string name="summary_wake_on_lan">允許 Nightjar 傳送網路喚醒 (Wake-on-LAN) 封包以喚醒休眠中的電腦。關閉後將阻止傳送所有網路喚醒封包。</string>
     <string name="wol_disabled">網路喚醒 (Wake-on-LAN) 已在設定中關閉</string>
+    <string name="title_list_steam_haptics_target">Steam 觸覺回饋輸出</string>
+    <string name="summary_list_steam_haptics_target">選擇 Steam 控制器觸覺回饋的播放位置：控制器本身、此裝置的震動馬達，或兩者同時。</string>
+    <string name="title_list_emulated_controller">模擬控制器</string>
+    <string name="summary_list_emulated_controller">選擇電腦上遊戲看到的控制器類型。自動會使用電腦的設定以及每個控制器自身的類型。</string>
+    <string name="emulated_controller_auto">自動</string>
 </resources>

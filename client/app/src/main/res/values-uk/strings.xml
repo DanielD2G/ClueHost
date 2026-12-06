@@ -712,4 +712,9 @@
     <string name="title_wake_on_lan">Wake-on-LAN</string>
     <string name="summary_wake_on_lan">Дозволяє Nightjar надсилати пакети Wake-on-LAN для пробудження сплячих ПК. Вимкніть, щоб заборонити всі пакети Wake-on-LAN.</string>
     <string name="wol_disabled">Wake-on-LAN вимкнено в налаштуваннях</string>
+    <string name="title_list_steam_haptics_target">Вивід тактильного відгуку Steam</string>
+    <string name="summary_list_steam_haptics_target">Виберіть, де відтворювати тактильний відгук Steam Controller: на самому контролері, на вібромоторі цього пристрою або на обох одночасно.</string>
+    <string name="title_list_emulated_controller">Емульований контролер</string>
+    <string name="summary_list_emulated_controller">Виберіть тип контролера, який бачать ігри на ПК. Автоматично використовує налаштування ПК і власний тип кожного контролера.</string>
+    <string name="emulated_controller_auto">Автоматично</string>
 </resources>

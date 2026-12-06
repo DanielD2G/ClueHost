@@ -712,4 +712,9 @@
     <string name="title_wake_on_lan">Wake-on-LAN</string>
     <string name="summary_wake_on_lan">Nightjar가 절전 중인 PC를 깨우기 위해 Wake-on-LAN 패킷을 보내도록 허용합니다. 끄면 모든 Wake-on-LAN 패킷 전송을 차단합니다.</string>
     <string name="wol_disabled">설정에서 Wake-on-LAN이 꺼져 있습니다</string>
+    <string name="title_list_steam_haptics_target">Steam 햅틱 출력</string>
+    <string name="summary_list_steam_haptics_target">Steam Controller 햅틱을 재생할 위치를 선택합니다: 컨트롤러 자체, 이 기기의 진동 모터 또는 둘 다 동시에.</string>
+    <string name="title_list_emulated_controller">에뮬레이트된 컨트롤러</string>
+    <string name="summary_list_emulated_controller">PC의 게임에 표시할 컨트롤러 유형을 선택합니다. 자동은 PC 설정과 각 컨트롤러의 기본 유형을 사용합니다.</string>
+    <string name="emulated_controller_auto">자동</string>
 </resources>

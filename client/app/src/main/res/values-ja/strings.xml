@@ -712,4 +712,9 @@
     <string name="title_wake_on_lan">Wake-on-LAN</string>
     <string name="summary_wake_on_lan">Nightjar がスリープ中の PC を起動するために Wake-on-LAN パケットを送信できるようにします。オフにするとすべての Wake-on-LAN パケットを送信しません。</string>
     <string name="wol_disabled">設定で Wake-on-LAN がオフになっています</string>
+    <string name="title_list_steam_haptics_target">Steam ハプティクスの出力先</string>
+    <string name="summary_list_steam_haptics_target">Steam コントローラのハプティクスを再生する先を選びます：コントローラ本体、この端末のバイブレーションモーター、または両方同時。</string>
+    <string name="title_list_emulated_controller">エミュレートするコントローラ</string>
+    <string name="summary_list_emulated_controller">PC上のゲームに表示されるコントローラの種類を選びます。自動ではPC側の設定と各コントローラ本来の種類を使用します。</string>
+    <string name="emulated_controller_auto">自動</string>
 </resources>

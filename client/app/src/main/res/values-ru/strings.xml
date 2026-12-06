@@ -712,4 +712,9 @@
     <string name="title_wake_on_lan">Wake-on-LAN</string>
     <string name="summary_wake_on_lan">Позволяет Nightjar отправлять пакеты Wake-on-LAN для пробуждения спящих ПК. Отключите, чтобы полностью запретить отправку пакетов Wake-on-LAN.</string>
     <string name="wol_disabled">Wake-on-LAN отключён в настройках</string>
+    <string name="title_list_steam_haptics_target">Вывод тактильной отдачи Steam</string>
+    <string name="summary_list_steam_haptics_target">Выберите, где воспроизводить тактильную отдачу Steam Controller: на самом контроллере, на вибромоторе этого устройства или на обоих одновременно.</string>
+    <string name="title_list_emulated_controller">Эмулируемый контроллер</string>
+    <string name="summary_list_emulated_controller">Выберите тип контроллера, который игры видят на ПК. Автоматически использует настройку ПК и собственный тип каждого контроллера.</string>
+    <string name="emulated_controller_auto">Автоматически</string>
 </resources>

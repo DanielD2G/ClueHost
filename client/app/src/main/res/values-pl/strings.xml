@@ -712,4 +712,9 @@
     <string name="title_wake_on_lan">Wake-on-LAN</string>
     <string name="summary_wake_on_lan">Pozwala aplikacji Nightjar wysyłać pakiety Wake-on-LAN, aby budzić uśpione komputery. Wyłącz, aby zablokować wszystkie pakiety Wake-on-LAN.</string>
     <string name="wol_disabled">Wake-on-LAN jest wyłączone w Ustawieniach</string>
+    <string name="title_list_steam_haptics_target">Wyjście haptyki Steam</string>
+    <string name="summary_list_steam_haptics_target">Wybierz, gdzie odtwarzać haptykę Steam Controllera: na samym kontrolerze, na silniku wibracji tego urządzenia lub na obu jednocześnie.</string>
+    <string name="title_list_emulated_controller">Emulowany kontroler</string>
+    <string name="summary_list_emulated_controller">Wybierz typ kontrolera widoczny dla gier na komputerze. Automatycznie używa ustawienia komputera i własnego typu każdego kontrolera.</string>
+    <string name="emulated_controller_auto">Automatycznie</string>
 </resources>
