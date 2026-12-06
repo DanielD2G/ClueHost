@@ -288,6 +288,9 @@ pub(super) fn run<P: Pads>(
                     synced_warnings_version = 0;
                     last_haptics_retained = u16::MAX;
                     last_audio_retained = u16::MAX;
+                    for kept in std::mem::take(&mut setup).into_iter().rev() {
+                        events.push_front(kept);
+                    }
                 }
             }
             if let Some(pads_now) = &mut pads {

@@ -359,6 +359,11 @@ impl Gamepads {
                     return Ok(());
                 }
                 if let Some(deck) = self.decks.get(id) {
+                    let state = self
+                        .states
+                        .entry(*id)
+                        .or_insert_with(|| (event.clone(), Default::default()));
+                    state.0 = event.clone();
                     if self.guide_override == Some(*id) {
                         let mut with_guide = event.clone();
                         if let Event::Controller { buttons, .. } = &mut with_guide {
@@ -373,6 +378,11 @@ impl Gamepads {
                 // It has grip buttons of its own: no back grip mapping.
                 if self.ensure_switch2(*id)? {
                     if let Some(pad) = self.switch2s.get(id) {
+                        let state = self
+                            .states
+                            .entry(*id)
+                            .or_insert_with(|| (event.clone(), Default::default()));
+                        state.0 = event.clone();
                         if self.guide_override == Some(*id) {
                             let mut with_guide = event.clone();
                             if let Event::Controller { buttons, .. } = &mut with_guide {

@@ -42,7 +42,6 @@ impl Injector {
                     );
                 }
                 _ => {
-                    vhf_input::VHF_MOUSE.release();
                     virtual_hid::MOUSE.acquire();
                     self.virtual_mouse = true;
                     let availability = virtual_hid::MOUSE.plug(|| {
@@ -141,6 +140,9 @@ impl Injector {
             };
         if !any_virtual {
             let sent = (self.inject)(inputs);
+            if self.vhf_keyboard && sent > 0 {
+                record_sendinput_keys(&inputs[..sent], &mut self.vhf_key_routes.borrow_mut());
+            }
             if sent > 0 && virtual_hid::has_mouse_move(inputs) {
                 virtual_hid::wake_suppressed_cursor_if_needed();
             }
@@ -171,10 +173,12 @@ impl Injector {
         let apply_key = |key: butterpollo_input_policy::hid_keymap::HidKey, down: bool| -> bool {
             vhf_input::VHF_KEYBOARD.submit_key(key, down)
         };
+        let mut key_routes = self.vhf_key_routes.borrow_mut();
         let sent = deliver_virtual(
             inputs,
             routed,
             kb_routed,
+            &mut key_routes,
             route_of,
             &mut inject_with_wake,
             virtual_hid::single_display,
@@ -328,6 +332,25 @@ fn vhf_keyboard_event(
     Some((key, !ki.dwFlags.contains(KEYEVENTF_KEYUP)))
 }
 
+fn record_sendinput_keys(
+    inputs: &[INPUT],
+    key_routes: &mut BTreeMap<butterpollo_input_policy::hid_keymap::HidKey, bool>,
+) {
+    for input in inputs {
+        if input.r#type == INPUT_KEYBOARD {
+            // SAFETY: a keyboard INPUT holds its KEYBDINPUT in the union.
+            let ki = unsafe { input.Anonymous.ki };
+            if let Some((hid_key, down)) = vhf_keyboard_event(&ki) {
+                if down {
+                    key_routes.insert(hid_key, false);
+                } else {
+                    key_routes.remove(&hid_key);
+                }
+            }
+        }
+    }
+}
+
 /// Routes a batch of `INPUT`s across `SendInput` (`inject`), the virtual HID mouse
 /// (`apply_ops`), and the first-party VHF virtual keyboard (`apply_key`), preserving exact
 /// relative event order, querying `single_display` lazily only when an absolute move is
@@ -337,6 +360,7 @@ fn deliver_virtual(
     inputs: &[INPUT],
     routed: bool,
     kb_routed: bool,
+    key_routes: &mut BTreeMap<butterpollo_input_policy::hid_keymap::HidKey, bool>,
     route_of: impl Fn(usize) -> MouseRoute,
     mut inject: impl FnMut(&[INPUT]) -> usize,
     mut single_display: impl FnMut() -> bool,
@@ -392,42 +416,70 @@ fn deliver_virtual(
     };
 
     for (i, input) in inputs.iter().enumerate() {
-        if kb_routed && input.r#type == INPUT_KEYBOARD {
+        if input.r#type == INPUT_KEYBOARD {
             // SAFETY: a keyboard INPUT holds its KEYBDINPUT in the union.
             let ki = unsafe { input.Anonymous.ki };
             if let Some((hid_key, down)) = vhf_keyboard_event(&ki) {
-                if run_len > 0
-                    && !flush_run(
-                        &batch_ops,
-                        &mut batch_len,
-                        &run_items,
-                        &mut run_len,
-                        &mut sent,
-                        &mut inject,
-                        &mut apply_ops,
-                    )
-                {
-                    return sent;
-                }
-                if start < i {
-                    let n = inject(&inputs[start..i]);
-                    sent += n;
-                    if n < i - start {
-                        return sent;
-                    }
-                }
-                if apply_key(hid_key, down) {
-                    sent += 1;
+                let use_vhf = if down {
+                    kb_routed && key_routes.get(&hid_key) != Some(&false)
                 } else {
-                    // Clean fallback to SendInput if VHF keyboard dropped mid-batch.
-                    let n = inject(std::slice::from_ref(input));
-                    sent += n;
-                    if n == 0 {
+                    match key_routes.get(&hid_key).copied() {
+                        Some(true) => kb_routed,
+                        Some(false) => false,
+                        None => kb_routed,
+                    }
+                };
+                if use_vhf {
+                    if run_len > 0
+                        && !flush_run(
+                            &batch_ops,
+                            &mut batch_len,
+                            &run_items,
+                            &mut run_len,
+                            &mut sent,
+                            &mut inject,
+                            &mut apply_ops,
+                        )
+                    {
                         return sent;
                     }
+                    if start < i {
+                        let n = inject(&inputs[start..i]);
+                        record_sendinput_keys(&inputs[start..start + n], key_routes);
+                        sent += n;
+                        if n < i - start {
+                            return sent;
+                        }
+                    }
+                    if apply_key(hid_key, down) {
+                        if down {
+                            key_routes.insert(hid_key, true);
+                        } else {
+                            key_routes.remove(&hid_key);
+                        }
+                        sent += 1;
+                    } else if !down && key_routes.remove(&hid_key) == Some(true) {
+                        // Key was pressed via VHF (whose driver releases all keys on loss);
+                        // do not inject an unmatched SendInput key-up.
+                        sent += 1;
+                    } else {
+                        // Clean fallback to SendInput if VHF keyboard dropped mid-batch.
+                        let n = inject(std::slice::from_ref(input));
+                        if n == 1 {
+                            if down {
+                                key_routes.insert(hid_key, false);
+                            } else {
+                                key_routes.remove(&hid_key);
+                            }
+                        }
+                        sent += n;
+                        if n == 0 {
+                            return sent;
+                        }
+                    }
+                    start = i + 1;
+                    continue;
                 }
-                start = i + 1;
-                continue;
             }
         }
         let mut virtual_entry = None;
@@ -468,6 +520,7 @@ fn deliver_virtual(
         // Keys and SendInput-routed mouse inputs before this virtual run go first, in order.
         if run_len == 0 && start < i {
             let n = inject(&inputs[start..i]);
+            record_sendinput_keys(&inputs[start..start + n], key_routes);
             sent += n;
             if n < i - start {
                 return sent;
@@ -507,7 +560,9 @@ fn deliver_virtual(
         return sent;
     }
     if start < inputs.len() {
-        sent += inject(&inputs[start..]);
+        let n = inject(&inputs[start..]);
+        record_sendinput_keys(&inputs[start..start + n], key_routes);
+        sent += n;
     }
     sent
 }
@@ -563,6 +618,7 @@ mod tests {
             &inputs,
             true,
             false,
+            &mut BTreeMap::new(),
             |_| MouseRoute::Auto,
             |slice| {
                 injected_counts.push(slice.len());
@@ -613,6 +669,7 @@ mod tests {
             &inputs,
             true,
             false,
+            &mut BTreeMap::new(),
             |_| MouseRoute::Auto,
             |slice| slice.len(),
             || {
@@ -670,6 +727,7 @@ mod tests {
             &inputs,
             true,
             true,
+            &mut BTreeMap::new(),
             |_| MouseRoute::Auto,
             |slice| {
                 order
@@ -719,6 +777,7 @@ mod tests {
             &inputs,
             false,
             true,
+            &mut BTreeMap::new(),
             |_| MouseRoute::Auto,
             |slice| {
                 injected += slice.len();
@@ -780,6 +839,7 @@ mod tests {
                 &[norm, vk_only],
                 false,
                 true,
+                &mut BTreeMap::new(),
                 |_| MouseRoute::Auto,
                 |_| panic!("F-keys must not fall back to SendInput when VHF keyboard is ready"),
                 || true,
@@ -798,5 +858,73 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn sendinput_pressed_key_releases_via_sendinput_after_vhf_recovery() {
+        let scan_down = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: 0x1E,
+                    dwFlags: KEYEVENTF_SCANCODE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let scan_up = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: 0x1E,
+                    dwFlags: KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let mut key_routes = BTreeMap::new();
+        // 1. Key pressed while VHF is down -> falls back to SendInput and records false.
+        let mut injected_down = 0usize;
+        let sent = deliver_virtual(
+            &[scan_down],
+            false,
+            false,
+            &mut key_routes,
+            |_| MouseRoute::Auto,
+            |slice| {
+                injected_down += slice.len();
+                slice.len()
+            },
+            || true,
+            |_| false,
+            |_, _| panic!("VHF must not be called when kb_routed is false"),
+        );
+        assert_eq!(sent, 1);
+        assert_eq!(injected_down, 1);
+
+        // 2. Another stream reopens VHF (`kb_routed = true`); releasing the SendInput-pressed
+        //    key must still route to SendInput so it never sticks.
+        let mut injected_up = 0usize;
+        let sent = deliver_virtual(
+            &[scan_up],
+            false,
+            true,
+            &mut key_routes,
+            |_| MouseRoute::Auto,
+            |slice| {
+                injected_up += slice.len();
+                slice.len()
+            },
+            || true,
+            |_| false,
+            |_, _| panic!("SendInput-pressed key release must not route to VHF"),
+        );
+        assert_eq!(sent, 1);
+        assert_eq!(injected_up, 1);
+        assert!(key_routes.is_empty());
     }
 }

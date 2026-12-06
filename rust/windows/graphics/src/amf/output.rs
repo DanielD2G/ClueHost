@@ -485,7 +485,7 @@ impl Encoder {
                     unit,
                     idr: whole && pushed.meta.idr,
                     after_invalidation: whole && after_invalidation,
-                    ltr_marked: whole && ltr_marked,
+                    ltr_marked,
                     frame_cap_bytes,
                     reencoded: whole && reencoded,
                     frame_cap_target,

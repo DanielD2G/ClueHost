@@ -85,7 +85,7 @@ impl InlineSender {
                     blocks.max(ctx.s.config.slices as usize),
                     cap,
                     ctx.s
-                        .frame_options(false, packetize_started)
+                        .frame_options(frame.ltr_marked, packetize_started)
                         .with_capture_start(capture_start_us),
                 )
             } else {

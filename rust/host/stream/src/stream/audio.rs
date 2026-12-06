@@ -274,9 +274,25 @@ impl Media {
         let muted = !config.boolean("stream_audio", true)
             || (s.launch.role == Role::RemoteMonitor
                 && config.boolean("remote_monitor_mute_audio", false));
-        // Night mode and headphone surround; with both off the packets pass untouched.
-        let mut couch =
-            couch_audio::CouchAudio::start(&s, &config, &h.audio_memory, game_audio, muted)?;
+        // A GameStream client may pick PCM, AC3 or E-AC3 in its ANNOUNCE; WebRTC is Opus.
+        let codec = match webrtc {
+            Some(_) => Codec::Opus,
+            None => Codec::from_announce(s.config.audio_codec, s.config.audio_channels)?,
+        };
+        let pcm_format = (codec == Codec::Pcm)
+            .then(|| s.config.audio_pcm_format())
+            .flatten();
+        let target_rate = pcm_format.map_or(48_000, |fmt| fmt.rate_hz);
+        let hires = target_rate != 48_000;
+        // Night mode and headphone surround run at hardcoded 48 kHz; bypass when Hi-Res PCM
+        // (44.1/88.2/96/176.4 kHz) is active so capture stays native-rate and channel-matched.
+        let mut couch = couch_audio::CouchAudio::start(
+            &s,
+            &config,
+            &h.audio_memory,
+            game_audio,
+            muted || hires,
+        )?;
         let capture_channels = couch.capture_channels();
         // Declare `route` BEFORE `_party_guard` so reverse-order drop unregisters the stream and
         // stops/recovers `CouchMirror` (`party-audio-recovery.json`) BEFORE `route` clears
@@ -332,15 +348,6 @@ impl Media {
         let mut capture_opened = Instant::now();
         let mut audio_error: Option<String> = None;
         let directory = audio_encoder::ffmpeg_directory()?;
-        // A GameStream client may pick PCM, AC3 or E-AC3 in its ANNOUNCE; WebRTC is Opus.
-        let codec = match webrtc {
-            Some(_) => Codec::Opus,
-            None => Codec::from_announce(s.config.audio_codec, s.config.audio_channels)?,
-        };
-        let pcm_format = (codec == Codec::Pcm)
-            .then(|| s.config.audio_pcm_format())
-            .flatten();
-        let target_rate = pcm_format.map_or(48_000, |fmt| fmt.rate_hz);
         let packet_ms = codec.packet_ms(s.config.audio_channels, s.config.audio_packet_ms)?;
         let (frames, timestamp_step, interval) = if let Some(fmt) = pcm_format {
             let pack = butterpollo_media_policy::audio_passthrough::pcm_packeting(
@@ -435,9 +442,23 @@ impl Media {
         let mut packets = audio_sink::Packets::default();
         // Passthrough codecs (32 ms AC3/E-AC3) tap audio haptics at 5 ms cadence
         // before accumulating full 1536-frame packets, avoiding Tap::KEEP truncation.
-        let mut assembler = (frames > 480).then(|| {
+        let mut assembler = (!hires && frames > 480).then(|| {
             audio_sink::ChunkAssembler::new(audio_sink::HAPTICS_TAP_FRAMES, frames, client_channels)
         });
+        // Downsample tap to 48 kHz for hardcoded-48 kHz party mirror and audio_haptics when
+        // streaming Hi-Res PCM (44.1/88.2/96/176.4 kHz) at native sample rate.
+        let mut hires_tap = if hires {
+            Some((
+                butterpollo_media_policy::audio::Resampler::with_output_rate(
+                    target_rate,
+                    48_000,
+                    client_channels,
+                )?,
+                Vec::with_capacity(audio_sink::HAPTICS_TAP_FRAMES * client_channels),
+            ))
+        } else {
+            None
+        };
         while !s.stopping() && !h.stop.load(Ordering::Acquire) {
             // The wait runs to the earliest deadline, not on a fixed tick: the
             // next packet deadline, or the once-a-second device check when that
@@ -701,7 +722,7 @@ impl Media {
                     .zip(&packets.positions)
                     .enumerate()
                 {
-                    if index >= pre_processed {
+                    if index >= pre_processed && !hires {
                         couch.process_with_party(
                             &s.audio,
                             &s.launch.warnings,
@@ -730,10 +751,21 @@ impl Media {
                                 position: at,
                             });
                     }
-                    // Haptics from game audio analyse a copy of what went out,
-                    // on the control thread; one atomic load while unused.
+                    // Haptics from game audio (and party mirror under Hi-Res PCM) run at 48 kHz.
                     if index >= pre_processed {
-                        if frames > 480 {
+                        if let Some((tap, tap_buf)) = &mut hires_tap {
+                            tap.push_slice_clamped(samples);
+                            while tap.read_into(audio_sink::HAPTICS_TAP_FRAMES, tap_buf) {
+                                if party_controls.is_some() {
+                                    h.party_audio.push_mirror(
+                                        &s.launch.id,
+                                        tap_buf,
+                                        client_channels,
+                                    );
+                                }
+                                s.audio_haptics.push(tap_buf, client_channels);
+                            }
+                        } else if frames > 480 {
                             for chunk in
                                 samples.chunks(audio_sink::HAPTICS_TAP_FRAMES * client_channels)
                             {

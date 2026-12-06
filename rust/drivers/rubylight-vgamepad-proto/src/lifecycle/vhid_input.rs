@@ -410,27 +410,32 @@ impl VhidMouseState {
         [MOUSE_ABSOLUTE_REPORT_ID, 0, xl, xh, yl, yh]
     }
 
-    fn push_relative_motion(&mut self, mut dx: i32, mut dy: i32) {
+    fn push_relative_motion(&mut self, dx: i32, dy: i32) {
+        // Bound per-submit travel and widen arithmetic to i64 so extreme IOCTL deltas
+        // cannot overflow i32 or spin ~65k iterations under `state_lock`.
+        const MAX_TOTAL_DELTA: i64 = 32_767 * 4;
+        let mut dx = i64::from(dx).clamp(-MAX_TOTAL_DELTA, MAX_TOTAL_DELTA);
+        let mut dy = i64::from(dy).clamp(-MAX_TOTAL_DELTA, MAX_TOTAL_DELTA);
         while dx != 0 || dy != 0 {
             if let Some(tail) = self
                 .hdr
                 .queue
                 .tail_coalescable_mut(MOUSE_RELATIVE_REPORT_ID)
             {
-                let cur_x = i16::from_le_bytes([tail.data[2], tail.data[3]]);
-                let cur_y = i16::from_le_bytes([tail.data[4], tail.data[5]]);
-                let nx = (i32::from(cur_x) + dx).clamp(-32767, 32767);
-                let ny = (i32::from(cur_y) + dy).clamp(-32767, 32767);
-                dx -= nx - i32::from(cur_x);
-                dy -= ny - i32::from(cur_y);
+                let cur_x = i64::from(i16::from_le_bytes([tail.data[2], tail.data[3]]));
+                let cur_y = i64::from(i16::from_le_bytes([tail.data[4], tail.data[5]]));
+                let nx = (cur_x + dx).clamp(-32_767, 32_767);
+                let ny = (cur_y + dy).clamp(-32_767, 32_767);
+                dx -= nx - cur_x;
+                dy -= ny - cur_y;
                 tail.data[2..4].copy_from_slice(&(nx as i16).to_le_bytes());
                 tail.data[4..6].copy_from_slice(&(ny as i16).to_le_bytes());
                 if dx == 0 && dy == 0 {
                     return;
                 }
             }
-            let sx = dx.clamp(-32767, 32767);
-            let sy = dy.clamp(-32767, 32767);
+            let sx = dx.clamp(-32_767, 32_767);
+            let sy = dy.clamp(-32_767, 32_767);
             dx -= sx;
             dy -= sy;
             let r = Self::encode_relative(self.buttons, sx as i16, sy as i16, 0, 0);
@@ -1359,5 +1364,18 @@ impl super::DeviceState {
             }
             _ => DriverStatus::InvalidDeviceRequest,
         }
+    }
+}
+
+#[cfg(test)]
+mod mouse_motion_bounds_tests {
+    use super::*;
+
+    #[test]
+    fn extreme_relative_motion_does_not_overflow_or_spin() {
+        let mut mouse = VhidMouseState::new();
+        mouse.push_relative_motion(100, -100);
+        mouse.push_relative_motion(i32::MAX, i32::MIN);
+        assert!(mouse.hdr.queue.len() <= 5);
     }
 }

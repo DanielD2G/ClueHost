@@ -181,7 +181,7 @@ impl Sender {
                         peer, claimed, polled, packetized,
                         processing: micros(packetized.saturating_duration_since(processing_started)),
                         age: micros(claimed.saturating_duration_since(captured)),
-                        claim, timestamp, capture_start_us, cap: frame.frame_cap_bytes, blocks: slice_blocks,
+                        claim, timestamp, capture_start_us, ltr_marked: frame.ltr_marked, cap: frame.frame_cap_bytes, blocks: slice_blocks,
                     });
                     let last = streamed::is_last(frame.unit);
                     streams.unit(

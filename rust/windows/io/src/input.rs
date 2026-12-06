@@ -203,6 +203,10 @@ pub struct Injector {
     vhf_mouse: bool,
     /// True when physical keyboard input is routed through the first-party VHF keyboard child.
     vhf_keyboard: bool,
+    /// Per-key delivery route for currently pressed physical keys (`true` = VHF keyboard,
+    /// `false` = `SendInput`), so a key pressed via `SendInput` while VHF was down still
+    /// releases via `SendInput` if another stream reopens VHF before key-up.
+    vhf_key_routes: std::cell::RefCell<BTreeMap<butterpollo_input_policy::hid_keymap::HidKey, bool>>,
     /// True when the virtual Precision Touchpad is backed by the first-party VHF driver.
     vhf_touchpad: bool,
     /// Whether mouse input last went to the virtual mouse, to log when that changes.
@@ -349,6 +353,7 @@ impl Injector {
             virtual_mouse: false,
             vhf_mouse: false,
             vhf_keyboard: false,
+            vhf_key_routes: std::cell::RefCell::new(BTreeMap::new()),
             vhf_touchpad: false,
             virtual_mouse_routed: std::sync::atomic::AtomicBool::new(false),
             cursor_wake: false,
