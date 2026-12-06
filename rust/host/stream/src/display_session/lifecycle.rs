@@ -59,7 +59,8 @@ impl StreamPreparation {
         warnings: &butterpollo_session::session::Warnings,
         config: &butterpollo_config::config::Config,
     ) {
-        let explicit = config.boolean("frame_limiter_enable", false);
+        let explicit = butterpollo_media_policy::framegen::limiter_mode(config)
+            == butterpollo_media_policy::framegen::LimiterMode::Always;
         let framegen = self.display.framegen.lock().unwrap().clone();
         if let Some(message) = self._limiter.warning(&framegen, explicit) {
             warnings.set("display_limiter", message);

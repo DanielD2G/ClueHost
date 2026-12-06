@@ -8,10 +8,11 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 7.4.1
 
-Rubylight 7.4.1 fixes PyroWave multi-gigabit GF(2^16) FEC overhead and stops Desktop sessions from closing unrelated Windows apps when ending a stream.
+Rubylight 7.4.1 fixes PyroWave multi-gigabit GF(2^16) FEC overhead, stops Desktop sessions from closing unrelated Windows apps, and lets you disable RTSS frame limiting completely even on high-refresh virtual displays.
 
 #### Fixes
 
+- **Frame limiter Off mode (`frame_limiter_enable`):** **Frame limiter** is now a 3-way setting (**Automatic (virtual displays)**, **Always (physical and virtual)**, and **Off (never use RTSS)**). Existing configs with `frame_limiter_enable = false` now disable RTSS completely while keeping your chosen virtual display refresh rate (2× / 480 Hz / 1000 Hz / VRR); unset configs stay on **Automatic** and `true` stays on **Always**.
 - **PyroWave GF(2^16) whole-frame parity overhead:** GF(2^16) PyroWave streams now reserve and send a lean whole-frame parity baseline (2–5%, scaling up only on idle detail headroom) instead of applying the full 20–40% critical-band percentage across the entire frame, paired with Nightjar 7.4.1 keeping high-refresh streams on fast GF(2^8) record framing whenever frames fit.
 - **Desktop Close Game closing unrelated Windows applications (#227):** Desktop sessions no longer adopt foreground windows as externally launched games (including when a blank or utility detached entry is configured), and common browsers and terminals (Windows Terminal, Chrome, Edge, Firefox, VS Code, and others) are excluded from store-game tracking.
 

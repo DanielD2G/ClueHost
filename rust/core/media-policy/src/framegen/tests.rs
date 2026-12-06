@@ -10,11 +10,49 @@ fn advertised_limiter_flags_follow_manual_virtual_policy_and_fractional_limits()
             false,
             (true, true, 59940),
         ),
+        ("frame_limiter_enable=always", false, (true, true, 0)),
+        ("frame_limiter_enable=auto", true, (true, true, 0)),
+        ("frame_limiter_enable=false", true, (false, false, 0)),
+        ("frame_limiter_enable=off", true, (false, false, 0)),
     ] {
         assert_eq!(
             advertised(&Config::parse(text).unwrap(), virtual_display),
             expected,
             "{text}"
+        );
+    }
+}
+
+#[test]
+fn frame_limiter_off_disables_rtss_while_preserving_virtual_display_refresh() {
+    for text in ["frame_limiter_enable=false", "frame_limiter_enable=off"] {
+        let config = Config::parse(text).unwrap();
+        assert_eq!(limiter_mode(&config), LimiterMode::Off, "{text}");
+        let vdisp = Policy::resolve(&config, Rate(120_000), true, "game-provided", true)
+            .unwrap()
+            .with_vrr(&config, true, false);
+        assert!(
+            !vdisp.enabled,
+            "{text} must disable RTSS on virtual displays"
+        );
+        assert_eq!(vdisp.provider, Provider::None, "{text}");
+        assert_eq!(
+            vdisp.display_rate,
+            Rate(240_000),
+            "{text} keeps 2x virtual display refresh"
+        );
+        let vrr = Policy::resolve(&config, Rate(120_000), true, "none", false)
+            .unwrap()
+            .with_vrr(&config, true, true);
+        assert!(
+            !vrr.enabled,
+            "{text} must disable RTSS on VRR virtual displays"
+        );
+        assert_eq!(vrr.display_rate, Rate(1_000_000));
+        let phys = Policy::resolve(&config, Rate(120_000), false, "game-provided", true).unwrap();
+        assert!(
+            !phys.enabled,
+            "{text} must disable RTSS on physical monitors"
         );
     }
 }

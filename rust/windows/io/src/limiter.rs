@@ -577,7 +577,9 @@ impl Lease {
         }
         if state.active == "none" && policy.enabled {
             if missing_provider_is_a_fault(
-                config.boolean("frame_limiter_enable", false) || !policy.follows_display,
+                butterpollo_media_policy::framegen::limiter_mode(config)
+                    == butterpollo_media_policy::framegen::LimiterMode::Always
+                    || !policy.follows_display,
                 policy.provider,
                 &state.message,
             ) {
@@ -934,8 +936,14 @@ pub fn status(config: &Config) -> Json {
         (state.active.clone(), state.message.clone())
     };
     let available = rtss::available(&root);
-    json!({"status":true,"enabled":config.boolean("frame_limiter_enable",false),
-        "configured_provider":"auto",
+    let mode = butterpollo_media_policy::framegen::limiter_mode(config);
+    let configured_provider = if mode == butterpollo_media_policy::framegen::LimiterMode::Off {
+        "none"
+    } else {
+        "auto"
+    };
+    json!({"status":true,"enabled":mode != butterpollo_media_policy::framegen::LimiterMode::Off,
+        "configured_provider":configured_provider,
         "active_provider":if active.is_empty(){"none"}else{&active},
         "rtss_available":available,"configured_path":configured,"path_configured":!configured.is_empty(),
         "resolved_path":root,"path_exists":root.is_dir(),"hooks_found":available,

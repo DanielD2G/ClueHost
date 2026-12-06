@@ -88,12 +88,36 @@ pub const SYNC_FRONT_EDGE: u32 = 1;
 pub const SYNC_REFLEX: u32 = 3;
 /// An app's frame generation naming the NVIDIA driver's Smooth Motion.
 pub use butterpollo_config::config::retired_frame_generation as retired_generation;
+/// Master mode for the RTSS frame limiter (`frame_limiter_enable`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LimiterMode {
+    /// Automatic (default): caps virtual displays automatically; physical monitors stay uncapped.
+    #[default]
+    Auto,
+    /// Always (`true` / `always`): caps both virtual displays and physical monitors.
+    Always,
+    /// Off (`false` / `off`): never applies RTSS, even on high-refresh virtual displays.
+    Off,
+}
+
+/// Resolves `frame_limiter_enable`, accepting both the 3-way enum (`auto`, `always`, `off`) and
+/// legacy boolean spellings (`true` -> `Always`, `false` -> `Off`, unset -> `Auto`).
+pub fn limiter_mode(config: &Config) -> LimiterMode {
+    match normalize(config.get("frame_limiter_enable", "")).as_str() {
+        "always" | "true" | "1" | "yes" | "on" | "enabled" | "enable" => LimiterMode::Always,
+        "off" | "false" | "0" | "no" | "disabled" | "disable" | "none" => LimiterMode::Off,
+        _ => LimiterMode::Auto,
+    }
+}
+
 /// The configured frame limiting Moonlight extensions report in serverinfo:
 /// whether limiting is on by default, whether virtual displays limit
 /// automatically, and the manual limit in millihertz.
 pub fn advertised(config: &Config, virtual_display_enabled: bool) -> (bool, bool, u32) {
-    let virtual_limiter = virtual_refresh(config) != VirtualRefresh::Disabled;
-    let manual = config.boolean("frame_limiter_enable", false);
+    let limiter = limiter_mode(config);
+    let virtual_limiter =
+        limiter != LimiterMode::Off && virtual_refresh(config) != VirtualRefresh::Disabled;
+    let manual = limiter == LimiterMode::Always;
     let limit = Rate::parse(config.get("frame_limiter_fps_limit", "0")).map_or(0, |r| r.0);
     (
         manual || (virtual_display_enabled && virtual_limiter),
@@ -254,12 +278,18 @@ impl Policy {
     ) -> Result<Self> {
         let generation = generation_provider(generation);
         let framegen = generation_enabled || generation != "none";
+        let limiter = limiter_mode(config);
         let mode = virtual_refresh(config);
-        let automatic = virtual_display && mode != VirtualRefresh::Disabled;
-        let provider = Provider::Auto;
+        let automatic =
+            limiter != LimiterMode::Off && virtual_display && mode != VirtualRefresh::Disabled;
+        let provider = if limiter == LimiterMode::Off {
+            Provider::None
+        } else {
+            Provider::Auto
+        };
         let overridden = Rate::parse(config.get("frame_limiter_fps_limit", "0"))?;
         let rate = if overridden.0 > 0 { overridden } else { stream };
-        let explicit = config.boolean("frame_limiter_enable", false);
+        let explicit = limiter == LimiterMode::Always;
         let explicit_sync = match normalize(config.get("rtss_frame_limit_type", "")).as_str() {
             "async" => Some(0),
             "frontedgesync" => Some(SYNC_FRONT_EDGE),
@@ -301,7 +331,8 @@ impl Policy {
         Ok(Self {
             rate,
             display_rate: display_rate(stream, virtual_display, mode),
-            enabled: explicit || automatic || (!virtual_display && framegen),
+            enabled: limiter != LimiterMode::Off
+                && (explicit || automatic || (!virtual_display && framegen)),
             follows_display: automatic && !explicit,
             provider,
             sync_limiter: sync,
