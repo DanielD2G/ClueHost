@@ -384,8 +384,8 @@ pub(crate) fn decode_dropfiles(bytes: &[u8]) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     if wide {
         let mut units = Vec::with_capacity(data.len() / 2);
-        for chunk in data.chunks_exact(2) {
-            units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        for &chunk in data.as_chunks::<2>().0 {
+            units.push(u16::from_le_bytes(chunk));
         }
         let mut start = 0usize;
         while start < units.len() {

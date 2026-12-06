@@ -203,9 +203,7 @@ pub fn bitrate_presets(ceiling_kbps: u32) -> Vec<u32> {
         .copied()
         .filter(|&kbps| kbps <= ceiling)
         .collect();
-    if ceiling >= MIN_BITRATE_KBPS && list.last().copied() != Some(ceiling) {
-        list.push(ceiling);
-    } else if list.is_empty() {
+    if (ceiling >= MIN_BITRATE_KBPS && list.last().copied() != Some(ceiling)) || list.is_empty() {
         list.push(ceiling);
     }
     list

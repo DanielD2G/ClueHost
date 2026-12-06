@@ -279,18 +279,19 @@ pub(super) fn run<P: Pads>(
                 guides.clear();
                 break;
             }
-            if pressed && pads.is_none() && retry.is_none_or(|at| Instant::now() >= at) {
-                if let Some(mut opened) =
+            if pressed
+                && pads.is_none()
+                && retry.is_none_or(|at| Instant::now() >= at)
+                && let Some(mut opened) =
                     open_driver(shared, &mut open, &mut losses, &mut retry, &poll)
-                {
-                    opened.set_wake(Arc::clone(&attach_wake));
-                    pads = Some(opened);
-                    synced_warnings_version = 0;
-                    last_haptics_retained = u16::MAX;
-                    last_audio_retained = u16::MAX;
-                    for kept in std::mem::take(&mut setup).into_iter().rev() {
-                        events.push_front(kept);
-                    }
+            {
+                opened.set_wake(Arc::clone(&attach_wake));
+                pads = Some(opened);
+                synced_warnings_version = 0;
+                last_haptics_retained = u16::MAX;
+                last_audio_retained = u16::MAX;
+                for kept in std::mem::take(&mut setup).into_iter().rev() {
+                    events.push_front(kept);
                 }
             }
             if let Some(pads_now) = &mut pads {
