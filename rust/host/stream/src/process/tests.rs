@@ -533,7 +533,11 @@ fn a_foreground_check_records_nothing_for_a_program_gone_or_replaced_under_its_i
 fn desktop_never_tracks_foreign_apps_and_browsers_are_excluded() {
     // Blank detached entries must not make Desktop look like a game launcher, and even with a
     // detached utility command a Desktop app with no main cmd must never adopt foreign windows.
-    for detached in [serde_json::json!([""]), serde_json::json!(["   "]), serde_json::json!(["helper.exe"])] {
+    for detached in [
+        serde_json::json!([""]),
+        serde_json::json!(["   "]),
+        serde_json::json!(["helper.exe"]),
+    ] {
         let app_cfg: App = serde_json::from_value(serde_json::json!({
             "name": "Desktop",
             "detached": detached,
@@ -541,7 +545,9 @@ fn desktop_never_tracks_foreign_apps_and_browsers_are_excluded() {
         .unwrap();
         let mut running = RunningApp::base(&app_cfg, BTreeMap::new());
         assert!(
-            running.observe_foreground(42, r"C:\Games\ForzaHorizon6.exe").is_none(),
+            running
+                .observe_foreground(42, r"C:\Games\ForzaHorizon6.exe")
+                .is_none(),
             "Desktop must not track foreign windows for detached={detached}"
         );
     }
