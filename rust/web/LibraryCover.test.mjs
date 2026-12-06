@@ -5,12 +5,13 @@ import { createTestServer } from './test-server.mjs';
 
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
-let server, render, appMod, gen, AppCover;
+let server, render, appMod, gen, AppCover, covers;
 before(async () => {
   server = await createTestServer();
   ({ render } = await server.ssrLoadModule('svelte/server'));
   appMod = await server.ssrLoadModule('/src/components/library/app.ts');
   gen = await server.ssrLoadModule('/src/components/library/cover-generator.ts');
+  covers = await server.ssrLoadModule('/src/components/library/covers.ts');
   ({ default: AppCover } = await server.ssrLoadModule('/src/components/library/AppCover.svelte'));
 });
 after(() => server?.close());
@@ -116,4 +117,23 @@ test('each card names its one action for screen readers and keeps it reachable o
 
 test('a discovery reply without lists shows no launchers instead of breaking the Games page', () => {
   assert.match(sources, /sources: found\.sources \?\? \[\], games: found\.games \?\? \[\]/);
+});
+
+test('a cover search leaves out the trademark marks of a launcher\'s name', async () => {
+  const { searchCovers } = covers;
+  const realFetch = globalThis.fetch;
+  const json = (body) => ({ ok: true, status: 200, statusText: 'OK', json: async () => body });
+  globalThis.fetch = async (url) =>
+    String(url).includes('/buckets/')
+      ? json({ 7: { name: 'Star Wars Battlefront II' }, 8: { name: 'Star Wars Battlefront' } })
+      : json({ id: 7, name: 'Star Wars Battlefront II', cover: { url: '//images.igdb.com/x/co1abc.jpg' } });
+  try {
+    const signal = new AbortController().signal;
+    for (const name of ['STAR WARS™ Battlefront™ II', 'Star Wars(TM) Battlefront® II', 'star wars battlefront ii']) {
+      const found = await searchCovers(name, signal);
+      assert.deepEqual(found.map((cover) => cover.key), ['igdb_7'], name);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
