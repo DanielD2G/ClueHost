@@ -96,7 +96,8 @@ jobs:
             --out-dir "$RUNNER_TEMP/universal"
           dmg=$(ls "$RUNNER_TEMP"/universal/Nightjar-*-macos-universal.dmg)
           python3 desktop/tests/verify_macos_bundle.py --arch universal "$dmg"
-          python3 -m unittest desktop/tests/test_package_macos_universal.py ../scripts/test_gen_homebrew_cask.py
+          python3 -m unittest discover -s desktop/tests -p "test_package_macos_universal.py"
+          python3 -m unittest discover -s ../scripts -p "test_gen_homebrew_cask.py"
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main' && steps.media-cache.outputs.cache-hit != 'true'

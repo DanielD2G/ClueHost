@@ -461,7 +461,7 @@ const ROWS_AT_DEFAULTS: usize = if cfg!(windows) {
 } else if cfg!(target_os = "macos") {
     107
 } else {
-    109
+    110
 };
 
 /// Debug is listed only with "Show debug settings", while one of its settings is changed, while it

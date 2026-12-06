@@ -93,4 +93,5 @@ jobs:
             --out-dir "$RUNNER_TEMP/universal"
           dmg=$(ls "$RUNNER_TEMP"/universal/Nightjar-*-macos-universal.dmg)
           python3 desktop/tests/verify_macos_bundle.py --arch universal "$dmg"
-          python3 -m unittest desktop/tests/test_package_macos_universal.py ../scripts/test_gen_homebrew_cask.py
+          python3 -m unittest discover -s desktop/tests -p "test_package_macos_universal.py"
+          python3 -m unittest discover -s ../scripts -p "test_gen_homebrew_cask.py"
