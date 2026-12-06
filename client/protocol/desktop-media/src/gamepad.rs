@@ -356,11 +356,9 @@ impl Gamepads {
 
     /// Human-readable names of every connected controller (SDL gamepads and linked physical SC26).
     pub fn connected_names(&self) -> Vec<&str> {
-        self.pads
-            .iter()
-            .map(|pad| pad.name.as_str())
-            .chain(self.sc26.connected_names())
-            .collect()
+        let mut names: Vec<&str> = self.pads.iter().map(|pad| pad.name.as_str()).collect();
+        names.extend(self.sc26.connected_names());
+        names
     }
 
     /// Total number of connected controllers (SDL gamepads and linked physical SC26).

@@ -89,9 +89,6 @@ final class StreamSettingsRowBindings {
                 // Results already on screen were found without the rows' new state.
                 if (!activity.searchQuery.isEmpty()) fragment.filterPreferences();
             }
-            if (fragment.getPreferenceScreen() != null) {
-                StreamSettingsSearchAndSummaries.updateValueSummaries(fragment, fragment.getPreferenceScreen());
-            }
         });
     }
 
@@ -170,6 +167,10 @@ final class StreamSettingsRowBindings {
         }
         list.setEntries(entries);
         list.setEntryValues(values);
+        CharSequence entry = list.getEntry();
+        if (entry != null) {
+            list.setSummary(entry);
+        }
     }
 
     /**

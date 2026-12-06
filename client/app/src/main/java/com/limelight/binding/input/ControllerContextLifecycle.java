@@ -332,6 +332,9 @@ final class ControllerContextLifecycle {
     }
 
     void sendInputDeviceArrival(ControllerHandler.InputDeviceContext context) {
+        if (context.inputDevice == null) {
+            return;
+        }
         byte type;
         switch (context.inputDevice.getVendorId()) {
             case 0x045e: // Microsoft

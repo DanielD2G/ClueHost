@@ -620,6 +620,6 @@ fn emulated_controller_defaults_to_auto_and_overrides() {
     ov.capture(&steam, &["emulated_controller"]);
     assert!(ov.has(&["emulated_controller"]));
     assert_eq!(ov.apply(&Settings::default()).emulated_controller, "vhf_steam");
-    assert!(Settings::default().differs_on(&steam, "emulated_controller"));
-    assert!(!Settings::default().differs_on(&Settings::default(), "emulated_controller"));
+    assert_eq!(override_fields::field_differs(&Settings::default(), &steam, "emulated_controller"), Some(true));
+    assert_eq!(override_fields::field_differs(&Settings::default(), &Settings::default(), "emulated_controller"), Some(false));
 }

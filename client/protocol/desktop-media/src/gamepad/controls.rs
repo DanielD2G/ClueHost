@@ -7,7 +7,7 @@ use crate::gamepad_types::*;
 
 use super::pad::{GUIDE_TAP, Guide};
 use super::protocol::send_state;
-use super::{Action, Gamepads, Pad, quit_mask};
+use super::{Action, Gamepads, quit_mask};
 
 impl Gamepads {
     pub fn release(&mut self, queue: &mut InputQueue) {
