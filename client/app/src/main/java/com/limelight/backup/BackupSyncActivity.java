@@ -8,6 +8,7 @@
 package com.limelight.backup;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -160,7 +161,8 @@ public class BackupSyncActivity extends NightjarActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        ioExecutor.shutdownNow();
+        // Allow in-flight encrypted backup/restore writes to finish cleanly without mid-write truncation.
+        ioExecutor.shutdown();
     }
 
     private static LinearLayout.LayoutParams matchWrap(int bottomMargin) {
@@ -196,19 +198,27 @@ public class BackupSyncActivity extends NightjarActivity {
         clearFolderButton.setEnabled(state.isConfigured());
     }
 
+    private void startSafPicker(Intent intent, int requestCode) {
+        try {
+            startActivityForResult(intent, requestCode);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(this, R.string.folders_no_picker, Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void launchExportPicker() {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(ClientBackupManager.BACKUP_MIME_TYPE);
         intent.putExtra(Intent.EXTRA_TITLE, ClientBackupManager.BACKUP_FILENAME);
-        startActivityForResult(intent, REQ_EXPORT_FILE);
+        startSafPicker(intent, REQ_EXPORT_FILE);
     }
 
     private void launchRestorePicker() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
-        startActivityForResult(intent, REQ_RESTORE_FILE);
+        startSafPicker(intent, REQ_RESTORE_FILE);
     }
 
     private void launchFolderPicker() {
@@ -216,7 +226,7 @@ public class BackupSyncActivity extends NightjarActivity {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                 | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(intent, REQ_PICK_FOLDER);
+        startSafPicker(intent, REQ_PICK_FOLDER);
     }
 
     @Override

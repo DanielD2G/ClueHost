@@ -19,7 +19,8 @@ import org.json.JSONObject;
  * descriptor differentiation).
  */
 public final class GamepadStickCalibration {
-    private static final String PREFS = "gamepad_stick_calibration";
+    public static final String PREFS_NAME = "gamepad_stick_calibration";
+    private static final String PREFS = PREFS_NAME;
     /** Maximum allowed rest center offset so an erroneous sample cannot break stick control. */
     public static final float MAX_CENTER_ABS = 0.50f;
     /** Minimum half-span from center to either extreme to prevent division by zero or noise gain. */
