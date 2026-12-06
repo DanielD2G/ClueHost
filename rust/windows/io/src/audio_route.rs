@@ -787,6 +787,66 @@ fn restore_install_moved(before: &[Option<String>; 3], available: &mut Vec<Endpo
     }
 }
 
+/// Pre-display audio defaults captured before display preparation can disable
+/// physical HDMI/DisplayPort monitors and cause Windows to fall back to Steam
+/// Streaming Speakers or another output before `Route::acquire` runs (#217).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PreDisplayDefaults {
+    pub playback: [Option<String>; 3],
+    pub capture: [Option<String>; 3],
+}
+
+/// Snapshot the user's non-host playback and recording defaults before display
+/// preparation runs. Returns `None` when an audio route is already active or
+/// audio queries are unavailable.
+pub fn snapshot_before_display(directory: &Path) -> Option<PreDisplayDefaults> {
+    let Ok(active) = ACTIVE.try_lock() else {
+        return None;
+    };
+    if active.is_some() {
+        return None;
+    }
+    drop(active);
+    let _com = crate::os_helpers::ComGuard::new().ok()?;
+    let pending = pending(directory);
+    let install = STEAM_INSTALL.lock().unwrap();
+    let all = all_endpoints();
+    let owned = |id: &str| host_owned(&all, id);
+    let playback = defaults()
+        .map(|current| snapshot_defaults(current, pending.as_ref(), &all, install.as_ref()))
+        .unwrap_or_default();
+    let capture = if microphone_owns_recording(directory) {
+        Default::default()
+    } else {
+        defaults_for(eCapture)
+            .map(|current| {
+                butterpollo_media_policy::audio_defaults::recording_targets(
+                    butterpollo_media_policy::audio_defaults::with_pending(
+                        current,
+                        pending.as_ref().map(|journal| &journal.capture_before),
+                        owned,
+                    ),
+                    owned,
+                )
+            })
+            .unwrap_or_default()
+    };
+    Some(PreDisplayDefaults { playback, capture })
+}
+
+/// Prefer non-host defaults captured before display preparation over whatever
+/// Windows fell back to after an exclusive virtual display disconnected a
+/// physical HDMI/DisplayPort monitor.
+fn prefer_pre_display(
+    current: [Option<String>; 3],
+    pre_display: Option<&[Option<String>; 3]>,
+) -> [Option<String>; 3] {
+    let Some(pre) = pre_display else {
+        return current;
+    };
+    std::array::from_fn(|i| pre[i].clone().or_else(|| current[i].clone()))
+}
+
 /// The defaults a stream must put back: what Windows shows, with roles a pending
 /// restore or a running install moved read from their snapshots.
 fn snapshot_defaults(
@@ -1197,6 +1257,15 @@ impl Route {
         host_audio: bool,
         channels: usize,
     ) -> Result<Self> {
+        Self::acquire_with_snapshot(config, directory, host_audio, channels, None)
+    }
+    pub fn acquire_with_snapshot(
+        config: &Config,
+        directory: &Path,
+        host_audio: bool,
+        channels: usize,
+        pre_display: Option<&PreDisplayDefaults>,
+    ) -> Result<Self> {
         let _com = crate::os_helpers::ComGuard::new()?;
         let mut active = ACTIVE.lock().unwrap();
         let capture_only = desired_capture_only(config, host_audio);
@@ -1237,11 +1306,14 @@ impl Route {
             let install = STEAM_INSTALL.lock().unwrap();
             let all = all_endpoints();
             let current_defaults = defaults()?;
-            let before = snapshot_defaults(
-                current_defaults.clone(),
-                pending.as_ref(),
-                &all,
-                install.as_ref(),
+            let before = prefer_pre_display(
+                snapshot_defaults(
+                    current_defaults.clone(),
+                    pending.as_ref(),
+                    &all,
+                    install.as_ref(),
+                ),
+                pre_display.map(|s| &s.playback),
             );
             (current_defaults, before, all)
         };
@@ -1249,13 +1321,16 @@ impl Route {
         let capture_before = if microphone_owns_recording(directory) {
             Default::default()
         } else {
-            butterpollo_media_policy::audio_defaults::recording_targets(
-                butterpollo_media_policy::audio_defaults::with_pending(
-                    defaults_for(eCapture)?,
-                    pending.as_ref().map(|journal| &journal.capture_before),
+            prefer_pre_display(
+                butterpollo_media_policy::audio_defaults::recording_targets(
+                    butterpollo_media_policy::audio_defaults::with_pending(
+                        defaults_for(eCapture)?,
+                        pending.as_ref().map(|journal| &journal.capture_before),
+                        owned,
+                    ),
                     owned,
                 ),
-                owned,
+                pre_display.map(|s| &s.capture),
             )
         };
         if !host_audio && !capture_only {

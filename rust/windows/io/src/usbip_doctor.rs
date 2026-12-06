@@ -543,6 +543,7 @@ fn run_bundled_installer(install_dir: &Path) -> Result<bool> {
             OsStr::new("Bypass"),
             OsStr::new("-File"),
             script.as_os_str(),
+            OsStr::new("-Repair"),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

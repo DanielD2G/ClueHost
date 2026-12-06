@@ -1,8 +1,8 @@
 # Kept separate from the elevated entry point so tests can substitute the
 # installer process and driver-state query without touching Windows devices.
-function Install-UsbIpTransport([string]$Installer, [string]$Log) {
+function Install-UsbIpTransport([string]$Installer, [string]$Log, [switch]$Repair) {
     $state = Get-UsbIpState
-    if ($state.Existing) {
+    if ($state.Existing -and !$Repair) {
         if (!$state.Ready) { throw 'An existing USB/IP installation is incomplete. Restart Windows or repair USBip separately; Rubylight has left it unchanged.' }
         Write-Host 'Reusing the existing shared USB/IP installation without changing it.'
         return 0

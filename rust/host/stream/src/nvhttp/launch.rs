@@ -523,6 +523,14 @@ fn launch_back_half(
         sessions.queue(launch.clone())?
     };
     drop(canceled);
+    // Snapshot the user's pre-stream audio defaults BEFORE display preparation can
+    // turn off physical HDMI/DP monitors in exclusive virtual-display mode and cause
+    // Windows to fall back to Steam Streaming Speakers (#217).
+    let pre_display_audio = if role != Role::InputOnly {
+        butterpollo_win_io::audio_route::snapshot_before_display(&h.directory)
+    } else {
+        None
+    };
     if role != Role::InputOnly {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(fixture) = &h.reconnect_fixture {
@@ -573,7 +581,14 @@ fn launch_back_half(
         Ok(None)
     } else {
         timed("app preparation", || {
-            prepare_launch_app(h, args, app.as_ref(), &launch, resume)
+            prepare_launch_app(
+                h,
+                args,
+                app.as_ref(),
+                &launch,
+                resume,
+                pre_display_audio.as_ref(),
+            )
         })
     };
     let prepared_app = match prepared_app {
@@ -587,6 +602,15 @@ fn launch_back_half(
             return Err(error);
         }
     };
+    // If a global or app preparation command resized a physical/RDP display
+    // (e.g. multiseat RDP or QRes), re-read the display mode now so the
+    // stream uses the new size without a stale display_resolution warning (#229).
+    if prepared_app.is_some()
+        && let Some(prep) = launch.preparation.lock().unwrap().as_ref()
+        && !prep.prepared().on_virtual_display()
+    {
+        prep.prepared().display.recheck_mode_after_prep();
+    }
     if let Err(error) = check_streaming_session(
         h,
         if resume {

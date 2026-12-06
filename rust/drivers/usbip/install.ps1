@@ -1,5 +1,5 @@
 # Install the optional shared Steam Deck / DualSense transport, offline.
-param([switch]$ValidateOnly)
+param([switch]$ValidateOnly, [switch]$Repair)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'package.ps1')
 . (Join-Path $PSScriptRoot 'actions.ps1')
@@ -19,7 +19,7 @@ try {
     if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Administrator privileges are required to install USB audio and haptics.'
     }
-    $code = Install-UsbIpTransport $installer (Join-Path $env:TEMP 'Rubylight-usbip-install.log')
+    $code = Install-UsbIpTransport $installer (Join-Path $env:TEMP 'Rubylight-usbip-install.log') -Repair:$Repair
     exit $code
 } catch {
     Write-Output "USBIP_DRIVER_WARNING: $($_.Exception.Message)"

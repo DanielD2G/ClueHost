@@ -1801,3 +1801,98 @@ fn restore_persists_cleared_format_after_successful_set_format_and_keeps_on_set_
     assert_eq!(backend.set_format_calls.lock().unwrap().len(), 2);
     Ok(())
 }
+
+#[test]
+fn pre_display_snapshot_preserves_hdmi_default_when_exclusive_display_falls_back_to_steam() {
+    let all = vec![
+        Endpoint {
+            id: "{hdmi-lg}".into(),
+            name: "LG ULTRAGEAR+".into(),
+            description: "LG ULTRAGEAR+".into(),
+            adapter: "NVIDIA High Definition Audio".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        Endpoint {
+            id: "{dualsense}".into(),
+            name: "Wireless Controller".into(),
+            description: "DualSense".into(),
+            adapter: "USB Audio".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        steam_endpoint("{steam}"),
+    ];
+    // Before display preparation, HDMI monitor was default on all 3 roles.
+    let pre = snapshot_defaults(
+        [
+            Some("{hdmi-lg}".into()),
+            Some("{hdmi-lg}".into()),
+            Some("{hdmi-lg}".into()),
+        ],
+        None,
+        &all,
+        None,
+    );
+    // Exclusive virtual display turned off the HDMI monitor, so Windows fell
+    // Console + Multimedia back to Steam Streaming Speakers and Communications
+    // to another device before Route::acquire ran (#217). `snapshot_defaults`
+    // alone would copy the surviving non-host role (`{dualsense}`) across all
+    // roles, or leave all three empty when every role fell back to Steam.
+    let after_display = snapshot_defaults(
+        [
+            Some("{steam}".into()),
+            Some("{steam}".into()),
+            Some("{dualsense}".into()),
+        ],
+        None,
+        &all,
+        None,
+    );
+    assert_eq!(
+        after_display,
+        [
+            Some("{dualsense}".into()),
+            Some("{dualsense}".into()),
+            Some("{dualsense}".into()),
+        ]
+    );
+    let after_all_steam = snapshot_defaults(
+        [
+            Some("{steam}".into()),
+            Some("{steam}".into()),
+            Some("{steam}".into()),
+        ],
+        None,
+        &all,
+        None,
+    );
+    assert_eq!(after_all_steam, [None, None, None]);
+
+    let merged = prefer_pre_display(after_display, Some(&pre));
+    assert_eq!(
+        merged,
+        [
+            Some("{hdmi-lg}".into()),
+            Some("{hdmi-lg}".into()),
+            Some("{hdmi-lg}".into()),
+        ]
+    );
+    assert_eq!(
+        prefer_pre_display(after_all_steam, Some(&pre)),
+        [
+            Some("{hdmi-lg}".into()),
+            Some("{hdmi-lg}".into()),
+            Some("{hdmi-lg}".into()),
+        ]
+    );
+
+    // Roles that were empty before display preparation still keep current non-host defaults.
+    let partial_pre = [Some("{hdmi-lg}".into()), None, None];
+    let merged_partial =
+        prefer_pre_display([None, Some("{dualsense}".into()), None], Some(&partial_pre));
+    assert_eq!(
+        merged_partial,
+        [Some("{hdmi-lg}".into()), Some("{dualsense}".into()), None]
+    );
+}

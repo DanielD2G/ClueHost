@@ -359,6 +359,38 @@ impl Ready {
         self.mode_report.hdr_restored();
     }
 
+    /// Re-query the display's active mode after preparation commands have run (#229).
+    /// Zero overhead when the display already matched the requested resolution; when
+    /// `display_resolution` was warned (e.g. a multiseat RDP display or QRes script),
+    /// polls briefly for the resize to settle and republishes the updated mode.
+    pub fn recheck_mode_after_prep(&self) {
+        if self.game_window {
+            return;
+        }
+        let Some(requested) = self.mode_report.needs_resolution_recheck() else {
+            return;
+        };
+        let output = self.output();
+        let actual = poll_mode_for_resolution(
+            requested,
+            10,
+            Duration::from_millis(25),
+            || butterpollo_win_io::input::on_input_desktop(|| applied_mode(&output)),
+            std::thread::sleep,
+        );
+        if let Ok((w, h, _, _)) = &actual
+            && (*w, *h) == requested
+        {
+            tracing::info!(
+                output = %output,
+                width = w,
+                height = h,
+                "display resolution now matches after preparation commands"
+            );
+        }
+        self.mode_report.publish(actual);
+    }
+
     pub fn follow_settings(
         &self,
         app: Option<&butterpollo_session::state::App>,
@@ -495,7 +527,29 @@ impl Ready {
     pub fn capture(&self) -> String {
         self.framegen.lock().unwrap().capture.clone()
     }
+}
 
+/// Poll `query` up to `retries` additional times (spaced by `step`) until the
+/// display's `(width, height)` matches `requested` (#229).
+pub(super) fn poll_mode_for_resolution(
+    requested: (u32, u32),
+    retries: usize,
+    step: Duration,
+    mut query: impl FnMut() -> Result<super::AppliedMode>,
+    mut sleep: impl FnMut(Duration),
+) -> Result<super::AppliedMode> {
+    let mut last = query();
+    for _ in 0..retries {
+        if matches!(&last, Ok((w, h, _, _)) if (*w, *h) == requested) {
+            break;
+        }
+        sleep(step);
+        last = query();
+    }
+    last
+}
+
+impl Ready {
     pub fn follow_shape(&self, size: (u32, u32)) {
         *self.turned.lock().unwrap() = Some(size);
         if let Some(worker) = &self.worker {

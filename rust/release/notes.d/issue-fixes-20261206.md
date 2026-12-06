@@ -1,0 +1,8 @@
+# Issue fixes
+- **USB/IP driver repair works on incomplete installs.** Clicking repair in USB/IP driver doctor now passes `-Repair` to the bundled installer instead of failing when an earlier installation was left incomplete (#233).
+- **Audio default restores cleanly after exclusive virtual display streams.** Rubylight now records the playback and recording default devices before switching to an exclusive virtual display, so HDMI and DisplayPort audio endpoints that disappear during display setup are still restored when the stream ends (#217).
+- **Preparation-command display resizing clears false resolution warnings.** When a global or app preparation command resizes a physical or RDP display during launch, Rubylight re-checks the display mode afterward before keeping a resolution mismatch warning (#229).
+- **Per-device and per-app RTX HDR settings in the console.** The override cascade in the web console now includes the HDR and RTX HDR settings group so peak brightness, RTX HDR, contrast, saturation, middle gray, and SDR brightness overrides can be configured per device or per app (#230).
+- **Longer launch curtain settle window.** The launch curtain now holds up to 18 seconds for games that open an intermediate splash or shader-compilation window before entering fullscreen (nightjar#258).
+- **Native pen eraser hover flags.** Synthetic pen injection now sets `PEN_FLAG_INVERTED` while hovering with an eraser tip and adds `PEN_FLAG_ERASER` on contact (nightjar#283).
+- **Steam Controller trackpad lift preserves the final touch sample.** Releasing a touch on the virtual Steam Controller now promotes the pending latest continuous sample ahead of the lift transition so quick flicks do not lose their stop position (nightjar#237).

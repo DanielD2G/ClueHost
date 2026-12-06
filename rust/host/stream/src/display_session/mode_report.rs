@@ -216,6 +216,17 @@ impl ModeReport {
         state.unfollowed = result.as_ref().err().map(|error| format!("{error:#}"));
         state.report();
     }
+    /// Whether the last published display mode missed the requested resolution,
+    /// returning the requested `(width, height)` so a post-prep recheck can
+    /// clear the mismatch if a preparation command resized the display (#229).
+    pub(super) fn needs_resolution_recheck(&self) -> Option<(u32, u32)> {
+        let state = self.0.lock().unwrap();
+        let requested = state.requested.0?;
+        match state.last {
+            Some(Ok((w, h, _, _))) if (w, h) != requested => Some(requested),
+            _ => None,
+        }
+    }
     /// The display now runs at a resolution the user chose, which the stream keeps.
     pub(super) fn adopt(&self, resolution: (u32, u32)) {
         self.0.lock().unwrap().requested.0 = Some(resolution);
@@ -253,5 +264,25 @@ mod tests {
         let snap = warnings.snapshot();
         assert_eq!(snap.len(), 1);
         assert_eq!(snap[0].code, "display_hdr");
+    }
+
+    #[test]
+    fn resolution_recheck_clears_warning_when_prep_command_resizes_display() {
+        let warnings = Arc::new(Warnings::default());
+        let report = ModeReport::new(warnings.clone(), (Some((1920, 1080)), None, None), 60_000);
+        // Before prep commands, RDP display only exposed its old size.
+        report.publish(Ok((2262, 1600, 60_000, false)));
+        assert_eq!(report.needs_resolution_recheck(), Some((1920, 1080)));
+        assert!(
+            warnings
+                .snapshot()
+                .iter()
+                .any(|w| w.code == "display_resolution")
+        );
+
+        // After prep command resizes the display to match the request, re-publishing clears it.
+        report.publish(Ok((1920, 1080, 60_000, false)));
+        assert_eq!(report.needs_resolution_recheck(), None);
+        assert!(warnings.snapshot().is_empty());
     }
 }

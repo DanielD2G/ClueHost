@@ -31,7 +31,8 @@ pub const HEARTBEAT: Duration = Duration::from_secs(2);
 pub const READY_LOOKS: u8 = 2;
 /// How long the curtain holds after a small non-fullscreen game window (splash/launcher) first
 /// takes the front, giving the game time to open its fullscreen window before lifting anyway.
-pub const SETTLE_GRACE: Duration = Duration::from_secs(7);
+/// Unreal Engine and shader-compiling splashes commonly stay up 10–15 s before fullscreen opens.
+pub const SETTLE_GRACE: Duration = Duration::from_secs(18);
 /// Minimum percentage of the streamed monitor's area a foreground game window must cover to be
 /// treated as fullscreen / borderless-fullscreen rather than a small splash or launcher.
 pub const FULLSCREEN_AREA_PERCENT: u64 = 85;

@@ -584,6 +584,7 @@ pub(super) fn prepare_launch_app(
     app: Option<&App>,
     launch: &Launch,
     resume: bool,
+    pre_display_audio: Option<&butterpollo_win_io::audio_route::PreDisplayDefaults>,
 ) -> Result<Option<crate::process::RunningApp>> {
     // A resume never starts a game: one closed while this launch prepared stays closed.
     if resume && launch.role == Role::Stream && h.current_app.lock().unwrap().is_none() {
@@ -635,11 +636,12 @@ pub(super) fn prepare_launch_app(
                 drop(stale);
             }
             match timed("audio route", || {
-                butterpollo_win_io::audio_route::Route::acquire(
+                butterpollo_win_io::audio_route::Route::acquire_with_snapshot(
                     &config,
                     &h.directory,
                     effective_host_audio,
                     channels,
+                    pre_display_audio,
                 )
             }) {
                 Ok(route) => {
