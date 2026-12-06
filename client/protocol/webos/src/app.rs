@@ -49,6 +49,8 @@ use crate::stream::{self, LaunchIntent, Running};
 const MAX_COVER_TEXTURES: usize = 56;
 /// Wait before retrying a cover whose fetch failed transiently (offline PC or network error).
 const ART_RETRY_INTERVAL: Duration = Duration::from_secs(30);
+/// Keep the TV screen awake for 5 minutes after controller input or stream end (matching desktop).
+const LAUNCHER_AWAKE: Duration = Duration::from_secs(5 * 60);
 
 /// Sends a worker event to the main thread and wakes `SDL_WaitEventTimeout` if active.
 pub fn send_event(tx: &Sender<Event>, event: Event) -> bool {
@@ -303,6 +305,12 @@ pub struct App<'a> {
     art_frame: u64,
     art_used: HashMap<egui::TextureId, u64>,
     art_landed: bool,
+    /// Keeps the TV screen awake for 5 minutes after controller input or stream end (`nightjar#295`).
+    launcher_awake_until: Option<Instant>,
+    /// Tracks stream active transitions so ending a stream extends the launcher awake window.
+    was_streaming: bool,
+    /// Last applied screensaver-inhibit state so `SDL_DisableScreenSaver`/`Enable` stays idempotent.
+    screen_awake_applied: Option<bool>,
 }
 
 impl<'a> App<'a> {
@@ -388,6 +396,9 @@ impl<'a> App<'a> {
             art_frame: 0,
             art_used: HashMap::new(),
             art_landed: false,
+            launcher_awake_until: None,
+            was_streaming: false,
+            screen_awake_applied: None,
         };
         app.pads.configure(&app.launcher.settings);
         app.pads.set_mappings(app.store.controller_mappings());
@@ -841,6 +852,9 @@ impl<'a> App<'a> {
             }
             sdl::CONTROLLERBUTTONDOWN | sdl::CONTROLLERBUTTONUP => {
                 let down = e.kind() == sdl::CONTROLLERBUTTONDOWN;
+                if down {
+                    self.launcher_awake_until = Some(Instant::now() + LAUNCHER_AWAKE);
+                }
                 let which = e.controller_which();
                 let button = e.controller_button();
                 if self.running.is_some() && !self.overlay.open && self.curtain_down() {
@@ -2048,6 +2062,24 @@ impl<'a> App<'a> {
             self.release_shortcut();
         }
         self.sync_stream_input_mode();
+        self.sync_screensaver();
+    }
+
+    fn sync_screensaver(&mut self) {
+        let now = Instant::now();
+        let streaming = self.streaming();
+        if self.was_streaming && !streaming {
+            self.launcher_awake_until = Some(now + LAUNCHER_AWAKE);
+        }
+        self.was_streaming = streaming;
+        if self.launcher_awake_until.is_some_and(|until| now >= until) {
+            self.launcher_awake_until = None;
+        }
+        let want_awake = streaming || self.launcher_awake_until.is_some();
+        if self.screen_awake_applied != Some(want_awake) {
+            self.sdl.keep_screen_awake(want_awake);
+            self.screen_awake_applied = Some(want_awake);
+        }
     }
 
     fn on_event(&mut self, event: Event) {
@@ -2671,6 +2703,11 @@ impl<'a> App<'a> {
         }
         if let Some((_, at)) = &self.overlay.shortcut_held {
             cap(Duration::from_millis(80).saturating_sub(now.saturating_duration_since(*at)));
+        }
+        if !self.streaming()
+            && let Some(until) = self.launcher_awake_until
+        {
+            cap(until.saturating_duration_since(now));
         }
         if self.streaming() {
             if self.curtain_down() {

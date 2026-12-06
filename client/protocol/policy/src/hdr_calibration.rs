@@ -20,6 +20,10 @@ pub use rubylight_protocol::hdr_calibration::{
     MIN_LUMINANCE_MILLINITS_MIN, PEAK_NITS_MAX, PEAK_NITS_MIN,
 };
 
+/// Neutral dark-gray surround luminance (10 nits) around the Step 1 near-black comparison patch
+/// so low black-floor steps remain clearly distinguishable on both LCD and OLED panels.
+pub const MIN_STEP_SURROUND_NITS: f64 = 10.0;
+
 /// SMPTE ST 2084 peak reference luminance in nits (`cd/m^2`).
 pub const PQ_MAX_NITS: f64 = 10_000.0;
 /// scRGB linear white reference (`1.0 == 80 nits`).
@@ -91,8 +95,13 @@ pub fn nits_to_scrgb(nits: f64) -> f32 {
 pub fn nits_to_sdr_preview(nits: f64, step: CalibrationStep) -> u8 {
     let normalized = match step {
         CalibrationStep::MinLuminance => {
-            // Stretch 0.000..=0.500 nits across a visible dark-gray range for SDR preview.
-            (nits.clamp(0.0, 0.5) / 0.5).powf(0.55) * 0.35
+            if nits > 0.5 {
+                // Keep the Step 1 neutral reference surround visibly above the 0.500 nit max patch.
+                0.42
+            } else {
+                // Stretch 0.000..=0.500 nits across a visible dark-gray range for SDR preview.
+                (nits.clamp(0.0, 0.5) / 0.5).powf(0.55) * 0.35
+            }
         }
         CalibrationStep::PeakLuminance | CalibrationStep::MaxFullFrame => {
             // Map PQ codes into sRGB gray so clip contrast stays legible when HDR is off.
@@ -212,11 +221,12 @@ pub fn pattern_for(step: CalibrationStep, volume: HdrCalibrationVolume) -> Patte
     let v = volume.normalized();
     match step {
         CalibrationStep::MinLuminance => {
+            let surround = LuminanceSample::from_nits(MIN_STEP_SURROUND_NITS, step);
             let black = LuminanceSample::from_nits(0.0, step);
             let floor = LuminanceSample::from_nits(v.min_nits(), step);
             PatternLevels {
                 step,
-                surround: black,
+                surround,
                 outer_patch: floor,
                 inner_target: black,
                 full_frame: false,
@@ -640,7 +650,8 @@ mod tests {
         };
         let p1 = pattern_for(CalibrationStep::MinLuminance, vol);
         assert!(!p1.full_frame);
-        assert_eq!(p1.surround.nits, 0.0);
+        assert_eq!(p1.surround.nits, MIN_STEP_SURROUND_NITS);
+        assert!(p1.surround.sdr_preview > p1.outer_patch.sdr_preview);
         assert!((p1.outer_patch.nits - 0.020).abs() < 1e-9);
         assert_eq!(p1.inner_target.nits, 0.0);
 

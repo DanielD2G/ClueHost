@@ -347,7 +347,12 @@ impl RunningApp {
                     .extra
                     .get("detached")
                     .and_then(serde_json::Value::as_array)
-                    .is_some_and(|commands| !commands.is_empty()),
+                    .is_some_and(|commands| {
+                        commands
+                            .iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .any(|command| !command.trim().is_empty())
+                    }),
             launched_at: butterpollo_win_io::process::now(),
             foreign: BTreeMap::new(),
             keep_foreign: false,

@@ -65,6 +65,7 @@ impl RunningApp {
             self.game_seen = true;
         }
         if !self.launches
+            || (self.name.eq_ignore_ascii_case("Desktop") && self.child.is_none())
             || self.steam.is_some()
             || self.playnite.is_some()
             || self.foreign.contains_key(&pid)
@@ -529,9 +530,24 @@ pub(super) fn watches_program(program: &str) -> bool {
         "explorer.exe",
         "rundll32.exe",
     ];
+    const DESKTOP_APPS: [&str; 10] = [
+        "windowsterminal.exe",
+        "chrome.exe",
+        "msedge.exe",
+        "firefox.exe",
+        "brave.exe",
+        "opera.exe",
+        "vivaldi.exe",
+        "code.exe",
+        "taskmgr.exe",
+        "applicationframehost.exe",
+    ];
     let name = program.rsplit(['\\', '/']).next().unwrap_or(program);
     !store_client(name)
         && !SHELLS.iter().any(|shell| name.eq_ignore_ascii_case(shell))
+        && !DESKTOP_APPS
+            .iter()
+            .any(|app| name.eq_ignore_ascii_case(app))
         && butterpollo_session::launcher_prompt::launcher_of(program).is_none()
 }
 pub(super) fn foreign_game(program: &str, created: u64, launched_at: u64) -> bool {

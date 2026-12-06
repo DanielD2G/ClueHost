@@ -530,6 +530,39 @@ fn a_foreground_check_records_nothing_for_a_program_gone_or_replaced_under_its_i
     assert_eq!(app.foreign.get(&30), Some(&created));
 }
 #[test]
+fn desktop_never_tracks_foreign_apps_and_browsers_are_excluded() {
+    // Blank detached entries must not make Desktop look like a game launcher, and even with a
+    // detached utility command a Desktop app with no main cmd must never adopt foreign windows.
+    for detached in [serde_json::json!([""]), serde_json::json!(["   "]), serde_json::json!(["helper.exe"])] {
+        let app_cfg: App = serde_json::from_value(serde_json::json!({
+            "name": "Desktop",
+            "detached": detached,
+        }))
+        .unwrap();
+        let mut running = RunningApp::base(&app_cfg, BTreeMap::new());
+        assert!(
+            running.observe_foreground(42, r"C:\Games\ForzaHorizon6.exe").is_none(),
+            "Desktop must not track foreign windows for detached={detached}"
+        );
+    }
+    let blank_desktop: App = serde_json::from_value(serde_json::json!({
+        "name": "Desktop",
+        "detached": [""],
+    }))
+    .unwrap();
+    assert!(RunningApp::base(&blank_desktop, BTreeMap::new()).is_desktop());
+    // Common desktop terminals/browsers must never be classified as store-launched games.
+    let launched = 100;
+    for app in [
+        r"C:\Program Files\WindowsApps\WindowsTerminal.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Mozilla Firefox\firefox.exe",
+    ] {
+        assert!(!foreign_game(app, launched + 1, launched), "{app}");
+    }
+}
+#[test]
 fn client_hooks_use_the_saved_environment_on_disconnect() {
     let elevated = butterpollo_win_io::process::user_environment().is_err();
     let path = std::env::temp_dir().join(format!(
