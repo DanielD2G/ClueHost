@@ -32,6 +32,7 @@ import androidx.core.view.WindowInsetsCompat;
 import com.limelight.preferences.StreamScreen;
 import com.limelight.ui.DpadEchoFilter;
 import com.limelight.ui.HdrCalibrationPatternView;
+import com.limelight.ui.HdrCalibrationSurfaceView;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.utils.HdrCalibrationStore;
 import com.limelight.utils.UiHelper;
@@ -45,6 +46,8 @@ public class HdrCalibrationActivity extends AppCompatActivity {
 
     private final DpadEchoFilter dpadEchoes = new DpadEchoFilter();
 
+    private View rootContainer;
+    private HdrCalibrationSurfaceView hdrSurfaceView;
     private HdrCalibrationPatternView patternView;
     private View hudCard;
     private TextView stepBadge;
@@ -69,6 +72,8 @@ public class HdrCalibrationActivity extends AppCompatActivity {
     private String displayId = StreamScreen.BUILT_IN;
     private String displayLabel = "";
     private boolean hdrDisplaySupported;
+    private boolean hdrSurfaceActive;
+    private boolean hdrSurfaceFailed;
     private boolean hasSavedCalibration;
     private boolean updatingSlider;
     private int currentStep = HdrCalibrationStore.STEP_MIN_LUMINANCE;
@@ -95,6 +100,8 @@ public class HdrCalibrationActivity extends AppCompatActivity {
 
         setContentView(R.layout.hdr_calibration);
 
+        rootContainer = findViewById(R.id.hdr_cal_root);
+        hdrSurfaceView = findViewById(R.id.hdr_cal_surface);
         patternView = findViewById(R.id.hdr_cal_pattern);
         hudCard = findViewById(R.id.hdr_cal_hud);
         stepBadge = findViewById(R.id.hdr_cal_step_badge);
@@ -116,10 +123,43 @@ public class HdrCalibrationActivity extends AppCompatActivity {
         btnClear = findViewById(R.id.hdr_cal_clear);
         btnNext = findViewById(R.id.hdr_cal_next);
 
+        hdrSurfaceView.setHdrSurfaceListener(new HdrCalibrationSurfaceView.HdrSurfaceListener() {
+            @Override
+            public void onHdrSurfaceReady() {
+                if (isDestroyed() || isFinishing() || !hdrDisplaySupported || hdrSurfaceFailed) {
+                    return;
+                }
+                hdrSurfaceActive = true;
+                patternView.setVisibility(View.GONE);
+                updateWindowColorMode();
+            }
+
+            @Override
+            public void onHdrSurfaceUnavailable(String reason) {
+                hdrSurfaceActive = false;
+                hdrSurfaceFailed = true;
+                updateWindowColorMode();
+                patternView.setHdrOutputEnabled(hdrDisplaySupported);
+                patternView.setVisibility(View.VISIBLE);
+                if (pattern != null) {
+                    patternView.setPatternState(pattern);
+                }
+                hdrSurfaceView.post(() -> {
+                    if (hdrSurfaceFailed && !isDestroyed()) {
+                        hdrSurfaceView.setVisibility(View.GONE);
+                    }
+                });
+            }
+        });
+
         refreshDisplayContext(true);
 
-        hudCard.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
-                patternView.setHudBottomInsetPx(Math.max(0, patternView.getHeight() - hudCard.getTop())));
+        hudCard.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int containerHeight = rootContainer != null ? rootContainer.getHeight() : patternView.getHeight();
+            int insetPx = Math.max(0, containerHeight - hudCard.getTop());
+            patternView.setHudBottomInsetPx(insetPx);
+            hdrSurfaceView.setHudBottomInsetPx(insetPx);
+        });
         ViewCompat.setOnApplyWindowInsetsListener(hudCard, (view, windowInsets) -> {
             Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             int base = getResources().getDimensionPixelSize(R.dimen.space_m);
@@ -189,11 +229,22 @@ public class HdrCalibrationActivity extends AppCompatActivity {
         displayBadge.setText(displayLabel);
 
         hdrDisplaySupported = detectHdrDisplaySupport();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            getWindow().setColorMode(hdrDisplaySupported
-                    ? ActivityInfo.COLOR_MODE_HDR : ActivityInfo.COLOR_MODE_DEFAULT);
+        if (displayChanged) {
+            hdrSurfaceFailed = false;
         }
-        patternView.setHdrOutputEnabled(hdrDisplaySupported);
+        updateWindowColorMode();
+        boolean wantHdrSurface = hdrDisplaySupported && !hdrSurfaceFailed;
+        if (wantHdrSurface) {
+            hdrSurfaceView.setVisibility(View.VISIBLE);
+            patternView.setHdrOutputEnabled(true);
+            hdrSurfaceActive = hdrSurfaceActive && hdrSurfaceView.isHdrSurfaceActive();
+            patternView.setVisibility(hdrSurfaceActive ? View.GONE : View.VISIBLE);
+        } else {
+            hdrSurfaceActive = false;
+            hdrSurfaceView.setVisibility(View.GONE);
+            patternView.setHdrOutputEnabled(hdrDisplaySupported);
+            patternView.setVisibility(View.VISIBLE);
+        }
         sdrNotice.setVisibility(hdrDisplaySupported ? View.GONE : View.VISIBLE);
 
         if (displayChanged) {
@@ -202,6 +253,22 @@ public class HdrCalibrationActivity extends AppCompatActivity {
             volume = saved != null ? saved : HdrCalibrationStore.Volume.DEFAULT;
         }
         return displayChanged;
+    }
+
+    /**
+     * Selects window color mode for the active calibration renderer. On API 34+, {@code COLOR_MODE_HDR}
+     * coordinates SDR HUD brightness alongside HDR content; on API 26–33, keep {@code COLOR_MODE_DEFAULT}
+     * while the PQ {@link HdrCalibrationSurfaceView} drives HDR10 directly (avoiding blown-out HUD chrome) and enable
+     * {@code COLOR_MODE_HDR} only when falling back to {@link HdrCalibrationPatternView}.
+     */
+    private void updateWindowColorMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
+        boolean wantWindowHdr = hdrDisplaySupported
+                && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE || hdrSurfaceFailed);
+        getWindow().setColorMode(wantWindowHdr
+                ? ActivityInfo.COLOR_MODE_HDR : ActivityInfo.COLOR_MODE_DEFAULT);
     }
 
     @Override
@@ -452,6 +519,7 @@ public class HdrCalibrationActivity extends AppCompatActivity {
         this.currentStep = next.step;
         this.volume = next.volume;
         patternView.setPatternState(next);
+        hdrSurfaceView.setPatternState(next);
 
         stepBadge.setText(getString(R.string.hdr_calibration_step_badge, currentStep + 1));
         switch (currentStep) {

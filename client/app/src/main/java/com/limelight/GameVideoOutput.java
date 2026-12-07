@@ -689,6 +689,9 @@ final class GameVideoOutput {
         if (attrs != null && attrs.screenBrightness != target) {
             attrs.screenBrightness = target;
             window.setAttributes(attrs);
+            LimeLog.info(maximize
+                    ? "HDR screen brightness override applied (1.0)"
+                    : "HDR screen brightness override restored");
         }
     }
 
