@@ -200,6 +200,12 @@ struct App {
     // Linux & macOS (Unix): Windows manages calibration swapchain switching in `win_renderer.rs`.
     #[cfg(unix)]
     hdr_calibration_swapchain: UnixHdrCalibrationSwapchain,
+    /// Active Linux tty/KMS HDR10 calibration planes (`nightjar#313`).
+    #[cfg(target_os = "linux")]
+    kms_hdr_cal: Option<stream::kms_hdr_calibration::KmsHdrCalibration>,
+    /// Prevents retrying failed KMS HDR calibration open on every frame while calibrating.
+    #[cfg(target_os = "linux")]
+    kms_hdr_cal_attempted: bool,
     /// Why this stream's switch to the GPU renderer failed, for the check that refuses it.
     gpu_failure: Option<String>,
     /// The Graphics card setting last applied: a change is applied once, with nothing streaming.
@@ -796,6 +802,10 @@ fn run(
         // Linux & macOS (Unix): Windows manages calibration swapchain switching in `win_renderer.rs`.
         #[cfg(unix)]
         hdr_calibration_swapchain: UnixHdrCalibrationSwapchain::default(),
+        #[cfg(target_os = "linux")]
+        kms_hdr_cal: None,
+        #[cfg(target_os = "linux")]
+        kms_hdr_cal_attempted: false,
         gpu_failure: None,
         #[cfg(windows)]
         graphics_card: settings.graphics_card,

@@ -1999,6 +1999,7 @@
 ["{} nits", "{} nits"]
 ["PQ 10-bit: {}", "PQ 10-Bit: {}"]
 ["HDR output is off on this display — showing SDR preview. Turn on HDR in your OS display settings for accurate clip patterns.", "HDR-Ausgabe ist auf diesem Display aus — SDR-Vorschau wird angezeigt. Aktiviere HDR in den Anzeigeeinstellungen des Systems für genaue Muster."]
+["Direct KMS HDR output is unavailable on this display — showing SDR preview. Check that the display supports HDR10 (PQ) and use the Automatic or OpenGL renderer.", "Direkte KMS-HDR-Ausgabe ist auf diesem Display nicht verfügbar — SDR-Vorschau wird angezeigt. Prüfe, ob das Display HDR10 (PQ) unterstützt, und verwende den Renderer „Automatisch“ oder „OpenGL“."]
 ["Previous", "Zurück"]
 ["Next", "Weiter"]
 ["Reset step", "Schritt zurücksetzen"]

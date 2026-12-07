@@ -427,6 +427,13 @@ pub struct DumbBuffer {
     size: usize,
 }
 
+impl DumbBuffer {
+    /// Total mapped byte length of the dumb buffer.
+    pub const fn byte_len(&self) -> usize {
+        self.size
+    }
+}
+
 /// How many connectors have a display connected, on card `index` (`SDL_KMSDRM_DEVICE_INDEX`) or
 /// every card in /dev/dri; None when no card could be read. Reads only: no DRM master needed.
 pub fn connected_displays(index: Option<u32>) -> Option<usize> {
@@ -700,7 +707,8 @@ impl Card {
         self.close_handles(&fb.handles);
     }
 
-    /// A 32-bit dumb buffer of `format` (ARGB8888 or XRGB8888) mapped into memory, cleared.
+    /// A 32-bit dumb buffer of `format` (ARGB8888, XRGB8888, XRGB2101010, or XBGR2101010)
+    /// mapped into memory, cleared.
     pub fn dumb_buffer(&self, width: u32, height: u32, format: u32) -> std::io::Result<DumbBuffer> {
         let mut create = CreateDumb { width, height, bpp: 32, ..Default::default() };
         ioctl(self.fd, CREATE_DUMB, &mut create)?;
@@ -734,6 +742,86 @@ impl Card {
             return Err(error);
         }
         Ok(DumbBuffer { fb: cmd.fb_id, handle: create.handle, pitch: create.pitch, width, height, map: pointer.cast(), size: create.size as usize })
+    }
+
+    /// A linear 2-plane 10-bit 4:2:0 `P010` dumb buffer (16-bpp Y plane followed by half-height
+    /// interleaved UV plane at `offset = pitch * height`) mapped into memory, cleared.
+    pub fn dumb_buffer_p010(&self, width: u32, height: u32) -> std::io::Result<DumbBuffer> {
+        if width < 2 || height < 2 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("P010 dumb buffer requires non-zero even dimensions, got {width}x{height}"),
+            ));
+        }
+        let total_height = height.checked_add(height / 2).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "P010 height overflow")
+        })?;
+        let mut create = CreateDumb { width, height: total_height, bpp: 16, ..Default::default() };
+        ioctl(self.fd, CREATE_DUMB, &mut create)?;
+        let destroy = |handle: u32| {
+            let mut d = DestroyDumb { handle };
+            let _ = ioctl(self.fd, DESTROY_DUMB, &mut d);
+        };
+        let uv_offset = match create.pitch.checked_mul(height) {
+            Some(off)
+                if u64::from(off)
+                    .checked_add(u64::from(create.pitch) * u64::from(height / 2))
+                    .is_some_and(|needed| needed <= create.size) =>
+            {
+                off
+            }
+            _ => {
+                destroy(create.handle);
+                return Err(std::io::Error::other(
+                    "P010 dumb buffer mapping is smaller than Y + UV planes",
+                ));
+            }
+        };
+        let mut map = MapDumb { handle: create.handle, ..Default::default() };
+        if let Err(error) = ioctl(self.fd, MAP_DUMB, &mut map) {
+            destroy(create.handle);
+            return Err(error);
+        }
+        // SAFETY: mapping the dumb buffer at the offset the kernel gave for it, its whole size.
+        let pointer = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                create.size as usize,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                self.fd,
+                map.offset as libc::off_t,
+            )
+        };
+        if pointer == libc::MAP_FAILED {
+            let error = std::io::Error::last_os_error();
+            destroy(create.handle);
+            return Err(error);
+        }
+        // SAFETY: the mapping just made, `size` bytes.
+        unsafe { std::ptr::write_bytes(pointer.cast::<u8>(), 0, create.size as usize) };
+        let mut cmd = FbCmd2 { width, height, pixel_format: plan::P010, ..Default::default() };
+        cmd.handles[0] = create.handle;
+        cmd.handles[1] = create.handle;
+        cmd.pitches[0] = create.pitch;
+        cmd.pitches[1] = create.pitch;
+        cmd.offsets[0] = 0;
+        cmd.offsets[1] = uv_offset;
+        if let Err(error) = ioctl(self.fd, ADDFB2, &mut cmd) {
+            // SAFETY: the mapping made above.
+            unsafe { libc::munmap(pointer, create.size as usize) };
+            destroy(create.handle);
+            return Err(error);
+        }
+        Ok(DumbBuffer {
+            fb: cmd.fb_id,
+            handle: create.handle,
+            pitch: create.pitch,
+            width,
+            height,
+            map: pointer.cast(),
+            size: create.size as usize,
+        })
     }
 
     pub fn destroy_dumb(&self, buffer: DumbBuffer) {

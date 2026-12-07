@@ -104,7 +104,7 @@ fn display_size(window: *mut SDL_Window) -> (u32, u32) {
 }
 
 /// The card and the window's output on it, with the CRTC's mode and the connector's modes.
-fn open_card(window: *mut SDL_Window) -> Result<(Card, plan::Output, ModeInfo, Vec<ModeInfo>), String> {
+pub(super) fn open_card(window: *mut SDL_Window) -> Result<(Card, plan::Output, ModeInfo, Vec<ModeInfo>), String> {
     let fd = sdl_fd(window).ok_or("SDL gives no DRM descriptor for the window")?;
     let card = Card::new(fd)?;
     let outputs = card.outputs().map_err(|e| format!("the outputs cannot be read: {e}"))?;

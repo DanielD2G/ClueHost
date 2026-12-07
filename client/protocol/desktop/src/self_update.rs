@@ -601,9 +601,10 @@ pub fn remove_stale(dir: &Path, own_dir: bool) {
         let ours = name.starts_with(PART_PREFIX) || (own_dir && name.starts_with("nightjar-desktop-") && (name.ends_with("-setup.exe") || name.ends_with("-setup.log")));
         if !ours { continue; }
         let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        // Before its age is read: a mounted image answers with its own.
+        // Before its age is read: a mounted image answers with its own. Only our own update
+        // folder ever holds `.mount` directories.
         #[cfg(target_os = "macos")]
-        if folder && !mac_app::unmounted(&entry.path()) { continue; }
+        if own_dir && folder && !mac_app::unmounted(&entry.path()) { continue; }
         let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STALE_AFTER));
         if !old { continue; }
         let removed = if folder { std::fs::remove_dir_all(entry.path()) } else { std::fs::remove_file(entry.path()) };

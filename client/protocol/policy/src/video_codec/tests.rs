@@ -281,6 +281,34 @@ fn hdr_change_restart_recreates_and_static_info_match() {
     let mut wrong_desc = b1fix;
     wrong_desc[0] = 1;
     assert!(!carries_hdr_static_info(&wrong_desc, &b1fix));
+
+    // Shield OMX.Nvidia.h265.decode (nightjar#7): in-band SEI output carries matching primaries,
+    // white point, and max_display_luminance, while min_display_luminance (and optionally
+    // maxCLL/maxFALL) are zeroed.
+    let mut expected_full = b1fix;
+    expected_full[19..21].copy_from_slice(&50u16.to_le_bytes());
+    expected_full[21..23].copy_from_slice(&1000u16.to_le_bytes());
+    expected_full[23..25].copy_from_slice(&400u16.to_le_bytes());
+
+    let mut zero_min = expected_full;
+    zero_min[19..21].copy_from_slice(&0u16.to_le_bytes());
+    assert!(carries_hdr_static_info(&zero_min, &expected_full));
+
+    let mut zero_optional = expected_full;
+    zero_optional[19..25].fill(0);
+    assert!(carries_hdr_static_info(&zero_optional, &expected_full));
+
+    // Non-zero mismatched optional fields still fail, as does zeroed max_display_luminance or all-zeros.
+    let mut wrong_min = expected_full;
+    wrong_min[19..21].copy_from_slice(&200u16.to_le_bytes());
+    assert!(!carries_hdr_static_info(&wrong_min, &expected_full));
+    let mut wrong_cll = expected_full;
+    wrong_cll[21..23].copy_from_slice(&500u16.to_le_bytes());
+    assert!(!carries_hdr_static_info(&wrong_cll, &expected_full));
+    let mut zero_max_lum = expected_full;
+    zero_max_lum[17..19].copy_from_slice(&0u16.to_le_bytes());
+    assert!(!carries_hdr_static_info(&zero_max_lum, &expected_full));
+    assert!(!carries_hdr_static_info(&[0u8; 25], &expected_full));
 }
 
 #[test]

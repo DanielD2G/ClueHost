@@ -121,6 +121,8 @@ pub mod drm_vrr;
 pub mod steamos_vrr;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod kms_overlay;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod kms_hdr_calibration;
 #[cfg(target_os = "linux")]
 pub mod kms_scanout;
 // The timing CSV names its flags everywhere; the feedback itself is Wayland's.

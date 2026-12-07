@@ -253,8 +253,11 @@ impl DisplayQueueWatch {
             return;
         }
         self.floor_ns = self.floor_ns.min(level);
+        // A +1-buffer steady state can sit just under one full refresh above the learned floor
+        // (e.g. Shield TV Pro +16.4 ms at 16.67 ms refresh, nightjar#7); 3/4 of a refresh catches
+        // it while SUSTAIN_SECONDS + MAX_MISSES guard against transient jitter or drift.
         self.over_seconds = if i128::from(level)
-            >= i128::from(self.floor_ns) + i128::from(self.refresh_ns) + i128::from(Self::MARGIN_NS)
+            >= i128::from(self.floor_ns) + (i128::from(self.refresh_ns) * 3) / 4
         {
             self.over_seconds + 1
         } else {

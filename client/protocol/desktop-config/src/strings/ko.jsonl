@@ -1999,6 +1999,7 @@
 ["{} nits", "{} 니트"]
 ["PQ 10-bit: {}", "PQ 10비트: {}"]
 ["HDR output is off on this display — showing SDR preview. Turn on HDR in your OS display settings for accurate clip patterns.", "이 디스플레이의 HDR 출력이 꺼져 있어 SDR 미리 보기를 표시합니다. 정확한 보정을 위해 OS 디스플레이 설정에서 HDR을 켜세요."]
+["Direct KMS HDR output is unavailable on this display — showing SDR preview. Check that the display supports HDR10 (PQ) and use the Automatic or OpenGL renderer.", "이 디스플레이에서 직접 KMS HDR 출력을 사용할 수 없어 SDR 미리 보기를 표시합니다. 디스플레이가 HDR10(PQ)을 지원하는지 확인하고 렌더러를 자동 또는 OpenGL로 사용하세요."]
 ["Previous", "이전"]
 ["Next", "다음"]
 ["Reset step", "단계 초기화"]

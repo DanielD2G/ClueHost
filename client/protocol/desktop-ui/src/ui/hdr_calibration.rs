@@ -10,6 +10,45 @@ use nightjar_policy::hdr_calibration::{CalibrationStep, format_volume_summary};
 
 use super::*;
 
+/// Notice shown under the calibration badge when true HDR output is not active.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HdrCalibrationNotice {
+    /// True HDR10 / scRGB output is active (no SDR preview fallback notice).
+    #[default]
+    None,
+    /// Desktop / compositor HDR output is off in OS display settings.
+    OsHdrOff,
+    /// Direct Linux tty/KMS HDR output is unavailable (display EDID lacks PQ, no 10-bit +
+    /// overlay plane available, or forced GPU renderer blocked on KMS).
+    KmsHdrUnavailable,
+}
+
+/// Picks the SDR-preview fallback notice from whether HDR output is active and whether Nightjar
+/// is running straight to the display over Linux KMS (`kms::active()`).
+#[must_use]
+pub const fn calibration_notice(output_hdr: bool, kms_active: bool) -> HdrCalibrationNotice {
+    if output_hdr {
+        HdrCalibrationNotice::None
+    } else if kms_active {
+        HdrCalibrationNotice::KmsHdrUnavailable
+    } else {
+        HdrCalibrationNotice::OsHdrOff
+    }
+}
+
+/// Translated notice copy for `notice`, or `None` when true HDR output is active.
+pub fn notice_text(notice: HdrCalibrationNotice) -> Option<&'static str> {
+    match notice {
+        HdrCalibrationNotice::None => None,
+        HdrCalibrationNotice::OsHdrOff => Some(tr(
+            "HDR output is off on this display — showing SDR preview. Turn on HDR in your OS display settings for accurate clip patterns.",
+        )),
+        HdrCalibrationNotice::KmsHdrUnavailable => Some(tr(
+            "Direct KMS HDR output is unavailable on this display — showing SDR preview. Check that the display supports HDR10 (PQ) and use the Automatic or OpenGL renderer.",
+        )),
+    }
+}
+
 impl Launcher {
     /// Initializes an interactive calibration session for the current display and opens the
     /// full-screen calibration page.
@@ -187,14 +226,19 @@ impl Launcher {
                                     .color(Color32::from_gray(210)),
                             );
                         });
-                        if !self.hdr_calibration_output_hdr {
+                        let notice = if self.hdr_calibration_output_hdr {
+                            HdrCalibrationNotice::None
+                        } else if self.hdr_calibration_notice != HdrCalibrationNotice::None {
+                            self.hdr_calibration_notice
+                        } else {
+                            HdrCalibrationNotice::OsHdrOff
+                        };
+                        if let Some(text) = notice_text(notice) {
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new(tr(
-                                    "HDR output is off on this display — showing SDR preview. Turn on HDR in your OS display settings for accurate clip patterns.",
-                                ))
-                                .font(regular(text::CAPTION))
-                                .color(*WARN),
+                                RichText::new(text)
+                                    .font(regular(text::CAPTION))
+                                    .color(*WARN),
                             );
                         }
                     });
@@ -519,5 +563,33 @@ mod tests {
         let cmds = run_overlay_frame(&ctx, &mut launcher, key_press(Key::Enter));
         assert_ne!(launcher.screen, Screen::HdrCalibration);
         assert!(cmds.is_empty(), "Cancel must not save");
+    }
+
+    #[test]
+    fn kms_fallback_notice_distinguishes_tty_kms_from_os_display_settings() {
+        assert_eq!(calibration_notice(true, false), HdrCalibrationNotice::None);
+        assert_eq!(calibration_notice(true, true), HdrCalibrationNotice::None);
+        assert_eq!(
+            calibration_notice(false, false),
+            HdrCalibrationNotice::OsHdrOff
+        );
+        assert_eq!(
+            calibration_notice(false, true),
+            HdrCalibrationNotice::KmsHdrUnavailable
+        );
+
+        assert_eq!(notice_text(HdrCalibrationNotice::None), None);
+        let os_copy = notice_text(HdrCalibrationNotice::OsHdrOff).expect("OS notice");
+        assert!(os_copy.contains("OS display settings"));
+
+        let kms_copy =
+            notice_text(HdrCalibrationNotice::KmsHdrUnavailable).expect("KMS notice");
+        assert!(
+            !kms_copy.contains("OS display settings"),
+            "tty/KMS fallback must not tell users to toggle OS display settings: {kms_copy}"
+        );
+        assert!(kms_copy.contains("KMS"));
+        assert!(kms_copy.contains("HDR10 (PQ)"));
+        assert!(kms_copy.contains("Automatic") && kms_copy.contains("OpenGL"));
     }
 }

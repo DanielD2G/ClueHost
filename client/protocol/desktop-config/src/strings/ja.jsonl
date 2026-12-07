@@ -1999,6 +1999,7 @@
 ["{} nits", "{} ニト"]
 ["PQ 10-bit: {}", "PQ 10ビット: {}"]
 ["HDR output is off on this display — showing SDR preview. Turn on HDR in your OS display settings for accurate clip patterns.", "このディスプレイでは HDR 出力がオフのため SDR プレビューを表示しています。正確に調整するには OS のディスプレイ設定で HDR を有効にしてください。"]
+["Direct KMS HDR output is unavailable on this display — showing SDR preview. Check that the display supports HDR10 (PQ) and use the Automatic or OpenGL renderer.", "このディスプレイでは直接 KMS HDR 出力を利用できないため、SDR プレビューを表示しています。ディスプレイが HDR10 (PQ) に対応していることを確認し、レンダラーに「自動」または「OpenGL」を使用してください。"]
 ["Previous", "前へ"]
 ["Next", "次へ"]
 ["Reset step", "このステップをリセット"]

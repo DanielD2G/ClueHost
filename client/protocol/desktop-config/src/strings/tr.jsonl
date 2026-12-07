@@ -1999,6 +1999,7 @@
 ["{} nits", "{} nit"]
 ["PQ 10-bit: {}", "PQ 10 bit: {}"]
 ["HDR output is off on this display — showing SDR preview. Turn on HDR in your OS display settings for accurate clip patterns.", "Bu ekranda HDR çıkışı kapalı — SDR önizlemesi gösteriliyor. Doğru kalibrasyon için sistem ekran ayarlarından HDR’yi açın."]
+["Direct KMS HDR output is unavailable on this display — showing SDR preview. Check that the display supports HDR10 (PQ) and use the Automatic or OpenGL renderer.", "Bu ekranda doğrudan KMS HDR çıkışı kullanılamıyor — SDR önizlemesi gösteriliyor. Ekranın HDR10 (PQ) desteklediğinden emin olun ve Otomatik veya OpenGL oluşturucusunu kullanın."]
 ["Previous", "Önceki"]
 ["Next", "İleri"]
 ["Reset step", "Adımı sıfırla"]

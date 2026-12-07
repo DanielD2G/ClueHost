@@ -936,8 +936,12 @@ impl App {
         // never between `gui.run` and `paint_if_changed`.
         self.sync_hdr_calibration_swapchain();
         let was_calibrating = self.launcher.screen == Screen::HdrCalibration;
+        let kms_cal_renderer = self.kms_hdr_cal_overlay_renderer();
         if was_calibrating {
-            self.launcher.hdr_calibration_output_hdr = sdl::hdr_available(self.renderer);
+            let hdr_active = kms_cal_renderer.is_some() || sdl::hdr_available(self.renderer);
+            self.launcher.hdr_calibration_output_hdr = hdr_active;
+            self.launcher.hdr_calibration_notice =
+                ui::calibration_notice(hdr_active, kms::active());
         }
         let mut commands = Vec::new();
         let launcher = &mut self.launcher;
@@ -945,13 +949,14 @@ impl App {
         let pads_view = self.pads.view();
         let updates = &mut self.updates;
         self.gui.set_readable(true);
-        self.gui.set_over_video(false);
+        self.gui.set_over_video(kms_cal_renderer.is_some());
         // The stream menu's demo pages stand in for a stream.
         #[cfg(feature = "demo-library")]
         if launcher.demo_menu.is_some() {
             self.gui.set_over_video(true);
         }
-        let output = self.gui.run(self.window, self.renderer, |ui| {
+        let ui_renderer = kms_cal_renderer.unwrap_or(self.renderer);
+        let output = self.gui.run(self.window, ui_renderer, |ui| {
             #[cfg(feature = "demo-library")]
             if demo_scrolling {
                 ui.ctx().request_repaint();
@@ -986,54 +991,62 @@ impl App {
             self.title_bar = *theme::NIGHT;
             crate::blend_title_bar(self.window, self.title_bar, *theme::ON_SURFACE);
         }
-        let renderer = self.renderer;
-        // On a PQ renderer the launcher draws its white at the compositor's SDR white,
-        // except during HDR calibration where exact 1:1 absolute PQ nits must be preserved.
-        #[cfg(target_os = "linux")]
-        let rescaled = sdl::launcher_white(renderer, self.streaming.is_none() && !was_calibrating);
-        #[cfg(not(target_os = "linux"))]
-        let rescaled = false;
-        // The latency benchmark's frames each reach the screen, paced by V-Sync, as Android's
-        // Choreographer frames are.
-        let must_draw = std::mem::take(&mut self.window_changed) || self.screenshot_requested || rescaled || self.latency_bench.timing() || was_calibrating;
-        // A screenshot or capture reads the frame back, and so does live glass's timed chain: the
-        // frame stays in the GPU renderer's back buffer.
-        #[cfg(feature = "demo-library")]
-        let read_back = self.screenshot_requested || self.demo_capture_pending() || self.gui.glass_timing();
-        #[cfg(not(feature = "demo-library"))]
-        let read_back = self.screenshot_requested || self.gui.glass_timing();
-        sdl::read_back_frames(renderer, read_back);
-        let pattern = was_calibrating.then(|| self.launcher.hdr_calibration.pattern());
-        let painter = &mut self.hdr_cal_painter;
-        // SAFETY: drawing on the live renderer.
-        let drew = self.gui.paint_if_changed(renderer, output, must_draw, || {
-            if let Some(pattern) = &pattern {
-                painter.paint(renderer, pattern);
-            } else {
-                unsafe {
-                    SDL_SetRenderDrawColor(renderer, 0x14, 0x16, 0x1F, 255);
-                    SDL_RenderClear(renderer);
+        if kms_cal_renderer.is_some() {
+            // Direct Linux tty/KMS HDR10 calibration owns the CRTC planes: paint the HUD onto
+            // the ARGB8888 overlay plane with the sRGB -> PQ (~150 nits) LUT and commit
+            // atomically, skipping `SDL_RenderPresent` on the hidden OpenGL renderer.
+            self.window_changed = false;
+            self.present_kms_hdr_calibration(ui_renderer, output, calibrating_after);
+        } else {
+            let renderer = self.renderer;
+            // On a PQ renderer the launcher draws its white at the compositor's SDR white,
+            // except during HDR calibration where exact 1:1 absolute PQ nits must be preserved.
+            #[cfg(target_os = "linux")]
+            let rescaled = sdl::launcher_white(renderer, self.streaming.is_none() && !was_calibrating);
+            #[cfg(not(target_os = "linux"))]
+            let rescaled = false;
+            // The latency benchmark's frames each reach the screen, paced by V-Sync, as Android's
+            // Choreographer frames are.
+            let must_draw = std::mem::take(&mut self.window_changed) || self.screenshot_requested || rescaled || self.latency_bench.timing() || was_calibrating;
+            // A screenshot or capture reads the frame back, and so does live glass's timed chain: the
+            // frame stays in the GPU renderer's back buffer.
+            #[cfg(feature = "demo-library")]
+            let read_back = self.screenshot_requested || self.demo_capture_pending() || self.gui.glass_timing();
+            #[cfg(not(feature = "demo-library"))]
+            let read_back = self.screenshot_requested || self.gui.glass_timing();
+            sdl::read_back_frames(renderer, read_back);
+            let pattern = was_calibrating.then(|| self.launcher.hdr_calibration.pattern());
+            let painter = &mut self.hdr_cal_painter;
+            // SAFETY: drawing on the live renderer.
+            let drew = self.gui.paint_if_changed(renderer, output, must_draw, || {
+                if let Some(pattern) = &pattern {
+                    painter.paint(renderer, pattern);
+                } else {
+                    unsafe {
+                        SDL_SetRenderDrawColor(renderer, 0x14, 0x16, 0x1F, 255);
+                        SDL_RenderClear(renderer);
+                    }
+                }
+            });
+            let mut present_failed = false;
+            if drew && !self.is_renderer_lost() {
+                #[cfg(feature = "demo-library")]
+                self.demo_drew();
+                self.take_screenshot("launcher");
+                // SAFETY: a live renderer.
+                present_failed = !unsafe { SDL_RenderPresent(self.renderer) };
+                if !present_failed {
+                    self.latency_bench.presented(session_now_ns());
+                    self.launcher.latency_bench = self.latency_bench.state();
+                }
+                static FIRST_FRAME_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if let Some(line) = first_frame_line(&FIRST_FRAME_SAID, LAUNCH.get().map(|at| at.elapsed())) {
+                    eprintln!("{line}");
                 }
             }
-        });
-        let mut present_failed = false;
-        if drew && !self.is_renderer_lost() {
-            #[cfg(feature = "demo-library")]
-            self.demo_drew();
-            self.take_screenshot("launcher");
-            // SAFETY: a live renderer.
-            present_failed = !unsafe { SDL_RenderPresent(self.renderer) };
-            if !present_failed {
-                self.latency_bench.presented(session_now_ns());
-                self.launcher.latency_bench = self.latency_bench.state();
-            }
-            static FIRST_FRAME_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if let Some(line) = first_frame_line(&FIRST_FRAME_SAID, LAUNCH.get().map(|at| at.elapsed())) {
-                eprintln!("{line}");
-            }
+            // Recover a lost Windows D3D11 device before a command launches on it.
+            self.recover_after_launcher_present(present_failed);
         }
-        // Recover a lost Windows D3D11 device before a command launches on it.
-        self.recover_after_launcher_present(present_failed);
         for command in commands {
             self.command(command);
         }
@@ -1045,7 +1058,10 @@ impl App {
         }
         let swapchain_switched = self.sync_hdr_calibration_swapchain();
         if now_calibrating {
-            self.launcher.hdr_calibration_output_hdr = sdl::hdr_available(self.renderer);
+            let hdr_active = self.kms_hdr_calibration_active() || sdl::hdr_available(self.renderer);
+            self.launcher.hdr_calibration_output_hdr = hdr_active;
+            self.launcher.hdr_calibration_notice =
+                ui::calibration_notice(hdr_active, kms::active());
         }
         if swapchain_switched || was_calibrating != calibrating_after || was_calibrating != now_calibrating {
             self.window_changed = true;

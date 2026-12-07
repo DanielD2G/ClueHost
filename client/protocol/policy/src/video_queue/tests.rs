@@ -313,7 +313,7 @@ fn display_queue_watch_keeps_known_floor_after_mid_stream_recovery() {
     assert_eq!(step_count_drops(&mut watch, 5, 43 * MS, &mut render_ns), 0);
     assert!(watch.take_event().unwrap().contains("no buffer too many"));
 
-    // Mid-stream +1 refresh spike (61 ms >= 43 + 16.683 + 1.0) triggers an over-floor drop (not a probe).
+    // Mid-stream +1 refresh spike (61 ms >= 43 + 3/4 * 16.683) triggers an over-floor drop (not a probe).
     assert!(step_until_drop(&mut watch, 12, 61 * MS, &mut render_ns));
     assert!(
         watch
@@ -351,6 +351,78 @@ fn display_queue_watch_keeps_known_floor_after_mid_stream_recovery() {
             .contains("over its lowest level")
     );
     assert_eq!(step_count_drops(&mut watch, 60, 43 * MS, &mut render_ns), 0);
+}
+
+#[test]
+fn display_queue_watch_recovers_shield_session_b_sub_refresh_extra_buffer() {
+    // Regression for nightjar#7 (Shield TV Pro Session B): at 60 Hz (16.67 ms refresh), the
+    // startup probe settles at 42.2 ms, wait dips to a 39.9 ms floor, then climbs to a steady
+    // 56.3 ms (+16.4 ms, slightly below one full refresh). The 3/4-refresh sustained threshold
+    // (+12.5 ms) must trigger recovery cleanly without firing below the threshold.
+    const SHIELD_REFRESH_NS: i64 = 16_666_667;
+    let mut watch = DisplayQueueWatch::new();
+    watch.configure(true, SHIELD_REFRESH_NS);
+    let mut render_ns = 100_000 * MS;
+    let step_until_drop =
+        |watch: &mut DisplayQueueWatch, seconds: usize, wait_ns: i64, t: &mut i64| -> bool {
+            let frames = (seconds as f64 * 1e9 / SHIELD_REFRESH_NS as f64).round() as usize;
+            for _ in 0..frames {
+                *t += SHIELD_REFRESH_NS;
+                let handoff = *t - wait_ns;
+                if watch.take_drop(handoff) {
+                    return true;
+                }
+                watch.on_rendered(*t - handoff, *t);
+            }
+            false
+        };
+    let step_count_drops =
+        |watch: &mut DisplayQueueWatch, seconds: usize, wait_ns: i64, t: &mut i64| -> usize {
+            let frames = (seconds as f64 * 1e9 / SHIELD_REFRESH_NS as f64).round() as usize;
+            let mut drops = 0;
+            for _ in 0..frames {
+                *t += SHIELD_REFRESH_NS;
+                let handoff = *t - wait_ns;
+                if watch.take_drop(handoff) {
+                    drops += 1;
+                    continue;
+                }
+                watch.on_rendered(*t - handoff, *t);
+            }
+            drops
+        };
+
+    // Startup probe at 42.2 ms (> 2.5 refreshes) establishes known floor at 42.2 ms.
+    assert!(step_until_drop(&mut watch, 20, 42_200_000, &mut render_ns));
+    assert!(watch.take_event().unwrap().contains("not known yet"));
+    assert_eq!(step_count_drops(&mut watch, 5, 42_200_000, &mut render_ns), 0);
+    assert!(watch.take_event().unwrap().contains("no buffer too many"));
+
+    // Wait settles to 39.9 ms -> lowers learned floor to 39.9 ms and clears MIN_GAP_NS.
+    assert_eq!(step_count_drops(&mut watch, 12, 39_900_000, &mut render_ns), 0);
+
+    // Sub-threshold rise (+12.0 ms < 12.5 ms = 3/4 refresh) does not drop.
+    assert_eq!(step_count_drops(&mut watch, 10, 51_900_000, &mut render_ns), 0);
+    assert!(watch.take_event().is_none());
+
+    // Sustained 56.3 ms (+16.4 ms over 39.9 ms floor, < 16.67 ms refresh) triggers recovery drop.
+    assert!(step_until_drop(&mut watch, 10, 56_300_000, &mut render_ns));
+    assert!(
+        watch
+            .take_event()
+            .unwrap()
+            .contains("over its lowest level")
+    );
+
+    // Wait returns to 39.9 ms -> confirmed buffer freed, no further drops.
+    assert_eq!(step_count_drops(&mut watch, 5, 39_900_000, &mut render_ns), 0);
+    assert!(
+        watch
+            .take_event()
+            .unwrap()
+            .contains("held a buffer too many")
+    );
+    assert_eq!(step_count_drops(&mut watch, 60, 39_900_000, &mut render_ns), 0);
 }
 
 #[test]

@@ -173,7 +173,8 @@ final class MediaCodecHdrControl {
             }
             r.uncheckedHdrStaticInfo = null;
             LimeLog.warning("Decoder took the HDR metadata as a parameter, but its output format lacks it after " +
-                    MediaCodecDecoderRenderer.HDR_STATIC_INFO_OUTPUTS + " frames; restarting it with the metadata");
+                    MediaCodecDecoderRenderer.HDR_STATIC_INFO_OUTPUTS + " frames; restarting it with the metadata" +
+                    " (carried=" + formatHdrStaticInfo(carried) + ", expected=" + formatHdrStaticInfo(expected) + ")");
             r.codecRecoveryAttempts = 0;
             r.session.requestRestart("HDR metadata missing from the output");
         }
@@ -186,6 +187,44 @@ final class MediaCodecHdrControl {
         byte[] bytes = new byte[expected.length];
         carried.duplicate().get(bytes);
         return NightjarPolicyJni.videoCarriesHdrStaticInfo(bytes, expected);
+    }
+
+    static String formatHdrStaticInfo(ByteBuffer buf) {
+        if (buf == null) {
+            return "<missing>";
+        }
+        byte[] bytes = new byte[buf.remaining()];
+        buf.duplicate().get(bytes);
+        return formatHdrStaticInfo(bytes);
+    }
+
+    static String formatHdrStaticInfo(byte[] bytes) {
+        if (bytes == null) {
+            return "<null>";
+        }
+        StringBuilder hex = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            hex.append(String.format(java.util.Locale.US, "%02x", b & 0xff));
+        }
+        if (bytes.length < 25) {
+            return "len=" + bytes.length + " hex=" + hex;
+        }
+        int id = bytes[0] & 0xff;
+        int p0x = u16le(bytes, 1), p0y = u16le(bytes, 3);
+        int p1x = u16le(bytes, 5), p1y = u16le(bytes, 7);
+        int p2x = u16le(bytes, 9), p2y = u16le(bytes, 11);
+        int wx = u16le(bytes, 13), wy = u16le(bytes, 15);
+        int maxLum = u16le(bytes, 17);
+        int minLum = u16le(bytes, 19);
+        int maxCll = u16le(bytes, 21);
+        int maxFall = u16le(bytes, 23);
+        return String.format(java.util.Locale.US,
+                "id=%d p=(%d,%d;%d,%d;%d,%d) w=(%d,%d) lum=[%d..%d] cll=%d fall=%d hex=%s",
+                id, p0x, p0y, p1x, p1y, p2x, p2y, wx, wy, minLum, maxLum, maxCll, maxFall, hex);
+    }
+
+    private static int u16le(byte[] bytes, int offset) {
+        return (bytes[offset] & 0xff) | ((bytes[offset + 1] & 0xff) << 8);
     }
 
     /**

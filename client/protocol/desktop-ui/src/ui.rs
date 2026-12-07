@@ -66,6 +66,7 @@ pub(crate) use widgets::{column, focus_ring, focus_ring_around, glass_behind, gr
 pub use widgets::{Combo, Tone};
 pub(crate) use chrome::{BACK_SIZE, PAGE_TITLE};
 use widgets::*;
+pub use hdr_calibration::{calibration_notice, HdrCalibrationNotice};
 pub use launch_scene::settings_line;
 pub use settings::{pick_display_choice, DISPLAY_CHOICES};
 /// The TV's warning for a stream above what its decoder is known to keep up with.
@@ -252,8 +253,10 @@ pub struct Launcher {
     pub current_display_id: String,
     /// Human-readable display name for the window's active monitor.
     pub current_display_name: String,
-    /// True while SDL is presenting an active HDR swapchain for `Screen::HdrCalibration`.
+    /// True while SDL or direct KMS HDR planes are presenting true HDR output for `Screen::HdrCalibration`.
     pub hdr_calibration_output_hdr: bool,
+    /// Fallback notice shown under the calibration badge when `hdr_calibration_output_hdr` is false.
+    pub hdr_calibration_notice: HdrCalibrationNotice,
     /// A short notice over the launcher, such as the game quitting after leaving its stream.
     toast: Option<(String, std::time::Instant)>,
     /// The PIN lock; None in tests that do not look at it.
@@ -383,6 +386,7 @@ impl Launcher {
             current_display_id: "default".into(),
             current_display_name: String::new(),
             hdr_calibration_output_hdr: false,
+            hdr_calibration_notice: HdrCalibrationNotice::None,
             toast: None,
             pin: None,
             wake_relay: WakeRelayView::default(),

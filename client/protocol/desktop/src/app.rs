@@ -164,6 +164,7 @@ impl App {
             self.second_screen_gone();
         }
         // The PC's automatic bitrate goes off after the window has gone, not with the process.
+        self.teardown_kms_hdr_calibration();
         self.gui_back_from_overlay();
         let mut abr_stops: Vec<_> = self.abr_stops.drain(..).map(|(_, stop)| stop).collect();
         let (stop, teardown) = match self.streaming.take() {
