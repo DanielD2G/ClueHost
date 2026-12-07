@@ -641,5 +641,13 @@ fn pyrowave_paces_a_slower_client_port_at_its_own_rate() {
     );
 }
 
+#[test]
+fn periodic_ping_matches_length_and_type_regardless_of_payload_bytes() {
+    assert!(is_periodic_ping(&[4, 0, 0, 0, 1, 2, 3, 4]));
+    assert!(is_periodic_ping(&[4, 0, 0xaa, 0x55, 1, 2, 3, 4]));
+    assert!(!is_periodic_ping(&[4, 0, 0, 0]));
+    assert!(!is_periodic_ping(&[3, 0, 0, 0, 1, 2, 3, 4]));
+}
+
 mod high_hz;
 mod link_and_burst;

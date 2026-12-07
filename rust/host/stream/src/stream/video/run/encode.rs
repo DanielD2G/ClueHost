@@ -106,7 +106,7 @@ pub(super) fn encode_frame(
     rebuild_encoder: &mut bool,
     applied_luminance: &mut Option<(f32, f32)>,
     metadata_due: &mut Instant,
-    confirm_keyframe: &mut Option<Instant>,
+    confirm_keyframe: &mut Option<(Instant, u64)>,
     menu: &mut crate::couch_menu::VideoOverlay,
     enhancer: &crate::nvidia_enhance::Enhancer,
     focus: &mut crate::stream_focus::Focus,
@@ -156,14 +156,19 @@ pub(super) fn encode_frame(
         if !active.invalidate_ref_frames(first, last) {
             s.request_recovery_keyframe();
         } else if active.needs_recovery_confirmation() {
-            // A decoder that cannot follow the long-term
-            // reference stays frozen, and Moonlight does not
-            // ask again: a keyframe a second later bounds that.
-            confirm_keyframe.get_or_insert(Instant::now() + RFI_CONFIRM_KEYFRAME);
+            // A decoder that cannot follow the long-term reference stays frozen, and
+            // older Moonlight clients do not ask again: schedule a confirming IDR a second
+            // later, cancelled early if a `0x0350` LTR ACK confirms decode past the repair.
+            let repair_frame = s.stats.video_frame.load(Ordering::Acquire);
+            confirm_keyframe.get_or_insert((Instant::now() + RFI_CONFIRM_KEYFRAME, repair_frame));
         }
     }
-    if confirm_keyframe.is_some_and(|at| Instant::now() >= at) {
-        s.request_confirming_keyframe();
+    if let Some((at, repair_frame)) = *confirm_keyframe {
+        if s.ltr_acks.lock().unwrap().newest() >= repair_frame {
+            *confirm_keyframe = None;
+        } else if Instant::now() >= at {
+            s.request_confirming_keyframe();
+        }
     }
     let idr = s.idr.swap(false, Ordering::AcqRel);
     if idr {

@@ -393,6 +393,7 @@ impl SessionThread<'_> {
         let _ = crate::stream::dvr::start(&h, &s, c);
         workers.audio = Some(m.spawn_audio(&h, &s)?);
         configure_video_fec(&s, &c)?;
+        s.configure_host_adaptive_fec(c.link_rate_adaptation());
         let max_kbps = max_bitrate_kbps(&s, &c);
         s.configure_link_rate(c.link_rate_adaptation(), max_kbps);
         let ceiling = butterpollo_media_policy::stream_policy::explain_bitrate(&s.config, &c, max_kbps);

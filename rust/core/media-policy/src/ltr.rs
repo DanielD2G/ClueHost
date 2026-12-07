@@ -113,6 +113,11 @@ impl AckedRefs {
         }
     }
 
+    /// Newest wire frame index confirmed by the client (`0` if none yet).
+    pub fn newest(&self) -> u64 {
+        self.newest
+    }
+
     /// Confirmations accepted and refused over the stream, for the log.
     pub fn counts(&self) -> (u64, u64) {
         (self.acks, self.refused)

@@ -341,6 +341,10 @@ pub(super) struct Sent {
     pub(super) bytes: u32,
     /// Packets the client reported missing (FEC status).
     pub(super) missing: u32,
+    /// Client sent a zero-missing `0x5502` (`Block::Clean`) for this frame, which
+    /// upstream `moonlight-common-c` (`RtpVideoQueue.c:644`) emits as a stale report
+    /// when Block 0 of a multi-block frame is completely lost.
+    pub(super) clean_status: bool,
     pub(super) at: Option<Instant>,
 }
 
@@ -376,6 +380,9 @@ pub(super) struct Events {
     /// fence or not: they decide [`LinkRate::host_limited`].
     pub(super) refused: Vec<(Instant, u32)>,
     pub(super) requests: Vec<Instant>,
+    /// Uncovered `0x0301` RFI incidents whose sent frames had zero `0x5502` loss
+    /// while RTT was elevated (whole-frame drops or dropped unreliable `0x5502`).
+    pub(super) uncovered_requests: Vec<Instant>,
     pub(super) window: Option<Instant>,
     /// Packets reported missing and packets sent in the current E2 window.
     pub(super) missing: u64,
@@ -398,6 +405,7 @@ impl Events {
         self.unrecoverable.clear();
         self.send_losses.clear();
         self.requests.clear();
+        self.uncovered_requests.clear();
         self.window = None;
         self.missing = 0;
         self.sent = 0;
@@ -435,6 +443,7 @@ impl Events {
         self.send_losses.retain(|(at, _)| recent(at));
         self.refused.retain(|(at, _)| recent(at));
         self.requests.retain(recent);
+        self.uncovered_requests.retain(recent);
     }
     /// Closes the finished 500 ms windows of reported loss.
     pub(super) fn roll(&mut self, now: Instant) {

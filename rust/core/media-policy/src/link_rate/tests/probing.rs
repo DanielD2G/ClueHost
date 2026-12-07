@@ -248,3 +248,24 @@ fn a_rebuilt_controller_keeps_the_client_in_charge() {
     let fresh = LinkRate::new(true, &stream, 0, 20).rebuild(true, &stream, 0, 20);
     assert_eq!(fresh.state(), State::Full);
 }
+
+#[test]
+fn stale_pings_do_not_confirm_a_pending_probe_step() {
+    let mut rig = Rig::new(40_000);
+    rig.clean(2_000);
+    rig.lose_three();
+    rig.until_probe();
+    let good = rig.lr.good;
+    // Advance clock past PING_FRESH without delivering any control pings: pending step stays
+    // unconfirmed rather than silently confirming during a blackout.
+    let mut now = rig.now();
+    for _ in 0..60 {
+        now += Duration::from_millis(100);
+        rig.lr.tick(now, rig.rtt, 20, PERIOD, rig.kbps, true);
+    }
+    assert_eq!(
+        rig.lr.good, good,
+        "stale pings must not confirm a pending probe"
+    );
+    assert!(rig.lr.pending.iter().any(Option::is_some));
+}

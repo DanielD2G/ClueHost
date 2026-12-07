@@ -69,3 +69,37 @@ fn wire_budget_accounts_for_passthrough_audio_codecs() {
     .audio_bps;
     assert_eq!(unchunked_std, 192 * 1500 + 500_000);
 }
+
+#[test]
+fn wire_budget_encoder_kbps_crosses_the_four_block_fec_off_cliff() {
+    let stream = Negotiated {
+        codec: 1,
+        packet_size: 1392,
+        min_fec: 2,
+        fps: 60,
+        rate_millihz: 60_000,
+        bitrate_kbps: 700_000,
+        ..Default::default()
+    };
+    let budget = WireBudget::of(&stream);
+    let period = Duration::from_secs_f64(1. / 60.);
+    // Just above the 4x255-shard threshold (~670 Mbps at 60 fps / 1392 B), conventional_fec
+    // drops parity to 0, so wire demand dips below a slightly lower bitrate that still pays 20% FEC.
+    let above_cliff = 680_000u32;
+    let below_cliff = 640_000u32;
+    let wire_above = budget.video_bps(above_cliff, 20, period);
+    let wire_below = budget.video_bps(below_cliff, 20, period);
+    assert!(
+        wire_above < wire_below,
+        "expected cliff dip: above={wire_above} below={wire_below}"
+    );
+    // With total allowance right between wire_above and wire_below, encoder_kbps must find
+    // the higher bitrate above the cliff rather than getting trapped below it.
+    let total = wire_above + budget.audio_bps + 500_000;
+    let chosen = budget.encoder_kbps(total, 700_000, 20, period);
+    assert!(
+        chosen >= above_cliff,
+        "expected chosen >= {above_cliff}, got {chosen}"
+    );
+    assert!(budget.video_bps(chosen, 20, period) + budget.audio_bps <= total);
+}

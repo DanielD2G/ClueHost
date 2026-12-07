@@ -247,9 +247,10 @@ pub fn startup_batch_payload_limit_for_period(
     batch_payload_limit_for_period(bps, datagram, ipv6, cap, period)
 }
 
-/// Whether `payload` is a client control periodic ping (`type 4`, 8 bytes).
+/// Whether `payload` is a client control periodic ping (`type 4`, 8 bytes:
+/// LE16 `4` followed by 4-byte payload and 2 padding bytes in `ControlStream.c`).
 pub(crate) fn is_periodic_ping(payload: &[u8]) -> bool {
-    payload.len() == 8 && payload[..4] == 4u32.to_le_bytes()
+    payload.len() == 8 && payload[..2] == 4u16.to_le_bytes()
 }
 
 /// Wrapping comparison: whether `frame` is strictly newer than `previous` in 32-bit sequence space.

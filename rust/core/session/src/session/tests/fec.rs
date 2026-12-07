@@ -521,3 +521,71 @@ fn host_fec_stays_fixed_across_status_reports_and_ticks() {
     assert_eq!(s.info()["fec_percent"], 20);
     assert_eq!(s.info()["performance"]["fec_unrecoverable_frames"], 1);
 }
+
+#[test]
+fn host_adaptive_fec_boosts_stock_moonlight_and_engages_fec_split_until_clean() {
+    let stream = Negotiated {
+        codec: 1,
+        moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+        ..Default::default()
+    };
+    let s = Session::new(launch("stock-adaptive-fec", Role::Stream), stream);
+    assert_eq!(s.configure_fec(20), 20);
+    s.configure_host_adaptive_fec(true);
+    s.stats.video_frame.store(100, Ordering::Release);
+    s.stats.packets.store(1_000, Ordering::Release);
+
+    // Clean reports leave FEC at baseline 20% with fec_split off.
+    s.record_fec_status(&fec_report(10, 10, 0));
+    assert_eq!(s.fec_percent(), 20);
+    assert!(!s.fec_split_on.load(Ordering::Acquire));
+
+    // Two unrecoverable frames within 5 s boost FEC 20 -> 30% and enable fec_split.
+    s.record_fec_status(&fec_report(11, 7, 1));
+    assert_eq!(s.fec_percent(), 20);
+    s.record_fec_status(&fec_report(12, 7, 1));
+    assert_eq!(s.fec_percent(), 30);
+    assert!(s.fec_split_on.load(Ordering::Acquire));
+
+    // After sustained clean delivery (>15 s + >=300 packets), FEC decays 30 -> 25 -> 20 and clears fec_split.
+    let later = Instant::now() + Duration::from_secs(20);
+    s.stats.packets.store(1_400, Ordering::Release);
+    assert_eq!(s.tick_fec(later), Some((30, 25)));
+    assert!(s.fec_split_on.load(Ordering::Acquire));
+    s.stats.packets.store(1_800, Ordering::Release);
+    assert_eq!(s.tick_fec(later + Duration::from_secs(20)), Some((25, 20)));
+    assert!(!s.fec_split_on.load(Ordering::Acquire));
+}
+
+#[test]
+fn ltr_ack_enabled_automatically_for_stock_moonlight_when_references_allowed() {
+    let stock_default = Session::new(
+        launch("stock-ltr", Role::Stream),
+        Negotiated {
+            codec: 1,
+            references: 0,
+            ..Default::default()
+        },
+    );
+    assert!(stock_default.ltr_ack_enabled());
+
+    let stock_single_ref = Session::new(
+        launch("stock-no-ltr", Role::Stream),
+        Negotiated {
+            codec: 1,
+            references: 1,
+            ..Default::default()
+        },
+    );
+    assert!(!stock_single_ref.ltr_ack_enabled());
+
+    let pyrowave = Session::new(
+        launch("pyro", Role::Stream),
+        Negotiated {
+            codec: 3,
+            references: 0,
+            ..Default::default()
+        },
+    );
+    assert!(!pyrowave.ltr_ack_enabled());
+}

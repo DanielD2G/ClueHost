@@ -237,7 +237,7 @@ impl SessionThread<'_> {
         // from the configuration the encoder was made with.
         let mut metadata_due = Instant::now();
         // A keyframe a while after an AMF reference-invalidation recovery.
-        let mut confirm_keyframe: Option<Instant> = None;
+        let mut confirm_keyframe: Option<(Instant, u64)> = None;
         // Pipeline frame rates: the capture slot's counts this stream
         // has taken, and the 5 s timing log's own window.
         let mut pipeline_follow = butterpollo_media_policy::pipeline_rates::Follow::default();

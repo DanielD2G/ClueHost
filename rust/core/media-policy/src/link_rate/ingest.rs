@@ -17,11 +17,25 @@ impl LinkRate {
             Some(last) if !crate::network_pacing::newer_frame(frame, last) => last,
             _ => frame,
         });
-        self.ring[frame as usize % RING] = Sent {
+        let slot = &mut self.ring[frame as usize % RING];
+        if slot.at.is_some() && slot.frame == frame {
+            // Reconcile a frame pre-recorded before block 0 left with its final sent counts
+            // without losing early-block `missing` / `clean_status` or double-counting `sent`.
+            self.events.sent = self
+                .events
+                .sent
+                .saturating_sub(u64::from(slot.packets))
+                .saturating_add(u64::from(packets));
+            slot.packets = packets;
+            slot.bytes = wire_bytes;
+            return;
+        }
+        *slot = Sent {
             frame,
             packets,
             bytes: wire_bytes,
             missing: 0,
+            clean_status: false,
             at: Some(now),
         };
         self.events.sent += u64::from(packets);
@@ -65,6 +79,13 @@ impl LinkRate {
         // absorbing for now, and the next step up in load breaks it.
         if received >= u32::from(status.data) {
             let data_missing = u32::from(status.data.saturating_sub(status.received_data));
+            if data_missing == 0 && status.missing_before_highest == 0 {
+                // Stock `moonlight-common-c` (`RtpVideoQueue.c:644`) only emits a zero-missing
+                // `0x5502` when Block 0 of a multi-block frame is completely lost and stale
+                // fields from the previous frame are reported. Mark the slot so a matching
+                // `0x0301` RFI promotes it to unrecoverable.
+                self.ring[status.frame as usize % RING].clean_status = true;
+            }
             self.rebuilt_blocks += 1;
             self.rebuilt_packets += u64::from(total);
             self.rebuilt_data_missing += u64::from(data_missing);
@@ -286,6 +307,38 @@ impl LinkRate {
             return;
         }
         let merge = !(self.watching(now) || self.probe_unconfirmed(now));
+        let mut stale_clean_frames = Vec::new();
+        let mut any_sent = false;
+        let mut any_reported_loss = false;
+        let span_end = last.min(first.saturating_add(63));
+        for frame in first..=span_end {
+            let Ok(frame32) = u32::try_from(frame) else {
+                break;
+            };
+            if let Some(sent) = self.sent(frame32) {
+                any_sent = true;
+                if sent.missing > 0
+                    || self
+                        .events
+                        .unrecoverable
+                        .iter()
+                        .any(|(_, seen)| *seen == frame32)
+                {
+                    any_reported_loss = true;
+                } else if sent.clean_status {
+                    stale_clean_frames.push(frame32);
+                }
+            }
+        }
+        // Promote frames that received stock `RtpVideoQueue.c:644`'s stale clean-block
+        // `0x5502` followed by an RFI covering the same frame.
+        if !stale_clean_frames.is_empty() {
+            for frame32 in stale_clean_frames {
+                self.ring[frame32 as usize % RING].clean_status = false;
+                self.on_unrecoverable(frame32, false, now);
+            }
+            return;
+        }
         match &mut self.incident {
             Some((newest, began))
                 if merge
@@ -296,6 +349,19 @@ impl LinkRate {
             }
             incident => {
                 *incident = Some((last, now));
+                if self.fec_status_seen
+                    && !self.probe_unconfirmed(now)
+                    && any_sent
+                    && !any_reported_loss
+                    && self.rtt_elevated()
+                {
+                    // Whole-frame drop (0 packets arrived) or dropped unreliable `0x5502`
+                    // under elevated RTT: record as an uncovered RFI incident.
+                    if self.events.uncovered_requests.len() >= EVENT_CAP {
+                        self.events.uncovered_requests.remove(0);
+                    }
+                    self.events.uncovered_requests.push(now);
+                }
                 self.on_keyframe_request(network, now);
             }
         }

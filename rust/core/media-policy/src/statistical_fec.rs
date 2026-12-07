@@ -380,5 +380,120 @@ fn tail(n: usize, k: usize, p: f64) -> f64 {
     (1. - cdf).max(0.)
 }
 
+/// Host-driven adaptive video FEC for stock Moonlight clients (`FecChoice::Host` with
+/// `ML_FF_FEC_STATUS`, no `rlFecPercentage=auto` / `0x5539` reports).
+///
+/// Stock `moonlight-common-c` parses `fecPercentage` dynamically from every `NV_VIDEO_PACKET`
+/// header, so the host can smoothly raise FEC during sustained burst loss (coupled with
+/// `fec_split` so wire rate stays bounded) and decay back to the configured baseline once the
+/// link stays clean. On clean paths it never moves from `base` (zero overhead).
+#[derive(Clone, Debug)]
+pub struct HostAdaptiveFec {
+    base: usize,
+    max: usize,
+    current: usize,
+    unrecoverable: std::collections::VecDeque<Instant>,
+    last_step_up: Option<Instant>,
+    clean_since: Option<Instant>,
+    sent_at_clean: u64,
+}
+
+impl HostAdaptiveFec {
+    const WINDOW: Duration = Duration::from_secs(5);
+    const STEP_UP_COOLDOWN: Duration = Duration::from_secs(3);
+    const CLEAN_HOLD: Duration = Duration::from_secs(15);
+    const CLEAN_MIN_PACKETS: u64 = 300;
+    const STEP_UP: usize = 10;
+    const STEP_DOWN: usize = 5;
+    const UNRECOVERABLE_TRIGGER: usize = 2;
+
+    pub fn new(base: usize, max: usize) -> Self {
+        let base = base.min(100);
+        let max = max.clamp(base, 50);
+        Self {
+            base,
+            max,
+            current: base,
+            unrecoverable: std::collections::VecDeque::new(),
+            last_step_up: None,
+            clean_since: None,
+            sent_at_clean: 0,
+        }
+    }
+
+    pub fn base(&self) -> usize {
+        self.base
+    }
+
+    pub fn percent(&self) -> usize {
+        self.current
+    }
+
+    pub fn boosted(&self) -> bool {
+        self.current > self.base
+    }
+
+    /// Records a validated `0x5502` unrecoverable frame; returns `Some((old, new))` if FEC stepped up.
+    pub fn on_unrecoverable(&mut self, now: Instant, sent_packets: u64) -> Option<(usize, usize)> {
+        self.clean_since = Some(now);
+        self.sent_at_clean = sent_packets;
+        while self
+            .unrecoverable
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) > Self::WINDOW)
+        {
+            self.unrecoverable.pop_front();
+        }
+        self.unrecoverable.push_back(now);
+        if self.current >= self.max || self.unrecoverable.len() < Self::UNRECOVERABLE_TRIGGER {
+            return None;
+        }
+        if self
+            .last_step_up
+            .is_some_and(|at| now.saturating_duration_since(at) < Self::STEP_UP_COOLDOWN)
+        {
+            return None;
+        }
+        let old = self.current;
+        self.current = (self.current + Self::STEP_UP).min(self.max);
+        self.last_step_up = Some(now);
+        self.unrecoverable.clear();
+        (self.current != old).then_some((old, self.current))
+    }
+
+    /// Periodic tick: steps boosted FEC back down toward `base` after sustained clean delivery.
+    pub fn tick(&mut self, now: Instant, sent_packets: u64) -> Option<(usize, usize)> {
+        while self
+            .unrecoverable
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) > Self::WINDOW)
+        {
+            self.unrecoverable.pop_front();
+        }
+        if self.current <= self.base {
+            self.clean_since = None;
+            return None;
+        }
+        let since = *self.clean_since.get_or_insert_with(|| {
+            self.sent_at_clean = sent_packets;
+            now
+        });
+        if now.saturating_duration_since(since) < Self::CLEAN_HOLD {
+            return None;
+        }
+        if sent_packets.saturating_sub(self.sent_at_clean) < Self::CLEAN_MIN_PACKETS {
+            // Static/idle stream: hold current protection until active frames prove clean.
+            self.clean_since = Some(now);
+            self.sent_at_clean = sent_packets;
+            return None;
+        }
+        let old = self.current;
+        self.current = self.current.saturating_sub(Self::STEP_DOWN).max(self.base);
+        self.clean_since = (self.current > self.base).then_some(now);
+        self.sent_at_clean = sent_packets;
+        (self.current != old).then_some((old, self.current))
+    }
+}
+
 #[cfg(test)]
 mod tests;

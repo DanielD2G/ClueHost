@@ -82,19 +82,57 @@ impl WireBudget {
         // Keep 10% video headroom for rate control overshoot/keyframes. Packet
         // rounding, minimum parity, encryption and IP framing all count.
         let video = total_bps.saturating_sub(self.audio_bps) * 9 / 10;
-        let (mut lo, mut hi) = (1, ceiling.max(1));
-        if self.video_bps(hi, fec, period) <= video {
-            return hi;
+        let top = ceiling.max(1);
+        let fits = |kbps: u32| self.video_bps(kbps, fec, period) <= video;
+        let highest = |mut lo: u32, mut hi: u32| -> Option<u32> {
+            if lo > hi || !fits(lo) {
+                return None;
+            }
+            while lo < hi {
+                let mid = lo + (hi - lo).div_ceil(2);
+                if fits(mid) {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            Some(lo)
+        };
+        if self.pyrowave_records.is_some() || fec == 0 {
+            return highest(1, top).unwrap_or(1);
         }
+        // Conventional Moonlight video drops parity to 0 once a frame outgrows four
+        // 255-shard blocks (`conventional_fec` room < minimum), causing wire demand to dip
+        // at that threshold. Search above the cliff first, then below it.
+        let fec_off = |kbps: u32| {
+            let frame_bytes = ((u64::from(kbps) * 1000 / 8) as f64 * period.as_secs_f64())
+                .ceil()
+                .max(1.0) as usize;
+            let payload = self.packet_size.saturating_sub(16).max(1);
+            let shards = (frame_bytes + 8).div_ceil(payload);
+            crate::packet::conventional_fec(shards, fec, self.min_fec).1 == 0
+        };
+        let (mut lo, mut hi) = (1u64, u64::from(top) + 1);
         while lo < hi {
-            let mid = lo + (hi - lo).div_ceil(2);
-            if self.video_bps(mid, fec, period) <= video {
-                lo = mid;
+            let mid = lo + (hi - lo) / 2;
+            if fec_off(mid.min(u64::from(u32::MAX)) as u32) {
+                hi = mid;
             } else {
-                hi = mid - 1;
+                lo = mid + 1;
             }
         }
-        lo
+        let first_off = lo;
+        if first_off <= u64::from(top)
+            && let Some(kbps) = highest(first_off as u32, top)
+        {
+            return kbps;
+        }
+        if first_off > 1
+            && let Some(kbps) = highest(1, (first_off - 1).min(u64::from(top)) as u32)
+        {
+            return kbps;
+        }
+        1
     }
 
     pub(crate) fn total_bps(&self, kbps: u32, fec: usize, period: Duration) -> u64 {

@@ -305,3 +305,81 @@ fn the_tables_are_cheap_enough_for_the_control_thread() {
         started.elapsed()
     );
 }
+
+#[test]
+fn host_adaptive_fec_stays_at_base_when_clean_boosts_on_bursts_and_decays_back() {
+    let start = Instant::now();
+    let mut fec = HostAdaptiveFec::new(20, 50);
+    assert_eq!(fec.percent(), 20);
+    assert!(!fec.boosted());
+
+    // Clean delivery never moves above base.
+    assert_eq!(fec.tick(start + Duration::from_secs(30), 2_000), None);
+    assert_eq!(fec.percent(), 20);
+
+    // A single isolated unrecoverable frame does not boost.
+    assert_eq!(
+        fec.on_unrecoverable(start + Duration::from_secs(31), 2_100),
+        None
+    );
+    assert_eq!(fec.percent(), 20);
+
+    // Second unrecoverable frame within 5 s boosts 20 -> 30%.
+    assert_eq!(
+        fec.on_unrecoverable(start + Duration::from_secs(32), 2_200),
+        Some((20, 30))
+    );
+    assert!(fec.boosted());
+
+    // Cooldown (3 s) suppresses immediate double-boost.
+    assert_eq!(
+        fec.on_unrecoverable(start + Duration::from_secs(33), 2_300),
+        None
+    );
+    assert_eq!(
+        fec.on_unrecoverable(start + Duration::from_secs(34), 2_400),
+        None
+    );
+    assert_eq!(fec.percent(), 30);
+
+    // After cooldown, another pair boosts 30 -> 40 -> 50 (capped at 50).
+    assert_eq!(
+        fec.on_unrecoverable(start + Duration::from_secs(36), 2_500),
+        Some((30, 40))
+    );
+    assert_eq!(
+        fec.on_unrecoverable(start + Duration::from_secs(40), 2_600),
+        None
+    );
+    assert_eq!(
+        fec.on_unrecoverable(start + Duration::from_secs(41), 2_700),
+        Some((40, 50))
+    );
+    assert_eq!(
+        fec.on_unrecoverable(start + Duration::from_secs(45), 2_800),
+        None
+    );
+    assert_eq!(
+        fec.on_unrecoverable(start + Duration::from_secs(46), 2_900),
+        None
+    );
+    assert_eq!(fec.percent(), 50);
+
+    // Decay requires both 15 s clean AND >= 300 packets sent.
+    assert_eq!(fec.tick(start + Duration::from_secs(62), 3_000), None);
+    assert_eq!(fec.percent(), 50);
+    assert_eq!(
+        fec.tick(start + Duration::from_secs(62), 3_250),
+        Some((50, 45))
+    );
+    // Repeated clean intervals step down by 5% all the way back to base.
+    let mut now = start + Duration::from_secs(62);
+    let mut sent = 3_250u64;
+    for expected in [40, 35, 30, 25, 20] {
+        now += Duration::from_secs(15);
+        sent += 300;
+        assert_eq!(fec.tick(now, sent), Some((expected + 5, expected)));
+    }
+    assert!(!fec.boosted());
+    assert_eq!(fec.tick(now + Duration::from_secs(30), sent + 1_000), None);
+}

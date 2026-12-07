@@ -55,11 +55,21 @@ impl<P, A> Session<P, A> {
                     block,
                     butterpollo_media_policy::performance::Block::Unrecoverable
                 ) {
-                    let latched =
-                        loss.unrecoverable(frame, last_sent.unwrap(), period, Instant::now());
+                    let now = Instant::now();
+                    let latched = loss.unrecoverable(frame, last_sent.unwrap(), period, now);
                     let ignored = loss.take_ignored();
                     drop(loss);
                     self.report_keyframe_loss_for_epoch(latched, ignored, path_epoch);
+                    if !route_abandoned && self.host_fec_on.load(Ordering::Acquire) {
+                        let sent = self.stats.packets.load(Ordering::Relaxed);
+                        let step = self.host_fec.lock().unwrap().as_mut().and_then(|fec| {
+                            let step = fec.on_unrecoverable(now, sent)?;
+                            Some((step, fec.boosted()))
+                        });
+                        if let Some(((old, new), boosted)) = step {
+                            self.apply_host_fec_step(old, new, boosted);
+                        }
+                    }
                 }
                 (route_abandoned, keyframe, path_epoch)
             };
@@ -95,6 +105,8 @@ impl<P, A> Session<P, A> {
         let mut client = self.client_fec.lock().unwrap();
         *client = None;
         self.client_fec_on.store(false, Ordering::Release);
+        *self.host_fec.lock().unwrap() = None;
+        self.host_fec_on.store(false, Ordering::Release);
         self.fec_split_on.store(false, Ordering::Release);
         *self.last_fec_report_at.lock().unwrap() = None;
         self.fec_revision.fetch_add(1, Ordering::Release);
@@ -351,10 +363,57 @@ impl<P, A> Session<P, A> {
             .store(active, Ordering::Relaxed);
         active
     }
-    /// Updates statistical FEC and loss-gated audio redundancy when reports stop arriving;
+    /// Enables host-driven loss-adaptive video FEC for stock Moonlight clients
+    /// (`FecChoice::Host`, `ML_FF_FEC_STATUS`, conventional codecs, non-zero base FEC)
+    /// when host bitrate adaptation is on. Stays at the configured base on clean links.
+    pub fn configure_host_adaptive_fec(&self, enabled: bool) {
+        let base = self.fec_ceiling();
+        let allow = enabled
+            && self.config.codec <= 2
+            && !self.client_fec_on.load(Ordering::Acquire)
+            && !self.fec_split_on.load(Ordering::Acquire)
+            && base > 0
+            && (self.config.moonlight_features
+                & butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE
+                != 0);
+        let mut guard = self.host_fec.lock().unwrap();
+        if allow {
+            *guard =
+                Some(butterpollo_media_policy::statistical_fec::HostAdaptiveFec::new(base, 50));
+            self.host_fec_on.store(true, Ordering::Release);
+        } else {
+            *guard = None;
+            self.host_fec_on.store(false, Ordering::Release);
+        }
+    }
+    fn apply_host_fec_step(&self, old: usize, new: usize, boosted: bool) {
+        self.fec_percent.store(new as u32, Ordering::Release);
+        self.fec_split.store(new as u32, Ordering::Release);
+        self.fec_split_on.store(boosted, Ordering::Release);
+        self.fec_revision.fetch_add(1, Ordering::Release);
+        tracing::info!(
+            client = %self.launch.client.name,
+            old_percent = old,
+            new_percent = new,
+            wire_split = boosted,
+            "adaptive host fec"
+        );
+    }
+    /// Updates statistical FEC, host-adaptive FEC, and loss-gated audio redundancy;
     /// call regularly. Returns the `(old, new)` percentage to log, at most once a second.
     pub fn tick_fec(&self, now: Instant) -> Option<(usize, usize)> {
         self.tick_audio_redundancy(now);
+        if self.host_fec_on.load(Ordering::Acquire) {
+            let sent = self.stats.packets.load(Ordering::Relaxed);
+            let step = self.host_fec.lock().unwrap().as_mut().and_then(|fec| {
+                let step = fec.tick(now, sent)?;
+                Some((step, fec.boosted()))
+            });
+            if let Some(((old, new), boosted)) = step {
+                self.apply_host_fec_step(old, new, boosted);
+                return Some((old, new));
+            }
+        }
         if !self.client_fec_on.load(Ordering::Acquire) {
             return None;
         }

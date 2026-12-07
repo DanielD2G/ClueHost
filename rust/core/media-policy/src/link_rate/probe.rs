@@ -23,15 +23,16 @@ impl LinkRate {
     /// return to `Full`.
     pub(super) fn advance(&mut self, now: Instant, busy: bool, fec: usize, period: Duration) {
         let host_limited = self.host_limited(now);
+        let ping_fresh = self.ping_fresh(now);
         // On a path that has shown a queue, a step whose RTT has risen is
         // filling it, however slowly: it is not clean yet.
-        let queued = !self.queue_peak.is_zero() && self.ping_fresh(now);
+        let queued = !self.queue_peak.is_zero() && ping_fresh;
         for slot in &mut self.pending {
             let Some(step) = slot else { continue };
-            // A static picture proves nothing: a step sent just before it
-            // needs its seconds of motion. Nor does a step past the learned
-            // ceiling while the host's own socket refuses frames.
-            if !busy || (step.retry && host_limited) {
+            // A static picture or stale feedback proves nothing: a step sent just
+            // before it needs its seconds of motion with fresh pings. Nor does a
+            // step past the learned ceiling while the host's own socket refuses frames.
+            if !busy || !ping_fresh || (step.retry && host_limited) {
                 step.at = now;
                 continue;
             }
@@ -77,7 +78,7 @@ impl LinkRate {
         }
         self.pending.sort_by_key(|s| s.is_none());
         // Quiet video, stale pings or a queue in the path prove nothing.
-        if !(busy && self.ping_fresh(now) && !self.rtt.is_zero() && !self.rtt_elevated()) {
+        if !(busy && ping_fresh && !self.rtt.is_zero() && !self.rtt_elevated()) {
             return;
         }
         // A PC that cannot send is the limit: no probe goes up until its

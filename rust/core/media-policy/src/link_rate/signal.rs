@@ -237,6 +237,7 @@ impl LinkRate {
             }
         } else if ((!self.fec_status_seen || self.probe_unconfirmed(now))
             && evidence.keyframe_requests >= KEYFRAME_REQUESTS)
+            || e.uncovered_requests.len() >= KEYFRAME_REQUESTS
             || (latch_failed && evidence.keyframe_requests > 0)
         {
             ("keyframe_requests", false)

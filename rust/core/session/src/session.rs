@@ -251,6 +251,14 @@ pub struct Session<P = (), A = ()> {
         std::sync::Mutex<Option<butterpollo_media_policy::statistical_fec::StatisticalFec>>,
     /// Whether `client_fec` is set: frames skip its lock otherwise.
     client_fec_on: AtomicBool,
+    /// Host-driven loss-adaptive video FEC for stock Moonlight clients (`FecChoice::Host`
+    /// with `ML_FF_FEC_STATUS`), boosting parity under sustained burst loss within the wire budget.
+    pub host_fec:
+        std::sync::Mutex<Option<butterpollo_media_policy::statistical_fec::HostAdaptiveFec>>,
+    /// Whether `host_fec` is active: fast-path lock skip when off.
+    host_fec_on: AtomicBool,
+    /// True when the peer is on an unmeasured remote/WAN path without a client link hint.
+    remote_unknown_link: AtomicBool,
     /// Bumped whenever `client_fec` changes so whole-payload sizing caches outside the lock.
     fec_revision: AtomicU64,
     last_fec_report_at: std::sync::Mutex<Option<Instant>>,
@@ -413,6 +421,9 @@ impl<P, A> Session<P, A> {
             fec_ceiling: AtomicU32::new(20),
             client_fec: Default::default(),
             client_fec_on: AtomicBool::new(false),
+            host_fec: Default::default(),
+            host_fec_on: AtomicBool::new(false),
+            remote_unknown_link: AtomicBool::new(false),
             fec_revision: AtomicU64::new(1),
             last_fec_report_at: Default::default(),
             whole_payload_cache: Default::default(),
@@ -473,14 +484,22 @@ impl<P, A> Session<P, A> {
             )
         })
     }
-    /// Whether the client opted into host LTR frame marking (`rlLtrAck=1`) for `0x0350` acks.
+    /// Whether the host marks LTR anchor frames with `EXTRA_FLAG_LTR_FRAME` (`0x01`)
+    /// during post-loss `ACKED_HOLD` for `0x0350` (`SS_LTR_FRAME_ACK`) confirmations.
+    /// Enabled for `rlLtrAck=1` (Nightjar) AND whenever stock Moonlight negotiates
+    /// reference frame invalidation (`references != 1`, since upstream `moonlight-common-c`
+    /// automatically replies with `0x0350` while older clients ignore byte 25).
     pub fn ltr_ack_enabled(&self) -> bool {
-        rubylight_protocol::session_cipher::ltr_ack_requested(
-            self.launch
-                .options
-                .get(rubylight_protocol::session_cipher::LTR_ACK_LAUNCH_PARAMETER)
-                .map(String::as_str),
-        )
+        if self.config.codec > 2 {
+            return false;
+        }
+        self.config.references != 1
+            || rubylight_protocol::session_cipher::ltr_ack_requested(
+                self.launch
+                    .options
+                    .get(rubylight_protocol::session_cipher::LTR_ACK_LAUNCH_PARAMETER)
+                    .map(String::as_str),
+            )
     }
     /// Per-frame wire options for [`butterpollo_media_policy::packet::VideoPacketizer`]:
     /// LTR `extra_flags` (when `rlLtrAck=1` and `AckedRefs` is engaged after loss) and
