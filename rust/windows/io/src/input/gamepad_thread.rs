@@ -123,6 +123,11 @@ pub(super) trait Pads {
     fn speaker(&mut self) -> Vec<haptics::Frame> {
         vec![]
     }
+    /// Whether a virtual DualSense has queued speaker or haptics PCM frames
+    /// ready to forward outside the 8 ms feedback poll cadence.
+    fn audio_out_ready(&self) -> bool {
+        false
+    }
     /// Haptic reports Steam wrote to a virtual Steam Controller whose client
     /// has no real pads, for synthesized rumble.
     fn steam_haptics(&mut self) -> Vec<SteamHaptic> {
@@ -221,6 +226,9 @@ impl Pads for Gamepads {
     }
     fn speaker(&mut self) -> Vec<haptics::Frame> {
         Gamepads::speaker(self)
+    }
+    fn audio_out_ready(&self) -> bool {
+        Gamepads::audio_out_ready(self)
     }
     fn steam_haptics(&mut self) -> Vec<SteamHaptic> {
         self.take_steam_haptics()

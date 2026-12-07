@@ -875,6 +875,11 @@ impl Gamepads {
     pub(super) fn speaker(&self) -> Vec<butterpollo_input_policy::haptics::Frame> {
         self.dualsenses.values().flat_map(|p| p.speaker()).collect()
     }
+    pub(super) fn audio_out_ready(&self) -> bool {
+        self.dualsenses
+            .values()
+            .any(dualsense_pad::DualSensePad::audio_out_ready)
+    }
     pub(super) fn audio(&mut self, id: u16, kind: u16, payload: &[u8]) {
         if let Some(pad) = self.dualsenses.get(&id) {
             pad.audio(kind, payload);
@@ -885,6 +890,9 @@ impl Gamepads {
         self.dualsenses.keys().fold(0, |mask, id| mask | (1 << id))
     }
     pub(super) fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        for pad in self.dualsenses.values() {
+            pad.set_wake(std::sync::Arc::clone(&wake));
+        }
         self.wake = Some(wake);
     }
     pub(super) fn attach_ready(&self) -> bool {

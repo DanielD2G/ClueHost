@@ -9,13 +9,19 @@ use crate::{
     usbip::{Device, Setup, UsbDevice},
 };
 use std::{
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 mod descriptors;
 use descriptors::*;
 
 pub const REPORT_PERIOD: Duration = Duration::from_millis(4);
+/// Idle gap without ISO OUT packets after which a partial `< 240`-frame audio
+/// tail is flushed with fade-out instead of stranding or expiring.
+pub const TAIL_IDLE: Duration = Duration::from_millis(16);
 /// `dualsense_haptics_gain`: how strongly a game's own waveform haptics drive
 /// the composite DualSense's two actuators, as a multiple of what the game
 /// sent (0 to 4, 1 by default). Ordinary rumble and adaptive triggers are
@@ -86,6 +92,8 @@ pub struct DualSense {
     audio_pending: bool,
     hid_seen: bool,
     audio_seen: bool,
+    audio_wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    audio_out_ready: Arc<AtomicBool>,
 }
 impl DualSense {
     pub fn new(slot: u8, client: u16) -> Self {
@@ -129,6 +137,70 @@ impl DualSense {
             audio_pending: false,
             hid_seen: false,
             audio_seen: false,
+            audio_wake: None,
+            audio_out_ready: Arc::new(AtomicBool::new(false)),
+        }
+    }
+    /// Registers a non-blocking wake callback invoked whenever speaker or
+    /// haptics PCM frames become ready to forward.
+    pub fn set_audio_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.audio_wake = Some(wake);
+    }
+    /// Lock-free readiness flag mirroring whether speaker or haptics PCM frames
+    /// are queued in this virtual DualSense.
+    pub fn audio_ready_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.audio_out_ready)
+    }
+    fn notify_audio_out(&self) {
+        self.audio_out_ready.store(true, Ordering::Release);
+        if let Some(wake) = &self.audio_wake {
+            wake();
+        }
+    }
+    fn refresh_audio_out_ready(&self) {
+        self.audio_out_ready.store(
+            !self.speaker.is_empty() || !self.pcm.is_empty(),
+            Ordering::Release,
+        );
+    }
+    fn push_speaker_samples(&mut self, samples: Vec<u8>, now: Instant) {
+        self.speaker.push(
+            haptics::Frame {
+                id: self.client,
+                sequence: SPEAKER_SEQUENCES[self.slot as usize].fetch_add(1, Ordering::Relaxed),
+                created: now,
+                samples,
+            },
+            now,
+        );
+        self.notify_audio_out();
+    }
+    fn push_pcm_samples(&mut self, samples: Vec<u8>, now: Instant) {
+        self.pcm.push(
+            haptics::Frame {
+                id: self.client,
+                sequence: SEQUENCES[self.slot as usize].fetch_add(1, Ordering::Relaxed),
+                created: now,
+                samples,
+            },
+            now,
+        );
+        self.notify_audio_out();
+    }
+    fn flush_audio_tails(&mut self, now: Instant) {
+        if self.audio_flags & controller_audio::PLAYBACK != 0 {
+            if let Some(samples) = self.speaker_packetizer.flush_tail() {
+                self.push_speaker_samples(samples, now);
+            }
+        } else {
+            self.speaker_packetizer.clear();
+        }
+        if self.waveform {
+            if let Some(samples) = self.packetizer.flush_tail() {
+                self.push_pcm_samples(samples, now);
+            }
+        } else {
+            self.packetizer.clear();
         }
     }
     pub fn capabilities(&mut self, caps: u16) {
@@ -180,7 +252,18 @@ impl DualSense {
         }
     }
     pub fn take_speaker(&mut self) -> Vec<haptics::Frame> {
-        self.speaker.drain(Instant::now()).collect()
+        self.take_speaker_at(Instant::now())
+    }
+    /// Queued speaker PCM fresh at `now`, flushing a partial tail once idle for [`TAIL_IDLE`].
+    pub fn take_speaker_at(&mut self, now: Instant) -> Vec<haptics::Frame> {
+        if self.audio_flags & controller_audio::PLAYBACK != 0
+            && let Some(samples) = self.speaker_packetizer.flush_if_idle(now, TAIL_IDLE)
+        {
+            self.push_speaker_samples(samples, now);
+        }
+        let frames = self.speaker.drain(now).collect();
+        self.refresh_audio_out_ready();
+        frames
     }
     pub fn suspend_audio(&mut self) {
         self.audio_flags = 0;
@@ -192,13 +275,22 @@ impl DualSense {
         self.capture.clear();
         self.packetizer.clear();
         self.pcm.retain_controllers(0);
+        self.refresh_audio_out_ready();
     }
     pub fn take_pcm(&mut self) -> Vec<haptics::Frame> {
         self.take_pcm_at(Instant::now())
     }
-    /// The PCM still fresh at `now` (frames older than `haptics::MAX_AGE` are dropped).
+    /// The PCM still fresh at `now` (frames older than `haptics::MAX_AGE` are dropped),
+    /// flushing a partial tail once idle for [`TAIL_IDLE`].
     pub fn take_pcm_at(&mut self, now: Instant) -> Vec<haptics::Frame> {
-        self.pcm.drain(now).collect()
+        if self.waveform
+            && let Some(samples) = self.packetizer.flush_if_idle(now, TAIL_IDLE)
+        {
+            self.push_pcm_samples(samples, now);
+        }
+        let frames = self.pcm.drain(now).collect();
+        self.refresh_audio_out_ready();
+        frames
     }
     /// Apply Moonlight state without requiring a VHF device.
     pub fn apply(&mut self, event: &Input) {
@@ -501,8 +593,12 @@ impl Device for DualSense {
                 (1, 11) if index < 4 && value <= u16::from(matches!(index, 1 | 2)) => {
                     self.alternate[index as usize] = value as u8;
                     self.explicit[index as usize] = true;
-                    if index == 1 {
-                        self.clear_pcm();
+                    if index == 1 && value == 0 {
+                        // Flush any partial < 240-frame tail and keep already-queued frames so
+                        // `gamepad_thread` still delivers the end of a short SFX cleanly.
+                        self.flush_audio_tails(Instant::now());
+                    } else if index == 2 && value == 0 {
+                        self.capture.clear();
                     }
                     Some(vec![])
                 }
@@ -652,16 +748,7 @@ impl Device for DualSense {
             audio_volume(&mut stereo, &self.volume[0], self.mute[0] != 0);
             let now = Instant::now();
             for samples in self.speaker_packetizer.push(&stereo, now) {
-                self.speaker.push(
-                    haptics::Frame {
-                        id: self.client,
-                        sequence: SPEAKER_SEQUENCES[self.slot as usize]
-                            .fetch_add(1, Ordering::Relaxed),
-                        created: now,
-                        samples,
-                    },
-                    now,
-                );
+                self.push_speaker_samples(samples, now);
             }
         }
         if self.waveform {
@@ -676,15 +763,7 @@ impl Device for DualSense {
             actuator_gain(&mut stereo, self.haptics_gain);
             let now = Instant::now();
             for samples in self.packetizer.push(&stereo, now) {
-                self.pcm.push(
-                    haptics::Frame {
-                        id: self.client,
-                        sequence: SEQUENCES[self.slot as usize].fetch_add(1, Ordering::Relaxed),
-                        created: now,
-                        samples,
-                    },
-                    now,
-                );
+                self.push_pcm_samples(samples, now);
             }
         }
         Some(vec![])

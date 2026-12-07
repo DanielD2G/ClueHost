@@ -240,13 +240,33 @@ fn serve<D: Device>(shared: &Shared<D>, stream: TcpStream) -> io::Result<()> {
                 }
                 let reply = if endpoint == 0 {
                     let setup = Setup::parse(h[40..48].try_into().unwrap());
-                    let answer = if u32::from(setup.request_type >> 7) != direction
-                        || usize::from(setup.length) > length
-                    {
-                        None
+                    let valid_setup = u32::from(setup.request_type >> 7) == direction
+                        && usize::from(setup.length) <= length;
+                    let stop_audio_out = valid_setup
+                        && setup.request_type == 1
+                        && setup.request == 11
+                        && setup.value == 0
+                        && setup.index == 1;
+                    let (answer, drained) = if !valid_setup {
+                        (None, Vec::new())
+                    } else if stop_audio_out {
+                        // Drain in-flight ISO OUT transfers on EP 1 before alt=0 flushes the
+                        // partial tail so the final packets are delivered instead of cancelled.
+                        let mut link = shared.link.lock().unwrap();
+                        let mut device = shared.device.lock().unwrap();
+                        let drained = drain_iso_out(&mut link, &mut *device, 1, shared.late);
+                        link.iso_next[1] = None;
+                        let answer = device.control(&setup, &data);
+                        (answer, drained)
                     } else {
-                        shared.device.lock().unwrap().control(&setup, &data)
+                        (
+                            shared.device.lock().unwrap().control(&setup, &data),
+                            Vec::new(),
+                        )
                     };
+                    if !drained.is_empty() {
+                        shared.send_batch(&drained);
+                    }
                     if answer.is_some() {
                         let reset = (setup.request_type == 0 && setup.request == 9)
                             || (setup.request_type == 0x23
@@ -355,6 +375,44 @@ fn cancel_iso(link: &mut Link, matches: impl Fn(&IsoTransfer) -> bool) -> Vec<Ve
         if matches(&link.iso[i]) {
             let transfer = link.iso.remove(i).unwrap();
             replies.push(transfer.reply(ECONNRESET, &[], &[]));
+        } else {
+            i += 1;
+        }
+    }
+    replies
+}
+
+/// Drains in-flight ISO OUT transfers on `endpoint` into `device` before
+/// `SET_INTERFACE(..., alt=0)` stops the endpoint, returning their USB/IP replies.
+fn drain_iso_out<D: Device>(
+    link: &mut Link,
+    device: &mut D,
+    endpoint: u8,
+    late: Duration,
+) -> Vec<Vec<u8>> {
+    let now = Instant::now();
+    let mut replies = Vec::new();
+    let mut i = 0;
+    while i < link.iso.len() {
+        if link.iso[i].endpoint == endpoint && !link.iso[i].input {
+            let transfer = link.iso.remove(i).unwrap();
+            if now.saturating_duration_since(transfer.due) > late {
+                device.iso_discontinuity();
+                replies.push(transfer.reply(0, &[], &[]));
+                continue;
+            }
+            let mut status = 0;
+            for packet in &transfer.packets {
+                let out = &transfer.data[packet.offset..packet.offset + packet.length];
+                if device
+                    .iso(transfer.endpoint, false, out, packet.length)
+                    .is_none()
+                {
+                    status = EPIPE;
+                    break;
+                }
+            }
+            replies.push(transfer.reply(status, &[], &[]));
         } else {
             i += 1;
         }

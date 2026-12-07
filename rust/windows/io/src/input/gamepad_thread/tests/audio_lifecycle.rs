@@ -711,3 +711,113 @@ fn idle_reports_fast_path_skips_mutexes_and_audio_input_wakes_outside_poll_inter
         "audio input waited for the 5 s feedback poll instead of waking immediately"
     );
 }
+
+#[test]
+fn dualsense_audio_out_wakes_worker_outside_poll_interval() {
+    struct AudioOutPad {
+        wake: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
+        ready: Arc<AtomicBool>,
+        speaker: Arc<Mutex<Vec<haptics::Frame>>>,
+        plugged: bool,
+    }
+    impl Pads for AudioOutPad {
+        fn apply(&mut self, _: &Event) -> Result<()> {
+            self.plugged = true;
+            Ok(())
+        }
+        fn refresh(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
+            vec![]
+        }
+        fn speaker(&mut self) -> Vec<haptics::Frame> {
+            let frames = std::mem::take(&mut *self.speaker.lock().unwrap());
+            self.ready.store(false, Ordering::Release);
+            frames
+        }
+        fn audio_out_ready(&self) -> bool {
+            self.ready.load(Ordering::Acquire)
+        }
+        fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+            *self.wake.lock().unwrap() = Some(wake);
+        }
+        fn motion_supported(&self, _: u16) -> bool {
+            false
+        }
+        fn plugged(&self) -> bool {
+            self.plugged
+        }
+        fn release_all(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    let wake = Arc::new(Mutex::new(None));
+    let ready = Arc::new(AtomicBool::new(false));
+    let speaker = Arc::new(Mutex::new(Vec::new()));
+    let pads = GamepadThread::spawn_polled(
+        {
+            let (wake, ready, speaker) =
+                (Arc::clone(&wake), Arc::clone(&ready), Arc::clone(&speaker));
+            move || {
+                Ok(AudioOutPad {
+                    wake: Arc::clone(&wake),
+                    ready: Arc::clone(&ready),
+                    speaker: Arc::clone(&speaker),
+                    plugged: false,
+                })
+            }
+        },
+        Default::default(),
+        Polling {
+            every: Duration::from_secs(5),
+            backoff: BACKOFF,
+            reopen: REOPEN,
+        },
+    )
+    .unwrap();
+
+    pads.send(Event::Arrival {
+        id: 0,
+        kind: 2,
+        capabilities: haptics::CAPABILITY,
+        buttons: 0,
+    });
+    assert!(pads.wait_ready(1, Duration::from_secs(1)));
+    // Wait briefly so the worker enters its 5 s feedback sleep.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while wake.lock().unwrap().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "wake callback was not registered"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let _ = pads.reports().count();
+
+    let started = Instant::now();
+    speaker.lock().unwrap().push(haptics::Frame {
+        id: 0,
+        sequence: 42,
+        created: started,
+        samples: vec![7; 960],
+    });
+    ready.store(true, Ordering::Release);
+    wake.lock().unwrap().as_ref().unwrap()();
+
+    let report = loop {
+        if let Some(report) = pads
+            .reports()
+            .find(|r| matches!(r, PadReport::Speaker(f) if f.sequence == 42))
+        {
+            break report;
+        }
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "speaker audio waited for the 5 s feedback poll instead of waking immediately"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(matches!(report, PadReport::Speaker(f) if f.sequence == 42));
+}

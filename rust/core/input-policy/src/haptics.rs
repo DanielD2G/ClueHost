@@ -1,24 +1,41 @@
 //! Nonary's Moonlight PCM haptics extension (ControllerHaptics.h).
 //! Only actuator channels are transported: 48 kHz, stereo signed 16-bit LE.
-use std::{collections::VecDeque, time::Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 pub use rubylight_wire::haptics::{
     CAPABILITY, CHANNEL, FEATURE, FRAMES, Frame, MAX_AGE, PACKET_TYPE,
 };
 
+/// Maximum queued 5 ms blocks retained per controller (50 ms) before dropping
+/// only the oldest frame for that controller.
+pub const MAX_QUEUED_FRAMES: usize = 10;
+/// Short linear fade-out length (~1 ms at 48 kHz) applied when flushing a partial tail.
+const TAIL_FADE_FRAMES: usize = 48;
+
 /// Separate from reliable controller feedback. A stalled consumer retains
-/// at most 20 ms per controller and never replays old audio after resuming.
+/// at most [`MAX_QUEUED_FRAMES`] frames per controller (evicting oldest on
+/// overflow) and never replays stale audio past [`MAX_AGE`].
 #[derive(Default)]
 pub struct Queue(VecDeque<Frame>);
 impl Queue {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
     pub fn push(&mut self, frame: Frame, now: Instant) {
         self.0
             .retain(|f| now.saturating_duration_since(f.created) <= MAX_AGE);
         if frame.id >= 16 || now.saturating_duration_since(frame.created) > MAX_AGE {
             return;
         }
-        if self.0.iter().filter(|f| f.id == frame.id).count() >= 4 {
-            self.0.retain(|f| f.id != frame.id);
+        while self.0.iter().filter(|f| f.id == frame.id).count() >= MAX_QUEUED_FRAMES {
+            if let Some(oldest) = self.0.iter().position(|f| f.id == frame.id) {
+                self.0.remove(oldest);
+            } else {
+                break;
+            }
         }
         self.0.push_back(frame);
     }
@@ -41,6 +58,45 @@ impl Packetizer {
     pub fn clear(&mut self) {
         self.pending.clear();
         self.last = None;
+    }
+    /// Flushes a partial `< FRAMES` stereo S16LE remainder by applying a short
+    /// (~1 ms / 48-sample) linear fade-out to silence and zero-padding to one
+    /// full 240-frame packet.
+    pub fn flush_tail(&mut self) -> Option<Vec<u8>> {
+        if self.pending.is_empty() || !self.pending.len().is_multiple_of(4) {
+            self.clear();
+            return None;
+        }
+        let mut tail = std::mem::take(&mut self.pending);
+        self.last = None;
+        let frames = tail.len() / 4;
+        let fade = frames.min(TAIL_FADE_FRAMES);
+        let start = frames - fade;
+        let fade_denom = fade as i32;
+        for (k, frame) in tail.as_chunks_mut::<4>().0[start..].iter_mut().enumerate() {
+            let scale = (fade - 1 - k) as i32;
+            for channel in 0..2 {
+                let at = channel * 2;
+                let sample = i16::from_le_bytes([frame[at], frame[at + 1]]);
+                let faded = (i32::from(sample) * scale / fade_denom) as i16;
+                frame[at..at + 2].copy_from_slice(&faded.to_le_bytes());
+            }
+        }
+        tail.resize(FRAMES * 4, 0);
+        Some(tail)
+    }
+    /// Flushes a partial remainder once at least `idle` has elapsed since the
+    /// last pushed samples.
+    pub fn flush_if_idle(&mut self, now: Instant, idle: Duration) -> Option<Vec<u8>> {
+        if self.pending.is_empty() {
+            return None;
+        }
+        let last = self.last?;
+        if now.saturating_duration_since(last) >= idle {
+            self.flush_tail()
+        } else {
+            None
+        }
     }
     pub fn push(&mut self, stereo: &[u8], now: Instant) -> Vec<Vec<u8>> {
         if !stereo.len().is_multiple_of(4) {
@@ -68,7 +124,6 @@ impl Packetizer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     #[test]
     fn packets_match_the_client_contract_and_partial_audio_expires() {
         let now = Instant::now();
@@ -95,7 +150,7 @@ mod tests {
         assert_eq!(&wire[780..], &[2; 192]);
     }
     #[test]
-    fn slow_consumers_and_slot_reuse_cannot_replay_a_backlog() {
+    fn slow_consumers_evict_oldest_per_controller_and_drop_stale_backlog() {
         let now = Instant::now();
         let frame = |id, sequence| Frame {
             id,
@@ -105,21 +160,66 @@ mod tests {
         };
         let mut q = Queue::default();
         q.push(frame(1, 0), now);
-        for seq in 0..5 {
+        for seq in 0..(MAX_QUEUED_FRAMES as u32 + 2) {
             q.push(frame(0, seq), now);
         }
         let frames: Vec<_> = q.drain(now).collect();
+        let mut expected = vec![(1, 0)];
+        expected.extend((2..(MAX_QUEUED_FRAMES as u32 + 2)).map(|seq| (0, seq)));
         assert_eq!(
             frames
                 .iter()
                 .map(|f| (f.id, f.sequence))
                 .collect::<Vec<_>>(),
-            [(1, 0), (0, 4)]
+            expected
         );
         q.push(frame(0, 5), now);
         q.retain_controllers(2);
         assert_eq!(q.drain(now).count(), 0);
         q.push(frame(1, 1), now);
         assert_eq!(q.drain(now + Duration::from_millis(21)).count(), 0);
+    }
+    #[test]
+    fn flush_tail_fades_partial_remainder_and_zero_pads_to_full_packet() {
+        let now = Instant::now();
+        let mut p = Packetizer::default();
+        assert!(p.flush_tail().is_none());
+
+        // 96 stereo frames (2 ms) of constant [+12000, -12000]: first 48 stay intact,
+        // last 48 fade linearly down to 0, remaining 144 are zero-padded.
+        let sample_frame = [12000i16.to_le_bytes(), (-12000i16).to_le_bytes()].concat();
+        let input = sample_frame.repeat(96);
+        assert!(p.push(&input, now).is_empty());
+        assert!(
+            p.flush_if_idle(now + Duration::from_millis(10), Duration::from_millis(16))
+                .is_none()
+        );
+
+        let tail = p
+            .flush_if_idle(now + Duration::from_millis(16), Duration::from_millis(16))
+            .expect("partial remainder must flush once idle");
+        assert_eq!(tail.len(), FRAMES * 4);
+        assert!(p.flush_tail().is_none(), "second flush must be empty");
+
+        let frames: Vec<[i16; 2]> = tail
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|f| {
+                [
+                    i16::from_le_bytes([f[0], f[1]]),
+                    i16::from_le_bytes([f[2], f[3]]),
+                ]
+            })
+            .collect();
+        assert!(frames[..48].iter().all(|&f| f == [12000, -12000]));
+        let max_step = 12000 / TAIL_FADE_FRAMES as i32 + 1;
+        for w in frames[47..96].windows(2) {
+            assert!(w[1][0] <= w[0][0] && w[1][1] >= w[0][1]);
+            assert!((i32::from(w[0][0]) - i32::from(w[1][0])).abs() <= max_step);
+            assert!((i32::from(w[0][1]) - i32::from(w[1][1])).abs() <= max_step);
+        }
+        assert_eq!(frames[95], [0, 0]);
+        assert!(frames[96..].iter().all(|&f| f == [0, 0]));
     }
 }

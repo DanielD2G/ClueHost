@@ -38,17 +38,56 @@ fn a_speaker_only_report_moves_the_opus_packet_up() {
 }
 
 #[test]
-fn resampling_keeps_the_ends_and_interpolates_between() {
+fn resampling_uses_exact_16_15_phase_and_stays_continuous_across_blocks() {
     let mut frames = [[0i16; 2]; REPORT_FRAMES];
     for (i, frame) in frames.iter_mut().enumerate() {
         *frame = [i as i16 * 8, -(i as i16) * 8];
     }
     let out = resample(&frames);
     assert_eq!(out[..2], [0, 0]);
-    assert_eq!(out[958..], [511 * 8, -511 * 8]);
-    // Output frame 240 sits at input 240 * 511 / 479 = 256.03.
+    // Output frame 240 sits at exact input 240 * 16 / 15 = 256.
     assert_eq!(out[480], 2048);
+    // Output frame 479 sits at input 479 * 16 / 15 = 510 + 14/15 -> round(4087.47) = 4087.
+    assert_eq!(out[958..], [4087, -4087]);
     assert!(out.as_chunks::<2>().0.iter().all(|frame| frame[0] == -frame[1]));
+
+    // Continuous 4 kHz sine wave spanning two 512-frame blocks must advance by exact 16/15
+    // input frames across the block boundary with no endpoint-pinned phase reset.
+    let sample_at = |t: f64| -> i16 {
+        ((2.0 * std::f64::consts::PI * 4000.0 * t / 48_000.0).sin() * 20_000.0).round() as i16
+    };
+    let mut block0 = [[0i16; 2]; REPORT_FRAMES];
+    let mut block1 = [[0i16; 2]; REPORT_FRAMES];
+    for i in 0..REPORT_FRAMES {
+        let s0 = sample_at(i as f64);
+        let s1 = sample_at((i + REPORT_FRAMES) as f64);
+        block0[i] = [s0, -s0];
+        block1[i] = [s1, -s1];
+    }
+    let out0 = resample(&block0);
+    let out1 = resample(&block1);
+    let combined: Vec<i16> = out0
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .chain(out1.as_chunks::<2>().0.iter())
+        .map(|f| f[0])
+        .collect();
+    // Check across the boundary (indices 475..485) against the analytical 16/15-stepped sine.
+    // Linear interpolation of a 4 kHz sine at 48 kHz has max chord error < 1000 LSB; a phase
+    // reset jumps by thousands of LSB across 479 -> 480.
+    for (idx, &actual) in combined.iter().enumerate().take(486).skip(474) {
+        let t = idx as f64 * (16.0 / 15.0);
+        let lo = t.floor() as usize;
+        let frac = t - lo as f64;
+        let expected = ((1.0 - frac) * f64::from(sample_at(lo as f64))
+            + frac * f64::from(sample_at((lo + 1) as f64)))
+        .round() as i16;
+        assert!(
+            (i32::from(actual) - i32::from(expected)).abs() <= 1,
+            "phase discontinuity at output frame {idx}: actual={actual} expected={expected}"
+        );
+    }
 }
 
 #[test]
@@ -105,19 +144,49 @@ fn a_stream_starts_once_it_holds_enough_and_a_gap_starts_it_over() {
     let now = Instant::now();
     fifo.offer(&pcm(0, 5), now);
     fifo.offer(&pcm(1, 5), now);
-    assert_eq!(fifo.take()[0], [0, 0], "480 frames: still filling");
+    assert_eq!(fifo.take(now)[0], [0, 0], "480 frames: still filling");
     fifo.offer(&pcm(2, 5), now);
     fifo.offer(&pcm(2, 7), now);
     assert_eq!(fifo.frames.len(), 720, "a duplicate is dropped");
     fifo.offer(&pcm(3, 5), now);
-    assert_eq!(fifo.take()[511], [5, 5]);
+    assert_eq!(fifo.take(now)[511], [5, 5]);
     fifo.offer(&pcm(9, 6), now);
     assert_eq!(fifo.frames.len(), 240, "a gap drops what was held");
-    assert_eq!(fifo.take()[0], [0, 0]);
+    assert_eq!(fifo.take(now)[0], [0, 0]);
     for sequence in 10..20 {
         fifo.offer(&pcm(sequence, 6), now);
     }
     assert!(fifo.frames.len() <= MAX_FRAMES);
+}
+
+#[test]
+fn silent_packets_while_inactive_are_not_queued_and_short_tails_flush_with_fade() {
+    let mut fifo = Fifo::default();
+    let t0 = Instant::now();
+    // Silent packets while inactive must never fill the FIFO.
+    for seq in 0..4 {
+        fifo.offer(&pcm(seq, 0), t0);
+    }
+    assert!(fifo.frames.is_empty());
+    assert!(!fifo.active(t0));
+
+    // A short 240-frame (< 512 and < 768) sound waits briefly, then flushes with a smooth fade-out.
+    fifo.offer(&pcm(4, 16_000), t0);
+    assert_eq!(fifo.frames.len(), 240);
+    assert_eq!(fifo.take(t0)[0], [0, 0], "not yet idle long enough to flush");
+    let flushed = fifo.take(t0 + TAIL_FLUSH);
+    assert_eq!(flushed[0], [16_000, 16_000]);
+    assert_eq!(flushed[239], [16_000, 16_000]);
+    let max_step = 16_000 / TAIL_FADE_FRAMES as i32 + 2;
+    for i in 240..(240 + TAIL_FADE_FRAMES) {
+        let prev = i32::from(flushed[i - 1][0]);
+        let cur = i32::from(flushed[i][0]);
+        assert!((prev - cur).abs() <= max_step, "tail click at {i}: {prev} -> {cur}");
+        assert!(cur <= prev);
+    }
+    assert_eq!(flushed[240 + TAIL_FADE_FRAMES - 1], [0, 0]);
+    assert!(flushed[240 + TAIL_FADE_FRAMES..].iter().all(|&f| f == [0, 0]));
+    assert!(fifo.frames.is_empty());
 }
 
 /// A HID device that records the reports it takes: `refuse(n)` says whether its `n`th write

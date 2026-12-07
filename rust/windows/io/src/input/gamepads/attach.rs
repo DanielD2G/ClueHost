@@ -192,6 +192,9 @@ impl Gamepads {
                         pad.capabilities(caps);
                         self.note_steam_controls(id, kind, caps, VHF_DUALSENSE);
                     }
+                    if let Some(wake) = &self.wake {
+                        pad.set_wake(std::sync::Arc::clone(wake));
+                    }
                     self.dualsenses.insert(id, pad);
                     self.queue_motion_request(id);
                     self.warnings.clear("input_dualsense");
@@ -619,11 +622,11 @@ impl Gamepads {
             return Ok(false);
         };
         let gain = self.policy.dualsense_haptics_gain;
+        let audio_wake = self.wake.clone();
         if let Err(error) = self.spawn_attach(AttachKind::DualSense, id, move || {
-            AttachOutcome::DualSense(
-                Slot::reserve()
-                    .and_then(|slot| dualsense_pad::DualSensePad::plug(&exe, slot, id, caps, gain)),
-            )
+            AttachOutcome::DualSense(Slot::reserve().and_then(|slot| {
+                dualsense_pad::DualSensePad::plug(&exe, slot, id, caps, gain, audio_wake)
+            }))
         }) {
             self.dualsense_failed.insert(id);
             if forced {

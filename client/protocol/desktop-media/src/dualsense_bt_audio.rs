@@ -195,6 +195,10 @@ const HAPTICS_FRAMES: usize = 32;
 const START_FRAMES: usize = 768;
 /// Frames a stream holds at most; past it, it drops back to [`START_FRAMES`].
 const MAX_FRAMES: usize = 1536;
+/// Idle gap after which a short `< START_FRAMES` tail flushes instead of staying stranded.
+const TAIL_FLUSH: Duration = Duration::from_millis(16);
+/// Short linear fade-out length (~2 ms at 48 kHz) applied on underrun/tail.
+const TAIL_FADE_FRAMES: usize = 96;
 /// A stream with no sound for this long sends no more reports.
 const IDLE: Duration = Duration::from_millis(100);
 /// How long writes may fail in a row, a Bluetooth link busy for a moment, before the worker
@@ -265,22 +269,26 @@ pub fn report(
     out
 }
 
-/// 512 stereo frames stretched linearly onto the 480 one Opus packet holds, first and last
-/// frames kept.
+/// 512 stereo frames resampled onto the 480 one Opus packet holds at exact
+/// continuous `16:15` phase (`512 / 480 = 16 / 15`), so consecutive 512-frame
+/// blocks advance by exact `16/15` input frames across block boundaries without
+/// an endpoint-pinned phase reset.
 pub fn resample(frames: &[[i16; 2]; REPORT_FRAMES]) -> [i16; OPUS_FRAMES * 2] {
     let mut out = [0i16; OPUS_FRAMES * 2];
-    let (last_in, last_out) = (REPORT_FRAMES - 1, OPUS_FRAMES - 1);
+    const NUM: usize = 16;
+    const DEN: usize = 15;
     for i in 0..OPUS_FRAMES {
-        let numerator = i * last_in;
-        let (index, fraction) = (numerator / last_out, (numerator % last_out) as i32);
-        let next = (index + 1).min(last_in);
+        let numerator = i * NUM;
+        let (index, fraction) = (numerator / DEN, (numerator % DEN) as i32);
+        let next = index + 1;
         for channel in 0..2 {
             let (a, b) = (
                 i32::from(frames[index][channel]),
                 i32::from(frames[next][channel]),
             );
-            out[i * 2 + channel] =
-                ((a * (last_out as i32 - fraction) + b * fraction) / last_out as i32) as i16;
+            let sum = a * (DEN as i32 - fraction) + b * fraction;
+            let rounded = (sum + if sum >= 0 { 7 } else { -7 }) / DEN as i32;
+            out[i * 2 + channel] = rounded as i16;
         }
     }
     out
@@ -348,7 +356,7 @@ impl Opus {
             (OPUS_SET_VBR, 0),
             (OPUS_SET_FORCE_CHANNELS, 2),
             (OPUS_SET_BANDWIDTH, OPUS_BANDWIDTH_FULLBAND),
-            (OPUS_SET_COMPLEXITY, 0),
+            (OPUS_SET_COMPLEXITY, 4),
         ] {
             // SAFETY: a live encoder; each request takes one i32.
             let result = unsafe { opus_encoder_ctl(encoder.0.as_ptr(), request, value) };
@@ -391,6 +399,10 @@ struct Fifo {
     sequence: Option<u32>,
     playing: bool,
     heard: Option<Instant>,
+    last_pushed: Option<Instant>,
+    last_sample: [i16; 2],
+    fade_out_start: [i16; 2],
+    fade_out_remaining: usize,
 }
 
 impl Fifo {
@@ -408,20 +420,30 @@ impl Fifo {
             // A gap: start over rather than splice.
             self.frames.clear();
             self.playing = false;
+            self.last_pushed = None;
+            self.last_sample = [0, 0];
+            self.fade_out_remaining = 0;
         }
         self.sequence = Some(pcm.sequence);
-        let mut loud = false;
+        let loud = pcm.samples.iter().any(|&b| b != 0);
+        if loud {
+            self.heard = Some(now);
+        }
+        // Do not push silent frames while inactive so real audio starts with zero stale silence.
+        if !self.active(now) {
+            self.frames.clear();
+            self.playing = false;
+            self.last_pushed = None;
+            return;
+        }
         for frame in pcm.samples.as_chunks::<4>().0 {
             let frame = [
                 i16::from_le_bytes([frame[0], frame[1]]),
                 i16::from_le_bytes([frame[2], frame[3]]),
             ];
-            loud |= frame != [0, 0];
             self.frames.push_back(frame);
         }
-        if loud {
-            self.heard = Some(now);
-        }
+        self.last_pushed = Some(now);
         if self.frames.len() > MAX_FRAMES {
             let excess = self.frames.len() - START_FRAMES;
             self.frames.drain(..excess);
@@ -429,19 +451,48 @@ impl Fifo {
     }
 
     fn active(&self, now: Instant) -> bool {
-        self.heard.is_some_and(|at| now.duration_since(at) < IDLE)
+        self.heard
+            .is_some_and(|at| now.saturating_duration_since(at) < IDLE)
     }
 
-    /// The next report's frames: silence until enough are held, and after it runs dry.
-    fn take(&mut self) -> [[i16; 2]; REPORT_FRAMES] {
+    /// The next report's frames: silence until enough are held (or a short tail
+    /// has waited [`TAIL_FLUSH`]), and a smooth linear fade-out when running dry.
+    fn take(&mut self, now: Instant) -> [[i16; 2]; REPORT_FRAMES] {
         let mut out = [[0; 2]; REPORT_FRAMES];
-        self.playing |= self.frames.len() >= START_FRAMES;
+        let flush_short = !self.frames.is_empty()
+            && self
+                .last_pushed
+                .is_some_and(|at| now.saturating_duration_since(at) >= TAIL_FLUSH);
+        if !self.playing && (self.frames.len() >= START_FRAMES || flush_short) {
+            self.playing = true;
+            self.fade_out_remaining = 0;
+        }
+        let mut written = 0;
         if self.playing {
             let count = self.frames.len().min(REPORT_FRAMES);
             for (slot, frame) in out.iter_mut().zip(self.frames.drain(..count)) {
                 *slot = frame;
+                self.last_sample = frame;
             }
-            self.playing = count == REPORT_FRAMES;
+            written = count;
+            if count < REPORT_FRAMES {
+                self.playing = false;
+                if self.last_sample != [0, 0] {
+                    self.fade_out_start = self.last_sample;
+                    self.fade_out_remaining = TAIL_FADE_FRAMES;
+                }
+            }
+        }
+        while written < REPORT_FRAMES && self.fade_out_remaining > 0 {
+            let weight = (self.fade_out_remaining - 1) as i32;
+            self.fade_out_remaining -= 1;
+            let frame = [
+                (i32::from(self.fade_out_start[0]) * weight / TAIL_FADE_FRAMES as i32) as i16,
+                (i32::from(self.fade_out_start[1]) * weight / TAIL_FADE_FRAMES as i32) as i16,
+            ];
+            out[written] = frame;
+            self.last_sample = frame;
+            written += 1;
         }
         out
     }
@@ -498,8 +549,8 @@ impl Player {
                 return None;
             }
             // Haptics only while they play, so speaker sound alone leaves SDL's rumble be.
-            let haptics = shaking.then(|| decimate(&mix.haptics.take()));
-            (mix.speaker.take(), haptics)
+            let haptics = shaking.then(|| decimate(&mix.haptics.take(now)));
+            (mix.speaker.take(now), haptics)
         };
         self.make(&speaker, haptics)
     }

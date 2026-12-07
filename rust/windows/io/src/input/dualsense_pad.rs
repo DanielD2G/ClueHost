@@ -6,11 +6,18 @@ use butterpollo_input_policy::{
     haptics,
     input::Input,
 };
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 pub(super) struct DualSensePad {
     // Field order keeps the slot reserved until USB detach has completed.
     usb: UsbPad<DualSense>,
+    audio_ready: Arc<AtomicBool>,
     _slot: Slot,
 }
 impl DualSensePad {
@@ -20,12 +27,18 @@ impl DualSensePad {
         client: u16,
         caps: u16,
         haptics_gain: u16,
+        wake: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Self> {
         let mut device = DualSense::new(slot.id() as u8, client);
         device.capabilities(caps);
         device.set_haptics_gain(haptics_gain);
+        if let Some(wake) = wake {
+            device.set_audio_wake(wake);
+        }
+        let audio_ready = device.audio_ready_flag();
         let pad = Self {
             usb: UsbPad::plug(exe, device, REPORT_PERIOD)?,
+            audio_ready,
             _slot: slot,
         };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
@@ -43,6 +56,14 @@ impl DualSensePad {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         Ok(pad)
+    }
+    pub(super) fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        if let Some(export) = &self.usb.export {
+            export.with(|device| device.set_audio_wake(wake));
+        }
+    }
+    pub(super) fn audio_out_ready(&self) -> bool {
+        self.audio_ready.load(Ordering::Acquire)
     }
     pub(super) fn audio(&self, kind: u16, payload: &[u8]) {
         if let Some(export) = &self.usb.export {

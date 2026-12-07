@@ -159,7 +159,9 @@ pub(super) fn run<P: Pads>(
                     break taken;
                 }
                 if pads.as_ref().is_some_and(|pads| {
-                    pads.attach_ready() || ((polling || pads.plugged()) && pads.feedback_ready())
+                    pads.attach_ready()
+                        || pads.audio_out_ready()
+                        || ((polling || pads.plugged()) && pads.feedback_ready())
                 }) {
                     break (false, None);
                 }
@@ -526,33 +528,19 @@ pub(super) fn run<P: Pads>(
                 steam.retain(0);
             }
             send_steam(&mut steam);
-            let mut wake_feedback = false;
-            let speaker = pads.speaker();
-            if !speaker.is_empty() && !shared.parked.load(Ordering::Acquire) {
-                let mut queue = shared.speaker.lock().unwrap();
-                for frame in speaker {
-                    queue.push(frame, polled_at);
-                }
-                shared.feedback_pending.store(true, Ordering::SeqCst);
-                wake_feedback = true;
-            }
-            let pcm = pads.haptics();
-            if !pcm.is_empty() && !shared.parked.load(Ordering::Acquire) {
-                let mut queue = shared.haptics.lock().unwrap();
-                for frame in pcm {
-                    queue.push(frame, polled_at);
-                }
-                shared.feedback_pending.store(true, Ordering::SeqCst);
-                wake_feedback = true;
-            }
-            if wake_feedback && let Some(waker) = shared.feedback_waker.lock().unwrap().as_ref() {
-                let _ = waker.send(&[1]);
-            }
+            drain_waveform_out(shared, pads, polled_at);
             polling = pads.plugged();
             if !polling {
                 // The last pad left: the next line covers only the next pads.
                 stats = Stats::default();
             }
+        }
+        // Forward DualSense speaker/haptics frames immediately when produced
+        // instead of waiting for the next 8 ms feedback poll tick.
+        if let Some(pads) = &mut pads
+            && pads.audio_out_ready()
+        {
+            drain_waveform_out(shared, pads, Instant::now());
         }
         // Drain controller audio input on every wake outside the 8 ms feedback poll gate
         // so USB microphone PCM and audio status do not wait for the next poll tick.
@@ -579,5 +567,32 @@ pub(super) fn run<P: Pads>(
             steam.retain(0);
             send_steam(&mut steam);
         }
+    }
+}
+
+/// Drains buffered DualSense speaker and haptics frames from `pads` into `shared`
+/// and signals `feedback_waker` when anything was queued.
+fn drain_waveform_out<P: Pads>(shared: &Shared, pads: &mut P, now: Instant) {
+    let mut wake_feedback = false;
+    let speaker = pads.speaker();
+    if !speaker.is_empty() && !shared.parked.load(Ordering::Acquire) {
+        let mut queue = shared.speaker.lock().unwrap();
+        for frame in speaker {
+            queue.push(frame, now);
+        }
+        shared.feedback_pending.store(true, Ordering::SeqCst);
+        wake_feedback = true;
+    }
+    let pcm = pads.haptics();
+    if !pcm.is_empty() && !shared.parked.load(Ordering::Acquire) {
+        let mut queue = shared.haptics.lock().unwrap();
+        for frame in pcm {
+            queue.push(frame, now);
+        }
+        shared.feedback_pending.store(true, Ordering::SeqCst);
+        wake_feedback = true;
+    }
+    if wake_feedback && let Some(waker) = shared.feedback_waker.lock().unwrap().as_ref() {
+        let _ = waker.send(&[1]);
     }
 }

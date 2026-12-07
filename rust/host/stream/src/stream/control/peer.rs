@@ -212,7 +212,8 @@ impl ControlPeer {
     }
 
     /// Speaker and haptics waveforms go unreliable on their own channel: a
-    /// late one is useless.
+    /// late one is useless, and sequencing lets ENet drop reordered Wi-Fi
+    /// packets cleanly before they reach the client queue.
     pub(super) fn send_waveform(
         &mut self,
         host: &mut Host<ControlSocket>,
@@ -224,7 +225,7 @@ impl ControlPeer {
         if let Ok(message) = self.encrypt(s, kind, payload) {
             let _ = host.peer_mut(peer).send(
                 haptics::CHANNEL,
-                &Packet::new(message, PacketKind::AlwaysUnreliable { sequenced: false }),
+                &Packet::new(message, PacketKind::AlwaysUnreliable { sequenced: true }),
             );
         }
     }

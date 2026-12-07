@@ -11,6 +11,21 @@ use sdl3_sys::everything::*;
 
 use crate::stream::pipeline::{lock, Notice, Shared};
 
+/// Bounded backlog per stream (80 ms at 48 kHz); oldest chunks are evicted on overflow.
+const MAX_FRAMES: usize = 3840;
+/// Drop chunks older than 80 ms so a 3-packet burst drained at +11/+21 ms stays intact.
+const MAX_AGE: Duration = Duration::from_millis(80);
+/// Stream becomes inactive after 100 ms without non-zero audio.
+const IDLE: Duration = Duration::from_millis(100);
+/// Hold idle -> playing until 2 packets (10 ms) are buffered so the first 10 ms callback
+/// does not zero-pad half a buffer; short single-packet tails flush after `START_FLUSH_AGE`.
+const START_WATERMARK_FRAMES: usize = 480;
+const START_FLUSH_AGE: Duration = Duration::from_millis(15);
+/// Short linear ramp (~2 ms at 48 kHz) on start and underrun/tail to prevent step clicks.
+const FADE_FRAMES: usize = 96;
+/// Maximum sequence delta that preserves queued audio (`delta == 2` is a 1-packet loss).
+const MAX_SEQ_GAP_KEEP: u32 = 2;
+
 struct Chunk {
     pcm: Vec<u8>,
     offset: usize,
@@ -23,44 +38,143 @@ struct Queue {
     sequence: Option<u32>,
     frames: usize,
     nonzero: Option<Instant>,
+    playing: bool,
+    last_sample: [i16; 2],
+    fade_in_start: [i16; 2],
+    fade_in_remaining: usize,
+    fade_out_start: [i16; 2],
+    fade_out_remaining: usize,
 }
 
 impl Queue {
     fn offer(&mut self, pcm: Pcm, now: Instant) {
-        if self.sequence.is_some_and(|last| pcm.sequence.wrapping_sub(last) as i32 <= 0) { return; }
-        if self.sequence.is_some_and(|last| pcm.sequence != last.wrapping_add(1)) || self.frames + pcm.frames() > 960 {
-            self.chunks.clear(); self.frames = 0;
+        if let Some(last) = self.sequence {
+            let delta = pcm.sequence.wrapping_sub(last);
+            if delta as i32 <= 0 {
+                return;
+            }
+            if delta > MAX_SEQ_GAP_KEEP {
+                self.chunks.clear();
+                self.frames = 0;
+                if self.playing {
+                    self.playing = false;
+                    if self.last_sample != [0, 0] {
+                        self.fade_out_start = self.last_sample;
+                        self.fade_out_remaining = FADE_FRAMES;
+                    }
+                }
+            }
         }
         self.sequence = Some(pcm.sequence);
-        if pcm.samples.iter().any(|s| *s != 0) { self.nonzero = Some(now); }
-        if !self.active(now) { return; }
+        if pcm.samples.iter().any(|s| *s != 0) {
+            self.nonzero = Some(now);
+        }
+        if !self.active(now) {
+            return;
+        }
         self.frames += pcm.frames();
-        self.chunks.push_back(Chunk { pcm: pcm.samples, offset: 0, at: now });
+        self.chunks.push_back(Chunk {
+            pcm: pcm.samples,
+            offset: 0,
+            at: now,
+        });
+        while self.frames > MAX_FRAMES {
+            if let Some(evicted) = self.chunks.pop_front() {
+                self.frames -= (evicted.pcm.len() - evicted.offset) / 4;
+            } else {
+                self.frames = 0;
+                break;
+            }
+        }
     }
 
-    fn active(&self, now: Instant) -> bool { self.nonzero.is_some_and(|at| now.duration_since(at) < Duration::from_millis(100)) }
+    fn active(&self, now: Instant) -> bool {
+        self.nonzero
+            .is_some_and(|at| now.saturating_duration_since(at) < IDLE)
+    }
 
     fn render(&mut self, out: &mut [i16], offset: usize, now: Instant) {
-        let mut frame = 0;
-        while let Some(chunk) = self.chunks.front_mut() {
-            if now.duration_since(chunk.at) >= Duration::from_millis(20) {
+        while let Some(chunk) = self.chunks.front() {
+            if now.saturating_duration_since(chunk.at) >= MAX_AGE {
                 self.frames -= (chunk.pcm.len() - chunk.offset) / 4;
                 self.chunks.pop_front();
-                continue;
+            } else {
+                break;
             }
-            let count = ((chunk.pcm.len() - chunk.offset) / 4).min(out.len() / 4 - frame);
-            for _ in 0..count {
-                for channel in 0..2 {
-                    let at = chunk.offset + channel * 2;
-                    let sample = &mut out[frame * 4 + offset + channel];
-                    *sample = sample.saturating_add(i16::from_le_bytes([chunk.pcm[at], chunk.pcm[at + 1]]));
+        }
+        let total_frames = out.len() / 4;
+        if !self.playing {
+            let ready = self.frames >= START_WATERMARK_FRAMES
+                || self
+                    .chunks
+                    .front()
+                    .is_some_and(|c| now.saturating_duration_since(c.at) >= START_FLUSH_AGE);
+            if ready && !self.chunks.is_empty() {
+                self.playing = true;
+                self.fade_in_start = self.last_sample;
+                self.fade_in_remaining = FADE_FRAMES;
+                self.fade_out_remaining = 0;
+            }
+        }
+        let mut frame = 0;
+        if self.playing {
+            while frame < total_frames {
+                let Some(chunk) = self.chunks.front_mut() else {
+                    self.playing = false;
+                    if self.last_sample != [0, 0] {
+                        self.fade_out_start = self.last_sample;
+                        self.fade_out_remaining = FADE_FRAMES;
+                    }
+                    break;
+                };
+                let count = ((chunk.pcm.len() - chunk.offset) / 4).min(total_frames - frame);
+                for _ in 0..count {
+                    let mut rendered = [0i16; 2];
+                    let fade_step = if self.fade_in_remaining > 0 {
+                        let step = (FADE_FRAMES - self.fade_in_remaining + 1) as i32;
+                        self.fade_in_remaining -= 1;
+                        Some(step)
+                    } else {
+                        None
+                    };
+                    for (channel, slot) in rendered.iter_mut().enumerate() {
+                        let at = chunk.offset + channel * 2;
+                        let raw = i16::from_le_bytes([chunk.pcm[at], chunk.pcm[at + 1]]);
+                        let value = if let Some(step) = fade_step {
+                            let from = i32::from(self.fade_in_start[channel]);
+                            let to = i32::from(raw);
+                            ((from * (FADE_FRAMES as i32 - step) + to * step)
+                                / FADE_FRAMES as i32) as i16
+                        } else {
+                            raw
+                        };
+                        *slot = value;
+                        let sample = &mut out[frame * 4 + offset + channel];
+                        *sample = sample.saturating_add(value);
+                    }
+                    self.last_sample = rendered;
+                    chunk.offset += 4;
+                    frame += 1;
                 }
-                chunk.offset += 4;
-                frame += 1;
+                self.frames -= count;
+                if chunk.offset == chunk.pcm.len() {
+                    self.chunks.pop_front();
+                }
             }
-            self.frames -= count;
-            if chunk.offset == chunk.pcm.len() { self.chunks.pop_front(); }
-            if frame == out.len() / 4 { break; }
+        }
+        while frame < total_frames && self.fade_out_remaining > 0 {
+            let weight = (self.fade_out_remaining - 1) as i32;
+            self.fade_out_remaining -= 1;
+            let mut rendered = [0i16; 2];
+            for (channel, slot) in rendered.iter_mut().enumerate() {
+                let value =
+                    (i32::from(self.fade_out_start[channel]) * weight / FADE_FRAMES as i32) as i16;
+                *slot = value;
+                let sample = &mut out[frame * 4 + offset + channel];
+                *sample = sample.saturating_add(value);
+            }
+            self.last_sample = rendered;
+            frame += 1;
         }
     }
 }
@@ -366,7 +480,14 @@ pub fn valid_control(p: &[u8]) -> bool {
 mod tests {
     use super::*;
 
-    fn pcm(sequence: u32) -> Pcm { Pcm { controller: 0, sequence, samples: vec![0xff, 0x7f, 0, 0x80] } }
+    fn pcm(sequence: u32) -> Pcm {
+        pcm_frames(sequence, 240, [32767, -32768])
+    }
+
+    fn pcm_frames(sequence: u32, frames: usize, sample: [i16; 2]) -> Pcm {
+        let bytes = [sample[0].to_le_bytes(), sample[1].to_le_bytes()].concat();
+        Pcm { controller: 0, sequence, samples: bytes.repeat(frames) }
+    }
 
     #[test]
     fn waveform_preserves_channels_rejects_old_packets_and_drops_stale_audio() {
@@ -375,24 +496,99 @@ mod tests {
         q.offer(pcm(u32::MAX), now);
         q.offer(pcm(0), now);
         q.offer(pcm(u32::MAX), now);
-        let mut out = [0; 12];
+        assert_eq!(q.frames, 480);
+        let mut out = [0i16; 480 * 4];
         q.render(&mut out, 2, now);
-        assert_eq!(out, [0, 0, 32767, -32768, 0, 0, 32767, -32768, 0, 0, 0, 0]);
-        q.offer(pcm(1), now);
-        let mut out = [0; 8];
-        q.render(&mut out, 2, now + Duration::from_millis(20));
-        assert_eq!(out, [0; 8]);
-        assert!(!q.active(now + Duration::from_millis(100)));
+        // Channels 0/1 stay silent; actuator channels 2/3 reach full scale after fade-in.
+        assert!(out.chunks_exact(4).all(|f| f[0] == 0 && f[1] == 0));
+        assert_eq!(&out[FADE_FRAMES * 4..(FADE_FRAMES + 1) * 4], &[0, 0, 32767, -32768]);
+        assert_eq!(&out[479 * 4..480 * 4], &[0, 0, 32767, -32768]);
+        // Wait for stale expiration (80 ms): queued packet is dropped instead of replayed.
+        let mut fresh = Queue::default();
+        fresh.offer(pcm(1), now);
+        fresh.offer(pcm(2), now);
+        let mut stale_out = [0i16; 480 * 4];
+        fresh.render(&mut stale_out, 2, now + MAX_AGE);
+        assert!(stale_out.iter().all(|&s| s == 0));
+        assert!(!fresh.active(now + IDLE));
     }
 
     #[test]
-    fn discontinuity_discards_old_audio_and_control_is_bounded() {
-        let mut q = Queue::default(); let now = Instant::now();
-        q.offer(pcm(1), now); q.offer(pcm(3), now);
-        assert_eq!(q.frames, 1);
+    fn discontinuity_and_single_packet_gap_handling_and_control_is_bounded() {
+        let mut q = Queue::default();
+        let now = Instant::now();
+        // A 1-packet sequence gap (1 -> 3) preserves already-queued audio.
+        q.offer(pcm_frames(1, 240, [1000, -1000]), now);
+        q.offer(pcm_frames(3, 240, [2000, -2000]), now);
+        assert_eq!(q.frames, 480, "1-packet gap must not wipe queued audio");
+        // A larger gap (3 -> 6) discards stale queued audio.
+        q.offer(pcm_frames(6, 240, [3000, -3000]), now);
+        assert_eq!(q.frames, 240);
         assert!(valid_control(&[1, 2, 0, 0, 0x10, 0, 42, 0, 0, 0, 0, 0]));
         assert!(!valid_control(&[1, 2, 0, 0, 1, 0, 42, 0, 0, 0, 0, 0]));
         assert!(!valid_control(&[1, 3, 16, 0, 0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn three_packet_burst_drains_cleanly_at_11ms_and_21ms() {
+        let t0 = Instant::now();
+        let mut q = Queue::default();
+        q.offer(pcm_frames(0, 240, [4000, -4000]), t0);
+        q.offer(pcm_frames(1, 240, [6000, -6000]), t0);
+        q.offer(pcm_frames(2, 240, [8000, -8000]), t0);
+
+        // Callback #1 at +11 ms drains packets 0 & 1 (480 frames), leaving packet 2 buffered.
+        let mut cb1 = [0i16; 480 * 4];
+        q.render(&mut cb1, 0, t0 + Duration::from_millis(11));
+        assert_eq!(q.frames, 240);
+        assert_eq!(&cb1[239 * 4..239 * 4 + 2], &[4000, -4000]);
+        assert_eq!(&cb1[479 * 4..479 * 4 + 2], &[6000, -6000]);
+
+        // Callback #2 at +21 ms must NOT drop packet #3 as stale; it renders all 240 frames
+        // and smoothly fades to silence over FADE_FRAMES instead of hard-truncating.
+        let mut cb2 = [0i16; 480 * 4];
+        q.render(&mut cb2, 0, t0 + Duration::from_millis(21));
+        assert_eq!(q.frames, 0);
+        assert_eq!(&cb2[0..2], &[8000, -8000]);
+        assert_eq!(&cb2[239 * 4..239 * 4 + 2], &[8000, -8000]);
+        let max_step = 8000 / FADE_FRAMES as i32 + 2;
+        for f in 240..(240 + FADE_FRAMES) {
+            let prev = i32::from(cb2[(f - 1) * 4]);
+            let cur = i32::from(cb2[f * 4]);
+            assert!((prev - cur).abs() <= max_step, "click at frame {f}: {prev} -> {cur}");
+            assert!(cur <= prev);
+        }
+        assert_eq!(&cb2[(240 + FADE_FRAMES - 1) * 4..(240 + FADE_FRAMES - 1) * 4 + 2], &[0, 0]);
+        assert!(cb2[(240 + FADE_FRAMES) * 4..].iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn start_watermark_and_underrun_fade_keep_sample_steps_bounded() {
+        let t0 = Instant::now();
+        let mut q = Queue::default();
+        // Single packet while idle is held until the 480-frame watermark or idle flush.
+        q.offer(pcm_frames(0, 240, [20_000, -20_000]), t0);
+        let mut held = [0i16; 480 * 4];
+        q.render(&mut held, 0, t0 + Duration::from_millis(5));
+        assert!(held.iter().all(|&s| s == 0), "single packet must wait for watermark");
+        assert_eq!(q.frames, 240);
+
+        // Once START_FLUSH_AGE elapses, a lone short SFX flushes with smooth fade-in and fade-out.
+        let mut flushed = [0i16; 480 * 4];
+        q.render(&mut flushed, 0, t0 + START_FLUSH_AGE);
+        assert_eq!(q.frames, 0);
+        let max_step = 20_000 / FADE_FRAMES as i32 + 2;
+        let mut prev_l = 0i32;
+        let mut prev_r = 0i32;
+        for (i, frame) in flushed.chunks_exact(4).enumerate() {
+            let (l, r) = (i32::from(frame[0]), i32::from(frame[1]));
+            assert!((l - prev_l).abs() <= max_step, "L step at {i}: {prev_l} -> {l}");
+            assert!((r - prev_r).abs() <= max_step, "R step at {i}: {prev_r} -> {r}");
+            prev_l = l;
+            prev_r = r;
+        }
+        assert_eq!(&flushed[FADE_FRAMES * 4..FADE_FRAMES * 4 + 2], &[20_000, -20_000]);
+        assert_eq!(&flushed[(240 + FADE_FRAMES) * 4..(240 + FADE_FRAMES) * 4 + 2], &[0, 0]);
     }
 
     #[test]
@@ -408,17 +604,19 @@ mod tests {
         let mut playback = Playback::default();
         assert!(!playback.headphones(&[1.0, -1.0], 2));
         playback.routed = true;
-        assert!(playback.headphones(&[1.0, -1.0], 2));
+        assert!(playback.headphones(&[1.0, -1.0].repeat(480), 2));
         let now = Instant::now();
         playback.speaker.offer(pcm(0), now);
+        playback.speaker.offer(pcm(1), now);
         playback.haptics.offer(pcm(0), now);
-        let mut out = [0; 4];
+        playback.haptics.offer(pcm(1), now);
+        let mut out = [0i16; 120 * 4];
         playback.speaker.render(&mut out, 0, now);
         playback.headphones.render(&mut out, 0, now);
         playback.haptics.render(&mut out, 2, now);
-        assert_eq!(out, [32767, -32768, 32767, -32768]);
+        assert_eq!(&out[FADE_FRAMES * 4..(FADE_FRAMES + 1) * 4], &[32767, -32768, 32767, -32768]);
         assert!(playback.headphones(&vec![1.0; 5760 * 2], 2));
-        assert!(playback.headphones.frames <= 960);
+        assert_eq!(playback.headphones.frames, MAX_FRAMES, "overflow evicts only oldest chunks");
     }
 
     #[test]

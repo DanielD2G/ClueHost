@@ -393,3 +393,71 @@ fn steam_identify_rumble_stops_with_an_unflagged_zero_motor_report() {
         assert!(idle.take_feedback().is_empty());
     }
 }
+
+#[test]
+fn set_interface_alt_zero_flushes_tail_and_preserves_queued_speaker_frames() {
+    let mut pad = DualSense::new(0, 2);
+    pad.audio(controller_audio::CONTROL, &[1, 1, 2, 0, 7, 0, 0, 0]);
+    let speaker_sample = [12000i16.to_le_bytes(), (-12000i16).to_le_bytes()].concat();
+    let frame_8b = [speaker_sample.as_slice(), &[0, 0, 0, 0]].concat();
+    let packet = frame_8b.repeat(48);
+    let start = Instant::now();
+    // 7 ms = 336 frames: 1 full 240-frame packet + 96-frame partial tail.
+    for _ in 0..7 {
+        pad.iso(1, false, &packet, packet.len()).unwrap();
+    }
+    // Closing alt-setting 1 -> 0 must flush the 96-frame tail AND keep the full packet.
+    pad.control(&request(1, 11, 0, 1, 0), &[]).unwrap();
+    let frames = pad.take_speaker_at(start);
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].samples, speaker_sample.repeat(240));
+    assert_eq!(frames[1].samples.len(), haptics::FRAMES * 4);
+    assert_eq!(&frames[1].samples[..48 * 4], speaker_sample.repeat(48));
+    assert_eq!(&frames[1].samples[95 * 4..96 * 4], &[0; 4]);
+    assert!(frames[1].samples[96 * 4..].iter().all(|&b| b == 0));
+}
+
+#[test]
+fn idle_speaker_tail_flushes_after_idle_threshold() {
+    let mut pad = DualSense::new(0, 2);
+    pad.audio(controller_audio::CONTROL, &[1, 1, 2, 0, 7, 0, 0, 0]);
+    let packet = [0x00, 0x20, 0x00, 0xe0, 0, 0, 0, 0].repeat(48);
+    // 2 ms = 96 frames (< 240): remains partial until idle threshold passes.
+    for _ in 0..2 {
+        pad.iso(1, false, &packet, packet.len()).unwrap();
+    }
+    let after = Instant::now();
+    assert!(pad.take_speaker_at(after).is_empty());
+    let flushed = pad.take_speaker_at(after + TAIL_IDLE);
+    assert_eq!(flushed.len(), 1);
+    assert_eq!(flushed[0].samples.len(), haptics::FRAMES * 4);
+    assert_eq!(&flushed[0].samples[..4], &[0x00, 0x20, 0x00, 0xe0]);
+    assert!(flushed[0].samples[96 * 4..].iter().all(|&b| b == 0));
+    assert!(pad.take_speaker_at(after + TAIL_IDLE).is_empty());
+}
+
+#[test]
+fn audio_wake_fires_when_speaker_or_haptics_frames_are_produced() {
+    let mut pad = DualSense::new(0, 2);
+    pad.capabilities(haptics::CAPABILITY);
+    pad.audio(controller_audio::CONTROL, &[1, 1, 2, 0, 7, 0, 0, 0]);
+    let wakes = Arc::new(AtomicU32::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    pad.set_audio_wake(Arc::new(move || {
+        wakes_cb.fetch_add(1, Ordering::AcqRel);
+    }));
+    let ready = pad.audio_ready_flag();
+    assert!(!ready.load(Ordering::Acquire));
+
+    let packet = [1, 2, 3, 4, 5, 6, 7, 8].repeat(48);
+    let start = Instant::now();
+    for _ in 0..5 {
+        pad.iso(1, false, &packet, packet.len()).unwrap();
+    }
+    assert!(ready.load(Ordering::Acquire));
+    assert!(wakes.load(Ordering::Acquire) >= 2);
+    assert_eq!(pad.take_speaker_at(start).len(), 1);
+    assert!(ready.load(Ordering::Acquire), "pcm still queued");
+    assert_eq!(pad.take_pcm_at(start).len(), 1);
+    assert!(!ready.load(Ordering::Acquire));
+}

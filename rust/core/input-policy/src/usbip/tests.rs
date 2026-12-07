@@ -719,3 +719,71 @@ fn unlink_non_iso_or_one_iso_endpoint_preserves_other_iso_pacing() {
     assert_eq!(link.iso_next[1], None);
     assert_eq!(link.iso_next[2], Some(due_ep2));
 }
+
+#[test]
+fn set_interface_alt_zero_drains_inflight_iso_out_and_flushes_speaker_tail() {
+    let mut pad = crate::dualsense::DualSense::new(0, 3);
+    pad.audio(crate::controller_audio::CONTROL, &[1, 1, 3, 0, 7, 0, 0, 0]);
+    let export =
+        Export::listen_with(pad, REPORT_PERIOD, Duration::from_secs(60), || Box::new(())).unwrap();
+    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, export.port())).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut request = op_reply(OP_REQ_IMPORT, 0);
+    request.extend_from_slice(b"1-1");
+    request.resize(40, 0);
+    client.write_all(&request).unwrap();
+    let mut imported = [0; 320];
+    client.read_exact(&mut imported).unwrap();
+
+    // 7 ms of 48-frame speaker packets (336 frames = 1 full 240-frame block + 96-frame tail).
+    let packets = 7u32;
+    let packet_size = 384u32;
+    let length = packet_size * packets;
+    let mut wire = Vec::new();
+    for n in [CMD_SUBMIT, 7, 0x0001_0002, 0, 1, 0, length, 0, packets, 1] {
+        wire.extend_from_slice(&n.to_be_bytes());
+    }
+    wire.extend_from_slice(&[0; 8]);
+    let speaker_sample = [12000i16.to_le_bytes(), (-12000i16).to_le_bytes()].concat();
+    let frame_8b = [speaker_sample.as_slice(), &[0, 0, 0, 0]].concat();
+    wire.extend_from_slice(&frame_8b.repeat(48 * packets as usize));
+    for p in 0..packets {
+        for n in [p * packet_size, packet_size, 0, 0] {
+            wire.extend_from_slice(&n.to_be_bytes());
+        }
+    }
+    let submitted = Instant::now();
+    // Send ISO OUT followed immediately by SET_INTERFACE(1, alt=0) while ISO OUT is in-flight.
+    client.write_all(&wire).unwrap();
+    submit(&mut client, 8, 0, false, 0, [1, 11, 0, 0, 1, 0, 0, 0], &[]);
+
+    let mut iso_reply = [0u8; 48 + 7 * 16];
+    client.read_exact(&mut iso_reply).unwrap();
+    assert_eq!(be32(&iso_reply, 0), RET_SUBMIT);
+    assert_eq!(be32(&iso_reply, 4), 7);
+    assert_eq!(
+        be32(&iso_reply, 20) as i32,
+        0,
+        "in-flight ISO OUT must be drained cleanly instead of ECONNRESET"
+    );
+
+    let mut ctrl_reply = [0u8; 48];
+    client.read_exact(&mut ctrl_reply).unwrap();
+    assert_eq!(be32(&ctrl_reply, 0), RET_SUBMIT);
+    assert_eq!(be32(&ctrl_reply, 4), 8);
+    assert_eq!(be32(&ctrl_reply, 20) as i32, 0);
+
+    let frames = export.with(|pad| pad.take_speaker_at(submitted));
+    assert_eq!(
+        frames.len(),
+        2,
+        "full packet and faded partial tail must both survive"
+    );
+    assert_eq!(frames[0].samples, speaker_sample.repeat(240));
+    assert_eq!(frames[1].samples.len(), crate::haptics::FRAMES * 4);
+    assert_eq!(&frames[1].samples[..48 * 4], speaker_sample.repeat(48));
+    assert_eq!(&frames[1].samples[95 * 4..96 * 4], &[0; 4]);
+    assert!(frames[1].samples[96 * 4..].iter().all(|&b| b == 0));
+}
