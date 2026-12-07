@@ -440,7 +440,7 @@ fn apply_server_info_sets_local_ip_and_external_ip_preserving_127_guard() {
         )
         .unwrap()
     };
-    apply_server_info(&mut snap, &info, 47989, &cand);
+    apply_server_info(&mut snap, &info, 47989, &cand, false);
     assert_eq!(
         snap.entry.local_endpoint,
         EndpointSlot::new("192.168.1.50", 47989)
@@ -453,7 +453,7 @@ fn apply_server_info_sets_local_ip_and_external_ip_preserving_127_guard() {
     // Loopback LocalIP (127.*) must never overwrite the real LAN endpoint.
     let mut loopback = info.clone();
     loopback.local_ip = Some("127.0.0.1".into());
-    apply_server_info(&mut snap, &loopback, 47989, &cand);
+    apply_server_info(&mut snap, &loopback, 47989, &cand, false);
     assert_eq!(
         snap.entry.local_endpoint,
         EndpointSlot::new("192.168.1.50", 47989)
