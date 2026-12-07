@@ -303,9 +303,15 @@ final class AppViewChrome {
     boolean onKeyEvent(KeyEvent event) {
         if (event.getAction() == KeyEvent.ACTION_DOWN) onInput(InputSource.of(event), InputSource.vendorOf(event));
         // Up from the grid's first row goes to the current tab of the shell bar, as on Home; on a phone the tabs are at the foot.
-        return GlassForm.of(view) != GlassForm.PHONE && com.limelight.ui.ShellFocus.upToCurrentTab(view, event,
+        if (GlassForm.of(view) == GlassForm.PHONE) return false;
+        if (com.limelight.ui.ShellFocus.upToCurrentTab(view, event,
                 view.findViewById(R.id.fragmentView), view.findViewById(R.id.library_options),
-                view.findViewById(R.id.library_search_button));
+                view.findViewById(R.id.library_search_button))) {
+            return true;
+        }
+        return com.limelight.ui.ShellFocus.downFromTopRow(event, view.findViewById(R.id.library_top_row),
+                librarySearch, view.findViewById(R.id.library_retry_banner),
+                view.findViewById(R.id.fragmentView), view.findViewById(R.id.library_retry));
     }
 
     /** What the game in focus is, then what the keys do on it. What OK does is what a tap does: the word promises nothing else. */

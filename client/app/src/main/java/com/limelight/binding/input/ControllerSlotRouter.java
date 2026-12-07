@@ -239,7 +239,8 @@ final class ControllerSlotRouter {
         ControllerHandler.InputDeviceContext associatedContext = null;
         if (context instanceof ControllerHandler.InputDeviceContext) {
             ControllerHandler.InputDeviceContext devContext = (ControllerHandler.InputDeviceContext) context;
-            hasGamepadBtns = devContext.inputDevice != null && ControllerDeviceClassifier.hasGamepadButtons(devContext.inputDevice);
+            hasGamepadBtns = devContext.inputDevice != null
+                    && ControllerDeviceClassifier.hasRealGamepadButtons(devContext.inputDevice);
             if (devContext.joyCon != null && devContext.joyCon.combineEnabled) {
                 handler.joyCon.refreshPairing(devContext);
                 ControllerHandler.InputDeviceContext joyConPeer = handler.joyCon.peer(devContext);
@@ -656,7 +657,7 @@ final class ControllerSlotRouter {
 
     ControllerHandler.InputDeviceContext prepareInputDevice(int deviceId) {
         InputDevice device = InputDevice.getDevice(deviceId);
-        if (device == null || (!ControllerDeviceClassifier.hasJoystickAxes(device) && !ControllerDeviceClassifier.hasGamepadButtons(device))) return null;
+        if (device == null || !ControllerDeviceClassifier.isGamepadDevice(device)) return null;
         // Built-in or virtual devices that merely advertise gamepad keys (#29, #30) get a
         // number when they first send gamepad input, never ahead of the real pads.
         if (!ControllerDeviceClassifier.hasJoystickAxes(device) && !ControllerDeviceClassifier.isExternal(device)) return null;
@@ -666,14 +667,15 @@ final class ControllerSlotRouter {
     }
 
     void prepareInputDevices() {
-        // External pads with sticks first, then button-only ones (a remote advertising gamepad
-        // keys lands after any real pad), then USB pads, then built-in controls, which share
-        // player 1 and so must find the external pads already in place.
-        for (int pass = 0; pass < 3; pass++) {
-            if (pass == 2) {
+        // External pads with sticks first (0), then USB-driver pads (1), then external
+        // button-only pads with real face buttons (2), then built-in controls (3), which
+        // share player 1 and so must find external pads already in place (nightjar#318).
+        for (int pass = 0; pass < 4; pass++) {
+            if (pass == 1) {
                 for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.values()) {
                     handler.assignControllerNumberIfNeeded(context);
                 }
+                continue;
             }
             for (int id : InputDevice.getDeviceIds()) {
                 InputDevice device = InputDevice.getDevice(id);

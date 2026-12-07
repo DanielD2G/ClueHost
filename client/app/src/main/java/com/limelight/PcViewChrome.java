@@ -243,8 +243,14 @@ final class PcViewChrome {
             setKeysAreLastInput(true);
         }
         // Up from the grid's first row goes to the current tab of the shell bar, as on Home; on a phone the tabs are at the foot.
-        return GlassForm.of(view) != GlassForm.PHONE && com.limelight.ui.ShellFocus.upToCurrentTab(view, event,
-                view.findViewById(R.id.fragmentView), view.findViewById(R.id.manuallyAddPc));
+        if (GlassForm.of(view) == GlassForm.PHONE) return false;
+        if (com.limelight.ui.ShellFocus.upToCurrentTab(view, event,
+                view.findViewById(R.id.fragmentView), view.findViewById(R.id.manuallyAddPc))) {
+            return true;
+        }
+        return com.limelight.ui.ShellFocus.downFromTopRow(event, view.findViewById(R.id.pc_top_row),
+                pcList != null ? pcList : view.findViewById(R.id.fragmentView),
+                view.findViewById(R.id.discovery_add));
     }
 
     void onTouchEvent(MotionEvent event) {

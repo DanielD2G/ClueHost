@@ -69,27 +69,72 @@ final class ControllerDeviceClassifier {
     }
 
     /**
-     * Whether the device is a controller at all: gamepad buttons or sticks. A fight stick or an NES-style pad with
-     * only a hat and buttons has no X/Y sticks and still counts.
+     * Whether the device advertises at least one standard gamepad face button (A/B/X/Y) or
+     * generic HID gamepad button (BUTTON_1..BUTTON_4 for fight sticks / DirectInput pads using
+     * {@code Generic.kl}). Distinguishes real button-only controllers from TV remotes and virtual
+     * search/CEC devices whose kernel drivers set {@link InputDevice#SOURCE_GAMEPAD} without
+     * actual gamepad buttons (nightjar#318).
+     */
+    static boolean hasGamepadFaceButtons(InputDevice device) {
+        if (device == null) {
+            return false;
+        }
+        boolean[] keys = device.hasKeys(
+                KeyEvent.KEYCODE_BUTTON_A,
+                KeyEvent.KEYCODE_BUTTON_B,
+                KeyEvent.KEYCODE_BUTTON_X,
+                KeyEvent.KEYCODE_BUTTON_Y,
+                KeyEvent.KEYCODE_BUTTON_1,
+                KeyEvent.KEYCODE_BUTTON_2,
+                KeyEvent.KEYCODE_BUTTON_3,
+                KeyEvent.KEYCODE_BUTTON_4);
+        if (keys == null) {
+            return false;
+        }
+        for (boolean hasKey : keys) {
+            if (hasKey) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the device declares {@link InputDevice#SOURCE_GAMEPAD} and exposes real gamepad face
+     * buttons, rather than a TV remote or system key device that merely sets the source flag.
+     */
+    static boolean hasRealGamepadButtons(InputDevice device) {
+        return device != null && hasGamepadButtons(device) && hasGamepadFaceButtons(device);
+    }
+
+    /**
+     * Whether the device is a controller at all: joystick axes or real gamepad buttons. A fight
+     * stick or NES-style pad with only a hat and face buttons has no X/Y sticks and still counts;
+     * a TV remote that advertises {@code SOURCE_GAMEPAD} without face buttons does not.
      */
     static boolean isGamepadDevice(InputDevice device) {
-        return hasJoystickAxes(device) || hasGamepadButtons(device);
+        return device != null && (hasJoystickAxes(device) || hasRealGamepadButtons(device));
     }
 
     /**
      * Whether this is an ordinary keyboard rather than a pad that also types: its layout is alphabetic and it has
-     * neither gamepad buttons nor the gamepad's A button.
+     * neither real gamepad buttons nor the gamepad's A button.
      */
     static boolean isAlphabeticKeyboard(InputDevice device) {
         return device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
-                !hasGamepadButtons(device) && !device.hasKeys(KeyEvent.KEYCODE_BUTTON_A)[0];
+                !hasRealGamepadButtons(device) && !device.hasKeys(KeyEvent.KEYCODE_BUTTON_A)[0];
     }
 
-    /** Fire TV and similar remotes have a D-pad, but no gamepad buttons or joystick axes. */
+    /**
+     * Fire TV, Android TV, and similar remotes have a D-pad without an alphabetic keyboard,
+     * joystick axes, or real gamepad face buttons, even if their kernel driver sets
+     * {@link InputDevice#SOURCE_GAMEPAD} (nightjar#318).
+     */
     static boolean isRemoteControlDevice(InputDevice device) {
-        return device != null && device.supportsSource(InputDevice.SOURCE_DPAD) &&
+        return device != null && !device.isVirtual() && device.getId() >= 0 &&
+                device.supportsSource(InputDevice.SOURCE_DPAD) &&
                 device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
-                !hasGamepadButtons(device) && !hasJoystickAxes(device);
+                !hasJoystickAxes(device) && !hasRealGamepadButtons(device);
     }
 
     static boolean isRemoteControlEvent(KeyEvent event) {
@@ -108,9 +153,15 @@ final class ControllerDeviceClassifier {
 
         if (isRemoteControlDevice(device)) return false;
 
-        if (hasJoystickAxes(device) || hasGamepadButtons(device)) {
-            // Has real joystick axes or gamepad buttons
+        if (hasJoystickAxes(device) || hasRealGamepadButtons(device)) {
+            // Has real joystick axes or gamepad face buttons
             return true;
+        }
+
+        if (hasGamepadButtons(device)) {
+            // SOURCE_GAMEPAD without joystick axes or real gamepad buttons (TV remote / CEC /
+            // search device that spuriously sets SOURCE_GAMEPAD, nightjar#318).
+            return false;
         }
 
         // HACK for https://issuetracker.google.com/issues/163120692
@@ -128,14 +179,15 @@ final class ControllerDeviceClassifier {
 
                     // If there are any gamepad devices connected, we'll
                     // report that this virtual device is a gamepad.
-                    if (hasJoystickAxes(dev) || hasGamepadButtons(dev)) {
+                    if (hasJoystickAxes(dev) || hasRealGamepadButtons(dev)) {
                         return true;
                     }
                 }
             }
         }
 
-        // Otherwise, we'll try anything that claims to be a non-alphabetic keyboard
+        // Preserve non-alphabetic controller sub-devices without joystick axes or SOURCE_GAMEPAD
+        // (DS4/DualSense standalone touchpads, built-in handheld gpio-keys / Back-as-Select).
         return device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC;
     }
 
@@ -411,7 +463,7 @@ final class ControllerDeviceClassifier {
             internalSelect = internal[1];
         }
         return NightjarInputJni.shouldIgnoreBack(
-                dev.getName(), hasJoystickAxes(dev), hasGamepadButtons(dev),
+                dev.getName(), hasJoystickAxes(dev), hasRealGamepadButtons(dev),
                 external, internalGamepad, internalSelect);
     }
 
@@ -426,7 +478,7 @@ final class ControllerDeviceClassifier {
             if (currentDev == null) {
                 continue;
             }
-            if (!currentDev.isVirtual() && hasGamepadButtons(currentDev)) {
+            if (!currentDev.isVirtual() && hasRealGamepadButtons(currentDev)) {
                 foundGamepad = true;
             }
 
@@ -441,10 +493,10 @@ final class ControllerDeviceClassifier {
                 foundInternalSelect = true;
             }
 
-            // We don't check KEYCODE_BUTTON_A here, since the Shield Android TV has a
-            // virtual mouse device that claims to have KEYCODE_BUTTON_A. Instead, we rely
-            // on the SOURCE_GAMEPAD flag to be set on gamepad devices.
-            if (hasGamepadButtons(currentDev)) {
+            // Require SOURCE_GAMEPAD plus real gamepad buttons (not bare KEYCODE_BUTTON_A alone,
+            // since the Shield Android TV virtual mouse claims KEYCODE_BUTTON_A without SOURCE_GAMEPAD,
+            // and not bare SOURCE_GAMEPAD alone, since TV remotes may set it without face buttons).
+            if (hasRealGamepadButtons(currentDev)) {
                 foundInternalGamepad = true;
             }
         }

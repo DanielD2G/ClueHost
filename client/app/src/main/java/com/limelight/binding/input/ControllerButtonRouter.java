@@ -71,7 +71,7 @@ final class ControllerButtonRouter {
         if (!ControllerHandler.isHandheldSystemBack(event.getKeyCode(), event.getFlags(), event.getSource(), virtualDevice,
                 !virtualDevice && ControllerDeviceClassifier.isExternal(dev),
                 !virtualDevice && dev.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC,
-                !virtualDevice && (ControllerDeviceClassifier.hasGamepadButtons(dev) || ControllerDeviceClassifier.hasJoystickAxes(dev)),
+                !virtualDevice && (ControllerDeviceClassifier.hasRealGamepadButtons(dev) || ControllerDeviceClassifier.hasJoystickAxes(dev)),
                 handler.classifier.backIsSpareButton())) {
             return false;
         }

@@ -384,6 +384,17 @@ public class GameKeyboardOverlayTest {
         ReflectionHelpers.setField(device, "mSources", InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_DPAD);
         ReflectionHelpers.setField(device, "mKeyboardType", InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC);
         ReflectionHelpers.setField(device, "mMotionRanges", new java.util.ArrayList<>());
+        android.hardware.input.InputManager im = (android.hardware.input.InputManager)
+                org.robolectric.RuntimeEnvironment.getApplication().getSystemService(Context.INPUT_SERVICE);
+        if (im != null) {
+            shadowOf(im).addInputDevice(device);
+            shadowOf(im).addInputDeviceKeys(PAD_ID, new int[] {
+                    KeyEvent.KEYCODE_BUTTON_A,
+                    KeyEvent.KEYCODE_BUTTON_B,
+                    KeyEvent.KEYCODE_BUTTON_X,
+                    KeyEvent.KEYCODE_BUTTON_Y
+            });
+        }
         return device;
     }
 

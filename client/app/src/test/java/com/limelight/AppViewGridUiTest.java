@@ -519,4 +519,30 @@ public class AppViewGridUiTest {
             controller.pause().stop().destroy();
         }
     }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    public void onATelevisionDpadDownFromThePcsTabFocusesTheFirstAppCard() {
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
+                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
+        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
+        try {
+            Library screen = controller.get();
+            android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
+            com.limelight.ui.TvScreensPreviewTest.leaveTouchMode(screen);
+            grid.setSelection(1);
+            View pcsTab = screen.findViewById(R.id.shell_pcs);
+            assertNotNull(pcsTab);
+            assertTrue(pcsTab.requestFocus());
+            assertTrue(pcsTab.isFocused());
+
+            long now = android.os.SystemClock.uptimeMillis();
+            assertTrue(screen.dispatchKeyEvent(new android.view.KeyEvent(now, now,
+                    android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN, 0)));
+            assertTrue("grid takes focus on D-pad Down from PCs tab", grid.hasFocus());
+            assertEquals("D-pad Down lands on the first app card", 0, grid.getSelectedItemPosition());
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
 }

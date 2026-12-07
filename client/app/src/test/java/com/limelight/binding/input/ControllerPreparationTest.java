@@ -221,7 +221,7 @@ public class ControllerPreparationTest {
     }
 
     @Test public void aRealPadGoesAheadOfAnExternalButtonOnlyDevice() {
-        // A remote advertising gamepad keys gets a slot after any real pad attached at launch.
+        // A real button-only pad (e.g. fight stick with face buttons) gets a slot after any pad with sticks at launch.
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             addInputDevice(activity.get(), 2, true, InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_DPAD);
             addInputDevice(activity.get(), 5, true, InputDevice.SOURCE_JOYSTICK | InputDevice.SOURCE_GAMEPAD);
@@ -234,6 +234,73 @@ public class ControllerPreparationTest {
                         ReflectionHelpers.getField(handler, "inputDeviceContexts");
                 assertEquals(0, contexts.get(5).controllerNumber);
                 assertEquals(1, contexts.get(2).controllerNumber);
+            } finally { handler.destroy(); }
+        }
+    }
+
+    @Test public void androidTvRemoteWithSourceGamepadDoesNotStealPlayerOneFromUsbController() {
+        // nightjar#318: an Android TV remote advertising SOURCE_DPAD | SOURCE_GAMEPAD without sticks
+        // or A/B/X/Y face buttons must not steal Player 1 from a USB X-Input controller or claim a slot.
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            addInputDeviceWithKeys(activity.get(), 2, true, InputDevice.SOURCE_DPAD | InputDevice.SOURCE_GAMEPAD,
+                    "Android TV Remote", 0, 0, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC);
+            InputDevice remote = InputDevice.getDevice(2);
+            assertNotNull(remote);
+            assertTrue(ControllerDeviceClassifier.isRemoteControlDevice(remote));
+            assertFalse(ControllerDeviceClassifier.isGameControllerDevice(remote));
+
+            Connection connection = new Connection(73);
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.multiController = true;
+            ControllerHandler handler = new ControllerHandler(activity.get(), connection, null, prefs);
+            try {
+                assertFalse("TV remote must not count as an external gamepad", handler.hasExternalControllers());
+                assertEquals("TV remote alone must not reserve any launch slot", "", handler.prepareControllersForLaunch());
+
+                handler.deviceAdded(new Pad(42, (short) MoonBridge.LI_CCAP_RUMBLE));
+                String[] prepared = handler.prepareControllersForLaunch().split(",");
+                assertEquals(1, prepared.length);
+                assertTrue(prepared[0], prepared[0].startsWith("0:"));
+
+                java.util.Map<Integer, ControllerHandler.InputDeviceContext> contexts =
+                        ReflectionHelpers.getField(handler, "inputDeviceContexts");
+                java.util.Map<Integer, ControllerHandler.UsbDeviceContext> usb =
+                        ReflectionHelpers.getField(handler, "usbDeviceContexts");
+                assertEquals("USB controller must get Player 1 (slot 0)", 0, usb.get(42).controllerNumber);
+                assertFalse("TV remote must not claim a controller slot", contexts.containsKey(2));
+
+                handler.resendControllerArrivals();
+                assertEquals(1, connection.activeMask);
+                handler.onInputDeviceAdded(2);
+                assertFalse("Reconnecting TV remote must not claim a controller slot", contexts.containsKey(2));
+                assertEquals(1, connection.activeMask);
+            } finally { handler.destroy(); }
+        }
+    }
+
+    @Test public void usbControllerIsAssignedAheadOfExternalButtonOnlyPad() {
+        // nightjar#318: real USB-driver pads claim slots before external button-only pads (fight sticks / NES pads).
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            addInputDevice(activity.get(), 2, true, InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_DPAD,
+                    "Fight Stick", 0x0f0d, 0x00c1);
+            InputDevice fightStick = InputDevice.getDevice(2);
+            assertNotNull(fightStick);
+            assertTrue(ControllerDeviceClassifier.isGameControllerDevice(fightStick));
+            assertFalse(ControllerDeviceClassifier.isRemoteControlDevice(fightStick));
+
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.multiController = true;
+            ControllerHandler handler = new ControllerHandler(activity.get(), new Connection(73), null, prefs);
+            try {
+                handler.deviceAdded(new Pad(42, (short) MoonBridge.LI_CCAP_RUMBLE));
+                String[] prepared = handler.prepareControllersForLaunch().split(",");
+                assertEquals(2, prepared.length);
+                java.util.Map<Integer, ControllerHandler.InputDeviceContext> contexts =
+                        ReflectionHelpers.getField(handler, "inputDeviceContexts");
+                java.util.Map<Integer, ControllerHandler.UsbDeviceContext> usb =
+                        ReflectionHelpers.getField(handler, "usbDeviceContexts");
+                assertEquals("USB controller gets Player 1 (slot 0)", 0, usb.get(42).controllerNumber);
+                assertEquals("External button-only pad gets Player 2 (slot 1)", 1, contexts.get(2).controllerNumber);
             } finally { handler.destroy(); }
         }
     }

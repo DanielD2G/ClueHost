@@ -554,4 +554,31 @@ public class PcViewFocusAndTvTest {
             if (worker != null) worker.join(5000);
         }
     }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    public void onATelevisionDpadDownFromThePcsTabFocusesTheFirstPcCard() {
+        ActivityController<Library> controller = support.pairingScreen(new CountDownLatch(0), 47989);
+        try {
+            Library screen = controller.get();
+            support.report(pc("b", "Beta", ComputerDetails.State.ONLINE, PairingManager.PairState.PAIRED));
+            support.report(pc("c", "Gamma", ComputerDetails.State.ONLINE, PairingManager.PairState.PAIRED));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            com.limelight.ui.TvScreensPreviewTest.leaveTouchMode(screen);
+            GridView grid = screen.findViewById(R.id.fragmentView);
+            grid.setSelection(1);
+            android.view.View pcsTab = screen.findViewById(R.id.shell_pcs);
+            assertNotNull(pcsTab);
+            assertTrue(pcsTab.requestFocus());
+            assertTrue(pcsTab.isFocused());
+
+            long now = android.os.SystemClock.uptimeMillis();
+            assertTrue(screen.dispatchKeyEvent(new android.view.KeyEvent(now, now,
+                    android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN, 0)));
+            assertTrue("grid takes focus on D-pad Down from PCs tab", grid.hasFocus());
+            assertEquals("D-pad Down lands on the first PC card", 0, grid.getSelectedItemPosition());
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
 }
