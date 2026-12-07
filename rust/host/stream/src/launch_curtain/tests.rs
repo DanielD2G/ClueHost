@@ -25,12 +25,24 @@ fn curtained(f: &Fixture) -> String {
     generation
 }
 
-/// One look that finds the game's window in front, asserting `current_app` is free throughout.
-fn look_in_front(f: &Fixture) {
-    look_in_front_sized(f, false);
+fn fg(pid: u32, small: bool) -> ForegroundWindow {
+    let monitor = [0, 0, 1920, 1080];
+    let splash = [560, 315, 1360, 765];
+    ForegroundWindow {
+        pid,
+        window_rect: if small { splash } else { monitor },
+        window_monitor_rect: Some(monitor),
+        exclusive_fullscreen: false,
+    }
 }
 
-fn look_in_front_sized(f: &Fixture, small: bool) {
+/// One look that finds the game's window in front, asserting `current_app` is free throughout.
+fn look_in_front(f: &Fixture) {
+    look_in_front_size(f, ForegroundSize::Fullscreen);
+}
+
+fn look_in_front_size(f: &Fixture, size: ForegroundSize) {
+    let small = size == ForegroundSize::Small;
     look(
         &f.host,
         |_| {
@@ -46,7 +58,7 @@ fn look_in_front_sized(f: &Fixture, small: bool) {
                 "window read held current_app"
             );
             assert_eq!(pids, &BTreeSet::from([30]));
-            (vec![(30, false)], Some(30))
+            (vec![(30, false)], Some(fg(30, small)))
         },
         |_| {
             assert!(
@@ -55,13 +67,14 @@ fn look_in_front_sized(f: &Fixture, small: bool) {
             );
             false
         },
-        |_display, pid| {
+        |_display, snapshot, pid| {
             assert!(
                 f.host.try_current_app().is_some(),
-                "small_foreground check held current_app"
+                "foreground_size check held current_app"
             );
             assert_eq!(pid, 30);
-            small
+            assert_eq!(snapshot.map(|s| s.pid), Some(30));
+            size
         },
         || {
             assert!(
@@ -70,6 +83,17 @@ fn look_in_front_sized(f: &Fixture, small: bool) {
             );
             false
         },
+    );
+}
+
+fn look_missing(f: &Fixture) {
+    look(
+        &f.host,
+        |_| BTreeSet::from([30]),
+        |_| (vec![], None),
+        |_| false,
+        |_, _, _| panic!("missing window must not check foreground size"),
+        || false,
     );
 }
 
@@ -96,7 +120,7 @@ fn launch_curtain_of_a_replaced_app_fails_instead_of_waiting() {
         |_| panic!("a replaced app's processes are not read"),
         |_| panic!("a replaced app's windows are not read"),
         |_| false,
-        |_, _| panic!("a replaced app's foreground geometry is not read"),
+        |_, _, _| panic!("a replaced app's foreground geometry is not read"),
         || false,
     );
     let state = f.host.curtain.state_for("launch-1");
@@ -116,7 +140,7 @@ fn launch_curtain_fails_when_the_app_ends() {
         |_| BTreeSet::new(),
         |_| (vec![], None),
         |_| false,
-        |_, _| false,
+        |_, _, _| ForegroundSize::Fullscreen,
         || false,
     );
     assert_eq!(f.host.curtain.state_for("launch-1").phase, Phase::Failed);
@@ -131,7 +155,7 @@ fn launch_curtain_secure_desktop_asks_for_the_player() {
         |_| BTreeSet::new(),
         |_| (vec![], None),
         |_| false,
-        |_, _| false,
+        |_, _, _| ForegroundSize::Fullscreen,
         || true,
     );
     let snapshot = f.host.curtain.snapshot("device-a");
@@ -221,30 +245,111 @@ fn launch_curtain_holds_small_splash_until_fullscreen_or_settle_grace_expiry() {
     let f = Fixture::new();
     curtained(&f);
     for _ in 0..4 {
-        look_in_front_sized(&f, true);
+        look_in_front_size(&f, ForegroundSize::Small);
         assert!(f.host.curtain.up(), "small splash must hold the curtain");
         assert_eq!(
             f.host.curtain.state_for("launch-1").phase,
             Phase::WaitingWindow
         );
     }
-    look_in_front_sized(&f, false);
+    look_in_front_size(&f, ForegroundSize::Fullscreen);
     assert!(f.host.curtain.up(), "first fullscreen look confirms paint");
-    look_in_front_sized(&f, false);
+    look_in_front_size(&f, ForegroundSize::Fullscreen);
     assert!(!f.host.curtain.up());
     assert_eq!(f.host.curtain.state_for("launch-1").phase, Phase::Ready);
 
     // A windowed game that never expands lifts cleanly once SETTLE_GRACE elapses.
     let f = Fixture::new();
     curtained(&f);
-    look_in_front_sized(&f, true);
+    look_in_front_size(&f, ForegroundSize::Small);
     assert!(f.host.curtain.up());
     f.host
         .curtain
         .set_started(Instant::now() - SETTLE_GRACE - Duration::from_secs(1));
-    look_in_front_sized(&f, true);
+    look_in_front_size(&f, ForegroundSize::Small);
     assert!(f.host.curtain.up());
-    look_in_front_sized(&f, true);
+    look_in_front_size(&f, ForegroundSize::Small);
+    assert!(!f.host.curtain.up());
+    assert_eq!(f.host.curtain.state_for("launch-1").phase, Phase::Ready);
+}
+
+#[test]
+fn launch_curtain_does_not_count_transient_foreground_mismatch_as_fullscreen() {
+    use butterpollo_session::launch_curtain::SETTLE_GRACE;
+
+    // A transient foreground PID mismatch resets front_looks instead of lifting early.
+    let f = Fixture::new();
+    curtained(&f);
+    look_in_front(&f);
+    assert!(f.host.curtain.up());
+    look_in_front_size(&f, ForegroundSize::Mismatch);
+    assert!(
+        f.host.curtain.up(),
+        "foreground mismatch must not complete READY_LOOKS"
+    );
+    assert_eq!(
+        f.host.curtain.state_for("launch-1").phase,
+        Phase::WaitingWindow
+    );
+    // Repeated mismatches never lift the curtain.
+    for _ in 0..4 {
+        look_in_front_size(&f, ForegroundSize::Mismatch);
+        assert!(f.host.curtain.up());
+    }
+    // After a mismatch, a full pair of consecutive fullscreen looks is required to lift.
+    look_in_front(&f);
+    assert!(
+        f.host.curtain.up(),
+        "mismatch must have reset front_looks to 0"
+    );
+    look_in_front(&f);
+    assert!(!f.host.curtain.up());
+    assert_eq!(f.host.curtain.state_for("launch-1").phase, Phase::Ready);
+
+    // A transient mismatch during a small windowed game does not extend SETTLE_GRACE forever.
+    let f = Fixture::new();
+    curtained(&f);
+    look_in_front_size(&f, ForegroundSize::Small);
+    assert!(f.host.curtain.up());
+    let half_grace = SETTLE_GRACE / 2;
+    f.host.curtain.set_started(Instant::now() - half_grace);
+    look_in_front_size(&f, ForegroundSize::Mismatch);
+    assert!(f.host.curtain.up());
+    f.host
+        .curtain
+        .set_started(Instant::now() - SETTLE_GRACE - Duration::from_secs(1));
+    look_in_front_size(&f, ForegroundSize::Small);
+    assert!(f.host.curtain.up());
+    look_in_front_size(&f, ForegroundSize::Small);
+    assert!(!f.host.curtain.up());
+    assert_eq!(f.host.curtain.state_for("launch-1").phase, Phase::Ready);
+}
+
+#[test]
+fn launch_curtain_resets_settle_grace_when_splash_closes_before_second_small_window() {
+    use butterpollo_session::launch_curtain::SETTLE_GRACE;
+
+    let f = Fixture::new();
+    curtained(&f);
+    look_in_front_size(&f, ForegroundSize::Small);
+    assert!(f.host.curtain.up());
+    // Splash closes completely before the real game opens its own small init window.
+    look_missing(&f);
+    assert!(f.host.curtain.up());
+    f.host
+        .curtain
+        .set_started(Instant::now() - SETTLE_GRACE - Duration::from_secs(1));
+    // Second small window opens > SETTLE_GRACE after the first splash: must hold, not lift.
+    for _ in 0..3 {
+        look_in_front_size(&f, ForegroundSize::Small);
+        assert!(
+            f.host.curtain.up(),
+            "second small window lifted curtain immediately on stale settle timer"
+        );
+    }
+    look_in_front(&f);
+    assert!(f.host.curtain.up());
+    look_in_front(&f);
     assert!(!f.host.curtain.up());
     assert_eq!(f.host.curtain.state_for("launch-1").phase, Phase::Ready);
 }
@@ -291,11 +396,11 @@ fn launch_curtain_holds_only_weak_display_and_clears_it_on_finish_or_dismiss() {
     look(
         &f.host,
         |_| BTreeSet::from([30]),
-        |_| (vec![(30, false)], Some(30)),
+        |_| (vec![(30, false)], Some(fg(30, true))),
         |_| false,
-        |display, _| {
+        |display, _, _| {
             seen_display = display.to_owned();
-            true
+            ForegroundSize::Small
         },
         || false,
     );
@@ -314,11 +419,11 @@ fn launch_curtain_holds_only_weak_display_and_clears_it_on_finish_or_dismiss() {
     look(
         &f.host,
         |_| BTreeSet::from([30]),
-        |_| (vec![(30, false)], Some(30)),
+        |_| (vec![(30, false)], Some(fg(30, false))),
         |_| false,
-        |display, _| {
+        |display, _, _| {
             seen_display = display.to_owned();
-            false
+            ForegroundSize::Fullscreen
         },
         || false,
     );

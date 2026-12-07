@@ -10,9 +10,11 @@
 //! the window in front, the launcher prompt `launcher_watch` found, and Windows' secure desktop.
 //! As `launch_focus`, it never holds `current_app` across process enumeration, window reading or
 //! image-path lookups, and drops a look whose app was replaced meanwhile.
+use crate::launch_focus::ForegroundSize;
 use crate::process::curtain_window;
 use crate::state::Shared;
-use butterpollo_session::launch_curtain::{Curtain, Look};
+use butterpollo_session::launch_curtain::{Curtain, GameWindow, Look};
+use butterpollo_win_graphics::foreground::ForegroundWindow;
 use rubylight_native_api::curtain::LaunchCurtainSnapshot;
 use rubylight_protocol::launch_curtain::{CurtainState, Phase, flags};
 use std::{
@@ -151,7 +153,7 @@ impl Tracker {
                     .display
                     .as_ref()
                     .and_then(Weak::upgrade)
-                    .map(|d| d.capture_target().0)
+                    .map(|d| d.display_target().0)
                     .unwrap_or_default();
                 (active.generation.clone(), active.started, display)
             })
@@ -289,9 +291,9 @@ pub fn tick(h: &Shared) {
     look(
         h,
         |snapshot| snapshot.candidate_pids().unwrap_or_default(),
-        crate::launch_focus::game_windows,
+        crate::launch_focus::curtain_windows,
         crate::launch_focus::is_store_client,
-        crate::launch_focus::is_small_foreground,
+        crate::launch_focus::foreground_size,
         butterpollo_win_io::input::secure_desktop_shown,
     );
 }
@@ -300,9 +302,9 @@ pub fn tick(h: &Shared) {
 fn look(
     h: &Shared,
     pids_fn: impl FnOnce(&crate::process::FocusSnapshot) -> BTreeSet<u32>,
-    read: impl FnOnce(&BTreeSet<u32>) -> (Vec<(u32, bool)>, Option<u32>),
+    read: impl FnOnce(&BTreeSet<u32>) -> (Vec<(u32, bool)>, Option<ForegroundWindow>),
     store_client: impl Fn(u32) -> bool,
-    small_foreground: impl FnOnce(&str, u32) -> bool,
+    foreground_size: impl FnOnce(&str, Option<ForegroundWindow>, u32) -> ForegroundSize,
     secure_desktop: impl FnOnce() -> bool,
 ) {
     let Some((generation, started, display)) = h.curtain.waiting() else {
@@ -332,11 +334,19 @@ fn look(
         } else {
             read(&pids)
         };
-        look.window = curtain_window(&windows, foreground, &store_client);
-        if look.window == butterpollo_session::launch_curtain::GameWindow::Front
-            && let Some(fg_pid) = foreground
+        let fg_pid = foreground.map(|fg| fg.pid);
+        look.window = curtain_window(&windows, fg_pid, &store_client);
+        if look.window == GameWindow::Front
+            && let Some(fg_pid) = fg_pid
         {
-            look.small_foreground = small_foreground(&display, fg_pid);
+            match foreground_size(&display, foreground, fg_pid) {
+                ForegroundSize::Fullscreen => look.small_foreground = false,
+                ForegroundSize::Small => look.small_foreground = true,
+                // Foreground shifted or vanished before geometry matched: do not count
+                // as a fullscreen front look, and keep window non-Missing so SETTLE_GRACE
+                // is not reset indefinitely.
+                ForegroundSize::Mismatch => look.window = GameWindow::BehindOther,
+            }
         }
     }
     look.secure_desktop = look.app_running && secure_desktop();

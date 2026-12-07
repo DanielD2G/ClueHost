@@ -284,6 +284,11 @@ fn window_is_small_checks_coverage_against_streamed_monitor_at_85_percent() {
     assert!(window_is_small([1920, 0, 3840, 1080], monitor));
     // Non-positive monitor rect fails open (not small).
     assert!(!window_is_small([0, 0, 800, 600], [0, 0, 0, 0]));
+    // Zero-area or inverted transient window rect -> small.
+    assert!(window_is_small([0, 0, 0, 0], monitor));
+    assert!(window_is_small([100, 100, 50, 50], monitor));
+    // Borderless / maximized window overscanning slightly past monitor edges -> not small.
+    assert!(!window_is_small([-8, -8, 1928, 1088], monitor));
     // Non-zero origin monitor (secondary display at x=1920).
     assert!(!window_is_small(
         [1920, 0, 3840, 1080],
@@ -425,5 +430,183 @@ fn launch_curtain_honors_attention_needed_dismissed_and_timeout_during_settle_gr
     }));
     assert_eq!(curtain.state().phase, Phase::TimedOut);
     assert_eq!(curtain.state().reason, REASON_TIMED_OUT);
+    assert!(!curtain.active());
+}
+
+#[test]
+fn launch_curtain_resets_settle_grace_after_splash_closes_to_missing() {
+    let grace = SETTLE_GRACE.as_secs_f32();
+
+    // 1. First splash closes (Missing); a second small window opens > SETTLE_GRACE later and
+    // holds until fullscreen arrives instead of lifting immediately on stale small_front_since.
+    let mut curtain = Curtain::new(false);
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(1.0)
+    });
+    assert!(curtain.active());
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Missing,
+        ..at(3.0)
+    });
+    assert!(curtain.active());
+    let second_start = 1.0 + grace + 1.0;
+    let mut t = second_start;
+    while t <= second_start + 3.0 {
+        curtain.look(&Look {
+            game_up: true,
+            window: GameWindow::Front,
+            small_foreground: true,
+            ..at(t)
+        });
+        assert!(
+            curtain.active(),
+            "second splash lifted curtain early at {t}s"
+        );
+        assert_eq!(curtain.state().phase, Phase::WaitingWindow);
+        t += 0.25;
+    }
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: false,
+        ..at(second_start + 3.25)
+    });
+    assert!(curtain.active(), "first fullscreen look confirms paint");
+    assert!(curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: false,
+        ..at(second_start + 3.5)
+    }));
+    assert_eq!(curtain.state().phase, Phase::Ready);
+    assert!(!curtain.active());
+
+    // 2. If the second small window stays windowed, it gets its own SETTLE_GRACE and then lifts.
+    let mut curtain = Curtain::new(false);
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(1.0)
+    });
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Missing,
+        ..at(3.0)
+    });
+    let mut t = second_start;
+    while t < second_start + grace - 0.01 {
+        curtain.look(&Look {
+            game_up: true,
+            window: GameWindow::Front,
+            small_foreground: true,
+            ..at(t)
+        });
+        assert!(curtain.active(), "lifted before fresh grace at {t}s");
+        t += 0.25;
+    }
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(second_start + grace)
+    });
+    assert!(curtain.active());
+    assert!(curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(second_start + grace + 0.25)
+    }));
+    assert_eq!(curtain.state().phase, Phase::Ready);
+    assert!(!curtain.active());
+
+    // 3. Overall TIMEOUT (45 s) still lifts even after a reset near the end of the launch window.
+    let mut curtain = Curtain::new(false);
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(1.0)
+    });
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Missing,
+        ..at(3.0)
+    });
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(35.0)
+    });
+    assert!(curtain.active());
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(44.75)
+    });
+    assert!(curtain.active());
+    assert!(curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(45.0)
+    }));
+    assert_eq!(curtain.state().phase, Phase::TimedOut);
+    assert_eq!(curtain.state().reason, REASON_TIMED_OUT);
+    assert!(!curtain.active());
+}
+
+#[test]
+fn launch_curtain_does_not_reset_settle_grace_on_brief_unfocus_while_window_stays_open() {
+    let mut curtain = Curtain::new(false);
+    let start = 2.0;
+    let grace = SETTLE_GRACE.as_secs_f32();
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(start)
+    });
+    // Briefly losing foreground while the window remains present must not restart SETTLE_GRACE.
+    for (t, window) in [
+        (10.0, GameWindow::BehindOther),
+        (10.25, GameWindow::BehindClient),
+        (10.5, GameWindow::Minimized),
+    ] {
+        curtain.look(&Look {
+            game_up: true,
+            window,
+            ..at(t)
+        });
+        assert!(curtain.active());
+    }
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(start + grace - 0.25)
+    });
+    assert!(curtain.active());
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(start + grace)
+    });
+    assert!(curtain.active());
+    assert!(curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(start + grace + 0.25)
+    }));
+    assert_eq!(curtain.state().phase, Phase::Ready);
     assert!(!curtain.active());
 }

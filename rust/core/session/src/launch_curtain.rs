@@ -108,7 +108,9 @@ pub struct Curtain {
     /// When the last frame was made, since the launch.
     sent_at: Duration,
     front_looks: u8,
-    /// When a small non-fullscreen foreground game window was first seen, bounding [`SETTLE_GRACE`].
+    /// When a small non-fullscreen foreground game window was first seen, bounding
+    /// [`SETTLE_GRACE`]; cleared if the game's window closes ([`GameWindow::Missing`]) so a later
+    /// splash gets its own settle grace within [`TIMEOUT`].
     small_front_since: Option<Duration>,
     /// When Windows' prompt was first seen.
     uac_since: Option<u64>,
@@ -164,7 +166,9 @@ impl Curtain {
             flags: self.state.flags & (flags::FIRST_FRAME_SEEN | flags::DISMISSIBLE),
             ..Default::default()
         };
-        if look.window != GameWindow::Missing {
+        if look.window == GameWindow::Missing {
+            self.small_front_since = None;
+        } else {
             next.flags |= flags::FIRST_FRAME_SEEN;
         }
         if !look.secure_desktop {

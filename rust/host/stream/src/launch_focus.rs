@@ -9,6 +9,7 @@
 //! the signed-in user.
 use crate::process::{FocusSnapshot, store_client};
 use crate::state::Shared;
+use butterpollo_win_graphics::foreground::ForegroundWindow;
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
@@ -76,19 +77,34 @@ fn look(
     }
 }
 
-/// The game's unowned, uncloaked top-level windows now on the desktop (`pid`, minimised), and
-/// the active non-shell process in front.
-pub(crate) fn game_windows(pids: &BTreeSet<u32>) -> (Vec<(u32, bool)>, Option<u32>) {
-    let windows = butterpollo_win_io::window_list::visible()
+fn visible_game_windows(pids: &BTreeSet<u32>) -> Vec<(u32, bool)> {
+    butterpollo_win_io::window_list::visible()
         .into_iter()
         .filter(|window| {
             !window.owned && !window.tool && !window.cloaked && pids.contains(&window.pid)
         })
         .map(|window| (window.pid, window.minimized))
-        .collect();
+        .collect()
+}
+
+/// The game's unowned, uncloaked top-level windows now on the desktop (`pid`, minimised), and
+/// the active non-shell process in front.
+pub(crate) fn game_windows(pids: &BTreeSet<u32>) -> (Vec<(u32, bool)>, Option<u32>) {
     (
-        windows,
+        visible_game_windows(pids),
         butterpollo_win_graphics::foreground::active_process(),
+    )
+}
+
+/// The game's visible top-level windows and a single consistent foreground-window snapshot, so
+/// the launch curtain reads `GetForegroundWindow()` once per look rather than racing a second
+/// foreground read against the process id.
+pub(crate) fn curtain_windows(
+    pids: &BTreeSet<u32>,
+) -> (Vec<(u32, bool)>, Option<ForegroundWindow>) {
+    (
+        visible_game_windows(pids),
+        butterpollo_win_graphics::foreground::active_window(),
     )
 }
 
@@ -101,19 +117,67 @@ pub(crate) fn is_store_client(pid: u32) -> bool {
     })
 }
 
-/// Whether `foreground_pid`'s active window is a small non-fullscreen splash or launcher
-/// (`< 85%` of `display`'s monitor area). Fails open (`false`) when geometry cannot be read,
-/// the foreground process changed, or Windows reports exclusive D3D fullscreen.
-pub(crate) fn is_small_foreground(display: &str, foreground_pid: u32) -> bool {
-    let Some((pid, window_rect, monitor_rect, exclusive)) =
-        butterpollo_win_graphics::foreground::foreground_geometry(display)
-    else {
-        return false;
+/// Coverage verdict for the game's foreground window during a launch curtain look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ForegroundSize {
+    /// Foreground belongs to the expected game process and covers the monitor (or reports
+    /// exclusive Direct3D fullscreen).
+    Fullscreen,
+    /// Foreground belongs to the expected game process and is a small splash/launcher or
+    /// zero-area transient window (`< 85%` of the monitor).
+    Small,
+    /// Foreground disappeared or moved to a different process before its geometry matched;
+    /// must never be treated as a stable fullscreen front look.
+    Mismatch,
+}
+
+/// Classifies `snapshot` for `expected_pid` against `streamed_monitor_rect`, falling back to the
+/// window's nearest monitor rect when DXGI could not resolve the streamed display.
+pub(crate) fn classify_foreground(
+    snapshot: Option<ForegroundWindow>,
+    expected_pid: u32,
+    streamed_monitor_rect: Option<[i32; 4]>,
+) -> ForegroundSize {
+    let Some(fg) = snapshot else {
+        return ForegroundSize::Mismatch;
     };
-    if pid != foreground_pid || exclusive {
-        return false;
+    if fg.pid != expected_pid {
+        return ForegroundSize::Mismatch;
     }
-    butterpollo_session::launch_curtain::window_is_small(window_rect, monitor_rect)
+    if fg.exclusive_fullscreen {
+        return ForegroundSize::Fullscreen;
+    }
+    let width = i64::from(fg.window_rect[2]).saturating_sub(i64::from(fg.window_rect[0]));
+    let height = i64::from(fg.window_rect[3]).saturating_sub(i64::from(fg.window_rect[1]));
+    if width <= 0 || height <= 0 {
+        return ForegroundSize::Small;
+    }
+    let Some(monitor) = streamed_monitor_rect.or(fg.window_monitor_rect) else {
+        return ForegroundSize::Fullscreen;
+    };
+    if butterpollo_session::launch_curtain::window_is_small(fg.window_rect, monitor) {
+        ForegroundSize::Small
+    } else {
+        ForegroundSize::Fullscreen
+    }
+}
+
+/// Classifies a single-read foreground `snapshot` for `expected_pid` on `display` (the primary
+/// monitor when `display` is empty), resolving `display`'s monitor rectangle only when needed.
+pub(crate) fn foreground_size(
+    display: &str,
+    snapshot: Option<ForegroundWindow>,
+    expected_pid: u32,
+) -> ForegroundSize {
+    let monitor = snapshot
+        .filter(|fg| {
+            fg.pid == expected_pid
+                && !fg.exclusive_fullscreen
+                && fg.window_rect[2] > fg.window_rect[0]
+                && fg.window_rect[3] > fg.window_rect[1]
+        })
+        .and_then(|_| butterpollo_win_graphics::foreground::display_rect(display));
+    classify_foreground(snapshot, expected_pid, monitor)
 }
 
 #[cfg(test)]
@@ -202,6 +266,96 @@ mod tests {
                 .unwrap()
                 .bring_back_open(Instant::now()),
             "successor keeps a clean focus window"
+        );
+    }
+
+    #[test]
+    fn classify_foreground_never_treats_pid_mismatch_or_missing_snapshot_as_fullscreen() {
+        let monitor = [0, 0, 1920, 1080];
+        let secondary = [1920, 0, 3840, 1080];
+        let splash_rect = [560, 315, 1360, 765];
+
+        // Missing foreground snapshot or shifted PID never fails open as fullscreen.
+        assert_eq!(
+            classify_foreground(None, 30, Some(monitor)),
+            ForegroundSize::Mismatch
+        );
+        let shifted = ForegroundWindow {
+            pid: 99,
+            window_rect: monitor,
+            window_monitor_rect: Some(monitor),
+            exclusive_fullscreen: true,
+        };
+        assert_eq!(
+            classify_foreground(Some(shifted), 30, Some(monitor)),
+            ForegroundSize::Mismatch
+        );
+
+        // Exclusive D3D fullscreen always counts as Fullscreen even without monitor rects.
+        let exclusive = ForegroundWindow {
+            pid: 30,
+            window_rect: [0, 0, 0, 0],
+            window_monitor_rect: None,
+            exclusive_fullscreen: true,
+        };
+        assert_eq!(
+            classify_foreground(Some(exclusive), 30, None),
+            ForegroundSize::Fullscreen
+        );
+
+        // Zero-area transient init window counts as Small even if no monitor rect was read.
+        let zero_area = ForegroundWindow {
+            pid: 30,
+            window_rect: [0, 0, 0, 0],
+            window_monitor_rect: None,
+            exclusive_fullscreen: false,
+        };
+        assert_eq!(
+            classify_foreground(Some(zero_area), 30, None),
+            ForegroundSize::Small
+        );
+
+        // Small splash on primary monitor counts as Small, including via nearest-monitor fallback.
+        let splash = ForegroundWindow {
+            pid: 30,
+            window_rect: splash_rect,
+            window_monitor_rect: Some(monitor),
+            exclusive_fullscreen: false,
+        };
+        assert_eq!(
+            classify_foreground(Some(splash), 30, Some(monitor)),
+            ForegroundSize::Small
+        );
+        assert_eq!(
+            classify_foreground(Some(splash), 30, None),
+            ForegroundSize::Small
+        );
+
+        // Normal fullscreen on primary or secondary monitor lifts immediately (also via fallback
+        // or when monitor geometry is unavailable for a positive-area window).
+        let fullscreen_secondary = ForegroundWindow {
+            pid: 30,
+            window_rect: secondary,
+            window_monitor_rect: Some(secondary),
+            exclusive_fullscreen: false,
+        };
+        assert_eq!(
+            classify_foreground(Some(fullscreen_secondary), 30, Some(secondary)),
+            ForegroundSize::Fullscreen
+        );
+        assert_eq!(
+            classify_foreground(Some(fullscreen_secondary), 30, None),
+            ForegroundSize::Fullscreen
+        );
+        let fullscreen_no_monitors = ForegroundWindow {
+            pid: 30,
+            window_rect: monitor,
+            window_monitor_rect: None,
+            exclusive_fullscreen: false,
+        };
+        assert_eq!(
+            classify_foreground(Some(fullscreen_no_monitors), 30, None),
+            ForegroundSize::Fullscreen
         );
     }
 }

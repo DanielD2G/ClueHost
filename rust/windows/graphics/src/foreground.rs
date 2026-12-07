@@ -100,18 +100,40 @@ pub fn active_process() -> Option<u32> {
         (pid != 0 && pid != GetCurrentProcessId()).then_some(pid)
     }
 }
-/// For the active non-shell foreground window on the input desktop, returns
-/// `(pid, window_rect, monitor_rect, exclusive_fullscreen)` compared against
-/// `display` (the primary monitor when `display` is empty). Read-only; returns
-/// `None` if no active non-shell window exists or either rectangle cannot be read.
-pub fn foreground_geometry(display: &str) -> Option<(u32, [i32; 4], [i32; 4], bool)> {
+/// Snapshot of the active non-shell foreground window from a single `GetForegroundWindow()` read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForegroundWindow {
+    /// Owning process id of the active non-shell foreground window.
+    pub pid: u32,
+    /// Visual window rectangle (`[left, top, right, bottom]`) from DWM extended frame bounds
+    /// or `GetWindowRect` fallback.
+    pub window_rect: [i32; 4],
+    /// Desktop rectangle (`[left, top, right, bottom]`) of the monitor nearest to the window,
+    /// used as a fallback when DXGI cannot resolve the streamed display name.
+    pub window_monitor_rect: Option<[i32; 4]>,
+    /// Whether Windows reports an exclusive Direct3D fullscreen app in front.
+    pub exclusive_fullscreen: bool,
+}
+/// The active non-shell foreground window on the input desktop and its bounds, taken from a
+/// single `GetForegroundWindow()` read so callers do not race a second foreground query against
+/// the process id. Returns `None` for desktop/shell/taskbar windows, minimised, hidden, or
+/// cloaked windows, our own process, or a window destroyed before its bounds can be read.
+pub fn active_window() -> Option<ForegroundWindow> {
     crate::process_info::follow_input_desktop();
-    let monitor = crate::capture::display_rect(display)?;
     // SAFETY: each call takes a window handle or no arguments, and writes only
     // into live locals of the size passed. No window state is changed.
     unsafe {
         let window = GetForegroundWindow();
-        if window.is_invalid() || is_shell_or_desktop(window) || IsIconic(window).as_bool() {
+        if window.is_invalid()
+            || is_shell_or_desktop(window)
+            || IsIconic(window).as_bool()
+            || !IsWindowVisible(window).as_bool()
+        {
+            return None;
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), 4);
+        if cloaked != 0 {
             return None;
         }
         let mut pid = 0u32;
@@ -119,25 +141,83 @@ pub fn foreground_geometry(display: &str) -> Option<(u32, [i32; 4], [i32; 4], bo
         if pid == 0 || pid == GetCurrentProcessId() {
             return None;
         }
-        let mut frame = RECT::default();
-        let readable = DwmGetWindowAttribute(
+        let window_rect = read_window_rect(window)?;
+        Some(ForegroundWindow {
+            pid,
+            window_rect,
+            window_monitor_rect: window_monitor_rect(window),
+            exclusive_fullscreen: exclusive_fullscreen(),
+        })
+    }
+}
+/// Desktop rectangle (`[left, top, right, bottom]`) of `display`, or the primary display when
+/// `display` is empty; `None` if DXGI cannot resolve it.
+pub fn display_rect(display: &str) -> Option<[i32; 4]> {
+    crate::capture::display_rect(display)
+}
+/// For the active non-shell foreground window on the input desktop, returns
+/// `(pid, window_rect, monitor_rect, exclusive_fullscreen)` compared against
+/// `display` (the primary monitor when `display` is empty, falling back to the
+/// window's nearest monitor if DXGI lookup fails). Read-only; returns `None` if no
+/// active non-shell window exists or neither rectangle can be read.
+pub fn foreground_geometry(display: &str) -> Option<(u32, [i32; 4], [i32; 4], bool)> {
+    let fg = active_window()?;
+    let monitor = display_rect(display).or(fg.window_monitor_rect)?;
+    Some((fg.pid, fg.window_rect, monitor, fg.exclusive_fullscreen))
+}
+fn rect_has_area(rect: [i32; 4]) -> bool {
+    rect[2] > rect[0] && rect[3] > rect[1]
+}
+fn choose_window_rect(dwm: Option<[i32; 4]>, raw: Option<[i32; 4]>) -> Option<[i32; 4]> {
+    match (dwm, raw) {
+        (Some(d), _) if rect_has_area(d) => Some(d),
+        (_, Some(r)) => Some(r),
+        (Some(d), None) => Some(d),
+        (None, None) => None,
+    }
+}
+fn read_window_rect(window: HWND) -> Option<[i32; 4]> {
+    let mut dwm = RECT::default();
+    // SAFETY: `dwm` is a live local of `RECT` size; a stale handle only fails the call.
+    let dwm_ok = unsafe {
+        DwmGetWindowAttribute(
             window,
             DWMWA_EXTENDED_FRAME_BOUNDS,
-            (&mut frame as *mut RECT).cast(),
+            (&mut dwm as *mut RECT).cast(),
             std::mem::size_of::<RECT>() as u32,
         )
         .is_ok()
-            || GetWindowRect(window, &mut frame).is_ok();
-        if !readable {
-            return None;
-        }
-        Some((
-            pid,
-            [frame.left, frame.top, frame.right, frame.bottom],
-            monitor,
-            exclusive_fullscreen(),
-        ))
+    };
+    let dwm_rect = dwm_ok.then_some([dwm.left, dwm.top, dwm.right, dwm.bottom]);
+    if dwm_rect.is_some_and(rect_has_area) {
+        return dwm_rect;
     }
+    let mut raw = RECT::default();
+    // SAFETY: `raw` is a live local; a stale handle only fails the call.
+    let raw_ok = unsafe { GetWindowRect(window, &mut raw).is_ok() };
+    let raw_rect = raw_ok.then_some([raw.left, raw.top, raw.right, raw.bottom]);
+    choose_window_rect(dwm_rect, raw_rect)
+}
+fn window_monitor_rect(window: HWND) -> Option<[i32; 4]> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    // SAFETY: `window` is taken by value; a stale handle yields the nearest or an invalid monitor.
+    let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+    if monitor.is_invalid() {
+        return None;
+    }
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` is a live local whose `cbSize` matches its byte size.
+    let ok = unsafe { GetMonitorInfoW(monitor, &mut info).as_bool() };
+    if !ok {
+        return None;
+    }
+    let r = info.rcMonitor;
+    Some([r.left, r.top, r.right, r.bottom])
 }
 /// Whether `window` is the Windows desktop, shell, or a shell/taskbar window.
 fn is_shell_or_desktop(window: HWND) -> bool {
@@ -661,5 +741,22 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(decide(&small_helper, false), Decision::Block);
+    }
+    #[test]
+    fn choose_window_rect_prefers_non_empty_dwm_and_falls_back_cleanly() {
+        let dwm = [10, 10, 1910, 1070];
+        let raw = [0, 0, 1920, 1080];
+        let empty = [0, 0, 0, 0];
+        // Non-empty DWM extended frame bounds win over raw GetWindowRect.
+        assert_eq!(choose_window_rect(Some(dwm), Some(raw)), Some(dwm));
+        // Empty DWM bounds fall back to non-empty GetWindowRect (e.g. uncomposed fullscreen).
+        assert_eq!(choose_window_rect(Some(empty), Some(raw)), Some(raw));
+        // Failed DWM falls back to GetWindowRect.
+        assert_eq!(choose_window_rect(None, Some(raw)), Some(raw));
+        // Zero-area transient window stays Some(empty) rather than failing open as None.
+        assert_eq!(choose_window_rect(Some(empty), Some(empty)), Some(empty));
+        assert_eq!(choose_window_rect(Some(empty), None), Some(empty));
+        // Destroyed window where both reads fail returns None.
+        assert_eq!(choose_window_rect(None, None), None);
     }
 }
