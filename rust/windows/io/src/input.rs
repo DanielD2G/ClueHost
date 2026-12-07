@@ -214,6 +214,10 @@ pub struct Injector {
     virtual_mouse_routed: std::sync::atomic::AtomicBool,
     /// This stream holds a cursor-suppression wake reference (`virtual_hid::acquire_cursor_wake`).
     cursor_wake: bool,
+    /// Keyboard input arrived since the last relative mouse move (or stream start), so Windows'
+    /// "hide pointer while typing" (`SPI_GETMOUSEVANISH`) may have hidden the OS cursor and the
+    /// next absolute mouse move should issue a one-shot zero-drift wake if the cursor is hidden.
+    vanish_wake_pending: std::cell::Cell<bool>,
     /// This stream holds a share of the virtual touchpad (`native_touchpad`).
     touchpad: bool,
     /// The touchpad's plugging was reported.
@@ -358,6 +362,7 @@ impl Injector {
             vhf_touchpad: false,
             virtual_mouse_routed: std::sync::atomic::AtomicBool::new(false),
             cursor_wake: false,
+            vanish_wake_pending: std::cell::Cell::new(true),
             touchpad: false,
             touchpad_reported: false,
             touchpad_warned: None,
@@ -603,11 +608,19 @@ impl Injector {
             }
         }
     }
+    /// Lets go of the mouse buttons, deferred left click, touches, pen and touchpad this
+    /// injector holds while keeping its held keyboard keys and controllers: used when
+    /// pointer ownership changes hands (`butterpollo_session::multiclient::Kbm`) so bumping
+    /// the mouse during shared-keyboard co-op never drops held movement keys.
+    pub fn release_mouse(&mut self) {
+        if let Err(error) = self.release_pointers_with(false) {
+            tracing::warn!(%error, "mouse release incomplete");
+        }
+    }
     /// Lets go of the keys, mouse buttons and touches this injector holds and keeps its
-    /// controllers: a guest's stream that lost the keyboard and mouse to another holder
-    /// (`butterpollo_session::multiclient::Kbm`).
+    /// controllers: used when a guest loses keyboard-and-mouse permission.
     pub fn release_keyboard_mouse(&mut self) {
-        if let Err(error) = self.release_pointers() {
+        if let Err(error) = self.release_pointers_with(true) {
             tracing::warn!(%error, "keyboard and mouse release incomplete");
         }
     }
@@ -615,11 +628,14 @@ impl Injector {
         if let Some(gamepads) = &self.gamepads {
             gamepads.release_all();
         }
-        if let Err(error) = self.release_pointers() {
+        if let Err(error) = self.release_pointers_with(true) {
             tracing::warn!(%error, "input cleanup incomplete");
         }
     }
     fn release_pointers(&mut self) -> Result<()> {
+        self.release_pointers_with(true)
+    }
+    fn release_pointers_with(&mut self, release_keys: bool) -> Result<()> {
         self.flush_and_sync();
         let mut failures: Vec<_> = std::mem::take(&mut self.pending.errors)
             .into_iter()
@@ -630,31 +646,35 @@ impl Injector {
                 failures.push(format!("{what}: {error:#}"));
             }
         };
-        self.repeat = None;
         self.scroll = [0; 2];
-        // Every deferred key is still present in `self.keys` and `HELD` and will be
-        // released in the loop below.
-        self.deferred_key_releases.clear();
-        self.key_pressed_at.clear();
-        if self.guide_hotkey.release()
-            && let Some(gamepads) = &self.gamepads
-        {
-            gamepads.set_guide_override(false);
+        if release_keys {
+            self.repeat = None;
+            // Every deferred key is still present in `self.keys` and `HELD` and will be
+            // released in the loop below.
+            self.deferred_key_releases.clear();
+            self.key_pressed_at.clear();
+            if self.guide_hotkey.release()
+                && let Some(gamepads) = &self.gamepads
+            {
+                gamepads.set_guide_override(false);
+            }
         }
         // The buttons a touch held are released below with the rest.
         self.touch_profile = Default::default();
         if self.left_release.is_some() {
             keep("deferred left button", self.release_deferred_left(true));
         }
-        for key in &self.keys {
-            keep(
-                &format!("key {key}"),
-                self.release_owned(
-                    true,
-                    *key,
-                    self.key_scan(*key, false, self.key_flags.get(key).copied().unwrap_or(0)),
-                ),
-            );
+        if release_keys {
+            for key in &self.keys {
+                keep(
+                    &format!("key {key}"),
+                    self.release_owned(
+                        true,
+                        *key,
+                        self.key_scan(*key, false, self.key_flags.get(key).copied().unwrap_or(0)),
+                    ),
+                );
+            }
         }
         for &button in &self.buttons {
             let was_virtual = self.virtual_buttons.contains(&button);
@@ -667,7 +687,7 @@ impl Injector {
         // attempting every release even if an earlier device refused it.
         keep("touch contacts", self.cancel_touches());
         keep("pen", self.cancel_pen());
-        if self.vhf_keyboard && !self.keys.is_empty() {
+        if release_keys && self.vhf_keyboard && !self.keys.is_empty() {
             let any_keyboard_held = HELD.lock().unwrap().keys().any(|(kbd, _)| *kbd);
             if !any_keyboard_held {
                 let _ = vhf_input::VHF_KEYBOARD.release_all();
@@ -680,11 +700,13 @@ impl Injector {
                 virtual_hid::TOUCHPAD.with(|pad| pad.release_all(Instant::now()));
             }
         }
-        self.keys.clear();
-        self.key_sources.clear();
+        if release_keys {
+            self.keys.clear();
+            self.key_sources.clear();
+            self.key_flags.clear();
+        }
         self.buttons.clear();
         self.virtual_buttons.clear();
-        self.key_flags.clear();
         if !failures.is_empty() {
             bail!("{}", failures.join("; "));
         }

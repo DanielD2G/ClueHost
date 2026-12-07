@@ -134,7 +134,13 @@ public final class TrackpadPointer {
     public void setLocalCursor(boolean enabled) {
         stopMomentum();
         boolean wasActive = isLocalCursor();
+        boolean enablingTouch = enabled && !touchLocalCursor;
         touchLocalCursor = enabled;
+        if (enablingTouch) {
+            // Clear any stale host-hidden state (for example from a prior mouse/automatic hide)
+            // so switching to Local cursor shows the pointer immediately until the host says otherwise.
+            hostCursorHidden = false;
+        }
         onLocalCursorModeChanged(wasActive);
     }
 

@@ -397,16 +397,19 @@ public class GameMouseInputTest {
         fingerTouch.syncMouseLocalCursor();
         assertFalse(pointer.isMouseLocalCursor());
 
-        // Touch LocalCursorView must not be hidden just because grabbedInput is false on a touch-only phone.
+        // Touch LocalCursorView must not be hidden just because grabbedInput is false or an on-screen
+        // keyboard/Desktop Controls overlay is open on a touch-only device with no system cursor.
         pointer.setLocalCursor(true);
         ReflectionHelpers.setField(game, "grabbedInput", false);
         game.touchInput.syncCursorVisibility();
         assertEquals(android.view.View.VISIBLE, cursorView.getVisibility());
 
-        // Once a real physical mouse event arrives, physicalMouseActive flips on and engages localMouseCursor.
+        // Once a real physical mouse event arrives, physicalMouseActive flips on and engages localMouseCursor,
+        // and releasing grab shows Android's system pointer so LocalCursorView hides to prevent double cursors.
         game.touchInput.notePhysicalMouseUsed();
         assertTrue(game.touchInput.physicalMouseActive());
         assertTrue(pointer.isMouseLocalCursor());
+        assertEquals(android.view.View.GONE, cursorView.getVisibility());
     }
 
     @Test

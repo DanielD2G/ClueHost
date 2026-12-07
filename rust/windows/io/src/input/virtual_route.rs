@@ -98,6 +98,15 @@ impl Injector {
             );
         }
     }
+    /// Marks the cursor as possibly hidden by Windows' "hide pointer while typing" or
+    /// `CURSOR_SUPPRESSED` when a client enables client-drawn cursor mode, and immediately
+    /// wakes it if suppressed or vanished so `Local cursor` starts visible without waiting
+    /// for relative motion.
+    pub fn note_client_cursor_enabled(&self) {
+        self.vanish_wake_pending.set(true);
+        virtual_hid::wake_suppressed_cursor_for_absolute(&self.vanish_wake_pending);
+    }
+
     /// Sends inputs as SendInput would, putting mouse input on the virtual mouse and physical
     /// keyboard events on the first-party VHF keyboard while ready, while keeping each press
     /// and release on the exact route that pressed it. Returns how many of the first inputs went out.
@@ -143,8 +152,19 @@ impl Injector {
             if self.vhf_keyboard && sent > 0 {
                 record_sendinput_keys(&inputs[..sent], &mut self.vhf_key_routes.borrow_mut());
             }
-            if sent > 0 && virtual_hid::has_mouse_move(inputs) {
-                virtual_hid::wake_suppressed_cursor_if_needed();
+            if sent > 0 {
+                self.vanish_wake_pending
+                    .set(virtual_hid::update_vanish_wake_pending(
+                        self.vanish_wake_pending.get(),
+                        &inputs[..sent],
+                    ));
+                if virtual_hid::has_absolute_mouse_move(&inputs[..sent])
+                    && !virtual_hid::has_relative_mouse_move(&inputs[..sent])
+                {
+                    virtual_hid::wake_suppressed_cursor_for_absolute(&self.vanish_wake_pending);
+                } else if virtual_hid::has_mouse_move(&inputs[..sent]) {
+                    virtual_hid::wake_suppressed_cursor_if_needed();
+                }
             }
             tracing::trace!(
                 target: "input_timing",
@@ -157,7 +177,7 @@ impl Injector {
         }
         let mut inject_with_wake = |slice: &[INPUT]| -> usize {
             let sent = (self.inject)(slice);
-            if sent > 0 && virtual_hid::has_mouse_move(slice) {
+            if sent > 0 && virtual_hid::has_relative_mouse_move(slice) {
                 virtual_hid::wake_suppressed_cursor_if_needed();
             }
             sent
@@ -185,6 +205,18 @@ impl Injector {
             apply_mouse,
             apply_key,
         );
+        if sent > 0 {
+            self.vanish_wake_pending
+                .set(virtual_hid::update_vanish_wake_pending(
+                    self.vanish_wake_pending.get(),
+                    &inputs[..sent],
+                ));
+            if virtual_hid::has_absolute_mouse_move(&inputs[..sent])
+                && !virtual_hid::has_relative_mouse_move(&inputs[..sent])
+            {
+                virtual_hid::wake_suppressed_cursor_for_absolute(&self.vanish_wake_pending);
+            }
+        }
         tracing::trace!(
             target: "input_timing",
             qpc = virtual_hid::qpc(),

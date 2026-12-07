@@ -121,8 +121,9 @@ final class GameTouchInput {
         boolean showSystem = !game.grabbedInput || game.cursorVisible || keyboardVisible;
         if (game.trackpadPointer != null) {
             // Only hide the drawn local cursor for Android's system pointer when a physical mouse
-            // is active or a keyboard overlay is open; touch-only streams never have a system cursor.
-            game.trackpadPointer.setSystemCursorVisible(keyboardVisible || (physicalMouseActive() && showSystem));
+            // is active; touch-only streams never have an Android system cursor (and Desktop Controls'
+            // touchpad drives TrackpadPointer directly in Local cursor mode).
+            game.trackpadPointer.setSystemCursorVisible(physicalMouseActive() && showSystem);
         }
         if (game.inputCaptureProvider != null && game.grabbedInput) {
             if (showSystem) {

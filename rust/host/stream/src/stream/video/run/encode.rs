@@ -236,6 +236,7 @@ pub(super) fn encode_frame(
         };
     let pointer_toggled = leave_pointer_out != *pointer_left_out;
     *pointer_left_out = leave_pointer_out;
+    s.client_cursor.clear_needs_frame();
     sync_cursor_policy(latest, capture_wake, s, runtime_config, last_cursor_policy);
     if should_skip_cursor_only_encode(
         fresh,

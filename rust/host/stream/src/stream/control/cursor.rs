@@ -41,6 +41,9 @@ pub(super) fn handle_cursor_packet(
     let offered = crate::extensions::cursor_shape_for_launch(h, &config, &s.launch);
     match s.client_cursor.on_request(payload, offered, p.cursor_owner) {
         Some(enabled) => {
+            if enabled && let Some(injector) = p.injector.as_ref() {
+                injector.note_client_cursor_enabled();
+            }
             tracing::info!(
                 client = %s.launch.client.name,
                 enabled,

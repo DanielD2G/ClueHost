@@ -474,6 +474,20 @@ pub(super) const fn should_wake_suppressed_cursor(cursor_flags: u32, mouse_prese
     (cursor_flags & CURSOR_SUPPRESSED.0) != 0 || !mouse_present
 }
 
+/// Pure decision helper for whether an absolute pointer move (e.g. Android `Local cursor`
+/// sending only `Input::Absolute`) should wake Windows' cursor: covers both `CURSOR_SUPPRESSED`
+/// / mouseless desktops and a one-shot wake after typing when Windows' "hide pointer while
+/// typing" (`SPI_GETMOUSEVANISH`) hid the cursor (`CURSOR_SHOWING == 0`).
+pub(super) const fn should_wake_cursor(
+    cursor_flags: u32,
+    mouse_present: bool,
+    vanish_wake_pending: bool,
+    mouse_vanish_enabled: bool,
+) -> bool {
+    should_wake_suppressed_cursor(cursor_flags, mouse_present)
+        || (vanish_wake_pending && mouse_vanish_enabled && (cursor_flags & CURSOR_SHOWING.0) == 0)
+}
+
 /// Whether `inputs` contains at least one mouse move (`MOUSEEVENTF_MOVE`).
 pub(super) fn has_mouse_move(inputs: &[INPUT]) -> bool {
     inputs.iter().any(|input| {
@@ -481,6 +495,53 @@ pub(super) fn has_mouse_move(inputs: &[INPUT]) -> bool {
             // SAFETY: `input.Anonymous.mi` is valid when `input.r#type == INPUT_MOUSE`.
             && unsafe { input.Anonymous.mi.dwFlags }.contains(MOUSEEVENTF_MOVE)
     })
+}
+
+/// Whether `inputs` contains at least one relative mouse move (`MOUSEEVENTF_MOVE` without
+/// `MOUSEEVENTF_ABSOLUTE`).
+pub(super) fn has_relative_mouse_move(inputs: &[INPUT]) -> bool {
+    inputs.iter().any(|input| {
+        if input.r#type != INPUT_MOUSE {
+            return false;
+        }
+        // SAFETY: `input.Anonymous.mi` is valid when `input.r#type == INPUT_MOUSE`.
+        let flags = unsafe { input.Anonymous.mi.dwFlags };
+        flags.contains(MOUSEEVENTF_MOVE) && !flags.contains(MOUSEEVENTF_ABSOLUTE)
+    })
+}
+
+/// Whether `inputs` contains at least one absolute mouse move
+/// (`MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE`).
+pub(super) fn has_absolute_mouse_move(inputs: &[INPUT]) -> bool {
+    inputs.iter().any(|input| {
+        if input.r#type != INPUT_MOUSE {
+            return false;
+        }
+        // SAFETY: `input.Anonymous.mi` is valid when `input.r#type == INPUT_MOUSE`.
+        let flags = unsafe { input.Anonymous.mi.dwFlags };
+        flags.contains(MOUSEEVENTF_MOVE) && flags.contains(MOUSEEVENTF_ABSOLUTE)
+    })
+}
+
+/// Tracks whether keyboard input may have triggered Windows' `SPI_GETMOUSEVANISH` cursor hide
+/// since the last relative mouse move (which clears vanish natively).
+pub(super) fn update_vanish_wake_pending(mut pending: bool, inputs: &[INPUT]) -> bool {
+    for input in inputs {
+        if input.r#type == INPUT_KEYBOARD {
+            // SAFETY: `input.Anonymous.ki` is valid when `input.r#type == INPUT_KEYBOARD`.
+            let flags = unsafe { input.Anonymous.ki.dwFlags };
+            if !flags.contains(KEYEVENTF_KEYUP) {
+                pending = true;
+            }
+        } else if input.r#type == INPUT_MOUSE {
+            // SAFETY: `input.Anonymous.mi` is valid when `input.r#type == INPUT_MOUSE`.
+            let flags = unsafe { input.Anonymous.mi.dwFlags };
+            if flags.contains(MOUSEEVENTF_MOVE) && !flags.contains(MOUSEEVENTF_ABSOLUTE) {
+                pending = false;
+            }
+        }
+    }
+    pending
 }
 
 pub(super) fn acquire_cursor_wake() {
@@ -584,6 +645,106 @@ fn enable_mouse_keys_fallback() {
             .is_ok()
         },
     );
+}
+
+fn query_mouse_vanish_enabled() -> bool {
+    let mut vanish: i32 = 0;
+    // SAFETY: `vanish` is a live `BOOL`-sized out-parameter for `SPI_GETMOUSEVANISH`.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETMOUSEVANISH,
+            0,
+            Some((&mut vanish as *mut i32).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_ok()
+        && vanish != 0
+}
+
+fn send_zero_drift_relative_wake() {
+    let inputs = [
+        INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 1,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: -1,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+    ];
+    // SAFETY: `inputs` is a valid two-element `INPUT` slice matching `size_of::<INPUT>()`.
+    let _ = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+}
+
+/// Wakes Windows' suppressed or mouse-vanished cursor on absolute pointer moves (`Op::Absolute`
+/// via VHF/USB-IP or `SendInput(MOUSEEVENTF_ABSOLUTE)`). Relative mouse moves clear both
+/// `CURSOR_SUPPRESSED` and `SPI_GETMOUSEVANISH` natively, whereas absolute pointer reports do
+/// not, leaving client-drawn cursors (`Local cursor`) hidden after typing or display changes.
+pub(super) fn wake_suppressed_cursor_for_absolute(vanish_pending: &std::cell::Cell<bool>) {
+    if cfg!(test) {
+        return;
+    }
+    let vanish_now = vanish_pending.replace(false);
+    if !vanish_now {
+        let now_ms = WAKE_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1;
+        let prev = LAST_CURSOR_WAKE_MS.load(Ordering::Relaxed);
+        if now_ms.saturating_sub(prev) < CURSOR_WAKE_INTERVAL_MS
+            || LAST_CURSOR_WAKE_MS
+                .compare_exchange(prev, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+                .is_err()
+        {
+            return;
+        }
+    }
+    let mut ci = CURSORINFO {
+        cbSize: size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `ci` is a live `CURSORINFO` buffer with `cbSize` initialized.
+    let cursor_flags = if unsafe { GetCursorInfo(&mut ci) }.is_ok() {
+        ci.flags.0
+    } else {
+        0
+    };
+    // SAFETY: GetSystemMetrics takes a metric constant and borrows nothing.
+    let mouse_present = unsafe { GetSystemMetrics(SM_MOUSEPRESENT) != 0 };
+    let suppressed = should_wake_suppressed_cursor(cursor_flags, mouse_present);
+    let vanish_enabled =
+        vanish_now && (cursor_flags & CURSOR_SHOWING.0) == 0 && query_mouse_vanish_enabled();
+    if !should_wake_cursor(cursor_flags, mouse_present, vanish_now, vanish_enabled) {
+        if !suppressed {
+            restore_mouse_keys_if_saved();
+        }
+        return;
+    }
+    if !super::vhf_input::VHF_MOUSE.wake_cursor()
+        && (!MOUSE.ready() || MOUSE.with(HidMouse::wake_cursor).is_none())
+    {
+        if suppressed {
+            enable_mouse_keys_fallback();
+        } else {
+            send_zero_drift_relative_wake();
+        }
+    }
 }
 
 /// Wakes Windows' suppressed hardware/software cursor when mouse moves fall back to
@@ -896,6 +1057,62 @@ mod tests {
         assert!(has_mouse_move(&move_only));
         assert!(!has_mouse_move(&click_only));
         assert!(!has_mouse_move(&[]));
+        assert!(has_relative_mouse_move(&move_only));
+        assert!(!has_absolute_mouse_move(&move_only));
+
+        let abs_move = [INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 32768,
+                    dy: 32768,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }];
+        let key_down = [INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0x41),
+                    wScan: 0x1E,
+                    dwFlags: KEYBD_EVENT_FLAGS(0),
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }];
+        let key_up = [INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0x41),
+                    wScan: 0x1E,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }];
+        assert!(has_absolute_mouse_move(&abs_move));
+        assert!(!has_relative_mouse_move(&abs_move));
+
+        // Vanish wake only fires when a cursor is hidden (`CURSOR_SHOWING == 0`), vanish is
+        // pending after typing, and Windows' SPI_GETMOUSEVANISH is enabled.
+        assert!(!should_wake_cursor(CURSOR_SHOWING.0, true, true, true));
+        assert!(!should_wake_cursor(0, true, false, true));
+        assert!(!should_wake_cursor(0, true, true, false));
+        assert!(should_wake_cursor(0, true, true, true));
+        assert!(should_wake_cursor(CURSOR_SUPPRESSED.0, true, false, false));
+
+        // Key-down arms vanish wake; key-up and absolute moves preserve it; relative moves clear it.
+        assert!(update_vanish_wake_pending(false, &key_down));
+        assert!(!update_vanish_wake_pending(false, &key_up));
+        assert!(update_vanish_wake_pending(true, &abs_move));
+        assert!(!update_vanish_wake_pending(true, &move_only));
     }
 
     #[test]

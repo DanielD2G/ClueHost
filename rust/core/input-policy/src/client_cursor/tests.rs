@@ -1538,3 +1538,31 @@ fn cursor_suppressed_does_not_report_composited_cursor() {
     assert!(woken.visible);
     assert!(!woken.composited);
 }
+
+#[test]
+fn cursor_session_toggle_requests_immediate_frame_pass() {
+    let cursor = ClientCursor::default();
+    assert!(!cursor.needs_frame());
+    // Disabling an inactive session does not force a frame.
+    assert_eq!(cursor.on_request(&request(false, 96), true, 1), Some(false));
+    assert!(!cursor.needs_frame());
+
+    // Enabling marks `needs_frame`, cleared once the video loop notes a frame.
+    assert_eq!(cursor.on_request(&request(true, 96), true, 1), Some(true));
+    assert!(cursor.needs_frame());
+    let arrow = solid(4, 4, [10, 20, 30, 255]);
+    assert!(cursor.note(Some(pointer(&arrow, 4, 4)), "D1"));
+    assert!(!cursor.needs_frame());
+
+    // Disabling an active session also marks `needs_frame` so the OS cursor returns to video.
+    assert_eq!(cursor.on_request(&request(false, 96), true, 1), Some(false));
+    assert!(cursor.needs_frame());
+    cursor.clear_needs_frame();
+    assert!(!cursor.needs_frame());
+
+    // Ending an active owner's session marks `needs_frame` too.
+    assert_eq!(cursor.on_request(&request(true, 96), true, 7), Some(true));
+    cursor.clear_needs_frame();
+    cursor.end(7);
+    assert!(cursor.needs_frame());
+}

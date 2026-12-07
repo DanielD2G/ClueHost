@@ -178,6 +178,9 @@ pub struct ClientCursor {
     dirty: AtomicBool,
     /// Whether a cursor position update (0x5542) waits to be sent, read without the lock.
     pos_dirty: AtomicBool,
+    /// Whether an enable/disable transition still needs one video-loop pass so static desktops
+    /// immediately remove or restore the OS pointer and emit the initial cursor shape/position.
+    needs_frame: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -353,13 +356,18 @@ impl ClientCursor {
         let request =
             CursorShapeRequest::decode(payload).filter(|request| offered || !request.enabled)?;
         let mut state = self.state.lock().unwrap();
+        let was_active = state.session.is_some();
         if request.enabled {
             state.session = Some(Session::new(owner, &request));
             self.pos_dirty.store(false, Ordering::Release);
+            self.needs_frame.store(true, Ordering::Release);
         } else if state.session.as_ref().is_some_and(|s| s.owner == owner) {
             state.session = None;
             self.dirty.store(false, Ordering::Release);
             self.pos_dirty.store(false, Ordering::Release);
+            if was_active {
+                self.needs_frame.store(true, Ordering::Release);
+            }
         }
         self.active
             .store(state.session.is_some(), Ordering::Release);
@@ -380,12 +388,23 @@ impl ClientCursor {
             self.state_session.store(false, Ordering::Release);
             self.dirty.store(false, Ordering::Release);
             self.pos_dirty.store(false, Ordering::Release);
+            self.needs_frame.store(true, Ordering::Release);
         }
     }
 
     /// Whether the stream leaves the pointer out of the video.
     pub fn active(&self) -> bool {
         self.active.load(Ordering::Acquire)
+    }
+
+    /// Whether a cursor session toggle still needs one video-loop pass on a static desktop.
+    pub fn needs_frame(&self) -> bool {
+        self.needs_frame.load(Ordering::Acquire)
+    }
+
+    /// Marks the pending toggle pass observed by the video loop.
+    pub fn clear_needs_frame(&self) {
+        self.needs_frame.store(false, Ordering::Release);
     }
 
     /// Whether the session asked for cursor state: the control loop then reads Windows' cursor
@@ -430,6 +449,7 @@ impl ClientCursor {
         captured_at: Option<Instant>,
     ) -> bool {
         let mut state = self.state.lock().unwrap();
+        self.needs_frame.store(false, Ordering::Release);
         let Some(session) = state.session.as_mut() else {
             return false;
         };
@@ -529,6 +549,7 @@ impl ClientCursor {
     /// session's next state goes out both ways, with its clip mapped onto the new display.
     pub fn follow_output(&self, output: &str) -> bool {
         let mut state = self.state.lock().unwrap();
+        self.needs_frame.store(false, Ordering::Release);
         let Some(session) = state.session.as_mut() else {
             return false;
         };

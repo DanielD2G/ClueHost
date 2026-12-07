@@ -158,6 +158,7 @@ pub(super) fn check_admission(
     let recovering = menu.dirty
         || s.idr.load(Ordering::Acquire)
         || s.dvr.keyframe_pending()
+        || s.client_cursor.needs_frame()
         || s.invalidation.lock().unwrap().is_some();
     // A still resend spends a claim's credit, so under arrival
     // pacing it waits as a claim would: on its slot grid a late
