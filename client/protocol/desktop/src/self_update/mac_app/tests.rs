@@ -56,7 +56,7 @@ fn the_update_is_the_disk_image_the_release_publishes() {
     assert!(image.contains(&format!("/ \"{IMAGE_APP}\"")), "the bundle in the disk image");
     // A Homebrew install updates itself too, so its cask has to say so.
     let cask = include_str!("../../../../../packaging/homebrew/Casks/nightjar.rb.in");
-    assert!(cask.contains("\n  auto_updates true\n") && cask.contains(&asset("#{version}")));
+    assert!(cask.lines().any(|line| line == "  auto_updates true") && cask.contains(&asset("#{version}")));
 }
 
 /// A stand-in for a bundle: a folder that says which one it is.
