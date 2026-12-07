@@ -447,7 +447,7 @@ fn sync_with(h: &Shared, automatic: bool) -> Result<Value> {
         let read = discovery
             .sources
             .iter()
-            .filter(|status| !matches!(status.state, "error" | "disabled"))
+            .filter(|status| !matches!(status.state, "error" | "disabled") && !status.signed_out)
             .map(|status| status.source)
             .collect();
         (discovery.games, read)

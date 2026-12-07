@@ -24,7 +24,8 @@ pub struct SourceStatus {
     pub state: &'static str,
     pub errors: Vec<String>,
     /// Windows named no signed-in user, so the source's games were not read (Microsoft Store
-    /// and Xbox at the sign-in screen): [`Discovery::skipped`], not "not installed".
+    /// and Xbox, or per-user Epic Games Launcher at the sign-in screen): [`Discovery::skipped`],
+    /// not "not installed".
     #[serde(skip)]
     pub signed_out: bool,
 }
@@ -600,7 +601,13 @@ pub fn discover(settings: &library::Settings) -> Discovery {
         let mut signed_out = false;
         let available = match source {
             Source::Steam => launchers::scan_steam(&mut games, &mut errors),
-            Source::Epic => launchers::scan_epic(&program_data, &mut games, &mut errors),
+            Source::Epic => launchers::scan_epic(
+                &installs,
+                &program_data,
+                &mut games,
+                &mut errors,
+                &mut signed_out,
+            ),
             Source::Battlenet => launchers::scan_battlenet(
                 &installs,
                 &program_folders,

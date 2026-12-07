@@ -32,6 +32,270 @@ fn epic_manifest_uses_identifiers_and_preserves_unicode_nondefault_installations
 }
 
 #[test]
+fn epic_v2_installations_jsonl_parses_games_and_resolves_names() {
+    let jsonl = [
+        json!({
+            "version": 1,
+            "writtenAt": "2026-11-14T16:25:27Z",
+            "entries": 0,
+        })
+        .to_string(),
+        String::new(),
+        json!({
+            "installationId": "75E63BE729F16907B92C8CB1FAAB3329",
+            "complete": true,
+            "dir": r"C:\Users\Alice\Epic Games\ManifoldGarden",
+            "platform": "Windows",
+            "namespace": "015763e579d4479cb1ef7780bf91804f",
+            "itemId": "0914d46a6eba49a2aa18887b512dce6a",
+            "artifactId": "Lorikeet",
+            "version": "1.1.0.15817",
+            "tags": [""],
+            "launchCommand": "",
+            "launchExecutable": "ManifoldGarden.exe",
+            "writtenAt": "2026-11-14T16:27:16Z",
+        })
+        .to_string(),
+        json!({
+            "installationId": "A1B2C3D4",
+            "complete": true,
+            "dir": r"E:\Jeux\Étoile",
+            "platform": "windows",
+            "namespace": "namespace-1",
+            "itemId": "item-2",
+            "artifactId": "Orion",
+            "displayName": "  Étoile  ",
+            "launchExecutable": "Game/Binaries/Game.exe",
+        })
+        .to_string(),
+        json!({
+            "installationId": "E5F60708",
+            "complete": true,
+            "dir": r"D:\Games\UnknownFolder",
+            "namespace": "ns-3",
+            "itemId": "item-3",
+            "artifactId": "FallbackArtifact",
+            "launchExecutable": "Bin/App.exe",
+        })
+        .to_string(),
+    ]
+    .join("\n");
+
+    let mut payload = String::from('\u{feff}');
+    payload.push_str(&jsonl);
+
+    let games = epic_v2(payload.as_bytes(), |folder| {
+        if folder == Path::new(r"C:\Users\Alice\Epic Games\ManifoldGarden") {
+            "  Manifold Garden  ".into()
+        } else if folder == Path::new(r"E:\Jeux\Étoile") {
+            "Resolver Should Not Win".into()
+        } else {
+            "   ".into()
+        }
+    })
+    .unwrap();
+
+    assert_eq!(games.len(), 3);
+    assert_eq!(games[0].source, Source::Epic);
+    assert_eq!(
+        games[0].id,
+        "015763e579d4479cb1ef7780bf91804f:0914d46a6eba49a2aa18887b512dce6a:Lorikeet"
+    );
+    assert_eq!(games[0].name, "Manifold Garden");
+    assert_eq!(
+        games[0].install_dir,
+        r"C:\Users\Alice\Epic Games\ManifoldGarden"
+    );
+    assert_eq!(
+        games[0].launch.as_ref().unwrap().command(),
+        "com.epicgames.launcher://apps/015763e579d4479cb1ef7780bf91804f%3A0914d46a6eba49a2aa18887b512dce6a%3ALorikeet?action=launch&silent=true"
+    );
+
+    assert_eq!(games[1].name, "Étoile");
+    assert_eq!(games[1].id, "namespace-1:item-2:Orion");
+    assert_eq!(games[1].install_dir, r"E:\Jeux\Étoile");
+    assert_eq!(
+        games[1].launch.as_ref().unwrap().command(),
+        "com.epicgames.launcher://apps/namespace-1%3Aitem-2%3AOrion?action=launch&silent=true"
+    );
+
+    assert_eq!(games[2].name, "FallbackArtifact");
+    assert_eq!(games[2].id, "ns-3:item-3:FallbackArtifact");
+}
+
+#[test]
+fn epic_v2_skips_non_launchable_entries_and_applies_journal_updates() {
+    let jsonl = [
+        json!({"version": 1, "writtenAt": "2026-11-14T16:25:27Z", "entries": 0}),
+        json!({
+            "installationId": "INCOMPLETE",
+            "complete": false,
+            "dir": r"D:\Games\Downloading",
+            "platform": "Windows",
+            "namespace": "ns-inc",
+            "itemId": "it-inc",
+            "artifactId": "Downloading",
+            "launchExecutable": "Game.exe",
+        }),
+        json!({
+            "installationId": "DLC-EMPTY-EXE",
+            "complete": true,
+            "dir": r"D:\Games\Dlc",
+            "platform": "Windows",
+            "namespace": "ns-dlc",
+            "itemId": "it-dlc",
+            "artifactId": "DlcPack",
+            "launchExecutable": "",
+        }),
+        json!({
+            "installationId": "DLC-NO-EXE",
+            "complete": true,
+            "dir": r"D:\Games\DlcTwo",
+            "platform": "Windows",
+            "namespace": "ns-dlc2",
+            "itemId": "it-dlc2",
+            "artifactId": "DlcPackTwo",
+        }),
+        json!({
+            "installationId": "MAC-GAME",
+            "complete": true,
+            "dir": r"D:\Games\MacGame",
+            "platform": "Mac",
+            "namespace": "ns-mac",
+            "itemId": "it-mac",
+            "artifactId": "MacOnly",
+            "launchExecutable": "Game.app",
+        }),
+        json!({
+            "installationId": "REMOVED-GAME",
+            "complete": true,
+            "removed": true,
+            "dir": r"D:\Games\Removed",
+            "platform": "Windows",
+            "namespace": "ns-rem",
+            "itemId": "it-rem",
+            "artifactId": "Removed",
+            "launchExecutable": "Game.exe",
+        }),
+        json!({
+            "installationId": "UNINSTALLED-GAME",
+            "complete": true,
+            "uninstalled": true,
+            "dir": r"D:\Games\Uninstalled",
+            "platform": "Windows",
+            "namespace": "ns-un",
+            "itemId": "it-un",
+            "artifactId": "Uninstalled",
+            "launchExecutable": "Game.exe",
+        }),
+        json!({
+            "installationId": "UPDATED-ID",
+            "complete": true,
+            "dir": r"D:\Games\OldAlpha",
+            "platform": "Windows",
+            "namespace": "ns-a",
+            "itemId": "it-a",
+            "artifactId": "Alpha",
+            "launchExecutable": "Alpha.exe",
+        }),
+        json!({
+            "installationId": "SUPERSEDED-ID",
+            "complete": true,
+            "dir": r"D:\Games\Beta",
+            "platform": "Windows",
+            "namespace": "ns-b",
+            "itemId": "it-b",
+            "artifactId": "Beta",
+            "launchExecutable": "Beta.exe",
+        }),
+        // Later journal record updates UPDATED-ID in place.
+        json!({
+            "installationId": "updated-id",
+            "complete": true,
+            "dir": r"E:\Games\NewAlpha",
+            "platform": "Windows",
+            "namespace": "ns-a",
+            "itemId": "it-a",
+            "artifactId": "Alpha",
+            "title": "Alpha Updated",
+            "launchExecutable": "Bin/Alpha.exe",
+        }),
+        // Later journal record marks SUPERSEDED-ID incomplete.
+        json!({
+            "installationId": "SUPERSEDED-ID",
+            "complete": false,
+            "dir": r"D:\Games\Beta",
+            "platform": "Windows",
+            "namespace": "ns-b",
+            "itemId": "it-b",
+            "artifactId": "Beta",
+            "launchExecutable": "Beta.exe",
+        }),
+    ]
+    .into_iter()
+    .map(|value| value.to_string())
+    .collect::<Vec<_>>()
+    .join("\n");
+
+    let games = epic_v2(jsonl.as_bytes(), |folder| {
+        folder
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    })
+    .unwrap();
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].id, "ns-a:it-a:Alpha");
+    assert_eq!(games[0].name, "Alpha Updated");
+    assert_eq!(games[0].install_dir, r"E:\Games\NewAlpha");
+}
+
+#[test]
+fn epic_v2_rejects_malformed_json_and_unsafe_paths() {
+    let valid_header = r#"{"version": 1, "writtenAt": "2026-11-14T16:25:27Z", "entries": 0}"#;
+    let malformed = format!("{valid_header}\n{{broken");
+    assert!(epic_v2(malformed.as_bytes(), |_| "Game".into()).is_err());
+    assert!(epic_v2(&[0xff, 0xfe], |_| "Game".into()).is_err());
+    assert!(epic_v2(b"123", |_| "Game".into()).is_err());
+
+    for bad_exe in [
+        r"..\evil.exe",
+        "../evil.exe",
+        r"C:\Windows\System32\cmd.exe",
+    ] {
+        let record = json!({
+            "installationId": "EVIL",
+            "complete": true,
+            "dir": r"D:\Games\ManifoldGarden",
+            "platform": "Windows",
+            "namespace": "ns-1",
+            "itemId": "it-1",
+            "artifactId": "Lorikeet",
+            "launchExecutable": bad_exe,
+        })
+        .to_string();
+        assert!(
+            epic_v2(record.as_bytes(), |_| "Game".into()).is_err(),
+            "{bad_exe}"
+        );
+    }
+
+    let bad_id = json!({
+        "installationId": "BADID",
+        "complete": true,
+        "dir": r"D:\Games\ManifoldGarden",
+        "platform": "Windows",
+        "namespace": "ns-1",
+        "itemId": "it-1",
+        "artifactId": "bad&parameter",
+        "launchExecutable": "Game.exe",
+    })
+    .to_string();
+    assert!(epic_v2(bad_id.as_bytes(), |_| "Game".into()).is_err());
+}
+
+#[test]
 fn ea_content_ids_are_read_from_xml_and_escaped_for_the_launcher() {
     let game = ea(EA_XML, Path::new(r"F:\Игры\EA"), "Mass Effect").unwrap();
     assert_eq!(game.id, "OFB-EAST:109552316");

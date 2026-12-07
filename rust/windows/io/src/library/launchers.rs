@@ -7,7 +7,7 @@ use crate::steam::registry_string;
 use anyhow::Context;
 use butterpollo_session::library::{self, Game, Launch, Source};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -155,16 +155,99 @@ pub(super) fn scan_steam(games: &mut Vec<Game>, errors: &mut Vec<String>) -> boo
     !roots.is_empty()
 }
 
-pub(super) fn scan_epic(
-    program_data: &Path,
+/// Message reported when Epic Games Launcher is installed without legacy `ProgramData` manifests
+/// and the Windows service runs at the sign-in screen without a signed-in user.
+const EPIC_SIGNED_OUT: &str = "Epic Games: no user is signed in on this PC, so per-user \
+    Epic Games Launcher installations cannot be read; their games keep the state the last \
+    scan found";
+
+/// The signed-in user's Epic Games Launcher 0.129+ (`eglv2`) data folder, under their local
+/// application data. Falls back to this process's `LOCALAPPDATA` only when not running as SYSTEM
+/// (so the service never probes `systemprofile` when no user is signed in).
+fn epic_v2_local_appdata() -> Option<PathBuf> {
+    crate::process::user_environment()
+        .ok()
+        .and_then(|user| user.get("LOCALAPPDATA").map(PathBuf::from))
+        .or_else(|| {
+            if crate::process::is_system() {
+                None
+            } else {
+                std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            }
+        })
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(|local| local.join("com.epicgames.eglv2"))
+}
+
+fn finalize_epic_game(mut game: Game, covers: &HashMap<String, String>, can_launch: bool) -> Game {
+    if !can_launch {
+        game.unavailable_reason =
+            Some("Install or repair Epic Games Launcher to launch this game.".into());
+    }
+    game.cover_url = library::epic_cover_key(&game.id).and_then(|key| covers.get(&key).cloned());
+    game
+}
+
+/// Scans candidate `eglv2` data folders for `installations.jsonl` and merges discovered Epic
+/// games without duplicating entries already found from legacy `.item` manifests. Returns whether
+/// any `installations.jsonl` file was found (including one that failed to read or parse).
+pub(super) fn scan_epic_v2_folders(
+    candidates: impl IntoIterator<Item = PathBuf>,
+    installs: &[Installed],
+    covers: &HashMap<String, String>,
+    can_launch: bool,
     games: &mut Vec<Game>,
     errors: &mut Vec<String>,
 ) -> bool {
+    let mut found_v2 = false;
+    for dir in unique_folders(candidates) {
+        if dir.as_os_str().is_empty() || !super::on_this_pc(&dir) {
+            continue;
+        }
+        let manifest = dir.join("installations.jsonl");
+        match std::fs::metadata(&manifest) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                found_v2 = true;
+                errors.push(format!("Reading {}: {error}", manifest.display()));
+                continue;
+            }
+        }
+        found_v2 = true;
+        let parsed = bytes(&manifest)
+            .and_then(|data| library::epic_v2(&data, |folder| display_name(installs, folder)))
+            .with_context(|| manifest.display().to_string());
+        let found = match parsed {
+            Ok(found) => found,
+            Err(error) => {
+                errors.push(format!("{error:#}"));
+                continue;
+            }
+        };
+        for game in found {
+            if games.iter().any(|existing| {
+                existing.source == Source::Epic && existing.id.eq_ignore_ascii_case(&game.id)
+            }) {
+                continue;
+            }
+            let game = finalize_epic_game(game, covers, can_launch);
+            add(Ok(Some(game)), games, errors);
+        }
+    }
+    found_v2
+}
+
+pub(super) fn scan_epic(
+    installs: &[Installed],
+    program_data: &Path,
+    games: &mut Vec<Game>,
+    errors: &mut Vec<String>,
+    signed_out: &mut bool,
+) -> bool {
     let folder = program_data.join(r"Epic\EpicGamesLauncher\Data\Manifests");
     let can_launch = protocol("com.epicgames.launcher");
-    if !super::on_this_pc(&folder) {
-        return can_launch;
-    }
     // The launcher's box art, from its catalog cache. Covers are a nicety: a cache
     // that cannot be read leaves the games without, and the scan is not incomplete.
     let catalog = program_data.join(r"Epic\EpicGamesLauncher\Data\Catalog\catcache.bin");
@@ -178,29 +261,40 @@ pub(super) fn scan_epic(
     } else {
         Default::default()
     };
-    for path in files(&folder, errors)
+    let mut found_legacy_item = false;
+    if super::on_this_pc(&folder) {
+        for path in files(&folder, errors)
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "item"))
+        {
+            found_legacy_item = true;
+            let result = bytes(&path)
+                .and_then(|data| library::epic(&data))
+                .with_context(|| path.display().to_string())
+                .map(|game| game.map(|game| finalize_epic_game(game, &covers, can_launch)));
+            add(result, games, errors);
+        }
+    }
+    let mut v2_candidates: Vec<PathBuf> = locations(r"SOFTWARE\Epic Games\EpicGamesLauncher")
         .into_iter()
-        .filter(|path| path.extension().is_some_and(|ext| ext == "item"))
+        .filter_map(|(root, key)| registry_string(root, &key, "AppDataPath"))
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+        .collect();
+    if let Some(local) = epic_v2_local_appdata() {
+        v2_candidates.push(local);
+    }
+    let found_v2 =
+        scan_epic_v2_folders(v2_candidates, installs, &covers, can_launch, games, errors);
+    if !found_legacy_item
+        && !found_v2
+        && can_launch
+        && crate::process::is_system()
+        && !crate::process::user_signed_in()
     {
-        let result = bytes(&path)
-            .and_then(|data| library::epic(&data))
-            .with_context(|| path.display().to_string());
-        add(
-            result.map(|game| {
-                game.map(|mut game| {
-                    if !can_launch {
-                        game.unavailable_reason = Some(
-                            "Install or repair Epic Games Launcher to launch this game.".into(),
-                        );
-                    }
-                    game.cover_url =
-                        library::epic_cover_key(&game.id).and_then(|key| covers.get(&key).cloned());
-                    game
-                })
-            }),
-            games,
-            errors,
-        );
+        *signed_out = true;
+        errors.push(EPIC_SIGNED_OUT.into());
+        return false;
     }
     can_launch
 }

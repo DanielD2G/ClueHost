@@ -794,3 +794,102 @@ fn fs_path_prefixes_long_paths_and_leaves_dot_segments_unchanged() {
     ));
     assert_eq!(fs_path(&long_with_curdir).as_ref(), long_with_curdir);
 }
+
+#[test]
+fn epic_v2_folder_scan_deduplicates_legacy_attaches_covers_and_reports_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let legacy_dir = temp.path().join("LegacyGame");
+    let v2_dir = temp.path().join("ManifoldGarden");
+    let eglv2_dir = temp.path().join("com.epicgames.eglv2");
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    std::fs::create_dir_all(&v2_dir).unwrap();
+    std::fs::create_dir_all(&eglv2_dir).unwrap();
+
+    let jsonl = [
+        serde_json::json!({"version": 1, "writtenAt": "2026-11-14T16:25:27Z", "entries": 0}),
+        serde_json::json!({
+            "installationId": "LEGACY-DUP",
+            "complete": true,
+            "dir": legacy_dir,
+            "platform": "Windows",
+            "namespace": "ns-legacy",
+            "itemId": "it-legacy",
+            "artifactId": "orion",
+            "launchExecutable": "Legacy.exe",
+        }),
+        serde_json::json!({
+            "installationId": "75E63BE729F16907B92C8CB1FAAB3329",
+            "complete": true,
+            "dir": v2_dir,
+            "platform": "Windows",
+            "namespace": "015763e579d4479cb1ef7780bf91804f",
+            "itemId": "0914d46a6eba49a2aa18887b512dce6a",
+            "artifactId": "Lorikeet",
+            "launchExecutable": "ManifoldGarden.exe",
+        }),
+    ]
+    .into_iter()
+    .map(|value| value.to_string())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let manifest = eglv2_dir.join("installations.jsonl");
+    std::fs::write(&manifest, jsonl).unwrap();
+
+    let installs = [registry::Installed {
+        key: "ManifoldGarden".into(),
+        name: "Manifold Garden".into(),
+        publisher: "Epic Games".into(),
+        folder: v2_dir.clone(),
+        uninstall: String::new(),
+    }];
+    let covers = std::collections::HashMap::from([(
+        "015763e579d4479cb1ef7780bf91804f:0914d46a6eba49a2aa18887b512dce6a".to_owned(),
+        "https://cdn1.epicgames.com/manifold.jpg".to_owned(),
+    )]);
+    let mut games = vec![Game::new(
+        Source::Epic,
+        "ns-legacy:it-legacy:Orion".into(),
+        "Legacy Orion".into(),
+        &legacy_dir,
+        None,
+    )];
+    let mut errors = vec![];
+
+    let found = launchers::scan_epic_v2_folders(
+        [eglv2_dir.clone(), eglv2_dir.clone()],
+        &installs,
+        &covers,
+        false,
+        &mut games,
+        &mut errors,
+    );
+    assert!(found);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(games.len(), 2);
+    assert_eq!(games[0].name, "Legacy Orion");
+    assert_eq!(games[1].name, "Manifold Garden");
+    assert_eq!(
+        games[1].id,
+        "015763e579d4479cb1ef7780bf91804f:0914d46a6eba49a2aa18887b512dce6a:Lorikeet"
+    );
+    assert_eq!(
+        games[1].cover_url.as_deref(),
+        Some("https://cdn1.epicgames.com/manifold.jpg")
+    );
+    assert!(games[1].unavailable_reason.is_some());
+
+    // Malformed installations.jsonl reports a contextual error.
+    std::fs::write(&manifest, "{broken").unwrap();
+    errors.clear();
+    let found = launchers::scan_epic_v2_folders(
+        [eglv2_dir],
+        &installs,
+        &covers,
+        true,
+        &mut games,
+        &mut errors,
+    );
+    assert!(found);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("installations.jsonl"), "{errors:?}");
+}

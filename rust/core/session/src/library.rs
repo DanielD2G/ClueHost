@@ -22,7 +22,9 @@ pub use rom::{
     clean_rom_artwork_query, clean_rom_title, format_args, matches_extension, normalize_extension,
     parse_rom_profiles, quote_win_arg, rom_game, rom_game_id, valid_profile_path,
 };
-pub use stores::{ea, ea_link2ea, epic, epic_cover_key, epic_covers, gog, gog_registry, ubisoft};
+pub use stores::{
+    ea, ea_link2ea, epic, epic_cover_key, epic_covers, epic_v2, gog, gog_registry, ubisoft,
+};
 pub use sync::{
     AppIndex, DISMISSED, MANAGED, SYNC_OWNER_VERSION, SYNCED_BY, Stamped, SyncChange, chosen,
     dismissal_keys, dismissed_key, hand_over, managed_key, playnite_dismissed_key, reconcile,
