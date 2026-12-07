@@ -36,6 +36,8 @@ pub enum Answer {
 pub fn platform() -> Platform {
     if cfg!(target_os = "macos") {
         Platform::MacOs
+    } else if cfg!(target_os = "ios") {
+        Platform::Ios
     } else if cfg!(target_os = "linux") {
         Platform::Linux
     } else {
@@ -127,20 +129,23 @@ impl Streaming {
             screen_height: screen.1,
         };
         // MetalFX is offered where its probe passed and nothing but the stream's size held it back.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         let metalfx = metalfx_supported()
             && !self.upscale_failed
             && self
                 .metalfx_blocked
                 .is_none_or(|why| why == "no upscale needed");
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let metalfx = false;
         let bytes = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         let device = DeviceFacts {
             platform: platform(),
-            constrained: crate::handheld::gamescope(),
+            constrained: crate::handheld::gamescope() || cfg!(target_os = "ios"),
             metalfx,
-            upscaler: active_upscaler(self.settings.upscaling, cfg!(target_os = "macos")),
+            upscaler: active_upscaler(
+                self.settings.upscaling,
+                cfg!(any(target_os = "macos", target_os = "ios")),
+            ),
             receive_buffer: self
                 .doctor
                 .receive_buffer

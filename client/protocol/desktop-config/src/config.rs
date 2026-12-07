@@ -349,9 +349,59 @@ pub struct Settings {
     /// Desktop-only: disable controller navigation of the launcher UI while preserving full
     /// in-stream gamepad passthrough. Off by default.
     pub disable_ui_gamepad: bool,
-    /// Desktop-only: show a draggable translucent ruby button inside the stream window to open
-    /// the Control Center on click. Auto-hides in Captured mouse mode or when unfocused.
+    /// Show a draggable translucent ruby button inside the stream window to open the Control
+    /// Center on tap or click. Defaults on on iOS; auto-hides in desktop Captured mouse mode.
     pub floating_stream_button: bool,
+    /// Mobile / touchscreen stream input mode (Android's `touch_mode`).
+    pub touch_mode: nightjar_policy::touch_modes::TouchMode,
+    /// Action for a 3-finger quick tap during a stream (Android's `list_three_finger_tap`).
+    pub three_finger_tap: nightjar_policy::touch_modes::FingerTapAction,
+    /// Action for a 4-finger quick tap during a stream (Android's `list_four_finger_tap`).
+    pub four_finger_tap: nightjar_policy::touch_modes::FingerTapAction,
+    /// Allow two-finger pinch to zoom and pan the stream picture (Android's `checkbox_pinch_to_zoom`).
+    pub pinch_to_zoom: bool,
+    /// Show the virtual on-screen touch gamepad during a stream (Android's `checkbox_show_onscreen_controls`).
+    pub show_onscreen_controls: bool,
+    /// Automatically hide on-screen controls while a physical gamepad is connected.
+    pub osc_auto_hide: bool,
+    /// Show only L3 and R3 touch buttons (for mobile grips lacking clickable sticks).
+    pub osc_only_l3_r3: bool,
+    /// On-screen controller opacity in percent (10 to 100).
+    pub osc_opacity: u32,
+    /// Global on-screen controller scale in percent (60 to 160).
+    pub osc_scale: u32,
+    /// On-screen analog stick anchor behavior (Floating or Fixed).
+    pub osc_stick_mode: nightjar_policy::onscreen_pad::OscStickMode,
+    /// Trigger subtle Taptic Engine feedback when pressing on-screen controls.
+    pub osc_haptics: bool,
+    /// Preferred screen orientation during a mobile stream.
+    pub stream_orientation: nightjar_policy::touch_modes::StreamOrientation,
+    /// Keep the stream picture clear of notch, Dynamic Island, and rounded corners.
+    pub safe_area_fit: bool,
+    /// Manual picture horizontal offset in thousandths of the screen side (`-150..=150`).
+    pub picture_position_x: i32,
+    /// Manual picture vertical offset in thousandths of the screen side (`-150..=150`).
+    pub picture_position_y: i32,
+    /// Flip the stream display orientation 180 degrees.
+    pub flip_screen: bool,
+    /// Route game rumble to the device Taptic Engine when no rumble gamepad is active.
+    pub device_haptics_fallback: bool,
+    /// Synthesize real-time tactile feedback from stream audio (`nightjar_policy::audio_haptics`).
+    pub audio_haptics: bool,
+    /// Audio-to-haptics scene profile (Auto, Game, Music).
+    pub audio_haptics_scene: nightjar_policy::audio_haptics::SceneMode,
+    /// Audio-to-haptics output target (Device, Controller, Both).
+    pub audio_haptics_target: nightjar_policy::audio_haptics::OutputTarget,
+    /// Audio-to-haptics intensity in percent (25 to 200).
+    pub audio_haptics_intensity: u32,
+    /// Optional bitrate cap in kbps when streaming on cellular or metered networks (0 = auto).
+    pub mobile_bitrate_kbps: u32,
+    /// Boost display brightness to maximum while streaming HDR on mobile.
+    pub hdr_max_brightness: bool,
+    /// Use the device's built-in gyroscope and accelerometer when the gamepad lacks motion sensors.
+    pub gamepad_motion_fallback: bool,
+    /// Allow Bluetooth HFP microphone routing on mobile (may lower Bluetooth audio quality).
+    pub mic_allow_bluetooth: bool,
 }
 
 impl Default for Settings {

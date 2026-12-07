@@ -602,6 +602,29 @@ impl AudioRenderer for Audio {
             Fed::Failed => return,
         };
         let pcm = playout.pcm();
+        if self.shared.audio_haptics_enabled.load(Ordering::Relaxed) && channels > 0 {
+            let active = &pcm[lead * channels..];
+            let frames = active.len() / channels;
+            let mut buf = [0i16; 1920];
+            let max_frames = (buf.len() / channels).min(frames);
+            let sample_count = max_frames * channels;
+            for (dst, &src) in buf[..sample_count].iter_mut().zip(&active[..sample_count]) {
+                *dst = (src.clamp(-1.0, 1.0) * 32767.0) as i16;
+            }
+            if max_frames > 0 {
+                let sample_rate = self
+                    .shared
+                    .counters
+                    .audio_sample_rate
+                    .load(Ordering::Relaxed)
+                    .max(48_000);
+                self.shared.audio_haptics_ring.try_push_interleaved(
+                    &buf[..sample_count],
+                    channels,
+                    sample_rate,
+                );
+            }
+        }
         let mut routed = false;
         if self.shared.controller_audio.has_any() {
             for headphones in lock(&self.shared.controller_audio).iter().filter_map(std::sync::Weak::upgrade) {

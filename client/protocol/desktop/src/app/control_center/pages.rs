@@ -26,6 +26,12 @@ pub(super) struct Host<'a> {
     pub(super) host_update: Option<&'a str>,
     /// Set to true when the player confirms installing the host update from the Control Center.
     pub(super) install_host_update: &'a mut bool,
+    /// On-screen virtual gamepad layout editor state.
+    pub(super) osc_editor: &'a mut ui::onscreen_pad::EditorState,
+    /// Translucent On-Screen PC Keyboard overlay state.
+    pub(super) pc_keyboard: &'a mut ui::pc_keyboard::PcKeyboardState,
+    /// Deferred request to open the system soft keyboard after closing Control Center.
+    pub(super) open_soft_keyboard: &'a mut bool,
     /// The page to show from the next frame on.
     pub(super) next: Option<stream_menu::Page>,
     /// The module to turn to.
@@ -281,6 +287,45 @@ impl Host<'_> {
         let (window, s, pads) = (self.window, &mut *self.s, &mut *self.pads);
         match chosen {
             Some(stream_menu::Chosen::Tile(id)) => match id {
+                "keyboard" => {
+                    s.toggle_menu(window, pads);
+                    *self.open_soft_keyboard = true;
+                }
+                "pc_keyboard" => {
+                    s.toggle_menu(window, pads);
+                    self.pc_keyboard.visible = !self.pc_keyboard.visible;
+                    s.needs_redraw = true;
+                }
+                "touch_mode" => {
+                    s.settings.touch_mode = s.settings.touch_mode.next();
+                    let label = ui::touch_mode_name(s.settings.touch_mode);
+                    s.show_toast(trf("Touch input: {}", &[&label]));
+                    s.needs_redraw = true;
+                }
+                "zoom_reset" => {
+                    s.mobile.touch_sm.reset_zoom();
+                    s.mobile.zoom_scale = 1.0;
+                    s.mobile.pan_x = 0.0;
+                    s.mobile.pan_y = 0.0;
+                    s.needs_redraw = true;
+                }
+                "onscreen_controls" => {
+                    s.settings.show_onscreen_controls = !s.settings.show_onscreen_controls;
+                    s.needs_redraw = true;
+                }
+                "controls_layout" => {
+                    s.toggle_menu(window, pads);
+                    self.osc_editor.active = true;
+                    s.needs_redraw = true;
+                }
+                "flip_screen" => {
+                    s.settings.flip_screen = !s.settings.flip_screen;
+                    s.needs_redraw = true;
+                }
+                "audio_haptics" => {
+                    s.settings.audio_haptics = !s.settings.audio_haptics;
+                    s.needs_redraw = true;
+                }
                 "controller_mouse" => s.toggle_controller_mouse(pads),
                 "overlay" => s.overlay_visible = !s.overlay_visible,
                 "shortcuts" => self.next = Some(stream_menu::Page::Shortcuts),

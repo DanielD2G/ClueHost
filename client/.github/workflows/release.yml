@@ -1,10 +1,11 @@
 name: Release
 
-# A pushed v* tag builds the signed release APKs and bundle, the LG webOS .ipk, and the desktop client
+# A pushed v* tag builds the signed release APKs and bundle, the LG webOS .ipk, the sideloadable
+# iOS/iPadOS .ipa (arm64), and the desktop client
 # (Windows zip and installer for x86_64 and ARM64; Linux tar.gz, .deb, .rpm, AppImage and Flatpak for x86_64 and aarch64;
 # macOS universal .dmg for Apple Silicon and Intel) and attaches them to the
 # GitHub release for that tag
-# (created here when it does not exist yet). The desktop, webOS and signed Android jobs run
+# (created here when it does not exist yet). The desktop, webOS, iOS and signed Android jobs run
 # side by side, and the release job publishes only once all of them passed, so a tag publishes
 # everything or nothing.
 # Main's own CI (android.yml) already tested the commit: tag a commit whose
@@ -1082,8 +1083,77 @@ jobs:
           path: protocol/target/webos/com.butterpollo.nightjar_*_arm.ipk
           if-no-files-found: error
 
+  ios:
+    # The universal iOS & iPadOS 16+ client (arm64): protocol/desktop/package-ios.py --ipa builds
+    # static SDL3, Opus, dav1d and decode-only FFmpeg (ios-deps.sh), compiles the Rust client with
+    # Apple VideoToolbox/Metal/MetalFX/CoreHaptics bridges, packages an ad-hoc-signed sideloadable
+    # .ipa (Payload/Nightjar.app), and verifies it with verify_ios_bundle.py.
+    needs: preflight
+    # An iOS runner or Xcode failure shows as a failed leg and a warning at the release, so
+    # Android, Windows, Linux, macOS and webOS still ship.
+    continue-on-error: true
+    runs-on: macos-15-intel
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        working-directory: protocol
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          brew install cmake meson ninja pkg-config
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup target add aarch64-apple-ios
+          xcodebuild -version
+      # The static media libraries ios.yml caches on main; restored only, so a release never writes it.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: protocol/target/ios-native/*/prefix
+          key: ios-media-${{ runner.arch }}-${{ hashFiles('protocol/desktop-media/ios-deps.sh', 'protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'protocol/vendor/sdl3-src/patches/metal-command-queue.patch') }}
+      - name: Rust version
+        id: rustc
+        run: echo "version=$(rustc -V | tr ' ()' '---')" >> "$GITHUB_OUTPUT"
+      - name: Cargo registry cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-ios-${{ runner.arch }}-${{ hashFiles('protocol/Cargo.lock') }}
+          restore-keys: cargo-registry-ios-${{ runner.arch }}-
+      - name: Cargo target cache
+        if: github.ref_type != 'tag'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: protocol/target/aarch64-apple-ios
+          key: ios-arm64-${{ steps.rustc.outputs.version }}-${{ hashFiles('protocol/Cargo.lock', 'protocol/Cargo.toml') }}
+          restore-keys: ios-arm64-${{ steps.rustc.outputs.version }}-
+      - name: Build and verify the iOS/iPadOS .ipa
+        run: |
+          python3 desktop/package-ios.py --ipa
+          ipa="target/aarch64-apple-ios/release/Nightjar-${VERSION}-ios-arm64.ipa"
+          test -s "$ipa" || { echo "::error::$ipa was not built (the app version must match $VERSION)"; exit 1; }
+          python3 desktop/tests/verify_ios_bundle.py --platform device --arch arm64 "$ipa"
+          ls -lh "$ipa"
+          mkdir -p ../dist
+          cp "$ipa" "../dist/nightjar-ios-${VERSION}-arm64.ipa"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ios-release
+          path: dist/nightjar-ios-*-arm64.ipa
+          if-no-files-found: error
+
   release:
-    needs: [preflight, desktop-linux, desktop-windows, sign-windows, desktop-macos-universal, android, webos]
+    needs: [preflight, desktop-linux, desktop-windows, sign-windows, desktop-macos-universal, android, webos, ios]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -1132,6 +1202,12 @@ jobs:
         with:
           name: webos-release
           path: webos
+      - name: Fetch the iOS package
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios-release
+          path: ios
       - name: Check the release packages
         run: |
           for file in "desktop/nightjar-desktop-$VERSION-linux-aarch64."{tar.gz,deb,rpm} "desktop/nightjar-desktop-$VERSION-aarch64."{AppImage,flatpak}; do
@@ -1139,13 +1215,16 @@ jobs:
           done
           dmg="desktop/nightjar-desktop-$VERSION-macos-universal.dmg"
           test -s "$dmg" || echo "::warning::$dmg is missing: the macOS universal leg failed, this release goes out without it"
+          ipa="ios/nightjar-ios-$VERSION-arm64.ipa"
+          test -s "$ipa" || echo "::warning::$ipa is missing: the iOS leg failed, this release goes out without it"
           for file in "desktop/nightjar-desktop-$VERSION-linux-x86_64."{tar.gz,deb,rpm} "desktop/nightjar-desktop-$VERSION-x86_64."{AppImage,flatpak} \
               "desktop/nightjar-desktop-$VERSION-windows-"{x86_64,arm64}.zip "desktop/nightjar-desktop-$VERSION-windows-"{x86_64,arm64}-setup.exe; do
             test -s "$file" || { echo "::error::$file is missing from the desktop artifacts"; exit 1; }
           done
           ipk="webos/com.butterpollo.nightjar_${VERSION}_arm.ipk"
           test -s "$ipk" || { echo "::error::$ipk is missing from the webOS artifacts"; exit 1; }
-          ls -l desktop android webos
+          mkdir -p ios
+          ls -l desktop android webos ios
       - name: Generate nightjar.flatpakref
         env:
           PAGES_BASE_URL: https://ramazankara.github.io/nightjar
@@ -1178,9 +1257,9 @@ jobs:
           set -euo pipefail
           mkdir out
           if [[ $WINDOWS_SIGNED == true ]]; then
-            DESKTOP_SIGNING="the Windows installers and nightjar.exe are signed by Ramazan Kara (Certum open-source code signing certificate); the other packages (Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS universal .dmg with an ad-hoc signature, not notarized; LG webOS .ipk) are not signed."
+            DESKTOP_SIGNING="the Windows installers and nightjar.exe are signed by Ramazan Kara (Certum open-source code signing certificate); the other packages (Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS universal .dmg and iOS/iPadOS .ipa with an ad-hoc signature, not notarized; LG webOS .ipk) are not signed."
           else
-            DESKTOP_SIGNING="the desktop and TV packages (Windows installer and zip; Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS universal .dmg with an ad-hoc signature, not notarized; LG webOS .ipk) are not signed."
+            DESKTOP_SIGNING="the desktop, iOS/iPadOS and TV packages (Windows installer and zip; Linux .deb, .rpm, AppImage, Flatpak and tar.gz; macOS universal .dmg and iOS/iPadOS .ipa with an ad-hoc signature, not notarized; LG webOS .ipk) are not signed."
           fi
           SIGNING_NOTE="The APKs are signed by CI with the Nightjar release key; $DESKTOP_SIGNING SHA-256 hashes of everything are in SHA256SUMS-$VERSION.txt."
           VERSION_CODE=$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' app/build.gradle | head -n 1 || true)
@@ -1202,6 +1281,9 @@ jobs:
             printf '%s\n' "$SIGNING_NOTE" > release-notes.md
           fi
           cp desktop/nightjar-desktop-* android/* webos/*.ipk flatpak-meta/nightjar.flatpakref out/
+          if compgen -G "ios/nightjar-ios-*.ipa" > /dev/null; then
+            cp ios/nightjar-ios-*.ipa out/
+          fi
           (cd out && sha256sum nightjar-* nightjar.apk nightjar.flatpakref com.butterpollo.nightjar_*.ipk >"SHA256SUMS-$VERSION.txt")
           flags=()
           if [[ $VERSION == *-* ]]; then flags+=(--prerelease --latest=false); fi
@@ -1239,7 +1321,7 @@ jobs:
         run: node .github/scripts/rc.mjs prune
       - name: Dry run result
         if: ${{ env.PUBLISH != 'true' }}
-        run: echo "::notice::dry run of $VERSION built and verified (APKs, bundle, desktop client, LG webOS .ipk); nothing was published"
+        run: echo "::notice::dry run of $VERSION built and verified (APKs, bundle, desktop client, iOS/iPadOS .ipa, LG webOS .ipk); nothing was published"
 
   play:
     # Releases published by GITHUB_TOKEN above do not trigger play.yml's on.release

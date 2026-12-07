@@ -178,9 +178,13 @@ pub(crate) fn connect(
         hint_env("NIGHTJAR_PYROWAVE_PACE_MBPS"),
     );
     let pyrowave = offers_pyrowave(offer.formats, scm);
-    let bitrate = capped_bitrate(
-        start_bitrate(settings, width, height, fps, pyrowave, link_mbps),
-        plan.bitrate_limit_kbps,
+    let bitrate = super::super::mobile_runtime::cap_mobile_bitrate(
+        capped_bitrate(
+            start_bitrate(settings, width, height, fps, pyrowave, link_mbps),
+            plan.bitrate_limit_kbps,
+        ),
+        settings.mobile_bitrate_kbps,
+        network.cellular || network.metered,
     );
     if pyrowave && settings.bitrate_kbps == 0 {
         eprintln!(
@@ -363,10 +367,12 @@ pub(crate) fn connect(
             settings.audio_passthrough,
             settings.mute_audio,
         ),
-        haptics_pcm: settings.controllers
+        haptics_pcm: !cfg!(target_os = "ios")
+            && settings.controllers
             && settings.controller_audio
             && role != AppRole::RemoteMonitor,
-        ps_speaker_pcm: settings.controllers
+        ps_speaker_pcm: !cfg!(target_os = "ios")
+            && settings.controllers
             && settings.controller_audio
             && role != AppRole::RemoteMonitor,
         pyrowave_link_mbps: sent_link_mbps as i32,

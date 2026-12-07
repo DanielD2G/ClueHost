@@ -103,7 +103,19 @@ impl VtDirect {
                 .counters
                 .decode_errors
                 .fetch_add(1, Ordering::Relaxed);
-            if is_idr {
+            // iOS invalidates active VTDecompressionSession instances on backgrounding
+            // (`kVTInvalidSessionErr = -12903`, `kVTVideoDecoderMalfunctionErr = -12911`).
+            // Drop the dead session immediately so the next key frame rebuilds it cleanly.
+            let invalidated = err == -12903 || err == -12911;
+            if invalidated {
+                eprintln!(
+                    "nightjar: direct VideoToolbox session invalidated ({err}); resetting for key frame"
+                );
+                self.reset_session();
+                if !is_idr {
+                    return Ok(DecodeStatus::NeedIdr);
+                }
+            } else if is_idr {
                 eprintln!(
                     "nightjar: direct VideoToolbox decode error ({err}); recovering on incoming key frame"
                 );

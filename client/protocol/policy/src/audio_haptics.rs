@@ -18,10 +18,13 @@
 use std::f32::consts::PI;
 use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
+use serde::{Deserialize, Serialize};
+
 use crate::controller::MAX_GAMEPADS;
 
 /// Scene adaptation profile for audio-to-haptics synthesis.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SceneMode {
     /// Sustained low-frequency bass and explosions/impacts.
     Game = 0,
@@ -65,7 +68,8 @@ impl SceneMode {
 }
 
 /// Output routing target for client-side audio-to-haptics.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum OutputTarget {
     /// Android device vibrator (`Vibrator` / `VibratorManager`).
     #[default]

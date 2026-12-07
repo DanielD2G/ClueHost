@@ -276,15 +276,15 @@ type BindTexture = unsafe extern "C" fn(c_uint, c_uint);
 type GetIntegerv = unsafe extern "C" fn(c_uint, *mut c_int);
 type GetError = unsafe extern "C" fn() -> c_uint;
 
-/// macOS holds its VideoToolbox `SDL_Texture` cache in `VideoTexture::importer` so `destroy()` drops it.
-#[cfg(target_os = "macos")]
+/// macOS and iOS hold their VideoToolbox `SDL_Texture` cache in `VideoTexture::importer` so `destroy()` drops it.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub struct Importer { slot: Option<Box<dyn std::any::Any>> }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl Importer {
-    pub fn new() -> Result<Self, String> { Err("DMA-BUF EGL import is unavailable on macOS".into()) }
+    pub fn new() -> Result<Self, String> { Err("DMA-BUF EGL import is unavailable on Apple platforms".into()) }
     /// # Safety
     /// Stub matching Linux `Importer::import`; never dereferences its arguments.
-    pub unsafe fn import(&mut self, _: *mut SDL_Renderer, _: *mut SDL_Texture, _: &Export, _: u32, _: u32) -> Result<(), String> { Err("DMA-BUF EGL import is unavailable on macOS".into()) }
+    pub unsafe fn import(&mut self, _: *mut SDL_Renderer, _: *mut SDL_Texture, _: &Export, _: u32, _: u32) -> Result<(), String> { Err("DMA-BUF EGL import is unavailable on Apple platforms".into()) }
     pub fn macos_slot<T: 'static>(value: T) -> Self { Self { slot: Some(Box::new(value)) } }
     pub fn macos_slot_mut<T: 'static>(&mut self) -> Option<&mut T> { self.slot.as_deref_mut()?.downcast_mut() }
 }

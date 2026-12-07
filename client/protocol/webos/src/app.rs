@@ -2937,6 +2937,7 @@ impl<'a> App<'a> {
             suspend: self.overlay.suspend.tile(),
             dvr: self.overlay.replay.offer(),
             exits: self.exits(),
+            ..Default::default()
         };
         let shortcuts = &self.launcher.shortcuts;
         // The editor works on a copy, kept when it saves or deletes.

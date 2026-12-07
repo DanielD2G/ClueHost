@@ -86,6 +86,7 @@ impl App {
     /// Synchronizes the optional system tray icon with `minimize_to_tray` and live wake relay state.
     pub(crate) fn sync_tray(&mut self) {
         let want_active = self.launcher.settings.minimize_to_tray
+            && !cfg!(target_os = "ios")
             && !handheld::fills_screen()
             && !second_screen::this_process()
             && !cfg!(feature = "demo-library")
@@ -682,12 +683,9 @@ impl App {
     /// Loops internally across 16 ms joystick poll slices until either a waking event arrives or
     /// `timeout` elapses, avoiding redundant launcher redraws while a controller sits idle (#179).
     pub(super) fn wait_launcher_events(&mut self, timeout: i32, seen: bool) {
-        let deadline = if timeout > 0 {
-            Some(Instant::now() + Duration::from_millis(timeout as u64))
-        } else {
-            None
-        };
-        loop {
+        #[cfg(target_os = "ios")]
+        {
+            let _ = timeout;
             let now = Instant::now();
             let pads_open = !self.pads.pads.is_empty();
             if self.pad_poll.next_in(now, pads_open, false, false, seen).is_zero() {
@@ -695,36 +693,63 @@ impl App {
                 unsafe { SDL_UpdateJoysticks() };
                 self.pad_poll.polled(now);
             }
-            // SAFETY: event polling on the main thread.
+            let queued = std::mem::take(&mut self.pending_ios_events);
+            for event in queued {
+                let _ = self.poll_launcher_event(&event);
+            }
+            // SAFETY: non-blocking event drain inside UIKit's SDL_AppIterate callback.
             let mut event: SDL_Event = unsafe { std::mem::zeroed() };
-            let mut woke = false;
             while unsafe { SDL_PollEvent(&mut event) } {
-                woke |= self.poll_launcher_event(&event);
+                let _ = self.poll_launcher_event(&event);
             }
-            if woke || !self.running {
-                return;
-            }
-            let Some(deadline) = deadline else {
-                return;
+            return;
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let deadline = if timeout > 0 {
+                Some(Instant::now() + Duration::from_millis(timeout as u64))
+            } else {
+                None
             };
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return;
-            }
-            let pad_wait =
-                self.pad_poll.next_in(Instant::now(), !self.pads.pads.is_empty(), false, false, seen);
-            if pad_wait.is_zero() {
-                continue;
-            }
-            let slice = launcher_wait_slice_ms(remaining, pad_wait).max(1);
-            // SAFETY: event polling on the main thread.
-            if unsafe { SDL_WaitEventTimeout(&mut event, slice) } {
-                woke |= self.poll_launcher_event(&event);
+            loop {
+                let now = Instant::now();
+                let pads_open = !self.pads.pads.is_empty();
+                if self.pad_poll.next_in(now, pads_open, false, false, seen).is_zero() {
+                    // SAFETY: SDL joystick update on the main thread.
+                    unsafe { SDL_UpdateJoysticks() };
+                    self.pad_poll.polled(now);
+                }
+                // SAFETY: event polling on the main thread.
+                let mut event: SDL_Event = unsafe { std::mem::zeroed() };
+                let mut woke = false;
                 while unsafe { SDL_PollEvent(&mut event) } {
                     woke |= self.poll_launcher_event(&event);
                 }
                 if woke || !self.running {
                     return;
+                }
+                let Some(deadline) = deadline else {
+                    return;
+                };
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return;
+                }
+                let pad_wait =
+                    self.pad_poll.next_in(Instant::now(), !self.pads.pads.is_empty(), false, false, seen);
+                if pad_wait.is_zero() {
+                    continue;
+                }
+                let slice = launcher_wait_slice_ms(remaining, pad_wait).max(1);
+                // SAFETY: event polling on the main thread.
+                if unsafe { SDL_WaitEventTimeout(&mut event, slice) } {
+                    woke |= self.poll_launcher_event(&event);
+                    while unsafe { SDL_PollEvent(&mut event) } {
+                        woke |= self.poll_launcher_event(&event);
+                    }
+                    if woke || !self.running {
+                        return;
+                    }
                 }
             }
         }
@@ -742,6 +767,27 @@ impl App {
     ) {
         let now = Instant::now();
         self.pad_poll.sync_direct(direct_pad_us, now);
+        #[cfg(target_os = "ios")]
+        {
+            let _ = (wait, menu_frame, menu_visible);
+            let pads_open = !self.pads.pads.is_empty();
+            if self.pad_poll.next_in(now, pads_open, true, pad_active, true).is_zero() {
+                // SAFETY: SDL joystick update on the main thread.
+                unsafe { SDL_UpdateJoysticks() };
+                self.pad_poll.polled(now);
+            }
+            let queued = std::mem::take(&mut self.pending_ios_events);
+            for event in queued {
+                let _ = self.poll_stream_event(&event);
+            }
+            // SAFETY: non-blocking event drain inside UIKit's SDL_AppIterate callback.
+            let mut event: SDL_Event = unsafe { std::mem::zeroed() };
+            while unsafe { SDL_PollEvent(&mut event) } {
+                let _ = self.poll_stream_event(&event);
+            }
+            return;
+        }
+        #[cfg(not(target_os = "ios"))]
         // SAFETY: event calls on the main thread.
         unsafe {
             let mut event: SDL_Event = std::mem::zeroed();

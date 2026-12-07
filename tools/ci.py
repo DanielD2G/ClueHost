@@ -1,10 +1,10 @@
 """GitHub CI as a check lane for a pushed wip/** branch: start or find its runs, watch them, print the result.
 
-python tools/ci.py <branch> [--dispatch host,android,macos,tools|all] [--timeout SECONDS] [--no-wait]
+python tools/ci.py <branch> [--dispatch host,android,macos,ios,tools|all] [--timeout SECONDS] [--no-wait]
 
 Pushes nothing: push the branch yourself (`git push origin HEAD:wip/<topic>`).
 A push to wip/** runs the host (rust-windows.yml), Nightjar (nightjar-android.yml,
-nightjar-macos.yml) and tools (developer-tools.yml) workflows whose path filter
+nightjar-macos.yml, nightjar-ios.yml) and tools (developer-tools.yml) workflows whose path filter
 matches what the push changed, as on main: docs-only pushes run nothing. GitHub
 compares a push with the branch's previous head, so a later push that changed
 only docs starts nothing even when the branch as a whole needs CI; --dispatch
@@ -20,6 +20,7 @@ WORKFLOWS = {
     'host': 'rust-windows.yml',
     'android': 'nightjar-android.yml',
     'macos': 'nightjar-macos.yml',
+    'ios': 'nightjar-ios.yml',
     'tools': 'developer-tools.yml',
 }
 
@@ -166,7 +167,7 @@ def main(argv=None):
             print(f'{branch} is not a wip/** branch: pushes to it start no CI here; use --dispatch.')
         print('expected by the path filters: ' + (', '.join(WORKFLOWS[k] for k in hint) or 'none (docs only)'))
     names = {'host': 'Rubylight Windows', 'android': 'Nightjar Android', 'macos': 'Nightjar macOS',
-             'tools': 'Developer workflow checks'}
+             'ios': 'Nightjar iOS', 'tools': 'Developer workflow checks'}
     want_names = {names[k] for k in hint}
     started = time.monotonic()
     last = None

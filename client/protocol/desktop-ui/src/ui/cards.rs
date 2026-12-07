@@ -90,7 +90,9 @@ pub(super) fn cover_dots(ui: &mut Ui, cover: &Response, image: Rect, badge: Badg
     let id = cover.id.with("options");
     let shown = ui.ctx().data(|d| d.get_temp::<Rect>(cover.id.with("shown"))).unwrap_or(image);
     let rect = dots_rect(shown, badge);
-    let shown = cover.has_focus() || cover.contains_pointer();
+    let shown = cover.has_focus()
+        || cover.contains_pointer()
+        || super::safe_area::is_touch_device(ui.ctx());
     if !shown {
         return None;
     }

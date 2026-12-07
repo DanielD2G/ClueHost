@@ -208,9 +208,21 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub fn config_dir() -> std::io::Result<PathBuf> {
     match std::env::var_os("NIGHTJAR_CONFIG_DIR") {
         Some(dir) => Ok(PathBuf::from(dir)),
-        None => directories::ProjectDirs::from("", "", "Nightjar")
-            .map(|d| d.config_dir().to_path_buf())
-            .ok_or_else(|| std::io::Error::other("no config directory")),
+        None => {
+            #[cfg(target_os = "ios")]
+            {
+                // iOS app sandbox stores persistent app data under $HOME/Library/Application Support.
+                if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+                    return Ok(PathBuf::from(home)
+                        .join("Library")
+                        .join("Application Support")
+                        .join("Nightjar"));
+                }
+            }
+            directories::ProjectDirs::from("", "", "Nightjar")
+                .map(|d| d.config_dir().to_path_buf())
+                .ok_or_else(|| std::io::Error::other("no config directory"))
+        }
     }
 }
 

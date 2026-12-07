@@ -32,10 +32,14 @@ mod latency_bench;
 mod library;
 mod navigation;
 pub mod numpad;
+pub mod onscreen_pad;
 mod pages;
 pub mod party_audio;
+pub mod pc_keyboard;
 pub(crate) mod pcs;
+pub mod safe_area;
 mod settings;
+pub use settings::ios::touch_mode_name;
 mod settings_previews;
 mod spring;
 pub mod stream_hud;
@@ -110,6 +114,9 @@ pub struct Launcher {
     /// Drawn on a TV (the webOS app): Settings leaves out what only the desktop app does
     /// (`settings::tv`).
     pub tv: bool,
+    /// Drawn on iOS / iPadOS: Settings hides desktop-only rows and exposes mobile touch,
+    /// orientation, on-screen controls, and haptics settings (`settings::ios`).
+    pub ios: bool,
     pub controller_mapping: crate::gamepad_types::Mapping,
     pub controller_test: bool,
     /// The device in the hand: what the button hints name.
@@ -310,6 +317,7 @@ impl Launcher {
             custom_fps: None,
             controller_key: String::new(),
             tv: false,
+            ios: cfg!(target_os = "ios"),
             controller_mapping: crate::gamepad_types::Mapping::default(),
             controller_test: false,
             input_source: crate::input_source::InputSource::None,
@@ -531,8 +539,9 @@ impl Launcher {
         self.settle_play(&view, &sources, &mut commands);
         let brand = self.top_bar(&ctx, &view, blocked, &mut commands);
         self.back_slot = None;
+        let safe = safe_area::safe_area(&ctx);
         // Every page scrolls whole beneath the chrome, so whatever is revealed rests below it.
-        self.scroll_inset = chrome::PAGE_TOP;
+        self.scroll_inset = chrome::PAGE_TOP + safe.top;
         ui.add_enabled_ui(!blocked, |ui| {
             match self.screen {
                 Screen::Home => {
@@ -593,6 +602,9 @@ impl Launcher {
             waking(&ctx, waking_view, &mut commands);
         }
         self.button_hints(&ctx, &view);
+        if safe_area::uses_bottom_tab_bar(&ctx, full) {
+            self.bottom_tab_bar(&ctx, blocked, &mut commands);
+        }
         // A Files page left while it transfers: its transfers go on, and this opens it again. One
         // that failed meanwhile keeps it until the page shows the failure.
         let files_shown = match self.screen { Screen::Files(id) => Some(id), _ => None };

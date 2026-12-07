@@ -5004,6 +5004,201 @@ override_allowed = false
 [[desktop_setting]]
 key = "floating_stream_button"
 rust_type = "bool"
+default_expr = "cfg!(target_os = \"ios\")"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "touch_mode"
+rust_type = "nightjar_policy::touch_modes::TouchMode"
+default_expr = "nightjar_policy::touch_modes::TouchMode::Trackpad"
+scope = "layer"
+override_allowed = true
+android_key = "touch_mode"
+
+[[desktop_setting]]
+key = "three_finger_tap"
+rust_type = "nightjar_policy::touch_modes::FingerTapAction"
+default_expr = "nightjar_policy::touch_modes::FingerTapAction::ControlCenter"
+scope = "layer"
+override_allowed = true
+android_key = "list_three_finger_tap"
+
+[[desktop_setting]]
+key = "four_finger_tap"
+rust_type = "nightjar_policy::touch_modes::FingerTapAction"
+default_expr = "nightjar_policy::touch_modes::FingerTapAction::Keyboard"
+scope = "layer"
+override_allowed = true
+android_key = "list_four_finger_tap"
+
+[[desktop_setting]]
+key = "pinch_to_zoom"
+rust_type = "bool"
+default_expr = "true"
+scope = "layer"
+override_allowed = true
+android_key = "checkbox_pinch_to_zoom"
+
+[[desktop_setting]]
+key = "show_onscreen_controls"
+rust_type = "bool"
 default_expr = "false"
 scope = "layer"
 override_allowed = true
+android_key = "checkbox_show_onscreen_controls"
+
+[[desktop_setting]]
+key = "osc_auto_hide"
+rust_type = "bool"
+default_expr = "true"
+scope = "layer"
+override_allowed = true
+android_key = "checkbox_osc_auto_hide"
+
+[[desktop_setting]]
+key = "osc_only_l3_r3"
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
+android_key = "checkbox_only_show_L3R3"
+
+[[desktop_setting]]
+key = "osc_opacity"
+rust_type = "u32"
+default_expr = "65"
+scope = "layer"
+override_allowed = true
+android_key = "seekbar_osc_opacity"
+
+[[desktop_setting]]
+key = "osc_scale"
+rust_type = "u32"
+default_expr = "100"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "osc_stick_mode"
+rust_type = "nightjar_policy::onscreen_pad::OscStickMode"
+default_expr = "nightjar_policy::onscreen_pad::OscStickMode::Floating"
+scope = "layer"
+override_allowed = true
+android_key = "list_osc_stick_mode"
+
+[[desktop_setting]]
+key = "osc_haptics"
+rust_type = "bool"
+default_expr = "true"
+scope = "layer"
+override_allowed = true
+android_key = "checkbox_vibrate_osc"
+
+[[desktop_setting]]
+key = "stream_orientation"
+rust_type = "nightjar_policy::touch_modes::StreamOrientation"
+default_expr = "nightjar_policy::touch_modes::StreamOrientation::Auto"
+scope = "layer"
+override_allowed = true
+android_key = "stream_orientation"
+
+[[desktop_setting]]
+key = "safe_area_fit"
+rust_type = "bool"
+default_expr = "true"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "picture_position_x"
+rust_type = "i32"
+default_expr = "0"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "picture_position_y"
+rust_type = "i32"
+default_expr = "0"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "flip_screen"
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "device_haptics_fallback"
+rust_type = "bool"
+default_expr = "true"
+scope = "layer"
+override_allowed = true
+android_key = "checkbox_vibrate_fallback"
+
+[[desktop_setting]]
+key = "audio_haptics"
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
+android_key = "checkbox_audio_haptics"
+
+[[desktop_setting]]
+key = "audio_haptics_scene"
+rust_type = "nightjar_policy::audio_haptics::SceneMode"
+default_expr = "nightjar_policy::audio_haptics::SceneMode::Auto"
+scope = "layer"
+override_allowed = true
+android_key = "list_audio_haptics_scene"
+
+[[desktop_setting]]
+key = "audio_haptics_target"
+rust_type = "nightjar_policy::audio_haptics::OutputTarget"
+default_expr = "nightjar_policy::audio_haptics::OutputTarget::Device"
+scope = "layer"
+override_allowed = true
+android_key = "list_audio_haptics_target"
+
+[[desktop_setting]]
+key = "audio_haptics_intensity"
+rust_type = "u32"
+default_expr = "100"
+scope = "layer"
+override_allowed = true
+android_key = "seekbar_audio_haptics_intensity"
+
+[[desktop_setting]]
+key = "mobile_bitrate_kbps"
+rust_type = "u32"
+default_expr = "0"
+scope = "layer"
+override_allowed = true
+android_key = "list_mobile_bitrate_kbps"
+
+[[desktop_setting]]
+key = "hdr_max_brightness"
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
+android_key = "checkbox_hdr_max_brightness"
+
+[[desktop_setting]]
+key = "gamepad_motion_fallback"
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
+android_key = "checkbox_gamepad_motion_fallback"
+
+[[desktop_setting]]
+key = "mic_allow_bluetooth"
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
+android_key = "checkbox_mic_allow_bluetooth"

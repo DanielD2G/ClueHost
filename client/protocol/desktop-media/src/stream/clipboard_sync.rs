@@ -72,6 +72,20 @@ pub trait Clipboard {
     fn write_files(&mut self, _paths: &[PathBuf]) -> Result<(), String> {
         Err("file clipboard unsupported".into())
     }
+    /// Skip reading the local clipboard at stream start (on iOS 16+, reading `UIPasteboard`
+    /// without a user paste action triggers the system "Allow Paste" permission prompt).
+    fn skip_startup_baseline(&self) -> bool {
+        false
+    }
+    /// Cheap metadata check before reading clipboard text (on iOS, checks `hasStrings` without
+    /// prompting the user).
+    fn should_read_text(&self) -> bool {
+        true
+    }
+    /// Cheap metadata check before reading clipboard PNG image (on iOS, checks `hasImages`).
+    fn should_read_png(&self) -> bool {
+        true
+    }
 }
 
 /// SDL3 + native OS clipboard backend. Main thread.
@@ -178,6 +192,21 @@ impl Clipboard for Sdl {
     fn write_files(&mut self, paths: &[PathBuf]) -> Result<(), String> {
         crate::clipboard_files::write_os_files(paths)
     }
+
+    #[cfg(target_os = "ios")]
+    fn skip_startup_baseline(&self) -> bool {
+        true
+    }
+
+    #[cfg(target_os = "ios")]
+    fn should_read_text(&self) -> bool {
+        crate::ios_bridge::pasteboard_has_strings()
+    }
+
+    #[cfg(target_os = "ios")]
+    fn should_read_png(&self) -> bool {
+        crate::ios_bridge::pasteboard_has_image()
+    }
 }
 
 /// Out-of-band HTTPS or file-staging work to execute off the SDL main thread.
@@ -281,7 +310,9 @@ impl<C: Clipboard> Sync<C> {
 
         let mut rules = ClipboardSync::with_file_directions(images, files_upload, files_download);
         let mut last_pixel_hash = None;
-        if files_upload && clipboard.holds_files() {
+        if clipboard.skip_startup_baseline() {
+            // Avoid triggering iOS 16+ "Allow Paste" banner at stream start.
+        } else if files_upload && clipboard.holds_files() {
             if let Ok(paths) = clipboard.read_files()
                 && let Ok(offer) = LocalFileOffer::collect(&paths)
             {
@@ -388,21 +419,25 @@ impl<C: Clipboard> Sync<C> {
         }
 
         // 2. Text and/or PNG image.
-        let text = match self.clipboard.text() {
-            Ok(text) => text,
-            Err(error) => {
-                eprintln!("nightjar: clipboard sync: could not read the clipboard: {error}");
-                let toast = self.tell(
-                    TOLD_READ,
-                    tr("Clipboard sync could not read this device’s clipboard."),
-                );
-                return Step {
-                    toast,
-                    ..Step::default()
-                };
+        let text = if !self.clipboard.should_read_text() {
+            String::new()
+        } else {
+            match self.clipboard.text() {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("nightjar: clipboard sync: could not read the clipboard: {error}");
+                    let toast = self.tell(
+                        TOLD_READ,
+                        tr("Clipboard sync could not read this device’s clipboard."),
+                    );
+                    return Step {
+                        toast,
+                        ..Step::default()
+                    };
+                }
             }
         };
-        let png = if self.rules.images() {
+        let png = if self.rules.images() && self.clipboard.should_read_png() {
             match self.clipboard.read_png() {
                 Ok(png) => png,
                 Err(error) => {

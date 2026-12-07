@@ -196,6 +196,17 @@ pub(in crate::ui) fn value_text_for(key: &str, s: &Settings, display: &Display, 
         "reduce_motion" => reduce_motion_name(s.reduce_motion).to_owned(),
         "theme" => tr(s.theme.label()).to_owned(),
         "home_card_size" => tr(s.home_card_size.label()).to_owned(),
+        "mobile_bitrate_kbps" => mobile_bitrate_name(s.mobile_bitrate_kbps),
+        "stream_orientation" => tr(super::ios::orientation_name(s.stream_orientation)).to_owned(),
+        "touch_mode" => tr(super::ios::touch_mode_name(s.touch_mode)).to_owned(),
+        "three_finger_tap" => tr(super::ios::finger_tap_name(s.three_finger_tap)).to_owned(),
+        "four_finger_tap" => tr(super::ios::finger_tap_name(s.four_finger_tap)).to_owned(),
+        "osc_opacity" => format!("{}%", s.osc_opacity),
+        "osc_scale" => format!("{}%", s.osc_scale),
+        "osc_stick_mode" => tr(super::ios::osc_stick_mode_name(s.osc_stick_mode)).to_owned(),
+        "audio_haptics_scene" => tr(super::ios::audio_haptics_scene_name(s.audio_haptics_scene)).to_owned(),
+        "audio_haptics_target" => tr(super::ios::audio_haptics_target_name(s.audio_haptics_target)).to_owned(),
+        "audio_haptics_intensity" => format!("{}%", s.audio_haptics_intensity),
         // The rest are switches.
         _ => match s.bool_field(key) {
             Some(true) => tr("On").to_owned(),
@@ -327,6 +338,8 @@ pub(in crate::ui) struct Rows<'a> {
     pub(super) found: [usize; SECTION_COUNT],
     /// On a TV, whose rows for the desktop alone are left out (`super::tv`).
     pub(super) tv: bool,
+    /// On iOS / iPadOS, hiding desktop-only rows and showing mobile rows (`super::ios`).
+    pub(super) ios: bool,
     /// Whether the rows that follow are drawn: a setting they depend on or this device can rule
     /// them out (`when`).
     pub(super) shown: bool,
@@ -476,7 +489,11 @@ impl Rows<'_> {
     /// Whether row `id` can possibly be shown or counted in this pass. Closed sections while
     /// browsing and gated-out rows skip value formatting and `ctx.data` checks.
     pub(super) fn accepts(&self, id: &'static str) -> bool {
-        self.shown && !(self.tv && super::tv::hides(id)) && (self.searching() || self.section == self.open)
+        self.shown
+            && !(self.tv && super::tv::hides(id))
+            && !(self.ios && super::ios::hides(id))
+            && (self.ios || !super::ios::is_ios_only(id))
+            && (self.searching() || self.section == self.open)
     }
 
     /// Whether the row `id` is drawn; draws the fold and the headings waiting for it. An `idle`

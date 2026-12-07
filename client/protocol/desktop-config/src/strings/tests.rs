@@ -372,6 +372,7 @@ const SAME_IN_ENGLISH: &[&str] = &[
     "Low Latency Mode", "Smooth Motion", "PyroWave", "USB", "Decoder", "Image", "System", "Frame Warp", "RTX HDR", "RTX Video",
     "Online · {}", "Internet (IPv6)", "Controller", "Details", "Standard", "Genre", "Genres", "{} h", "Vibration", "Installation",
     "Wake-on-LAN",
+    "Trackpad", "Touchpad", "Multi-touch",
     "Steam Controller", "Xbox One", "Xbox 360 (ViGEmBus)", "DualShock 4", "DualSense (USB/IP)", "Switch 2 Pro (USB/IP)", "DualShock 4 (ViGEmBus)",
 ];
 

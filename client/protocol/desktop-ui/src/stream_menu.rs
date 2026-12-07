@@ -55,8 +55,22 @@ impl Page {
 /// What this stream offers now, as the menu's tiles need it.
 #[derive(Clone, Debug, Default)]
 pub struct Available {
-    /// An on-screen keyboard types into the PC (the TV's; the desktop has none).
+    /// An on-screen keyboard types into the PC (the TV's or iOS native keyboard).
     pub keyboard: bool,
+    /// Translucent On-Screen PC Keyboard overlay (Esc/F1–F12/Ctrl/Alt/Win/Arrows/QWERTY).
+    pub pc_keyboard: bool,
+    /// Cycle mobile touch input mode (`Trackpad` / `Touchpad` / `Direct` / `LocalCursor` / `MultiTouch` / `Off`).
+    pub touch_mode: bool,
+    /// Pinch zoom is currently zoomed in (> 1.0x) and can be reset to 1.0x.
+    pub zoom_reset: bool,
+    /// Virtual on-screen touch gamepad toggle (`Some(visible)` on touch devices).
+    pub onscreen_controls: Option<bool>,
+    /// Interactive in-stream On-Screen Controls Layout Editor trigger.
+    pub controls_layout: bool,
+    /// 180° screen rotation toggle (`Some(flipped)` on touch devices).
+    pub flip_screen: Option<bool>,
+    /// Live Audio-to-Haptics toggle (`Some(enabled)` on touch devices).
+    pub audio_haptics: Option<bool>,
     /// The controller mouse, and whether it is on.
     pub mouse: Option<bool>,
     pub overlay: bool,
@@ -97,6 +111,27 @@ pub fn offers(a: &Available) -> Vec<Offer> {
     let mut offers = Vec::new();
     if a.keyboard {
         offers.push(Offer::action("keyboard"));
+    }
+    if a.pc_keyboard {
+        offers.push(Offer::action("pc_keyboard"));
+    }
+    if a.touch_mode {
+        offers.push(Offer::action("touch_mode"));
+    }
+    if a.zoom_reset {
+        offers.push(Offer::action("zoom_reset"));
+    }
+    if let Some(on) = a.onscreen_controls {
+        offers.push(Offer::switch("onscreen_controls", on));
+    }
+    if a.controls_layout {
+        offers.push(Offer::action("controls_layout"));
+    }
+    if let Some(flipped) = a.flip_screen {
+        offers.push(Offer::switch("flip_screen", flipped));
+    }
+    if let Some(haptics) = a.audio_haptics {
+        offers.push(Offer::switch("audio_haptics", haptics));
     }
     if let Some(on) = a.mouse {
         offers.push(Offer::switch("controller_mouse", on));
@@ -203,6 +238,13 @@ pub const ASSIGNABLE: [(&str, &str); 11] = [
 pub fn label(id: &str) -> &'static str {
     match id {
         "keyboard" => tr("Keyboard"),
+        "pc_keyboard" => tr("PC keyboard"),
+        "touch_mode" => tr("Touch mode"),
+        "zoom_reset" => tr("Reset zoom"),
+        "onscreen_controls" => tr("On-screen controls"),
+        "controls_layout" => tr("Controls layout"),
+        "flip_screen" => tr("Flip screen"),
+        "audio_haptics" => tr("Audio-to-haptics"),
         "controller_mouse" => tr("Mouse"),
         "overlay" => tr("Overlay"),
         "shortcuts" => tr("Shortcuts"),
@@ -223,8 +265,11 @@ pub fn label(id: &str) -> &'static str {
 
 fn icon(id: &str) -> Icon {
     match id {
-        "keyboard" => Icon::Keyboard,
-        "controller_mouse" => Icon::Mouse,
+        "keyboard" | "pc_keyboard" => Icon::Keyboard,
+        "touch_mode" | "controller_mouse" => Icon::Mouse,
+        "zoom_reset" | "flip_screen" => Icon::Screen,
+        "onscreen_controls" | "controls_layout" => Icon::Controller,
+        "audio_haptics" => Icon::Pulse,
         "overlay" => Icon::Overlay,
         "shortcuts" => Icon::Keyboard,
         "microphone" => Icon::Microphone,

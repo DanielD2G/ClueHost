@@ -89,6 +89,46 @@ pub(super) fn draw_controller_section(
         }
         response
     });
+    if rows.ios {
+        rows.group(en("On-screen controls"));
+        setting_row(ui, s, rows, &["show_onscreen_controls"], "On-screen controls", "Show a virtual touch gamepad overlay during streams.", |ui, s| {
+            toggle(ui, &mut s.show_onscreen_controls)
+        });
+        rows.when(s.show_onscreen_controls);
+        setting_row(ui, s, rows, &["osc_auto_hide"], "Auto-hide with physical controller", "Hide the virtual gamepad automatically while a Bluetooth or USB controller is connected.", |ui, s| {
+            toggle(ui, &mut s.osc_auto_hide)
+        });
+        setting_row(ui, s, rows, &["osc_only_l3_r3"], "Only show L3 and R3", "Show only stick-click buttons on screen for grips or controllers missing L3 and R3.", |ui, s| {
+            toggle(ui, &mut s.osc_only_l3_r3)
+        });
+        setting_row(ui, s, rows, &["osc_opacity"], "On-screen controls opacity", "Transparency of the virtual touch gamepad overlay.", |ui, s| {
+            slider(ui, &mut s.osc_opacity, 10..=100, 5.0, percent, |rail| rail.step_by(5.0), |field| field.suffix("%"))
+        });
+        setting_row(ui, s, rows, &["osc_scale"], "On-screen controls size", "Overall scale of virtual gamepad buttons and thumbsticks.", |ui, s| {
+            slider(ui, &mut s.osc_scale, 50..=180, 5.0, percent, |rail| rail.step_by(5.0), |field| field.suffix("%"))
+        });
+        setting_row(ui, s, rows, &["osc_stick_mode"], "Virtual stick mode", "Floating centers the stick where your thumb lands; Fixed keeps the stick anchored in place.", |ui, s| {
+            use nightjar_policy::onscreen_pad::OscStickMode as M;
+            Combo::from_id_salt("osc-stick-mode")
+                .selected_text(tr(super::ios::osc_stick_mode_name(s.osc_stick_mode)))
+                .show_ui(ui, |ui| {
+                    for mode in [M::Floating, M::Fixed] {
+                        ui.selectable_value(&mut s.osc_stick_mode, mode, tr(super::ios::osc_stick_mode_name(mode)));
+                    }
+                })
+                .response
+        });
+        setting_row(ui, s, rows, &["osc_haptics"], "On-screen button haptics", "Play subtle haptic feedback when pressing virtual gamepad buttons.", |ui, s| {
+            toggle(ui, &mut s.osc_haptics)
+        });
+        rows.always();
+        setting_row(ui, s, rows, &["device_haptics_fallback"], "Device haptics fallback", "Play game rumble on this device’s Taptic Engine when no rumble-capable controller is connected.", |ui, s| {
+            toggle(ui, &mut s.device_haptics_fallback)
+        });
+        setting_row(ui, s, rows, &["gamepad_motion_fallback"], "Use device motion sensor", "Send this device’s gyroscope and accelerometer when a connected controller has no motion sensor.", |ui, s| {
+            toggle(ui, &mut s.gamepad_motion_fallback)
+        });
+    }
     rows.group(en("Controllers"));
     rows.when(s.controllers);
     let extended_controllers = offers_extended_emulated_controllers(screen, hosts);

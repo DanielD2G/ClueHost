@@ -114,7 +114,7 @@ pub enum RecommendedUpscaler {
     None,
     Sgsr1,
     Fsr1,
-    /// macOS only.
+    /// macOS and iOS only.
     MetalFx,
 }
 
@@ -161,6 +161,7 @@ pub enum Platform {
     Windows,
     Linux,
     MacOs,
+    Ios,
 }
 
 /// A one-tap remedy for this stream, undone with one tap.
@@ -230,7 +231,7 @@ pub struct DeviceFacts {
     pub platform: Platform,
     /// An integrated GPU, a handheld, a battery or a phone: the lighter upscaler.
     pub constrained: bool,
-    /// MetalFX probed and nothing blocks it (macOS only).
+    /// MetalFX probed and nothing blocks it (macOS and iOS only).
     pub metalfx: bool,
     pub upscaler: ActiveUpscaler,
     /// The system granted and asked receive buffer, in bytes, when known.
@@ -325,8 +326,8 @@ pub fn recommend_upscaler(
         return Err(UpscaleBlocker::NoUpscale);
     }
     Ok(match device.platform {
-        Platform::MacOs if device.metalfx => RecommendedUpscaler::MetalFx,
-        Platform::Android => RecommendedUpscaler::Sgsr1,
+        Platform::MacOs | Platform::Ios if device.metalfx => RecommendedUpscaler::MetalFx,
+        Platform::Android | Platform::Ios => RecommendedUpscaler::Sgsr1,
         _ if device.constrained => RecommendedUpscaler::Sgsr1,
         _ => RecommendedUpscaler::Fsr1,
     })

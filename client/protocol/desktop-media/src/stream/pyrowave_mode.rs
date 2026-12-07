@@ -121,6 +121,8 @@ fn package_check_at(dir: &std::path::Path, report: &std::path::Path) -> i32 {
                 MacChoice::Gpu => Ok(()),
                 MacChoice::Cpu(reason) => Err(format!("the processor decodes: {}", reason.unwrap_or_default())),
             };
+            #[cfg(target_os = "ios")]
+            let result: Result<(), String> = Err("PyroWave GPU SDK is unavailable on iOS".into());
             result
         }
         Err(_) => Err("skipped: the library did not load".to_owned()),
@@ -186,6 +188,12 @@ pub fn gpu_probe(device: *mut std::ffi::c_void, ten_bit: bool) -> Result<(), Str
     }
     // SAFETY: A live device pointer from the renderer; shader creation is thread-safe in SDL.
     unsafe { super::planes_gpu::PlanesPass::compiles(device.cast(), ten_bit) }
+}
+
+/// On iOS, PyroWave runs on the Rust CPU decoder + Metal GPU wavelet pass (no Vulkan SDK).
+#[cfg(target_os = "ios")]
+pub fn gpu_probe(_device: *mut std::ffi::c_void, _ten_bit: bool) -> Result<(), String> {
+    Err("PyroWave GPU decoding is unavailable on iOS; CPU decode with Metal GPU wavelets is used.".into())
 }
 
 type ProbeEntry = ((bool, bool), Option<Result<(), String>>);

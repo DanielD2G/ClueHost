@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <b>Android</b> · <b>Android TV</b> · <b>Fire TV</b> · <b>Windows</b> · <b>Linux</b> · <b>macOS by @chakib-belgaid </b><br>
+  <b>Android</b> · <b>Android TV</b> · <b>Fire TV</b> · <b>iOS / iPadOS</b> · <b>Windows</b> · <b>Linux</b> · <b>macOS by @chakib-belgaid </b><br>
   <sub>Works with Sunshine, Apollo, Vibepollo, Rubylight, NVIDIA GameStream and every other Moonlight-compatible host.</sub>
 </p>
 
@@ -221,6 +221,7 @@ Download from the [latest release](https://github.com/RamazanKara/nightjar/relea
 | Android phones, tablets and handhelds | [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) or [`nightjar.apk`](https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar.apk) | Install from [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client), or open the APK from GitHub Releases and allow installation. For APK updates through [Obtainium](https://github.com/ImranR98/Obtainium), add `https://github.com/RamazanKara/nightjar`. |
 | Android TV and Fire TV | [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) or [`nightjar.apk`](https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar.apk) | Install from [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) on Android TV, or install AFTVnews' [Downloader](https://www.aftvnews.com/downloader/) from the TV's app store, enter the code **`3815143`** and install the APK it downloads. The code always points to the latest release. |
 | macOS 13 or later | `nightjar-desktop-<version>-macos-universal.dmg` (Apple Silicon & Intel) | Open the `.dmg`, drag `Nightjar.app` to Applications and [allow it to open](protocol/desktop/README.md#install) on first start. |
+| iOS and iPadOS 16 or later | `Nightjar-<version>-ios-arm64.ipa` | Sideload the `.ipa` with AltStore, SideStore, Sideloadly or Xcode; see [Nightjar on iOS and iPadOS](docs/ios.md). |
 | Windows 10 and 11 | `nightjar-desktop-<version>-windows-x86_64-setup.exe`, or `…-windows-arm64-setup.exe` on ARM64 PCs such as Snapdragon X laptops | Run the installer. It installs for the current user without administrator rights and updates in place, keeping settings and paired PCs. The `.zip` contains the same files and runs without installation. |
 | Debian, Ubuntu | `nightjar-desktop-<version>-linux-x86_64.deb` | `sudo apt install ./nightjar-desktop-<version>-linux-x86_64.deb` |
 | Fedora | `nightjar-desktop-<version>-linux-x86_64.rpm` | `sudo dnf install ./nightjar-desktop-<version>-linux-x86_64.rpm` |
@@ -260,6 +261,7 @@ The **Error correction** setting and host-side automatic bitrate also work with 
 | --- | --- |
 | Android, Android TV, Fire TV | Android 7.1 or newer. PyroWave needs 64-bit Android 10 or newer with Vulkan 1.1. Audio passthrough needs Android 10 or newer; 7.1.4 needs Android 12L or newer and a 12-channel output. |
 | macOS | macOS 13 or later, on Apple Silicon or Intel. |
+| iOS, iPadOS | iOS or iPadOS 16 or later, on iPhone or iPad (arm64). |
 | Windows | Windows 10 or 11, x86-64 or ARM64 (a native build for each). HDR needs an HDR display with HDR turned on in Windows. PyroWave GPU decoding needs Vulkan 1.3. |
 | Linux | x86-64 with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 or later; aarch64 packages for ARM handhelds and boards. Hardware decoding through VA-API, Vulkan video, V4L2 M2M or NVDEC. |
 | PC | A Moonlight-compatible host. The host's own requirements apply. |

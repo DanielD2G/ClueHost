@@ -345,6 +345,9 @@ pub struct SdlHidBackend;
 
 impl HidBackend for SdlHidBackend {
     fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+        if cfg!(target_os = "ios") {
+            return Vec::new();
+        }
         let Some(_guard) = crate::stream::direct_motion::try_enter_gamepad_subsystem() else {
             return Vec::new();
         };

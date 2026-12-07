@@ -528,7 +528,7 @@ impl App {
                     Hardware::D3d11(_) => "Direct3D 11",
                     Hardware::Auto(..) => "automatic",
                     Hardware::Vaapi => "VA-API",
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "ios"))]
                     Hardware::VideoToolbox => "VideoToolbox",
                     Hardware::Vulkan(_) => "Vulkan video",
                     Hardware::Cuda => "NVDEC",
@@ -540,11 +540,25 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
                     std::env::consts::OS, std::env::consts::ARCH, sdl::renderer_name(self.renderer),
                     self.launcher.settings.decoder);
                 match logfile::logs_dir().and_then(|dir| logfile::write_report(&dir, &header)) {
-                    Ok(_) => {
+                    Ok(report_path) => {
                         self.launcher.toast(tr("Problem report saved."));
-                        if let Err(e) = logfile::open_folder() {
-                            self.launcher
-                                .message(tr("Could not open the logs folder"), e);
+                        #[cfg(target_os = "ios")]
+                        {
+                            let ui_win = crate::ios_bridge::uikit_window(self.window);
+                            if !crate::ios_bridge::share_file(ui_win, &report_path) {
+                                self.launcher.message(
+                                    tr("Could not open the logs folder"),
+                                    report_path.display().to_string(),
+                                );
+                            }
+                        }
+                        #[cfg(not(target_os = "ios"))]
+                        {
+                            let _ = report_path;
+                            if let Err(e) = logfile::open_folder() {
+                                self.launcher
+                                    .message(tr("Could not open the logs folder"), e);
+                            }
                         }
                     }
                     Err(e) => self

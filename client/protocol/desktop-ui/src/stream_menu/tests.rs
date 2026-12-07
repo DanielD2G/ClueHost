@@ -69,6 +69,7 @@ fn everything() -> Available {
     Available {
         keyboard: false, mouse: Some(true), overlay: true, shortcuts: true, microphone: Some(false), quality: true, clipboard: true, image_clipboard: true,
         commands: true, session: true, host_audio: true, controller_audio: true, usb: true, controller_settings: true, guests: true, suspend: Some(false), dvr: None, party_audio: false, exits: vec![HostExit::End, HostExit::CloseGame],
+        ..Default::default()
     }
 }
 

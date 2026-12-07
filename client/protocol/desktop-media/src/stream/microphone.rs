@@ -363,7 +363,7 @@ impl Microphone {
         if echo != MicEcho::Off {
             return Self::open_voice(shared, echo, gain, cleanup, chosen);
         }
-        let wanted = !cfg!(windows) && echo.wanted(false);
+        let wanted = cfg!(target_os = "linux") && echo.wanted(false);
         let devices = if wanted { recording_devices() } else { Vec::new() };
         let names: Vec<String> = devices.iter().map(|(_, name)| name.clone()).collect();
         let mut microphone = Self::new(shared, gain, cleanup, echo, chosen);

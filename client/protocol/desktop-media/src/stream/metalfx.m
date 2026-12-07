@@ -1,10 +1,40 @@
 // MetalFX operates independently of SDL. Only IOSurfaces cross the boundary.
+#import <TargetConditionals.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#if !TARGET_OS_SIMULATOR
 #import <MetalFX/MetalFX.h>
+#endif
 #import <QuartzCore/CAMetalLayer.h>
 #import <CoreVideo/CoreVideo.h>
 #import <IOSurface/IOSurfaceRef.h>
+
+#if TARGET_OS_SIMULATOR
+// MetalFX is unavailable on the iOS Simulator; expose no-op stubs so simulator builds link cleanly.
+bool nj_metalfx_supported(void) { return false; }
+void *nj_metalfx_new(void *layer, void *shared_queue, int iw, int ih, int ow, int oh) {
+    (void)layer; (void)shared_queue; (void)iw; (void)ih; (void)ow; (void)oh;
+    return NULL;
+}
+int nj_metalfx_draw(void *context, void *input, const float *parameters, double *gpu_ms) {
+    (void)context; (void)input; (void)parameters; (void)gpu_ms;
+    return -1;
+}
+void *nj_metalfx_slot_buffer(void *context, int slot) {
+    (void)context; (void)slot;
+    return NULL;
+}
+void nj_metalfx_free(void *context) { (void)context; }
+#else
+
+static bool nj_metalfx_os_supported(void) {
+#if TARGET_OS_IPHONE
+    NSOperatingSystemVersion version = { 16, 0, 0 };
+#else
+    NSOperatingSystemVersion version = { 13, 0, 0 };
+#endif
+    return [[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:version];
+}
 
 // Output images SDL draws. Rust pools one SDL_Texture per ring slot, so slots rotate round-robin
 // without checking IOSurface use counts (pooled textures keep the IOSurface referenced). When SDL's
@@ -60,7 +90,7 @@ static bool nj_new_output(NJSpatial *s, CVPixelBufferRef *buffer, id<MTLTexture>
 
 bool nj_metalfx_supported(void) {
     @autoreleasepool {
-        if (@available(macOS 13.0, *)) {
+        if (nj_metalfx_os_supported()) {
             id<MTLDevice> device=MTLCreateSystemDefaultDevice();
             return device && [MTLFXSpatialScalerDescriptor supportsDevice:device];
         }
@@ -106,7 +136,7 @@ static id<MTLComputePipelineState> nj_conversion_pipeline(id<MTLDevice> device) 
 
 void *nj_metalfx_new(void *layer, void *shared_queue, int iw, int ih, int ow, int oh) {
     @autoreleasepool {
-        if (@available(macOS 13.0, *)) {
+        if (nj_metalfx_os_supported()) {
             if (!layer || iw <= 0 || ih <= 0 || ow < iw || oh < ih) return NULL;
             NJSpatial *s = [NJSpatial new];
             s.device = ((__bridge CAMetalLayer *)layer).device;
@@ -276,3 +306,5 @@ void nj_metalfx_free(void *context) {
         (void)CFBridgingRelease(context);
     }
 }
+
+#endif // !TARGET_OS_SIMULATOR

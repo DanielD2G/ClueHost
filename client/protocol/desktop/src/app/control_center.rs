@@ -76,8 +76,16 @@ fn surface(ctx: &egui::Context) -> Surface {
 
 /// The modules and cards the stream offers now, with `saved` shortcuts of the user's own.
 fn dock_now(s: &Streaming, overlay: &StreamOverlay, pads: &Gamepads, saved: usize) -> nightjar_policy::control_center::Dock {
+    let is_ios = cfg!(target_os = "ios");
     let available = stream_menu::Available {
-        keyboard: false,
+        keyboard: is_ios,
+        pc_keyboard: is_ios || overlay.pc_keyboard.visible,
+        touch_mode: is_ios,
+        zoom_reset: s.mobile.zoom_scale > 1.01,
+        onscreen_controls: is_ios.then_some(s.settings.show_onscreen_controls),
+        controls_layout: is_ios,
+        flip_screen: is_ios.then_some(s.settings.flip_screen),
+        audio_haptics: is_ios.then_some(s.settings.audio_haptics),
         mouse: s.controller_mouse_offered(pads).then(|| pads.mouse_active()),
         overlay: s.overlay_visible,
         shortcuts: s.facts.role != nightjar_core::http::AppRole::RemoteMonitor,
@@ -184,6 +192,9 @@ pub(crate) fn show(ctx: &egui::Context, window: *mut SDL_Window, renderer_name: 
         pending_exit: &mut overlay.pending_exit,
         host_update: overlay.host_update_version.as_deref(),
         install_host_update: &mut overlay.install_host_update,
+        osc_editor: &mut overlay.osc_editor,
+        pc_keyboard: &mut overlay.pc_keyboard,
+        open_soft_keyboard: &mut overlay.open_soft_keyboard,
         next: None,
         select: None,
         shortcuts_changed: false,

@@ -24,10 +24,10 @@ class Filters(unittest.TestCase):
             self.assertFalse(ci.branch_matches(branches, 'RamazanKara/nj-redesign'), key)
         self.assertEqual(ci.expected('wip/x', ['docs/building.md', 'rust/RELEASE_NOTES.md', 'client/docs/settings.md']), [])
         self.assertEqual(ci.expected('wip/x', ['rust/core/session/src/lib.rs']), ['host', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/core/src/lib.rs']), ['host', 'android', 'macos', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/desktop-ui/src/lib.rs']), ['android', 'macos', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/build-android.sh']), ['android', 'macos', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/core/src/lib.rs']), ['host', 'android', 'macos', 'ios', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/desktop-ui/src/lib.rs']), ['android', 'macos', 'ios', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'ios', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/build-android.sh']), ['android', 'macos', 'ios', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/app/src/main/java/A.java']), ['android', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['tools/dev.py']), ['tools'])
         self.assertEqual(ci.expected('feature/x', ['rust/core/session/src/lib.rs']), [])
@@ -55,6 +55,12 @@ class Filters(unittest.TestCase):
             text = (ci.ROOT / wf_path).read_text(encoding='utf-8')
             for line in text.splitlines():
                 if 'key: macos-media-' in line:
+                    self.assertIn('metal-command-queue.patch', line, f'{wf_path}: {line}')
+        for wf_path in ('.github/workflows/nightjar-ios.yml', 'client/.github/workflows/ios.yml'):
+            text = (ci.ROOT / wf_path).read_text(encoding='utf-8')
+            for line in text.splitlines():
+                if 'key: ios-media-' in line:
+                    self.assertIn('ios-deps.sh', line, f'{wf_path}: {line}')
                     self.assertIn('metal-command-queue.patch', line, f'{wf_path}: {line}')
 
 
@@ -400,6 +406,21 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertIn("refs/heads/main", sign_win['environment'])
         self.assertIn("refs/tags/v", sign_win['environment'])
         self.assertIn("refs/heads/main", sign_win['env']['SIGN'])
+
+    def test_release_workflow_builds_verifies_and_publishes_ios_ipa(self):
+        release_text = (ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
+        release = yaml.safe_load(release_text)
+        ios_job = release['jobs']['ios']
+        self.assertEqual(ios_job['needs'], 'preflight')
+        self.assertTrue(ios_job['continue-on-error'])
+        ios_runs = '\n'.join(s.get('run', '') for s in ios_job['steps'])
+        self.assertIn('package-ios.py --ipa', ios_runs)
+        self.assertIn('verify_ios_bundle.py --platform device --arch arm64', ios_runs)
+        self.assertIn('nightjar-ios-${VERSION}-arm64.ipa', ios_runs)
+        release_job = release['jobs']['release']
+        self.assertIn('ios', release_job['needs'])
+        publish_run = next(s['run'] for s in release_job['steps'] if s.get('id') == 'publish')
+        self.assertIn('ios/nightjar-ios-*.ipa', publish_run)
 
     def test_rc_workflow_deletes_draft_and_tag_on_dispatch_failure_and_keeps_scripts_synced(self):
         rc_wf = yaml.safe_load((ci.ROOT / 'client/.github/workflows/rc.yml').read_text(encoding='utf-8'))

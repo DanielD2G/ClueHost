@@ -23,6 +23,7 @@ pub mod gamepad;
 #[cfg(windows)]
 pub mod gpu_adapters;
 pub mod handheld;
+pub mod ios_bridge;
 pub mod keymap;
 pub mod kms;
 pub mod latency_bench;
@@ -30,8 +31,8 @@ pub mod latency_bench;
 pub mod linux_diagnosis;
 #[cfg(any(target_os = "linux", test, feature = "test-support"))]
 pub mod linux_video;
-#[cfg(any(target_os = "macos", test, feature = "test-support"))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "ios", test, feature = "test-support"))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
 pub mod mac_display;
 pub mod media;
 pub mod mp4;
@@ -43,6 +44,10 @@ pub mod shortcuts_runtime;
 pub mod steam_controller_2026;
 pub mod stream;
 pub mod timing_csv;
+#[cfg(not(target_os = "ios"))]
+pub mod usb;
+#[cfg(target_os = "ios")]
+#[path = "usb_ios.rs"]
 pub mod usb;
 pub mod usb_arbitration;
 #[cfg(any(windows, test))]
@@ -51,7 +56,7 @@ pub mod usb_windows;
 pub mod usb_linux;
 #[cfg(any(windows, test, feature = "test-support"))]
 pub mod usb_winusb;
-// Linux and macOS (Unix) share Vulkan video decode.
+// Unix (Linux, macOS, iOS) plus tests/test-support: Linux Vulkan video decode (stubbed outside Linux).
 #[cfg(any(unix, test, feature = "test-support"))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod vulkan_video;

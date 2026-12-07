@@ -58,25 +58,29 @@ pub(super) fn debug_listed(s: &Settings, layer: Option<&Overrides>) -> bool {
 /// page draws.
 pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     &[&["simple_smoothness"], &["simple_picture"], &["simple_hdr"]],
-    &[&["width", "height", "native_scale"], &["fps"], &["bitrate_kbps"], &["hdr"], &["lower_bitrate"], &["codec"], &["hdr_format"],
+    &[&["width", "height", "native_scale"], &["fps"], &["bitrate_kbps"], &["hdr"], &["hdr_max_brightness"], &["lower_bitrate"], &["mobile_bitrate_kbps"], &["codec"], &["hdr_format"],
         &["prefer_yuv444"], &["sdr_10bit"], &["frame_warp"], &["adaptive_quality"], &["quality_min_short_edge"], &["quality_min_fps"],
         &["hdr_desktop_brightness"], &["rtx_hdr"], &["rtx_video"]],
-    &[&["window_mode"], &["video_scaling"], &["vrr"],
+    &[&["window_mode"], &["video_scaling"], &["stream_orientation"], &["safe_area_fit"], &["flip_screen"], &["vrr"],
         &["frame_pacing"], &["vsync", "fractional_vsync"],
         &["upscaling"], &["upscale_sharpness"], &["align_video_top"], &["full_range"],
         &["host_display", "virtual_display"], &["virtual_display_scale"], &["virtual_display_dpi"]],
     // Controller, the controller editor: its main rows, then Controllers, Stream menu and USB.
     &[&["controllers", "multi_controller"], &["deadzone"], &["trigger_deadzone"], &["disable_rumble", "rumble_feel"],
+        &["show_onscreen_controls"], &["osc_auto_hide"], &["osc_only_l3_r3"], &["osc_opacity"], &["osc_scale"], &["osc_stick_mode"], &["osc_haptics"],
+        &["device_haptics_fallback"], &["gamepad_motion_fallback"],
         &["emulated_controller"], &["stick_outer_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
         &["controller_mouse"], &["analog_scrolling"], &["mouse_fixed_step"], &["mouse_emulation_sensitivity"], &["gamepad_touchpad_as_mouse"], &["background_controllers"], &["disable_ui_gamepad"],
         &["gamepad_menu_combo"], &["control_center_scale"], &["guide_hold_ms"], &["back_opens_menu", "back_as_guide"], &["stream_menu_buttons"],
         &["controller_audio"], &["usb_forwarding"]],
     // Mouse & keyboard: pointer, touchpad and keyboard rows.
-    &[&["mouse_mode"], &["pointer_region_lock"],
+    &[&["touch_mode"], &["three_finger_tap"], &["four_finger_tap"], &["pinch_to_zoom"],
+        &["mouse_mode"], &["pointer_region_lock"],
         &["mouse_speed"], &["mouse_nav_buttons"], &["native_touchpad"],
         &["keyboard_follows_text_fields"], &["clipboard_sync"],
         &["capture_system_keys", "system_keys_fullscreen_only"], &["right_alt_as_meta"], &["swap_macos_modifiers"]],
-    &[&["audio"], &["play_audio_on_host"], &["microphone"], &["mic_input_device"], &["mic_echo_cancel"], &["mic_noise_suppression"], &["mic_auto_gain"], &["mic_gain"],
+    &[&["audio"], &["play_audio_on_host"], &["microphone"], &["mic_input_device"], &["mic_allow_bluetooth"], &["mic_echo_cancel"], &["mic_noise_suppression"], &["mic_auto_gain"], &["mic_gain"],
+        &["audio_haptics"], &["audio_haptics_scene"], &["audio_haptics_target"], &["audio_haptics_intensity"],
         &["audio_output_device"], &["mute_audio"], &["mute_on_focus_loss"], &["audio_passthrough"]],
     &[&["overlay", "overlay_mode"], &["overlay_position"], &["overlay_opacity"], &["auto_reconnect"],
         &["client_roaming", "roaming_metered"], &["network_grace_ms"], &["jumbo_frames"], &["internet_play"], &["wake_on_lan"], &["hide_connection_warnings"],
@@ -125,6 +129,7 @@ mod advanced_sections;
 mod choices;
 mod controller_section;
 mod controls_sections;
+pub(in crate::ui) mod ios;
 mod rows;
 mod tv;
 mod view;
@@ -658,6 +663,7 @@ impl Launcher {
             custom_reset: None,
             preview: None,
             tv: self.tv,
+            ios: self.ios,
         };
         let screen = self.screen;
         // Variable refresh rate needs tearing on Windows: where the swap chain can't, the row is not

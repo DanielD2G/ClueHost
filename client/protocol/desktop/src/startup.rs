@@ -10,6 +10,34 @@ pub(crate) fn session_now_ns() -> i64 {
 }
 
 pub(crate) fn display_of(window: *mut SDL_Window) -> Display {
+    #[cfg(target_os = "ios")]
+    {
+        if let Some(info) = ios_bridge::display_info(ios_bridge::uikit_window(window)) {
+            let (mut w, mut h) = (0, 0);
+            // SAFETY: live SDL window on the main thread.
+            let density = unsafe {
+                SDL_GetWindowSize(window, &mut w, &mut h);
+                SDL_GetWindowPixelDensity(window)
+            };
+            let scale = if density > 0.0 { density } else { info.scale.max(1.0) };
+            let (width, height) = if w > 0 && h > 0 {
+                ((w as f32 * scale).round() as u32, (h as f32 * scale).round() as u32)
+            } else {
+                (info.native_width.max(1), info.native_height.max(1))
+            };
+            let hz = if info.max_fps.is_finite() && info.max_fps > 0.0 {
+                info.max_fps
+            } else {
+                60.0
+            };
+            return Display {
+                width,
+                height,
+                refresh_hz: hz,
+                refresh_reported: info.max_fps.is_finite() && info.max_fps > 0.0,
+            };
+        }
+    }
     // SAFETY: a live window; the mode pointer is owned by SDL.
     unsafe {
         let id = SDL_GetDisplayForWindow(window);
@@ -20,6 +48,33 @@ pub(crate) fn display_of(window: *mut SDL_Window) -> Display {
         let m = &*mode;
         let display = display_from_mode(Some((m.w, m.h, m.pixel_density, m.refresh_rate)), panel_pixels(id));
         stream_types::below_notch(display, space_notch_rows(window, id, display.height))
+    }
+}
+
+/// Captures live safe-area insets, soft keyboard height, and phone/tablet form factor for egui.
+pub(crate) fn mobile_context(window: *mut SDL_Window, zoom: f32) -> ui::safe_area::MobileContext {
+    if !cfg!(target_os = "ios") {
+        return ui::safe_area::MobileContext::default();
+    }
+    let zoom = zoom.max(0.1);
+    let (mut w, mut h) = (0, 0);
+    // SAFETY: live SDL window on the main thread.
+    unsafe { SDL_GetWindowSize(window, &mut w, &mut h) };
+    let safe_pt = unsafe { stream::mobile_runtime::SafeInsets::of_window(window) };
+    let is_pad = ios_bridge::display_info(ios_bridge::uikit_window(window)).is_some_and(|i| i.is_pad);
+    let kb_pt = ios_bridge::keyboard_height().max(0.0);
+    let width_pt = (w.max(1) as f32) / zoom;
+    let height_pt = (h.max(1) as f32) / zoom;
+    ui::safe_area::MobileContext {
+        safe: ui::safe_area::SafeAreaInsets {
+            top: safe_pt.top / zoom,
+            bottom: safe_pt.bottom / zoom,
+            left: safe_pt.left / zoom,
+            right: safe_pt.right / zoom,
+        },
+        keyboard_bottom: kb_pt / zoom,
+        form: ui::safe_area::classify_form_factor(true, is_pad, width_pt, height_pt),
+        touch_device: true,
     }
 }
 
@@ -536,6 +591,16 @@ pub(crate) fn init_sdl() -> Result<(), String> {
     // context on X11 as well (Wayland's always is), as moonlight-qt forces it.
     #[cfg(target_os = "linux")]
     sdl::set_hint(SDL_HINT_VIDEO_FORCE_EGL, c"1");
+    #[cfg(target_os = "ios")]
+    {
+        sdl::set_hint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, c"2");
+        sdl::set_hint(
+            SDL_HINT_ORIENTATIONS,
+            c"LandscapeLeft LandscapeRight Portrait PortraitUpsideDown",
+        );
+        sdl::set_hint(SDL_HINT_RETURN_KEY_HIDES_IME, c"1");
+        ios_bridge::start_network_monitor();
+    }
     // Keep Alt+Tab and the Windows key for the host while the keyboard is grabbed.
     sdl::set_hint(SDL_HINT_ALLOW_ALT_TAB_WHILE_GRABBED, c"0");
     sdl::set_hint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, c"0");
@@ -573,9 +638,9 @@ pub(crate) fn init_sdl() -> Result<(), String> {
     // The second screen's stream takes no controllers: they stay with the first.
     let gamepads = if second_screen::this_process() { SDL_InitFlags::default() } else { SDL_INIT_GAMEPAD };
     let subsystems = SDL_INIT_VIDEO | gamepads | SDL_INIT_EVENTS;
-    // On macOS the first stream opens Core Audio. Enumerating a cold audio driver
-    // can otherwise hold the Cocoa thread before the launcher has drawn a window.
-    #[cfg(not(target_os = "macos"))]
+    // On macOS and iOS the first stream opens Core Audio / AVAudioSession lazily.
+    // Enumerating a cold audio driver on startup can block launch before the first frame draws.
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     let subsystems = subsystems | SDL_INIT_AUDIO;
     sdl::screen_sleeps_outside_streams();
     // macOS, for the whole app: SDL reads it only in SDL_Init, so a change of the main Window
@@ -612,11 +677,11 @@ pub(crate) fn choose_renderer_gpu(
     hosts: &[config::HostRecord],
     profiles: &config::Profiles,
 ) -> (bool, bool) {
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     let _ = (settings, hosts, profiles);
-    #[cfg(any(target_os = "macos", windows))]
-    let gpu = false; // Start the launcher in SDR (8-bit BGRA on Windows, Metal SDR on macOS); streams switch as needed.
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+    let gpu = false; // Start the launcher in SDR (8-bit BGRA on Windows, Metal SDR on Apple); streams switch as needed.
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
     let gpu = settings.needs_gpu() || hosts.iter()
         .any(|host| host.settings.as_ref().is_some_and(config::Overrides::needs_gpu) || host.app_settings.values().any(config::Overrides::needs_gpu))
         || profiles.entries.iter().any(|profile| profile.settings.needs_gpu());
@@ -674,22 +739,29 @@ pub(crate) fn open_window_and_renderer(
     let (width, height) = handheld::start_size(kms::active(), screen, zoom);
     // SAFETY: window and renderer creation on the main thread.
     let (window, renderer, wake_event) = unsafe {
+        let flags = if cfg!(target_os = "ios") {
+            SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
+        } else {
+            create_window_flags(start, defer_fullscreen)
+        };
         let window = SDL_CreateWindow(
             c"Nightjar".as_ptr(),
             width,
             height,
-            create_window_flags(start, defer_fullscreen),
+            flags,
         );
         if window.is_null() {
             return Err(format!("No window: {}", sdl::error()));
         }
-        window_place::set_minimum_size(window);
-        if let Some(point) = second_screen::point() {
-            if !window_place::move_to_display_at(window, point) {
-                return Err(format!("No monitor at {},{} for the second screen: {}", point.0, point.1, sdl::error()));
+        if !cfg!(target_os = "ios") {
+            window_place::set_minimum_size(window);
+            if let Some(point) = second_screen::point() {
+                if !window_place::move_to_display_at(window, point) {
+                    return Err(format!("No monitor at {},{} for the second screen: {}", point.0, point.1, sdl::error()));
+                }
+            } else if start.restore_place {
+                window_place::apply(window, store.window_placement().as_ref());
             }
-        } else if start.restore_place {
-            window_place::apply(window, store.window_placement().as_ref());
         }
         let renderer =
             sdl::create_renderer_with(window, gpu, vulkan_video);
@@ -738,8 +810,24 @@ pub(crate) fn configure_display_tearing(
     launcher: &mut Launcher,
     display: Display,
 ) {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     let _ = window;
+    #[cfg(target_os = "ios")]
+    {
+        if let Some(info) = ios_bridge::display_info(ios_bridge::uikit_window(window)) {
+            eprintln!(
+                "nightjar: iOS display {}x{} @{:.0} Hz (scale {:.1}, EDR {:.2}/{:.2}, pad={})",
+                info.native_width,
+                info.native_height,
+                info.max_fps,
+                info.scale,
+                info.edr_current,
+                info.edr_potential,
+                info.is_pad
+            );
+        }
+        launcher.tearing_supported = false;
+    }
     #[cfg(windows)]
     {
         launcher.tearing_supported =

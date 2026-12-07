@@ -14,8 +14,12 @@
 //! lock (`PinStore::hand_over`), so the second screen does not ask for the PIN again.
 
 use std::ffi::OsString;
-use std::io::{BufRead, IsTerminal as _, Read as _, Write as _};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::io::{BufRead, IsTerminal as _, Read as _};
+#[cfg(not(target_os = "ios"))]
+use std::io::Write as _;
+use std::process::{Child, ChildStdin, ExitStatus};
+#[cfg(not(target_os = "ios"))]
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -162,6 +166,16 @@ impl Companion {
     /// `hand_over` is the PIN lock's token for the second screen, empty without a lock; it goes
     /// on the process's input, which no other process reads.
     pub fn start(host: &str, app: &str, point: (i32, i32), join: Option<i32>, hand_over: &str) -> std::io::Result<Self> {
+        #[cfg(target_os = "ios")]
+        {
+            let _ = (host, app, point, join, hand_over);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "Second-screen child processes are not supported on iOS",
+            ));
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
         let mut child = crate::amd_decode::for_child(&mut Command::new(std::env::current_exe()?))
             .args(args(host, app, point, join))
             // A start the test harness asked for is the first's; the second has its own command line.
@@ -182,6 +196,7 @@ impl Companion {
             return Err(error);
         }
         Ok(Self { child, input })
+        }
     }
 
     /// How the second screen's process ended, once it has.

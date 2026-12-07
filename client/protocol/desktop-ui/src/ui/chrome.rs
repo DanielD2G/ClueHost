@@ -165,10 +165,14 @@ impl Launcher {
         commands: &mut Vec<Command>,
     ) -> egui::layers::ShapeIdx {
         let screen = ctx.content_rect();
+        let safe = safe_area::safe_area(ctx);
+        let use_bottom_tabs = safe_area::uses_bottom_tab_bar(ctx, screen);
         let margin = page_margin(screen.width());
-        let bar = Rect::from_min_size(
-            pos2(screen.left() + margin, screen.top() + BAR_TOP),
-            vec2(screen.width() - 2.0 * margin, BAR_H),
+        let left_edge = screen.left() + margin.max(safe.left + 12.0);
+        let right_edge = screen.right() - margin.max(safe.right + 12.0);
+        let bar = Rect::from_min_max(
+            pos2(left_edge, screen.top() + BAR_TOP + safe.top),
+            pos2(right_edge.max(left_edge + 120.0), screen.top() + BAR_TOP + safe.top + BAR_H),
         );
         egui::Area::new(Id::unique("top-bar"))
             .order(egui::Order::Middle)
@@ -209,12 +213,16 @@ impl Launcher {
                 // On PCs the right end is where a PC is added: there is no PC to speak of or game to find.
                 if self.screen == Screen::Hosts && first_run::first_run_of(view.hosts).is_some() {
                     // The first run: Add PC is the page's own.
-                    self.nav_capsule(ui, x, bar.right(), bar, sense, commands);
+                    if !use_bottom_tabs {
+                        self.nav_capsule(ui, x, bar.right(), bar, sense, commands);
+                    }
                     return brand;
                 }
                 if self.screen == Screen::Hosts {
                     let add_w = add_pc_width(ui);
-                    self.nav_capsule(ui, x, bar.right() - add_w - CAPSULE_GAP, bar, sense, commands);
+                    if !use_bottom_tabs {
+                        self.nav_capsule(ui, x, bar.right() - add_w - CAPSULE_GAP, bar, sense, commands);
+                    }
                     let add = Rect::from_min_max(
                         pos2(bar.right() - add_w, bar.top()),
                         bar.right_bottom(),
@@ -225,7 +233,9 @@ impl Launcher {
                 // The right end: the PC capsule, then the search field left of it.
                 let pc_w = self.pc_capsule_width(ui, view);
                 let nav_ends_by = bar.right() - pc_w - BAR_H - 2.0 * CAPSULE_GAP;
-                x = self.nav_capsule(ui, x, nav_ends_by, bar, sense, commands);
+                if !use_bottom_tabs {
+                    x = self.nav_capsule(ui, x, nav_ends_by, bar, sense, commands);
+                }
                 let pc =
                     Rect::from_min_max(pos2(bar.right() - pc_w, bar.top()), bar.right_bottom());
                 let folds = screen.width() < SEARCH_FOLDS_BELOW;
@@ -254,11 +264,12 @@ impl Launcher {
         logo: egui::TextureId,
     ) {
         let screen = ctx.content_rect();
+        let safe = safe_area::safe_area(ctx);
         let alpha = brand_alpha(screen, self.back_slot);
         if alpha <= 0.0 {
             return;
         }
-        let area = brand_rect(screen);
+        let area = brand_rect(screen).translate(vec2(safe.left.max(0.0), safe.top));
         let mark = Rect::from_min_size(area.min, Vec2::splat(30.0));
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
         let tint = Color32::WHITE.gamma_multiply(alpha);
@@ -485,6 +496,78 @@ impl Launcher {
             self.focus_screen = true;
         }
         true
+    }
+
+    /// Compact portrait-phone bottom navigation bar (`width < 600pt` on touch devices) inset
+    /// above the home indicator safe area.
+    pub(super) fn bottom_tab_bar(
+        &mut self,
+        ctx: &egui::Context,
+        blocked: bool,
+        commands: &mut Vec<Command>,
+    ) {
+        let screen = ctx.content_rect();
+        let safe = safe_area::safe_area(ctx);
+        let bar_h = t::SIZE_TAB_BAR_HEIGHT.max(54.0);
+        let margin = 12.0;
+        let bar = Rect::from_min_max(
+            pos2(screen.left() + safe.left + margin, screen.bottom() - safe.bottom - bar_h - 8.0),
+            pos2(screen.right() - safe.right - margin, screen.bottom() - safe.bottom - 8.0),
+        );
+        let marked = self.screen.destination();
+        let offered = self.offered_destinations();
+        let shown: Vec<(&str, Screen)> = DESTINATIONS
+            .iter()
+            .filter(|(_, s)| offered.contains(s))
+            .map(|(n, s)| (*n, *s))
+            .collect();
+        if shown.is_empty() {
+            return;
+        }
+        let sense = if blocked { Sense::hover() } else { Sense::click() };
+        egui::Area::new(Id::unique("mobile-bottom-tabs"))
+            .order(egui::Order::Middle)
+            .fixed_pos(bar.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                ui.set_min_size(bar.size());
+                let mut out = Vec::new();
+                glass::surface(&mut out, ctx, bar, bar_h / 2.0, glass::Material::Chrome);
+                extend(ui, out);
+                let pad = 4.0;
+                let inner_w = (bar.width() - pad * 2.0).max(1.0);
+                let tab_w = inner_w / (shown.len() as f32);
+                let r = (bar_h - pad * 2.0) / 2.0;
+                for (idx, (name, screen)) in shown.iter().enumerate() {
+                    let tab = Rect::from_min_size(
+                        pos2(bar.left() + pad + tab_w * idx as f32, bar.top() + pad),
+                        vec2(tab_w, bar_h - pad * 2.0),
+                    );
+                    let is_marked = marked == *screen;
+                    if is_marked {
+                        let mut sel = Vec::new();
+                        glass::solid(&mut sel, ctx, tab, r, shade::TINT_SELECTED_FILL.get());
+                        extend(ui, sel);
+                    }
+                    let resp = ui.interact(tab, Id::unique(("bottom-nav", *name)), sense);
+                    let ink = if is_marked { *ACCENT_TEXT } else { secondary() };
+                    let icon_rect = Rect::from_center_size(
+                        pos2(tab.center().x, tab.top() + 16.0),
+                        Vec2::splat(20.0),
+                    );
+                    icons::paint(ui.painter(), destination_icon(*screen), icon_rect, ink);
+                    ui.painter().text(
+                        pos2(tab.center().x, tab.bottom() - 10.0),
+                        Align2::CENTER_CENTER,
+                        tr(name),
+                        semibold(11.0),
+                        if is_marked { on_selected() } else { secondary() },
+                    );
+                    if resp.clicked() && self.screen != *screen {
+                        self.go_destination(*screen, commands);
+                    }
+                }
+            });
     }
 
     /// Enter on an empty field: as Escape, without leaving the page's filter or focus behind.

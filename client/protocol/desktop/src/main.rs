@@ -245,8 +245,220 @@ struct App {
     hdr_probed_for_settings: bool,
     /// A save failed this run and the player was told: the one notice a run gives for it.
     save_failed_told: bool,
+    /// Events queued by iOS's `SDL_AppEvent` callback for the next `SDL_AppIterate` pass.
+    #[cfg(target_os = "ios")]
+    pending_ios_events: Vec<SDL_Event>,
 }
 
+#[cfg(target_os = "ios")]
+mod ios_main {
+    use super::*;
+    use std::cell::RefCell;
+    use std::ffi::{c_char, c_int, c_void};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct IosState {
+        app: RefCell<App>,
+        backgrounded: AtomicBool,
+        need_suspend: AtomicBool,
+        need_resume: AtomicBool,
+        need_low_mem: AtomicBool,
+        events: Mutex<Vec<SDL_Event>>,
+    }
+
+    pub(super) fn enter() {
+        LAUNCH.get_or_init(std::time::Instant::now);
+        nightjar_core::http::set_app_version(VERSION);
+        // SAFETY: SDL_RunApp hands control to UIKit's UIApplicationMain and invokes `sdl_main`.
+        let code = unsafe {
+            SDL_RunApp(0, std::ptr::null_mut(), Some(sdl_main), std::ptr::null_mut())
+        };
+        if code != 0 {
+            std::process::exit(code);
+        }
+    }
+
+    unsafe extern "C" fn sdl_main(argc: c_int, argv: *mut *mut c_char) -> c_int {
+        // SAFETY: enters SDL3's non-blocking main-callbacks loop on UIKit's main runloop.
+        unsafe {
+            SDL_EnterAppMainCallbacks(
+                argc,
+                argv,
+                Some(app_init),
+                Some(app_iterate),
+                Some(app_event),
+                Some(app_quit),
+            )
+        }
+    }
+
+    unsafe extern "C" fn app_init(
+        appstate: *mut *mut c_void,
+        _argc: c_int,
+        _argv: *mut *mut c_char,
+    ) -> SDL_AppResult {
+        let env_notes = startup::prepare_process_env();
+        logpipe::start(false);
+        for line in env_notes {
+            eprintln!("{line}");
+        }
+        match init_app(
+            None,
+            open_play::Started {
+                at_sign_in: false,
+                after_setup: false,
+            },
+            None,
+            false,
+        ) {
+            Ok(app) => {
+                let state = Box::new(IosState {
+                    app: RefCell::new(*app),
+                    backgrounded: AtomicBool::new(false),
+                    need_suspend: AtomicBool::new(false),
+                    need_resume: AtomicBool::new(false),
+                    need_low_mem: AtomicBool::new(false),
+                    events: Mutex::new(Vec::new()),
+                });
+                // SAFETY: `appstate` is owned by SDL until `app_quit` reclaims it.
+                unsafe {
+                    *appstate = Box::into_raw(state).cast();
+                }
+                SDL_APP_CONTINUE
+            }
+            Err(e) => {
+                eprintln!("nightjar: iOS init failed: {e}");
+                message_box(SDL_MESSAGEBOX_ERROR, &e);
+                logpipe::shutdown();
+                SDL_APP_FAILURE
+            }
+        }
+    }
+
+    unsafe extern "C" fn app_event(
+        appstate: *mut c_void,
+        event: *mut SDL_Event,
+    ) -> SDL_AppResult {
+        if appstate.is_null() || event.is_null() {
+            return SDL_APP_CONTINUE;
+        }
+        // SAFETY: `appstate` points to the live `IosState` created in `app_init`; `event` is SDL's.
+        let state = unsafe { &*(appstate as *const IosState) };
+        let ev = unsafe { *event };
+        let kind = SDL_EventType(unsafe { ev.r#type });
+        match kind {
+            SDL_EVENT_WILL_ENTER_BACKGROUND | SDL_EVENT_DID_ENTER_BACKGROUND => {
+                state.backgrounded.store(true, Ordering::SeqCst);
+                ios_bridge::stop_haptics();
+                if let Ok(mut app) = state.app.try_borrow_mut() {
+                    let app = &mut *app;
+                    let window = app.window;
+                    if let Some((streaming, _)) = app.streaming.as_mut() {
+                        streaming.suspend_for_background(window, &mut app.pads);
+                    }
+                    app.save_for_next_run();
+                } else {
+                    state.need_suspend.store(true, Ordering::SeqCst);
+                }
+                SDL_APP_CONTINUE
+            }
+            SDL_EVENT_WILL_ENTER_FOREGROUND | SDL_EVENT_DID_ENTER_FOREGROUND => {
+                state.backgrounded.store(false, Ordering::SeqCst);
+                state.need_resume.store(true, Ordering::SeqCst);
+                SDL_APP_CONTINUE
+            }
+            SDL_EVENT_LOW_MEMORY => {
+                state.need_low_mem.store(true, Ordering::SeqCst);
+                SDL_APP_CONTINUE
+            }
+            SDL_EVENT_TERMINATING => {
+                if let Ok(mut app) = state.app.try_borrow_mut() {
+                    app.save_for_next_run();
+                    app.running = false;
+                }
+                SDL_APP_SUCCESS
+            }
+            SDL_EVENT_QUIT => {
+                if let Ok(mut app) = state.app.try_borrow_mut() {
+                    app.quit_requested = true;
+                    app.running = false;
+                }
+                SDL_APP_SUCCESS
+            }
+            _ => {
+                if let Ok(mut q) = state.events.lock() {
+                    q.push(ev);
+                }
+                SDL_APP_CONTINUE
+            }
+        }
+    }
+
+    unsafe extern "C" fn app_iterate(appstate: *mut c_void) -> SDL_AppResult {
+        if appstate.is_null() {
+            return SDL_APP_FAILURE;
+        }
+        // SAFETY: `appstate` points to the live `IosState` on the UIKit main thread.
+        let state = unsafe { &*(appstate as *const IosState) };
+        if state.backgrounded.load(Ordering::SeqCst) {
+            if state.need_suspend.swap(false, Ordering::SeqCst)
+                && let Ok(mut app) = state.app.try_borrow_mut()
+            {
+                let app = &mut *app;
+                let window = app.window;
+                if let Some((streaming, _)) = app.streaming.as_mut() {
+                    streaming.suspend_for_background(window, &mut app.pads);
+                }
+                app.save_for_next_run();
+            }
+            // Never submit Metal / GPU commands while iOS has backgrounded the app.
+            return SDL_APP_CONTINUE;
+        }
+        let Ok(mut app) = state.app.try_borrow_mut() else {
+            return SDL_APP_CONTINUE;
+        };
+        if state.need_resume.swap(false, Ordering::SeqCst) {
+            app.window_changed = true;
+            let window = app.window;
+            if let Some((streaming, _)) = app.streaming.as_mut() {
+                streaming.resume_from_foreground(window);
+            }
+        }
+        if state.need_low_mem.swap(false, Ordering::SeqCst) {
+            app.hosts.renderer_changed();
+        }
+        if let Ok(mut q) = state.events.lock()
+            && !q.is_empty()
+        {
+            app.pending_ios_events.append(&mut q);
+        }
+        app.step();
+        if app.running {
+            SDL_APP_CONTINUE
+        } else {
+            SDL_APP_SUCCESS
+        }
+    }
+
+    unsafe extern "C" fn app_quit(appstate: *mut c_void, _result: SDL_AppResult) {
+        if !appstate.is_null() {
+            // SAFETY: `appstate` was created with `Box::into_raw` in `app_init` and is freed once here.
+            let state = unsafe { Box::from_raw(appstate as *mut IosState) };
+            let mut app = state.app.into_inner();
+            eprintln!("nightjar: leaving");
+            app.shutdown();
+        }
+        logpipe::shutdown();
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn main() {
+    ios_main::enter();
+}
+
+#[cfg(not(target_os = "ios"))]
 fn main() {
     // Before any thread starts and anything loads Vulkan: the loader sees the bundled driver only.
     #[cfg(target_os = "macos")]
@@ -416,12 +628,49 @@ fn main() {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 fn run(
     launch: Option<cli::Launch>,
     started: open_play::Started,
     link: Option<String>,
     cli_disable_ui_gamepad: bool,
 ) -> Result<(), String> {
+    let Some(mut app) = init_app_or_restart(launch, started, link, cli_disable_ui_gamepad)? else {
+        return Ok(());
+    };
+    while app.running {
+        app.step();
+    }
+    finish_app(*app)
+}
+
+#[cfg(not(target_os = "ios"))]
+fn init_app_or_restart(
+    launch: Option<cli::Launch>,
+    started: open_play::Started,
+    link: Option<String>,
+    cli_disable_ui_gamepad: bool,
+) -> Result<Option<Box<App>>, String> {
+    init_app_inner(launch, started, link, cli_disable_ui_gamepad)
+}
+
+#[cfg(target_os = "ios")]
+fn init_app(
+    launch: Option<cli::Launch>,
+    started: open_play::Started,
+    link: Option<String>,
+    cli_disable_ui_gamepad: bool,
+) -> Result<Box<App>, String> {
+    init_app_inner(launch, started, link, cli_disable_ui_gamepad)?
+        .ok_or_else(|| "unexpected restart request on iOS".to_owned())
+}
+
+fn init_app_inner(
+    launch: Option<cli::Launch>,
+    started: open_play::Started,
+    link: Option<String>,
+    cli_disable_ui_gamepad: bool,
+) -> Result<Option<Box<App>>, String> {
     startup::register_hooks();
     startup::init_sdl()?;
     #[cfg(feature = "demo-library")]
@@ -467,7 +716,7 @@ fn run(
             store.dir(),
         )
     {
-        return Ok(());
+        return Ok(None);
     }
     let hdr_asked = any_hdr_asked(
         &settings,
@@ -516,6 +765,7 @@ fn run(
     gui.set_refresh(display.refresh_hz);
     shortcuts::set_hotkeys(store.hotkeys());
     let mut launcher = Launcher::new(settings.clone(), profiles, store.shortcuts(), display);
+    launcher.ios = cfg!(target_os = "ios");
     launcher.hdr_display = sdl::display_hdr_capable(window, renderer);
     launcher.profiles.screen = screen_of(window);
     launcher.hdr_calibration_store = store.hdr_calibrations();
@@ -825,6 +1075,8 @@ fn run(
         window_changed: true,
         hdr_probed_for_settings: false,
         save_failed_told,
+        #[cfg(target_os = "ios")]
+        pending_ios_events: Vec::new(),
     };
     match identity {
         Some(identity) => {
@@ -845,30 +1097,37 @@ fn run(
             app.identity = Some(receiver);
         }
     }
+    Ok(Some(Box::new(app)))
+}
 
-    while app.running {
-        app.sync_wake_relay();
-        app.sync_tray();
-        app.handle_tray_events();
-        if !app.running {
-            break;
+impl App {
+    fn step(&mut self) {
+        self.sync_wake_relay();
+        self.sync_tray();
+        self.handle_tray_events();
+        if !self.running {
+            return;
         }
-        app.updates.hold(
-            app.streaming.is_some()
-                || app.attempts.is_connecting()
-                || app.network_launch.is_some()
-                || app.probe.is_some(),
+        self.updates.hold(
+            self.streaming.is_some()
+                || self.attempts.is_connecting()
+                || self.network_launch.is_some()
+                || self.probe.is_some(),
         );
-        if app.streaming.is_some() {
+        if self.streaming.is_some() {
             // The stream watches the network itself (`RoamWatch`), and the launcher's pages are
             // not on screen to show it.
-            app.network_watch.pace(network::Pace::Paused);
-            app.stream_frame();
+            self.network_watch.pace(network::Pace::Paused);
+            self.stream_frame();
         } else {
-            app.launcher_frame();
+            self.launcher_frame();
         }
-        app.open_play_step();
+        self.open_play_step();
     }
+}
+
+#[cfg(not(target_os = "ios"))]
+fn finish_app(mut app: App) -> Result<(), String> {
     eprintln!("nightjar: leaving");
     app.shutdown();
     if app.autostream.as_ref().is_some_and(|a| a.failed) {

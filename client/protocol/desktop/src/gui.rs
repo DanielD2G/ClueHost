@@ -199,8 +199,8 @@ fn modifiers_of(m: SDL_Keymod) -> Modifiers {
         alt: has(SDL_KMOD_ALT),
         ctrl,
         shift: has(SDL_KMOD_SHIFT),
-        mac_cmd: cfg!(target_os = "macos") && has(SDL_KMOD_GUI),
-        command: if cfg!(target_os = "macos") { has(SDL_KMOD_GUI) } else { ctrl },
+        mac_cmd: cfg!(any(target_os = "macos", target_os = "ios")) && has(SDL_KMOD_GUI),
+        command: if cfg!(any(target_os = "macos", target_os = "ios")) { has(SDL_KMOD_GUI) } else { ctrl },
     }
 }
 
@@ -489,6 +489,11 @@ impl Gui {
                         pos: point(f.x * scale.size.x, f.y * scale.size.y),
                         force: Some(f.pressure.clamp(0.0, 1.0)),
                     });
+                    if cfg!(target_os = "ios")
+                        && matches!(kind, SDL_EVENT_FINGER_UP | SDL_EVENT_FINGER_CANCELED)
+                    {
+                        self.events.push(Event::PointerGone);
+                    }
                 }
                 SDL_EVENT_KEY_DOWN | SDL_EVENT_KEY_UP => {
                     let k = event.key;

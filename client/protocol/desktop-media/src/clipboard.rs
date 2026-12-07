@@ -34,6 +34,11 @@ const WRITE_TYPE: &CStr = c"image/png";
 
 /// The image on the clipboard, or `None` while it holds none. Main thread.
 pub fn read() -> Result<Option<Local>, String> {
+    #[cfg(target_os = "ios")]
+    {
+        return Ok(crate::ios_bridge::pasteboard_read_png().map(Local::Png));
+    }
+    #[cfg(not(target_os = "ios"))]
     for (mime, png) in [(c"image/png", true), (c"image/bmp", false)] {
         // SAFETY: NUL-terminated MIME types; SDL returns a buffer of `size` bytes we free.
         unsafe {
@@ -66,6 +71,7 @@ pub fn read() -> Result<Option<Local>, String> {
             }));
         }
     }
+    #[cfg(not(target_os = "ios"))]
     Ok(None)
 }
 
@@ -194,6 +200,16 @@ pub fn write_text_and_image(text: &str, image: Prepared) -> Result<(), String> {
 
 /// Puts `image` on the clipboard. Main thread.
 pub fn write(image: Prepared) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        return if crate::ios_bridge::pasteboard_write_png(&image.data) {
+            Ok(())
+        } else {
+            Err("the clipboard image could not be written".into())
+        };
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
     unsafe extern "C" fn provide(
         userdata: *mut std::ffi::c_void,
         mime: *const std::ffi::c_char,
@@ -240,6 +256,7 @@ pub fn write(image: Prepared) -> Result<(), String> {
         Err("the clipboard could not be set".into())
     } else {
         Err(error)
+    }
     }
 }
 

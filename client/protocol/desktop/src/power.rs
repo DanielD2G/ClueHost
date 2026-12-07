@@ -191,6 +191,16 @@ fn perform(offer: Offer) -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "ios")]
+fn offers() -> Vec<Offer> {
+    Vec::new()
+}
+
+#[cfg(target_os = "ios")]
+fn perform(_offer: Offer) -> Result<(), String> {
+    Err("Device power actions are not supported on iOS.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

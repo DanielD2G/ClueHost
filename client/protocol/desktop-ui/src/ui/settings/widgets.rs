@@ -414,6 +414,20 @@ pub(super) fn settings_row(
     const GAP: f32 = 2.0;
     let mut out = None;
     let rect = group_row(ui, |ui| {
+        if ui.available_width() < 520.0 {
+            ui.vertical(|ui| {
+                ui.label(RichText::new(tr(label)).font(semibold(text::BODY)).color(ON_SURFACE));
+                ui.label(RichText::new(tr(hint)).font(regular(text::CAPTION)).color(ON_SURFACE_VARIANT));
+                if let Some((note_text, note_color)) = note {
+                    ui.label(RichText::new(note_text).font(regular(text::CAPTION)).color(*note_color));
+                }
+                if let Some((state_text, state_color)) = &state {
+                    ui.label(RichText::new(state_text).font(regular(text::CAPTION)).color(*state_color));
+                }
+                ui.add_space(space::XS);
+                ui.horizontal(|ui| out = Some(control(ui)));
+            });
+        } else {
         ui.horizontal(|ui| {
             let text_w = (ui.available_width() - CONTROL_W - reset_w - space::L).max(180.0);
             let painter = ui.painter().clone();
@@ -488,6 +502,7 @@ pub(super) fn settings_row(
                 painter.galley(Pos2::new(text_rect.left(), content.top() + to_state), state_g, *color);
             }
         });
+        }
         if let Some((kind, picture, caption)) = card.take() {
             let legend: Vec<(Mark, &str)> = kind.legend().iter().map(|(mark, meaning)| (*mark, tr(meaning))).collect();
             ui.add_space(space::XS);

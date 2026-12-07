@@ -38,6 +38,44 @@ pub(super) fn draw_controls_sections(
         &mut open_controllers,
     );
     rows.section(ui, en("Mouse & keyboard"));
+    if rows.ios {
+        setting_row(ui, s, rows, &["touch_mode"], "Touch mode", "How screen touches control the PC: Trackpad moves relatively with acceleration, Touchpad emulates a laptop pad, Direct touch clicks where you tap, Local cursor moves a local pointer, and Multi-touch forwards touches to Windows.", |ui, s| {
+            use nightjar_policy::touch_modes::TouchMode as M;
+            Combo::from_id_salt("touch-mode")
+                .selected_text(tr(super::ios::touch_mode_name(s.touch_mode)))
+                .show_ui(ui, |ui| {
+                    for mode in [M::Trackpad, M::Touchpad, M::Direct, M::LocalCursor, M::MultiTouch, M::Off] {
+                        ui.selectable_value(&mut s.touch_mode, mode, tr(super::ios::touch_mode_name(mode)));
+                    }
+                })
+                .response
+        });
+        setting_row(ui, s, rows, &["three_finger_tap"], "Three-finger tap", "Action triggered by tapping the stream with three fingers.", |ui, s| {
+            use nightjar_policy::touch_modes::FingerTapAction as A;
+            Combo::from_id_salt("three-finger-tap")
+                .selected_text(tr(super::ios::finger_tap_name(s.three_finger_tap)))
+                .show_ui(ui, |ui| {
+                    for act in [A::ControlCenter, A::Keyboard, A::PcKeyboard, A::OnScreenControls, A::RightClick, A::Escape, A::None] {
+                        ui.selectable_value(&mut s.three_finger_tap, act, tr(super::ios::finger_tap_name(act)));
+                    }
+                })
+                .response
+        });
+        setting_row(ui, s, rows, &["four_finger_tap"], "Four-finger tap", "Action triggered by tapping the stream with four fingers.", |ui, s| {
+            use nightjar_policy::touch_modes::FingerTapAction as A;
+            Combo::from_id_salt("four-finger-tap")
+                .selected_text(tr(super::ios::finger_tap_name(s.four_finger_tap)))
+                .show_ui(ui, |ui| {
+                    for act in [A::ControlCenter, A::Keyboard, A::PcKeyboard, A::OnScreenControls, A::RightClick, A::Escape, A::None] {
+                        ui.selectable_value(&mut s.four_finger_tap, act, tr(super::ios::finger_tap_name(act)));
+                    }
+                })
+                .response
+        });
+        setting_row(ui, s, rows, &["pinch_to_zoom"], "Pinch to zoom", "Use a two-finger pinch gesture to zoom and pan the stream picture.", |ui, s| {
+            toggle(ui, &mut s.pinch_to_zoom)
+        });
+    }
     let tv = rows.tv;
     setting_row(ui, s, rows, &["mouse_mode"], "Mouse mode", "Automatic captures the mouse when a game takes it and gives you a desktop pointer drawn by this device when the PC shows its pointer; on PCs that can’t report their pointer it stays Captured. Pick Captured or Desktop pointer to keep one mode for every game.", |ui, s| {
         // On a TV (webOS), Automatic falls back to Captured at runtime: show Captured or Desktop pointer only.
@@ -102,7 +140,7 @@ pub(super) fn draw_controls_sections(
         rows.note(super::tv::system_keys_note().to_owned(), *ON_SURFACE_VARIANT);
     }
     let tv = rows.tv;
-    setting_row(ui, s, rows, &["capture_system_keys", "system_keys_fullscreen_only"], "Send system keys", if cfg!(target_os = "macos") { en("Send system shortcuts like Command+Tab and the Command key to the PC instead of this device. In full screen only captures them when full screen.") } else { en("Send system shortcuts like Alt+Tab and Windows key to the PC instead of this device. In full screen only captures them when full screen.") }, |ui, s| {
+    setting_row(ui, s, rows, &["capture_system_keys", "system_keys_fullscreen_only"], "Send system keys", if cfg!(any(target_os = "macos", target_os = "ios")) { en("Send system shortcuts like Command+Tab and the Command key to the PC instead of this device. In full screen only captures them when full screen.") } else { en("Send system shortcuts like Alt+Tab and Windows key to the PC instead of this device. In full screen only captures them when full screen.") }, |ui, s| {
         let saved = SystemKeys::from_saved(s.capture_system_keys, s.system_keys_fullscreen_only);
         // A TV app is always full screen: treat a synced FullScreen choice as Always.
         let current = if tv && saved == SystemKeys::FullScreen { SystemKeys::Always } else { saved };
@@ -120,11 +158,11 @@ pub(super) fn draw_controls_sections(
         }
         response
     });
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
         rows.unused(!s.swap_macos_modifiers, || trf("Not used with {}", &[&tr("Swap Command and Option keys")]));
     }
-    setting_row(ui, s, rows, &["right_alt_as_meta"], if cfg!(target_os = "macos") { en("Right Option as Windows key") } else { en("Right Alt as Windows key") }, if cfg!(target_os = "macos") { en("Map Right Option to the Windows key. Leave off if you need Right Option for typing special characters.") } else { en("Map Right Alt to the Windows/Command key. Leave off if you need AltGr for typing special characters.") }, |ui, s| toggle(ui, &mut s.right_alt_as_meta));
-    if cfg!(target_os = "macos") {
+    setting_row(ui, s, rows, &["right_alt_as_meta"], if cfg!(any(target_os = "macos", target_os = "ios")) { en("Right Option as Windows key") } else { en("Right Alt as Windows key") }, if cfg!(any(target_os = "macos", target_os = "ios")) { en("Map Right Option to the Windows key. Leave off if you need Right Option for typing special characters.") } else { en("Map Right Alt to the Windows/Command key. Leave off if you need AltGr for typing special characters.") }, |ui, s| toggle(ui, &mut s.right_alt_as_meta));
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
         setting_row(ui, s, rows, &["swap_macos_modifiers"], "Swap Command and Option keys", "Send Command as Alt and Option as the Windows key so Mac keys match a Windows keyboard. Option as Windows key requires Send system keys.", |ui, s| toggle(ui, &mut s.swap_macos_modifiers));
     }
 
@@ -171,6 +209,11 @@ pub(super) fn draw_controls_sections(
             })
             .response
     });
+    if rows.ios {
+        setting_row(ui, s, rows, &["mic_allow_bluetooth"], "Allow Bluetooth microphone", "Allow Bluetooth headsets (HFP) for microphone input. Turn off to keep high-quality Bluetooth stereo audio and use the built-in mic.", |ui, s| {
+            toggle(ui, &mut s.mic_allow_bluetooth)
+        });
+    }
     setting_row(ui, s, rows, &["mic_echo_cancel"], "Echo cancellation", "Prevents stream audio from echoing back into your microphone. Automatic turns off for headphones; pick On if echo persists.", |ui, s| {
         Combo::from_id_salt("mic-echo-cancel").selected_text(tr(s.mic_echo_cancel.label())).show_ui(ui, |ui| {
             for mode in crate::config::MicEcho::ALL {
@@ -189,6 +232,39 @@ pub(super) fn draw_controls_sections(
         slider(ui, &mut s.mic_gain, crate::config::MIC_GAIN, step, percent, |rail| rail.step_by(step), |field| field.suffix("%"))
     });
     rows.always();
+    if rows.ios {
+        rows.group(en("Audio-to-haptics"));
+        setting_row(ui, s, rows, &["audio_haptics"], "Audio-to-haptics", "Synthesize live tactile feedback from game audio when real game rumble is not active.", |ui, s| {
+            toggle(ui, &mut s.audio_haptics)
+        });
+        rows.when(s.audio_haptics);
+        setting_row(ui, s, rows, &["audio_haptics_scene"], "Haptics mode", "Auto adapts between explosions and rhythm; Game emphasizes bass impacts; Music emphasizes beats.", |ui, s| {
+            use nightjar_policy::audio_haptics::SceneMode as S;
+            Combo::from_id_salt("audio-haptics-scene")
+                .selected_text(tr(super::ios::audio_haptics_scene_name(s.audio_haptics_scene)))
+                .show_ui(ui, |ui| {
+                    for mode in S::ALL {
+                        ui.selectable_value(&mut s.audio_haptics_scene, mode, tr(super::ios::audio_haptics_scene_name(mode)));
+                    }
+                })
+                .response
+        });
+        setting_row(ui, s, rows, &["audio_haptics_target"], "Haptics output", "Choose whether audio-to-haptics plays on this device, connected controllers, or both.", |ui, s| {
+            use nightjar_policy::audio_haptics::OutputTarget as T;
+            Combo::from_id_salt("audio-haptics-target")
+                .selected_text(tr(super::ios::audio_haptics_target_name(s.audio_haptics_target)))
+                .show_ui(ui, |ui| {
+                    for target in T::ALL {
+                        ui.selectable_value(&mut s.audio_haptics_target, target, tr(super::ios::audio_haptics_target_name(target)));
+                    }
+                })
+                .response
+        });
+        setting_row(ui, s, rows, &["audio_haptics_intensity"], "Haptics intensity", "Strength of audio-derived vibration.", |ui, s| {
+            slider(ui, &mut s.audio_haptics_intensity, 10..=200, 10.0, percent, |rail| rail.step_by(10.0), |field| field.suffix("%"))
+        });
+        rows.always();
+    }
     setting_row(ui, s, rows, &["audio_output_device"], "Audio output device", "Choose which speaker or headset plays stream audio. System default follows your OS audio output.", |ui, s| {
         let devices = (crate::platform_hooks::hooks().audio_playback_devices)();
         let shown = if s.audio_output_device.is_empty() {

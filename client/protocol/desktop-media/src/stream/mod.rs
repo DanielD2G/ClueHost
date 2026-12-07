@@ -36,6 +36,7 @@ pub mod menu_extras;
 pub mod guests;
 pub mod party_audio;
 pub mod quick_suspend;
+pub mod mobile_runtime;
 mod touch;
 /// Touchpad passthrough: Raw Input on Windows, evdev on Linux, trackpad touches on macOS.
 mod touchpad;
@@ -44,19 +45,19 @@ pub use present::macos_video_check::run as check_metal;
 
 mod shader;
 mod upscale;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod metalfx;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod macos_activity;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
 pub mod macos_vt;
-#[cfg(any(target_os = "macos", test, feature = "test-support"))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "ios", test, feature = "test-support"))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
 pub mod macos_metal_present;
 pub fn metalfx_supported() -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     return metalfx::supported();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     false
 }
 static AUDIO_DEVICE_CACHE_GEN: std::sync::atomic::AtomicU64 =
@@ -261,23 +262,24 @@ pub(super) use nightjar_policy::recovery::{automatic_bitrate_start, reconnect_bi
 pub struct Streaming {
     pub session: Session,
     pub shared: Arc<Shared>,
+    pub mobile: mobile_runtime::MobileRuntime,
     pub facts: Facts,
     pub pacer: Pacer,
     pub texture: VideoTexture,
     upscaler: Option<upscale::Upscaler>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     metalfx: Option<metalfx::Spatial>,
     /// Why MetalFX does not draw the current picture (`metalfx::blocker`), for the overlay.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     metalfx_blocked: Option<&'static str>,
-    /// macOS 14+ `CADisplayLink` latch reader for phase lock (#116).
-    #[cfg(target_os = "macos")]
+    /// Apple `CADisplayLink` latch reader for phase lock (#116) on macOS 14+ and iOS 16+.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     macos_display_link: Option<macos_metal_present::native::DisplayLinkLatch>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     macos_display_link_probed: bool,
     /// `NSProcessInfo` latency-critical activity token inhibiting App Nap and timer coalescing
     /// while streaming (nightjar#274).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     _macos_activity: Option<macos_activity::LatencyActivity>,
     /// AI enhancement (`config::Upscaling::Ai`) for the current picture shape and output size.
     #[cfg(windows)]
@@ -433,7 +435,7 @@ pub struct Streaming {
     /// The next automatic reconnect starts without its delay (a network came back).
     retry_now: bool,
     pub host_id: u64,
-    settings: Settings,
+    pub settings: Settings,
     pub plan: LaunchPlan,
     /// The notice that Controllers is Off while a controller is connected, said once a stream.
     controllers_off: crate::app_types::ControllersOffNotice,
@@ -867,7 +869,7 @@ impl Streaming {
             self.phase_first_miss_us = None;
             self.gamescope_fifo.restart();
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             self.macos_display_link = None;
             self.macos_display_link_probed = false;
@@ -940,27 +942,31 @@ impl Streaming {
             }
             resolved.map(|(timing, _)| timing)
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             let _ = log_phase;
             if !self.macos_display_link_probed {
                 self.macos_display_link_probed = true;
                 // SAFETY: live renderer on the presenting (main) thread.
-                let cocoa = unsafe {
+                let native_window = unsafe {
                     let window = SDL_GetRenderWindow(renderer);
                     if window.is_null() {
                         std::ptr::null_mut()
                     } else {
+                        #[cfg(target_os = "ios")]
+                        let prop = SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER;
+                        #[cfg(target_os = "macos")]
+                        let prop = SDL_PROP_WINDOW_COCOA_WINDOW_POINTER;
                         SDL_GetPointerProperty(
                             SDL_GetWindowProperties(window),
-                            SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
+                            prop,
                             std::ptr::null_mut(),
                         )
                     }
                 };
-                // SAFETY: `cocoa` is null or SDL's live `NSWindow` on the main thread.
+                // SAFETY: `native_window` is null or SDL's live `NSWindow`/`UIWindow` on the main thread.
                 self.macos_display_link =
-                    unsafe { macos_metal_present::native::DisplayLinkLatch::new(cocoa) };
+                    unsafe { macos_metal_present::native::DisplayLinkLatch::new(native_window) };
             }
             if let Some((latch, now_media)) =
                 self.macos_display_link.as_ref().and_then(|link| link.latest())
@@ -971,7 +977,7 @@ impl Streaming {
             }
             phase::timing(renderer, refresh_hz, report_held, &mut self.held_anchor)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
         {
             let _ = (now_us, log_phase);
             phase::timing(renderer, refresh_hz, report_held, &mut self.held_anchor)

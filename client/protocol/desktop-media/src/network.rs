@@ -753,5 +753,62 @@ fn read() -> Result<Network, String> {
     Ok(Network { wifi: interface.medium == Medium::Wireless && !cellular, cellular, ..Default::default() })
 }
 
+#[cfg(target_os = "ios")]
+fn ios_interface(name: &str) -> (Interface, bool) {
+    let vpn = name.starts_with("utun") || name.starts_with("ipsec") || name.starts_with("ppp");
+    let cellular = name.starts_with("pdp_ip");
+    let nw = crate::ios_bridge::read_network_info();
+    let medium = if cellular {
+        Medium::Wireless
+    } else if name == "en0" {
+        Medium::Wireless
+    } else if name.starts_with("en") {
+        // USB-C / Lightning Ethernet adapter on iPad or iPhone (en1/en2/...).
+        if nw.is_some_and(|n| n.wired && !n.wifi) {
+            Medium::Wired
+        } else {
+            Medium::Wireless
+        }
+    } else if let Some(n) = nw {
+        if n.wired {
+            Medium::Wired
+        } else if n.wifi || n.cellular {
+            Medium::Wireless
+        } else {
+            Medium::Other
+        }
+    } else {
+        Medium::Other
+    };
+    (Interface { medium, link_mbps: 0, vpn }, cellular)
+}
+
+#[cfg(target_os = "ios")]
+fn interface_toward(addr: SocketAddr) -> Option<Interface> {
+    let name = interface_name_toward(addr).ok()?;
+    Some(ios_interface(&name).0)
+}
+
+#[cfg(target_os = "ios")]
+fn read() -> Result<Network, String> {
+    if let Some(info) = crate::ios_bridge::read_network_info() {
+        return Ok(Network {
+            wifi: info.wifi && !info.wired,
+            cellular: info.cellular && !info.wifi && !info.wired,
+            metered: info.expensive || info.constrained,
+            ..Default::default()
+        });
+    }
+    let v4 = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 9));
+    let v6 = SocketAddr::from(("2001:db8::1".parse::<Ipv6Addr>().unwrap(), 9));
+    let name = interface_name_toward(v4).or_else(|_| interface_name_toward(v6))?;
+    let (interface, cellular) = ios_interface(&name);
+    Ok(Network {
+        wifi: interface.medium == Medium::Wireless && !cellular,
+        cellular,
+        ..Default::default()
+    })
+}
+
 #[cfg(test)]
 mod tests;

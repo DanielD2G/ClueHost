@@ -247,7 +247,7 @@ impl App {
         if launcher_event_wakes_frame(event, controller_test, self.stick_nav.any_held()) {
             LAUNCHER_WAKE_EVENTS.with(|n| n.set(n.get().wrapping_add(1)));
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         if self.take_pairing_url(event) { return; }
         log_window_hdr(event);
         self.track_visibility(event);
@@ -272,7 +272,7 @@ impl App {
             self.launcher.system_light = sdl::system_light();
             self.window_changed = true;
         }
-        if kind == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || another_display(kind) {
+        if !cfg!(target_os = "ios") && (kind == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || another_display(kind)) {
             window_place::set_minimum_size(self.window);
         }
         if another_display(kind) {
@@ -437,6 +437,11 @@ impl App {
         }
         state_changed |= self.repeat_navigation();
         let had_dialog = !matches!(self.launcher.dialog, Dialog::None);
+        #[cfg(target_os = "ios")]
+        if let Some(scanned) = ios_bridge::take_qr_scan_result() {
+            self.links.put(scanned);
+            state_changed = true;
+        }
         self.open_waiting_link();
         if !had_dialog && !matches!(self.launcher.dialog, Dialog::None) {
             state_changed = true;
@@ -959,6 +964,10 @@ impl App {
             self.gui.set_over_video(true);
         }
         let ui_renderer = kms_cal_renderer.unwrap_or(self.renderer);
+        ui::safe_area::set_mobile_context(
+            &self.gui.ctx,
+            startup::mobile_context(self.window, self.gui.ctx.zoom_factor()),
+        );
         let output = self.gui.run(self.window, ui_renderer, |ui| {
             #[cfg(feature = "demo-library")]
             if demo_scrolling {

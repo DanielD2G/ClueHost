@@ -13,7 +13,7 @@ name: Nightjar mirror
 
 on:
   workflow_run:
-    workflows: [Nightjar Android, Nightjar macOS]
+    workflows: [Nightjar Android, Nightjar macOS, Nightjar iOS]
     types: [completed]
     branches: [main]
   push:
@@ -72,7 +72,9 @@ jobs:
           if ! check nightjar-android.yml client ':!client/*.md' ':!client/docs' ':!client/fastlane' ':!client/store-assets' \
             ':!client/LICENSE.txt' ':!client/.github' .config/nextest.toml .github/workflows/nightjar-android.yml || \
              ! check nightjar-macos.yml client/protocol client/scripts client/app/build.gradle client/app/src/main/assets \
-            client/app/src/main/res .config/nextest.toml .github/workflows/nightjar-macos.yml; then
+            client/app/src/main/res .config/nextest.toml .github/workflows/nightjar-macos.yml || \
+             ! check nightjar-ios.yml client/protocol client/scripts client/app/build.gradle client/app/src/main/assets \
+            client/app/src/main/res .github/workflows/nightjar-ios.yml; then
             exit 0
           fi
       - if: steps.gate.outputs.skip != 'true'

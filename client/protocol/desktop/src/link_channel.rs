@@ -131,13 +131,18 @@ mod os {
         Some(std::env::temp_dir().join(format!("nightjar-link-{}", unsafe { libc::geteuid() })))
     }
 
+    #[cfg(target_os = "ios")]
+    pub fn address() -> Option<PathBuf> {
+        None
+    }
+
     #[cfg(target_os = "linux")]
     pub fn address() -> Option<PathBuf> {
         socket_path(std::env::var_os("XDG_RUNTIME_DIR"), std::env::var_os("FLATPAK_ID"))
     }
 
     /// The user at the other end, as the kernel knows it.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn peer_user(conn: &UnixStream) -> Option<u32> {
         let (mut uid, mut gid) = (0, 0);
         // getpeereid returns the effective credentials of the connected local peer.

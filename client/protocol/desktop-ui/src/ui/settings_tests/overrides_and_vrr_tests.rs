@@ -47,8 +47,9 @@ fn the_section_key_table_is_what_the_page_draws() {
         // Everywhere, saying why where it holds nothing (VRR, macOS, X11).
         "fractional_vsync" => true,
         "renderer" | "display_output" | "steamos_dock_vrr_recovery" => cfg!(target_os = "linux"),
-        "swap_macos_modifiers" => cfg!(target_os = "macos"),
+        "swap_macos_modifiers" => cfg!(any(target_os = "macos", target_os = "ios")),
         "graphics_card" => graphics_card_here(),
+        other if crate::ui::settings::ios::is_ios_only(other) => cfg!(target_os = "ios"),
         _ => true,
     };
     for vrr in [false, true] {
@@ -364,7 +365,11 @@ fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
 #[test]
 fn the_controller_editor_keeps_every_key_and_default() {
     let at = SETTINGS_SECTIONS.iter().position(|s| *s == "Controller").expect("the section");
-    let keys: Vec<&str> = SECTION_KEYS[at].iter().flat_map(|row| row.iter().copied()).collect();
+    let keys: Vec<&str> = SECTION_KEYS[at]
+        .iter()
+        .flat_map(|row| row.iter().copied())
+        .filter(|k| !crate::ui::settings::ios::is_ios_only(k))
+        .collect();
     assert_eq!(keys, ["controllers", "multi_controller", "deadzone", "trigger_deadzone", "disable_rumble", "rumble_feel",
         "emulated_controller", "stick_outer_deadzone", "controller_motion", "swap_face_buttons", "gamepad_quit_combo", "controller_mouse", "analog_scrolling", "mouse_fixed_step",
         "mouse_emulation_sensitivity", "gamepad_touchpad_as_mouse", "background_controllers", "disable_ui_gamepad", "gamepad_menu_combo", "control_center_scale", "guide_hold_ms", "back_opens_menu", "back_as_guide",
@@ -382,6 +387,29 @@ fn the_controller_editor_keeps_every_key_and_default() {
     assert!(d.stream_menu_buttons.is_empty());
     // Controller is its own top-level section with its main rows above the fold; Mouse & keyboard has no controller_editor jump row.
     assert!(main_row("mouse_mode") && main_row("deadzone") && main_row("trigger_deadzone") && main_row("controllers") && !main_row("swap_face_buttons"));
+}
+
+#[test]
+fn ios_settings_hides_desktop_rows_and_shows_mobile_rows() {
+    let mut f = settings_with(Settings::default());
+    f.l.ios = true;
+    f.l.settings_view.section = "Mouse & keyboard";
+    f.settle();
+    open_folds(&mut f);
+    assert!(shows(&f, "Touch mode"), "{:?}", f.drawn);
+    assert!(shows(&f, "Pinch to zoom"), "{:?}", f.drawn);
+
+    f.l.settings_view.section = "Controller";
+    f.settle();
+    open_folds(&mut f);
+    assert!(shows(&f, "On-screen controls"), "{:?}", f.drawn);
+    assert!(shows(&f, "Device haptics fallback"), "{:?}", f.drawn);
+    assert!(!shows(&f, "USB forwarding"), "{:?}", f.drawn);
+
+    f.l.settings_view.section = "App";
+    f.settle();
+    open_folds(&mut f);
+    assert!(!shows(&f, "Minimize to system tray"), "{:?}", f.drawn);
 }
 
 /// When Nightjar opens is one choice for Home and the start screen; A chosen game is listed once a

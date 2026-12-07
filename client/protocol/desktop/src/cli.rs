@@ -32,7 +32,9 @@ use crate::config::{AudioChannels, CodecPreference, DecoderPreference, FramePaci
 mod launch;
 pub use launch::{find_host, CliLaunch, HostEntry, Seen, Step};
 mod wake_relay;
-pub use wake_relay::{run as run_wake_relay, WakeRelay};
+#[cfg(not(target_os = "ios"))]
+pub use wake_relay::run as run_wake_relay;
+pub use wake_relay::WakeRelay;
 #[cfg(test)]
 use launch::{find_app, AppsSeen, HostSeen, LAUNCH_LIMIT, START_LIMIT};
 #[cfg(test)]

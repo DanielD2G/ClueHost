@@ -282,6 +282,13 @@ pub(super) fn draw_video_sections(
     }
     rows.preview(Preview::Hdr);
     setting_row(ui, s, rows, &["hdr"], "HDR", "Enables HDR for brighter highlights and wider color. Requires an HDR display and HDR enabled on the PC.", |ui, s| toggle(ui, &mut s.hdr));
+    if rows.ios {
+        rows.when(s.hdr);
+        setting_row(ui, s, rows, &["hdr_max_brightness"], "Max brightness in HDR", "Temporarily raises display brightness during HDR streams for peak highlights and restores it afterward.", |ui, s| {
+            toggle(ui, &mut s.hdr_max_brightness)
+        });
+        rows.always();
+    }
     setting_row(ui, s, rows, &["lower_bitrate"], "Adaptive bitrate", "Off (fixed bitrate) can freeze on weak networks. PC default lowers bitrate on packet loss; Aggressive lowers it earlier to prevent stutter.", |ui, s| {
         let current = s.lower_bitrate;
         Combo::from_id_salt("lower-bitrate").selected_text(tr(lower_bitrate_name(current))).show_ui(ui, |ui| {
@@ -290,7 +297,17 @@ pub(super) fn draw_video_sections(
             }
         }).response
     });
-    if mobile_shown {
+    if rows.ios {
+        setting_row(ui, s, rows, &["mobile_bitrate_kbps"], "Mobile data bitrate cap", "Maximum bitrate used on mobile data or metered hotspots to save data. Off uses your normal bitrate on all networks.", |ui, s| {
+            let cur = s.mobile_bitrate_kbps;
+            Combo::from_id_salt("ios-mobile-bitrate").selected_text(mobile_bitrate_name(cur)).show_ui(ui, |ui| {
+                let listed = MOBILE_BITRATES_KBPS.contains(&cur);
+                for kbps in MOBILE_BITRATES_KBPS.into_iter().chain((!listed).then_some(cur)) {
+                    ui.selectable_value(&mut s.mobile_bitrate_kbps, kbps, mobile_bitrate_name(kbps));
+                }
+            }).response
+        });
+    } else if mobile_shown {
         rows.action("mobile_bitrate");
         setting_row(ui, s, rows, &[], "Mobile data bitrate cap", "Maximum bitrate used on mobile data or metered hotspots to save data. Off uses your normal bitrate on all networks.", |ui, _| {
             Combo::from_id_salt("mobile-bitrate").selected_text(mobile_bitrate_name(mobile_limit)).show_ui(ui, |ui| {
@@ -313,8 +330,8 @@ pub(super) fn draw_video_sections(
                 for codec in [CodecPreference::Auto, CodecPreference::H264, CodecPreference::Hevc, CodecPreference::Av1] {
                     ui.selectable_value(&mut s.codec, codec, codec_name(codec));
                 }
-                // A Mac decodes PyroWave on the processor where the GPU decoder cannot.
-                let menu_error = if tv || cfg!(target_os = "macos") { None } else { gpu_probe(ui) };
+                // Apple devices decode PyroWave on the processor where the GPU decoder cannot.
+                let menu_error = if tv || cfg!(any(target_os = "macos", target_os = "ios")) { None } else { gpu_probe(ui) };
                 if !tv && menu_error.is_none() {
                     for codec in [CodecPreference::PyroWave, CodecPreference::PyroWave444] {
                         ui.selectable_value(&mut s.codec, codec, codec_name(codec));
@@ -491,6 +508,25 @@ pub(super) fn draw_video_sections(
             }
         }).response
     });
+    if rows.ios {
+        setting_row(ui, s, rows, &["stream_orientation"], "Stream orientation", "Lock the screen orientation while streaming or let it follow your device.", |ui, s| {
+            use nightjar_policy::touch_modes::StreamOrientation as O;
+            Combo::from_id_salt("stream-orientation")
+                .selected_text(tr(super::ios::orientation_name(s.stream_orientation)))
+                .show_ui(ui, |ui| {
+                    for mode in [O::Auto, O::Landscape, O::Portrait, O::Rotate, O::ReverseLandscape, O::LandscapeFlip] {
+                        ui.selectable_value(&mut s.stream_orientation, mode, tr(super::ios::orientation_name(mode)));
+                    }
+                })
+                .response
+        });
+        setting_row(ui, s, rows, &["safe_area_fit"], "Avoid display cutouts", "Inset stream video inside the safe area so notches, Dynamic Island, and the home bar do not cover the picture.", |ui, s| {
+            toggle(ui, &mut s.safe_area_fit)
+        });
+        setting_row(ui, s, rows, &["flip_screen"], "Flip screen", "Rotate the stream picture 180° for upside-down mounts or grips.", |ui, s| {
+            toggle(ui, &mut s.flip_screen)
+        });
+    }
     let windowed_vrr_fallback =
         s.vrr && vrr_offered && s.window_mode == crate::config::WindowMode::Windowed;
     rows.when(vrr_offered);
@@ -548,7 +584,7 @@ pub(super) fn draw_video_sections(
     rows.group(en("Image"));
     // The card follows the sharpness of the row under it too.
     rows.preview(Preview::Upscaling);
-    setting_row(ui, s, rows, &["upscaling"], "Upscaling", &if cfg!(target_os = "macos") { format!("{} {}", tr("How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only)."), tr("MetalFX also sharpens edges with a few milliseconds of extra latency.")) } else { tr("How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only).").to_owned() }, |ui, s| {
+    setting_row(ui, s, rows, &["upscaling"], "Upscaling", &if cfg!(any(target_os = "macos", target_os = "ios")) { format!("{} {}", tr("How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only)."), tr("MetalFX also sharpens edges with a few milliseconds of extra latency.")) } else { tr("How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only).").to_owned() }, |ui, s| {
         Combo::from_id_salt("upscaling").selected_text(tr(s.upscaling.label())).show_ui(ui, |ui| {
             // AI enhancement is offered only where the GPU's probe finds the vendor's super
             // resolution or RTX Video HDR. It loads the AMF runtime, so it runs once per

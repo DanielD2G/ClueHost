@@ -554,7 +554,28 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "ios")]
+mod platform {
+    use super::*;
+
+    pub(super) struct PlatformTray;
+
+    impl PlatformTray {
+        pub(super) fn create(
+            _copy: MenuCopy,
+            _tx: Sender<TrayEvent>,
+            _waker: Waker,
+        ) -> Result<Self, String> {
+            Err("system tray unavailable on iOS".into())
+        }
+
+        pub(super) fn update(&mut self, _copy: MenuCopy) {}
+
+        pub(super) fn destroy(self) {}
+    }
+}
+
+#[cfg(not(any(windows, target_os = "ios")))]
 mod platform {
     use super::*;
     use sdl3_sys::everything::*;

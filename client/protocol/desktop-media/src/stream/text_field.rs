@@ -137,6 +137,26 @@ impl TextField {
         self.started.is_some()
     }
 
+    /// Manually opens the system on-screen keyboard (e.g. from mobile Control Center or gesture).
+    pub fn open_manual(&mut self, window: *mut SDL_Window) {
+        self.focused = Some(Props {
+            kind: SDL_TEXTINPUT_TYPE_TEXT,
+            capitalization: SDL_CAPITALIZE_NONE,
+            autocorrect: false,
+            multiline: false,
+        });
+        self.apply(window, false);
+    }
+
+    /// Toggles the manual system on-screen keyboard open or closed.
+    pub fn toggle_manual(&mut self, window: *mut SDL_Window) {
+        if self.active() {
+            self.stop(window);
+        } else {
+            self.open_manual(window);
+        }
+    }
+
     /// Stops the text input this started, at the end of the stream.
     pub fn stop(&mut self, window: *mut SDL_Window) {
         self.focused = None;

@@ -121,7 +121,18 @@ impl Connecting {
         waker: Waker,
         previous: Vec<crate::stream::Teardown>,
     ) -> Self {
-        #[cfg(target_os = "macos")]
+        #[cfg(target_os = "ios")]
+        {
+            let with_mic = plan.settings.microphone && !plan.mic_only;
+            crate::ios_bridge::configure_audio_session(
+                with_mic || plan.mic_only,
+                plan.settings.mic_allow_bluetooth,
+            );
+            if with_mic || plan.mic_only {
+                crate::ios_bridge::request_mic_permission();
+            }
+        }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         unsafe {
             if SDL_WasInit(SDL_INIT_AUDIO).0 == 0 && !SDL_InitSubSystem(SDL_INIT_AUDIO) {
                 eprintln!(

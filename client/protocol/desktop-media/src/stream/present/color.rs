@@ -262,7 +262,7 @@ pub(super) unsafe fn hdr_white_level(renderer: *mut SDL_Renderer) -> f32 {
             1.0,
         )
     };
-    hdr_white_level_for(reported, cfg!(target_os = "macos"))
+    hdr_white_level_for(reported, cfg!(any(target_os = "macos", target_os = "ios")))
 }
 
 /// The white point and headroom a texture is created with. `white_level` is the renderer's SDR

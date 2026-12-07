@@ -1,6 +1,7 @@
-// Direct VideoToolbox hardware decompression bridge for macOS (H.264, HEVC, AV1).
-// Compiled with `-fobjc-arc -Wall -Werror -mmacosx-version-min=13.0`.
+// Direct VideoToolbox hardware decompression bridge for macOS and iOS (H.264, HEVC, AV1).
+// Compiled with `-fobjc-arc -Wall -Werror`.
 
+#import <TargetConditionals.h>
 #import <Foundation/Foundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
@@ -88,11 +89,19 @@ static void *nj_vt_finish_session(
     s->callback = cb;
     s->callbackCtx = cb_ctx;
 
+#if TARGET_OS_OSX
     NSMutableDictionary *decoderSpec = [NSMutableDictionary dictionaryWithObject:@YES
         forKey:(__bridge NSString *)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder];
     if (require_hw) {
         decoderSpec[(__bridge NSString *)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder] = @YES;
     }
+    CFDictionaryRef decoderSpecRef = (__bridge CFDictionaryRef)decoderSpec;
+#else
+    (void)require_hw;
+    // iOS VideoToolbox always prefers hardware acceleration; the macOS specification keys are
+    // unavailable in the iOS SDK.
+    CFDictionaryRef decoderSpecRef = NULL;
+#endif
 
     NSDictionary *destAttrs = @{
         (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(pixel_format),
@@ -107,7 +116,7 @@ static void *nj_vt_finish_session(
     OSStatus status = VTDecompressionSessionCreate(
         kCFAllocatorDefault,
         formatDesc,
-        (__bridge CFDictionaryRef)decoderSpec,
+        decoderSpecRef,
         (__bridge CFDictionaryRef)destAttrs,
         &record,
         &s->session
@@ -267,7 +276,7 @@ void *nj_vt_create_av1(
 int32_t nj_vt_decode(void *session, const uint8_t *data, size_t len, uint64_t pts_us) {
     @autoreleasepool {
         if (!session || !data || len == 0) {
-            return (int32_t)paramErr;
+            return (int32_t)kVTParameterErr;
         }
         NJVTSession *s = (__bridge NJVTSession *)session;
         if (!s->session || !s->formatDesc) {

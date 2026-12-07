@@ -118,6 +118,33 @@ fn the_first_seconds_and_a_clean_stream_offer_nothing() {
 }
 
 #[test]
+fn ios_prefers_metalfx_when_available_and_falls_back_to_sgsr1() {
+    let small = StreamFacts {
+        width: 1920,
+        height: 1080,
+        screen_width: 2732,
+        screen_height: 2048,
+        ..stream()
+    };
+    let ios_fx = DeviceFacts {
+        metalfx: true,
+        ..device(Platform::Ios)
+    };
+    assert_eq!(
+        recommend_upscaler(&small, &ios_fx, small.width, small.height),
+        Ok(RecommendedUpscaler::MetalFx)
+    );
+    let ios_no_fx = DeviceFacts {
+        metalfx: false,
+        ..device(Platform::Ios)
+    };
+    assert_eq!(
+        recommend_upscaler(&small, &ios_no_fx, small.width, small.height),
+        Ok(RecommendedUpscaler::Sgsr1)
+    );
+}
+
+#[test]
 fn an_encoder_that_falls_behind_is_the_host_not_the_network() {
     // Frames also arrived bunched: the host's own report names its encoder.
     let r = Report {

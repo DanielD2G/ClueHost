@@ -57,7 +57,7 @@ CI rebuilds the Rust protocol libraries from source and runs all native regressi
 bash scripts/test-native.sh
 ```
 
-This requires a C/C++ compiler, OpenSSL development headers and Rust. Gradle and the native runner apply the checked-in native fixes before compiling and fail if the patches do not apply. [The Android workflow](../.github/workflows/android.yml) runs in parallel jobs: the documentation checks below; the desktop client's tests and Clippy on Linux; a build of the debug and release APKs, uploading the debug APK as the `nightjar-debug` artifact; lint of debug and release; unit tests; and `scripts/test-native.sh`. Run by hand with a `prerelease_tag`, it also runs the emulator smoke test below and publishes a debug-signed arm64 APK as that prerelease. [The macOS workflow](../.github/workflows/macos.yml) builds, tests and packages the desktop client on Apple Silicon and Intel. The optional [emulator smoke script](../scripts/emulator-smoke.py) requires an already configured Android SDK, Python and its expected AVD.
+This requires a C/C++ compiler, OpenSSL development headers and Rust. Gradle and the native runner apply the checked-in native fixes before compiling and fail if the patches do not apply. [The Android workflow](../.github/workflows/android.yml) runs in parallel jobs: the documentation checks below; the desktop client's tests and Clippy on Linux; a build of the debug and release APKs, uploading the debug APK as the `nightjar-debug` artifact; lint of debug and release; unit tests; and `scripts/test-native.sh`. Run by hand with a `prerelease_tag`, it also runs the emulator smoke test below and publishes a debug-signed arm64 APK as that prerelease. [The macOS workflow](../.github/workflows/macos.yml) builds, tests and packages the desktop client on Apple Silicon and Intel. [The iOS workflow](../.github/workflows/ios.yml) builds and verifies the release `.ipa` and simulator `.app` and launches Nightjar in the iOS Simulator. The optional [emulator smoke script](../scripts/emulator-smoke.py) requires an already configured Android SDK, Python and its expected AVD.
 
 ### UI smoke captures
 
@@ -86,6 +86,7 @@ Emulator runs verify layout and navigation. Decoder, custom GPU driver and laten
 | `:app:assembleRelease` | `app/build/outputs/apk/release/app-release.apk` (`com.butterpollo.client`) |
 | `:app:bundleRelease` | `app/build/outputs/bundle/release/app-release.aab` (`com.butterpollo.client`) |
 | `protocol/build-webos.sh` | `protocol/target/webos/com.butterpollo.nightjar_<version>_arm.ipk`, the LG webOS app; needs rustup and zig ([Nightjar on LG webOS TVs](webos.md)). |
+| `protocol/desktop/package-ios.py --ipa` | `protocol/target/aarch64-apple-ios/release/Nightjar-<version>-ios-arm64.ipa`, the iOS / iPadOS app; needs macOS, Xcode and `aarch64-apple-ios` ([Nightjar on iOS and iPadOS](ios.md)). |
 
 For Google Play or another store that updates the app itself, add `-PgithubUpdates=false` to the release build: it hides the in-app updater and removes `REQUEST_INSTALL_PACKAGES` from the manifest (`app/src/store`). Every release build checks its merged manifest: the GitHub build must keep that permission, the store build must not have it.
 
@@ -149,8 +150,9 @@ Pushing a tag such as `v4.0.1` first checks that the tag equals `v` plus `versio
 
 - **`desktop-windows` and `desktop-linux`** build the desktop client with `protocol/desktop/package-windows.ps1` and `package-linux.sh`, including the PyroWave SDK (`scripts/build-pyrowave-sdk.*`, pinned by `protocol/desktop/pyrowave-sdk.pin`; patch 0002 and the Windows build script come from the public Rubylight repository at the `RUBYLIGHT_SHA` in `release.yml`), and check that each unpacked package loads it. The Windows job runs natively for x86_64 (`windows-latest`, MSYS2 UCRT64 and Rust's GNU toolchain) and ARM64 (`windows-11-arm`, MSYS2 CLANGARM64 and Rust's gnullvm toolchain); both packages and installers must pass. The Linux job runs for x86_64 and aarch64 and installs and starts the packages in clean distributions; a failed aarch64 leg leaves a warning and the release ships without it.
 - **`desktop-macos` and `desktop-macos-universal`** build the release `Nightjar.app` with `protocol/desktop/package-macos.py --zip` on an Apple Silicon (`macos-26` with KosmicKrisp + PyroWave SDK) and an Intel (`macos-15-intel`) runner, check and launch each slice, and merge them with `protocol/desktop/package-macos-universal.py` into a single Universal `.dmg` (`nightjar-desktop-<version>-macos-universal.dmg`) containing `Nightjar.app` and an `Applications` shortcut. The app carries an ad-hoc signature and is not notarized. A failed Mac leg, like a failed Linux aarch64 leg, leaves a warning and the release ships without it.
+- **`ios`** builds the universal iOS & iPadOS 16+ `.ipa` (`nightjar-ios-<version>-arm64.ipa`) with `protocol/desktop/package-ios.py --ipa` and verifies it with `protocol/desktop/tests/verify_ios_bundle.py`. The app carries an ad-hoc signature for sideloading via AltStore, SideStore, Sideloadly or Xcode. Like the Mac and Linux aarch64 legs, a failed iOS leg leaves a warning and the release ships without it.
 - **`android`**, beside the desktop jobs, builds the APK and the Google Play bundle with the release key, and checks that both are signed with the Nightjar certificate (SHA-256 `312ed322c7c29d1aec4fae4a3979ebcb557af44d821d7f4746c0968548eb630b`) and that the APK's ID is `com.butterpollo.client`. It hands them to `release` as an artifact kept for one day.
-- **`release`** waits for the other four, so a failed build publishes nothing, and publishes their files.
+- **`release`** waits for the other jobs, so a failed required build publishes nothing, and publishes their files.
 
 The release then receives these assets:
 
@@ -162,6 +164,7 @@ The release then receives these assets:
 | `nightjar-desktop-<version>-windows-<x86_64 or arm64>-setup.exe`, `…-windows-<x86_64 or arm64>.zip` | The Windows installer and portable archive, for x64 and ARM64 PCs |
 | `nightjar-desktop-<version>-linux-<x86_64 or aarch64>.deb`, `.rpm`, `.tar.gz`, `nightjar-desktop-<version>-<x86_64 or aarch64>.AppImage`, `.flatpak` | The Linux packages |
 | `nightjar-desktop-<version>-macos-universal.dmg` | Universal `Nightjar.app` disk image for Apple Silicon and Intel Macs |
+| `nightjar-ios-<version>-arm64.ipa` | Universal iOS & iPadOS 16+ sideloadable `.ipa` (ad-hoc signed; re-signed by AltStore, SideStore, Sideloadly or Xcode) |
 | `SHA256SUMS-<version>.txt` | SHA-256 of every file above |
 
 A tag with a `-` suffix publishes a prerelease that is not marked Latest. CI replaces assets only on a draft release; on a published release it refuses to overwrite an existing asset. If the release does not exist, the workflow creates it with placeholder text; replace that with `gh release edit <tag> --notes-file <file>`. The release job does not run tests, so tag a commit whose `android.yml` run on main is green. Running the workflow by hand with `dry_run` (the default) builds and verifies everything without publishing; do that before the first real tag of a release.

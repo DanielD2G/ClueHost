@@ -191,6 +191,10 @@ pub struct Shared {
     /// "Mute in background": the window is not focused, and the audio plays silence
     /// (`Streaming::audio_follows_focus`, `Playout::set_muted`).
     pub background_muted: std::sync::atomic::AtomicBool,
+    /// Enable lock-free PCM tap into `audio_haptics_ring` for Audio-to-Haptics synthesis.
+    pub audio_haptics_enabled: std::sync::atomic::AtomicBool,
+    /// Lock-free SPSC stereo PCM ring feeding `nightjar_policy::audio_haptics::AudioHapticsDsp`.
+    pub audio_haptics_ring: Arc<nightjar_policy::audio_haptics::SpscPcmRing>,
     waker: Waker,
 }
 
@@ -231,6 +235,8 @@ impl Shared {
             audio_devices_changed: AtomicU64::new(0),
             keep_decoder: std::sync::atomic::AtomicBool::new(false),
             background_muted: std::sync::atomic::AtomicBool::new(false),
+            audio_haptics_enabled: std::sync::atomic::AtomicBool::new(false),
+            audio_haptics_ring: Arc::new(nightjar_policy::audio_haptics::SpscPcmRing::new()),
             waker,
         })
     }

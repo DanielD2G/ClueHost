@@ -33,6 +33,7 @@ fn everything() -> Available {
         dvr: None,
         party_audio: false,
         exits: vec![HostExit::End, HostExit::QuitApp],
+        ..Default::default()
     }
 }
 

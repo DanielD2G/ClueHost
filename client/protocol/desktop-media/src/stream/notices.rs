@@ -278,6 +278,19 @@ impl Streaming {
             } => {
                 if self.rumble_allowed() || (low_frequency == 0 && high_frequency == 0) {
                     pads.rumble(controller, low_frequency, high_frequency);
+                    let now_ms = self.started.elapsed().as_millis() as u64;
+                    let combined = low_frequency.max(high_frequency);
+                    let dev_amp = (combined >> 8) as u8;
+                    self.mobile
+                        .rumble_mixer
+                        .set_device_host_amplitude(dev_amp, now_ms);
+                    #[cfg(target_os = "ios")]
+                    if self.settings.device_haptics_fallback && pads.pads.is_empty() {
+                        crate::ios_bridge::set_haptics_rumble(
+                            f32::from(low_frequency) / 65535.0,
+                            f32::from(high_frequency) / 65535.0,
+                        );
+                    }
                 }
             }
             ControlEvent::RumbleTriggers { controller, left, right } => {

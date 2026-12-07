@@ -376,8 +376,8 @@ impl FloatingOrbState {
 
 /// Pure visibility predicate for the optional floating stream overlay button.
 ///
-/// Auto-hides when disabled, in Captured (relative) mouse mode, when the stream window loses
-/// focus, while the Control Center or launch curtain is open, or in microphone-only mode.
+/// Auto-hides when disabled, in Captured (relative) mouse mode on desktops, when the stream window
+/// loses focus, while the Control Center or launch curtain is open, or in microphone-only mode.
 pub fn floating_button_visible(
     enabled: bool,
     captured_relative_mouse: bool,
@@ -386,13 +386,40 @@ pub fn floating_button_visible(
     curtain_down: bool,
     mic_only: bool,
 ) -> bool {
-    enabled && !captured_relative_mouse && focused && !menu_visible && !curtain_down && !mic_only
+    floating_button_visible_for(
+        false,
+        enabled,
+        captured_relative_mouse,
+        focused,
+        menu_visible,
+        curtain_down,
+        mic_only,
+    )
+}
+
+/// [`floating_button_visible`] with touch-device awareness: on touch devices (iOS/iPadOS), the
+/// orb stays visible during captured/relative streams so players can always open Control Center.
+pub fn floating_button_visible_for(
+    touch_device: bool,
+    enabled: bool,
+    captured_relative_mouse: bool,
+    focused: bool,
+    menu_visible: bool,
+    curtain_down: bool,
+    mic_only: bool,
+) -> bool {
+    enabled
+        && (touch_device || !captured_relative_mouse)
+        && focused
+        && !menu_visible
+        && !curtain_down
+        && !mic_only
 }
 
 /// Draws the subtle translucent ruby Control Center orb over the stream (zero blur, zero shadow)
 /// and handles drag-to-edge snapping and click-to-open.
 pub fn floating_orb(ctx: &Context, state: &mut FloatingOrbState) -> FloatingButtonAction {
-    let viewport = ctx.content_rect();
+    let viewport = super::safe_area::safe_area(ctx).inset_rect(ctx.content_rect());
     let rect = state.rect_in(viewport);
     let mut action = FloatingButtonAction::None;
 

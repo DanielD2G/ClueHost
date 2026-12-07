@@ -21,15 +21,25 @@ pub mod version_name;
 pub mod window_place_types;
 pub mod wol_types;
 
-use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "ios"))]
+use std::path::Path;
+use std::path::PathBuf;
 
-/// The platform Downloads folder.
+/// The platform Downloads folder (or `$HOME/Documents` on iOS, exposed via the Files app).
 pub fn downloads_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "ios")]
+    {
+        return std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|dir| PathBuf::from(dir).join("Documents"));
+    }
+    #[cfg(not(target_os = "ios"))]
     directories::UserDirs::new()
         .and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
         .or_else(platform_downloads_fallback)
 }
 
+#[cfg(not(target_os = "ios"))]
 fn platform_downloads_fallback() -> Option<PathBuf> {
     // Linux and macOS share the XDG_DOWNLOAD_DIR and $HOME/Downloads fallback.
     #[cfg(unix)]
@@ -47,7 +57,7 @@ fn platform_downloads_fallback() -> Option<PathBuf> {
 }
 
 // Compiled on Unix (Linux and macOS) runtime targets and in cross-platform unit tests.
-#[cfg(any(unix, test))]
+#[cfg(any(all(unix, not(target_os = "ios")), test))]
 fn unix_downloads_fallback(
     xdg_download: Option<&std::ffi::OsStr>,
     home: Option<&std::ffi::OsStr>,

@@ -285,6 +285,27 @@ impl Streaming {
             #[cfg(windows)]
             _wlan: facts.wlan_streaming.then(wlan::StreamingMode::begin).flatten(),
             session,
+            mobile: {
+                let mut m = super::mobile_runtime::MobileRuntime::new();
+                m.pcm_ring = Arc::clone(&connecting.shared.audio_haptics_ring);
+                connecting
+                    .shared
+                    .audio_haptics_enabled
+                    .store(settings.audio_haptics, std::sync::atomic::Ordering::Relaxed);
+                #[cfg(target_os = "ios")]
+                {
+                    // SAFETY: live window pointer if provided later; null falls back to active scene.
+                    crate::ios_bridge::request_orientation(std::ptr::null_mut(), settings.stream_orientation);
+                    if settings.hdr && settings.hdr_max_brightness {
+                        crate::ios_bridge::set_hdr_brightness(std::ptr::null_mut(), true);
+                    }
+                    if settings.gamepad_motion_fallback && settings.controller_motion {
+                        crate::ios_bridge::set_device_motion_enabled(true);
+                    }
+                    crate::ios_bridge::install_pencil_interaction(std::ptr::null_mut());
+                }
+                m
+            },
             shared: connecting.shared,
             facts,
             pacer: Pacer::with_backlog(connecting.pacing, min_interval, backlog)
@@ -293,15 +314,15 @@ impl Streaming {
                 .with_host_frame_times(false),
             texture: VideoTexture::new(connecting.settings.upscaling == config::Upscaling::Bilinear, hdr_stream),
             upscaler: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             metalfx: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             metalfx_blocked: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             macos_display_link: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             macos_display_link_probed: false,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             _macos_activity: macos_activity::LatencyActivity::begin(),
             #[cfg(windows)]
             enhancer: None,
@@ -554,10 +575,17 @@ impl Streaming {
         self.taken_frames.clear();
         clear_shared_pictures(&self.shared);
         self.upscaler = None;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             self.metalfx = None;
             self._macos_activity = None;
+        }
+        #[cfg(target_os = "ios")]
+        {
+            crate::ios_bridge::stop_haptics();
+            crate::ios_bridge::set_device_motion_enabled(false);
+            crate::ios_bridge::set_hdr_brightness(std::ptr::null_mut(), false);
+            crate::ios_bridge::deactivate_audio_session();
         }
         #[cfg(windows)]
         {
@@ -648,6 +676,115 @@ impl Streaming {
             self.host_abr_stop.take(),
             spawn_background(move || session.stop()),
         )
+    }
+
+    /// Advances mobile touch momentum, Audio-to-Haptics DSP -> CoreHaptics, CoreMotion gyro
+    /// fallback, Apple Pencil double-taps, and CoreAudio route-change detection.
+    pub fn tick_mobile(&mut self, window: *mut SDL_Window, pads: &mut Gamepads) {
+        let now_ms = self.started.elapsed().as_millis() as u64;
+        self.shared
+            .audio_haptics_enabled
+            .store(self.settings.audio_haptics, Ordering::Relaxed);
+        let route_gen = crate::ios_bridge::audio_route_generation();
+        if route_gen != self.mobile.last_audio_route_gen {
+            self.mobile.last_audio_route_gen = route_gen;
+            self.shared
+                .audio_devices_changed
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        let pencil_taps = crate::ios_bridge::take_pencil_taps();
+        for _ in 0..pencil_taps {
+            self.mobile
+                .pending_gestures
+                .push(nightjar_policy::touch_modes::FingerTapAction::RightClick);
+        }
+        let (mut win_w, mut win_h) = (0, 0);
+        // SAFETY: `window` is the live stream window on the main thread.
+        unsafe { SDL_GetWindowSize(window, &mut win_w, &mut win_h) };
+        let viewport = nightjar_policy::touch_modes::VideoViewport {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+            window_w: (win_w.max(1)) as f32,
+            window_h: (win_h.max(1)) as f32,
+        };
+        let ref_size = (
+            self.facts.width.clamp(1, i32::from(i16::MAX)) as i16,
+            self.facts.height.clamp(1, i32::from(i16::MAX)) as i16,
+        );
+        let physical_pad_has_gyro = pads.pads.iter().any(|p| {
+            // SAFETY: open SDL gamepad handle on the UI thread.
+            unsafe { SDL_GamepadHasSensor(p.handle, SDL_SENSOR_GYRO) }
+        });
+        let settings = self.settings.clone();
+        let host_touch = self.facts.touch;
+        self.session.input(|q| {
+            self.mobile.tick(
+                now_ms,
+                &settings,
+                viewport,
+                ref_size,
+                host_touch,
+                physical_pad_has_gyro,
+                q,
+            );
+        });
+    }
+
+    /// Manually opens the system on-screen keyboard for stream text input.
+    pub fn open_screen_keyboard(&mut self, window: *mut SDL_Window) {
+        self.text_field.open_manual(window);
+    }
+
+    /// Toggles the system on-screen keyboard open or closed for stream text input.
+    pub fn toggle_screen_keyboard(&mut self, window: *mut SDL_Window) {
+        self.text_field.toggle_manual(window);
+    }
+
+    /// Suspends stream input and device haptics/sensors when iOS enters the background so no
+    /// keys, buttons, touches, or GPU resources hang while suspended.
+    pub fn suspend_for_background(&mut self, window: *mut SDL_Window, pads: &mut Gamepads) {
+        self.raise_all_keys();
+        let mut release_actions = Vec::new();
+        self.mobile.touch_sm.reset_contacts(&mut release_actions);
+        self.mobile.pad_runtime.clear();
+        let ref_size = (
+            self.facts.width.clamp(1, i32::from(i16::MAX)) as i16,
+            self.facts.height.clamp(1, i32::from(i16::MAX)) as i16,
+        );
+        let active_mask = pads.active_mask();
+        self.session.input(|q| {
+            if !release_actions.is_empty() {
+                self.mobile.apply_touch_actions(&release_actions, ref_size, q);
+            }
+            pads.release(q);
+            self.mobile.flush_virtual_pad(active_mask, q);
+        });
+        self.text_field.stop(window);
+        self.shared.background_muted.store(true, Ordering::Relaxed);
+        let ui_window = crate::ios_bridge::uikit_window(window);
+        crate::ios_bridge::stop_haptics();
+        crate::ios_bridge::set_device_motion_enabled(false);
+        crate::ios_bridge::set_hdr_brightness(ui_window, false);
+    }
+
+    /// Resumes stream sensors, audio, HDR brightness, and requests a fresh keyframe when iOS
+    /// returns to the foreground.
+    pub fn resume_from_foreground(&mut self, window: *mut SDL_Window) {
+        self.shared.background_muted.store(false, Ordering::Relaxed);
+        self.shared
+            .audio_devices_changed
+            .fetch_add(1, Ordering::Relaxed);
+        let ui_window = crate::ios_bridge::uikit_window(window);
+        if self.settings.hdr && self.settings.hdr_max_brightness {
+            crate::ios_bridge::set_hdr_brightness(ui_window, true);
+        }
+        if self.settings.gamepad_motion_fallback && self.settings.controller_motion {
+            crate::ios_bridge::set_device_motion_enabled(true);
+        }
+        crate::ios_bridge::request_orientation(ui_window, self.settings.stream_orientation);
+        self.needs_redraw = true;
     }
 }
 

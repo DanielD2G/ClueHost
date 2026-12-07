@@ -189,7 +189,7 @@ impl Streaming {
     }
 
     pub fn controller_audio_available(&self) -> bool {
-        self.sends_controllers() && self.settings.controller_audio
+        !cfg!(target_os = "ios") && self.sends_controllers() && self.settings.controller_audio
     }
 
     /// Whether this session tells the host about controllers: not with Controllers off, and never

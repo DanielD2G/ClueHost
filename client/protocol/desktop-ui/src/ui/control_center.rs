@@ -143,7 +143,13 @@ pub struct Geometry {
 /// The dock at the right edge over the window's whole height (full width for content — no narrow
 /// vertical left rail), compact in a narrow window; bottom sheet only on tall narrow portrait.
 pub fn geometry(screen: Rect) -> Geometry {
-    let placement = model::placement(FormFactor::Desktop, screen.width(), screen.height());
+    geometry_for(screen, FormFactor::Desktop, super::safe_area::SafeAreaInsets::ZERO)
+}
+
+/// [`geometry`] with explicit [`FormFactor`] and [`SafeAreaInsets`] so portrait iPhones use a
+/// bottom sheet and landscape iPhones/iPads keep content clear of notches and home indicators.
+pub fn geometry_for(screen: Rect, form: FormFactor, safe: super::safe_area::SafeAreaInsets) -> Geometry {
+    let placement = model::placement(form, screen.width(), screen.height());
     match placement {
         Placement::Dock => {
             let width = if screen.width() < COMPACT_BELOW {
@@ -151,13 +157,20 @@ pub fn geometry(screen: Rect) -> Geometry {
             } else {
                 tokens::SIZE_CONTROL_CENTER_WIDTH
             };
-            let panel = Rect::from_min_max(pos2(screen.right() - width.min(screen.width()), screen.top()), screen.max);
-            let content = panel.shrink(MARGIN);
+            let panel_w = (width + safe.right).min(screen.width());
+            let panel = Rect::from_min_max(pos2(screen.right() - panel_w, screen.top()), screen.max);
+            let content = Rect::from_min_max(
+                pos2(panel.left() + MARGIN, panel.top() + MARGIN + safe.top),
+                pos2(panel.right() - MARGIN - safe.right, panel.bottom() - MARGIN - safe.bottom),
+            );
             Geometry { placement, panel, content }
         }
         Placement::Sheet => {
             let panel = Rect::from_min_max(pos2(screen.left(), screen.bottom() - (screen.height() * SHEET_PART).round()), screen.max);
-            let content = panel.shrink(MARGIN);
+            let content = Rect::from_min_max(
+                pos2(panel.left() + MARGIN + safe.left, panel.top() + MARGIN),
+                pos2(panel.right() - MARGIN - safe.right, panel.bottom() - MARGIN - safe.bottom),
+            );
             Geometry { placement, panel, content }
         }
     }
@@ -433,7 +446,7 @@ pub fn show(
     footer: impl FnOnce(&mut Ui),
 ) -> Shown {
     let screen = ctx.content_rect();
-    let g = geometry(screen);
+    let g = geometry_for(screen, super::safe_area::form_factor(ctx), super::safe_area::safe_area(ctx));
     if !state.open {
         state.open = true;
         if let Some(id) = state.focus {

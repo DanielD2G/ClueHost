@@ -646,6 +646,15 @@ impl App {
         if second_screen::this_process() {
             second_screen::stream_settings(&mut settings);
         }
+        // On cellular or metered networks apply the dedicated mobile bitrate cap when configured.
+        let metered_net = self.launcher.network.cellular || self.launcher.network.metered;
+        if settings.mobile_bitrate_kbps > 0 && metered_net {
+            settings.bitrate_kbps = stream::mobile_runtime::cap_mobile_bitrate(
+                settings.bitrate_kbps,
+                settings.mobile_bitrate_kbps,
+                true,
+            );
+        }
         // Both kinds leave the controllers to another stream or to none: nothing the player chose.
         if mic_only || second_screen::this_process() {
             controllers_from = ControllersFrom::StreamKind;
@@ -826,6 +835,13 @@ impl App {
             None
         };
         // A Mac decodes on the processor where the GPU decoder cannot run, and says why.
+        // iOS uses the CPU PyroWave decoder directly (no Vulkan/MoltenVK compute SDK on iOS).
+        #[cfg(target_os = "ios")]
+        if settings.codec.is_pyrowave() && settings.pyrowave_decoder == config::PyroWaveDecoder::Gpu
+        {
+            eprintln!("nightjar: PyroWave decodes on the processor on iOS");
+            settings.pyrowave_decoder = config::PyroWaveDecoder::Cpu;
+        }
         #[cfg(target_os = "macos")]
         if settings.codec.is_pyrowave() && settings.pyrowave_decoder == config::PyroWaveDecoder::Gpu
         {

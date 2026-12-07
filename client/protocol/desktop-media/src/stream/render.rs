@@ -114,22 +114,42 @@ impl Streaming {
     /// Draws the texture and the overlay and presents. `fresh` is a whole newly decoded picture
     /// (for MetalFX reuse); `probe` reads the beam around the present; `due_us` is when the
     /// picture was due, for the wait's budget against the next one.
-    fn render_flip(&mut self, renderer: *mut SDL_Renderer, draw_overlay: &mut impl FnMut(&mut Self, *mut SDL_Renderer), probe: bool, #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] fresh: bool, due_us: Option<u64>) -> Flipped {
+    fn render_flip(&mut self, renderer: *mut SDL_Renderer, draw_overlay: &mut impl FnMut(&mut Self, *mut SDL_Renderer), probe: bool, #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(unused_variables))] fresh: bool, due_us: Option<u64>) -> Flipped {
         // SAFETY: drawing on a live renderer.
         unsafe {
             let (mut w, mut h) = (0, 0);
             SDL_GetCurrentRenderOutputSize(renderer, &mut w, &mut h);
-            let dst = viewport(self.texture.size(), (w, h), self.settings.video_scaling, self.settings.align_video_top);
+            let window = SDL_GetRenderWindow(renderer);
+            let density = if window.is_null() {
+                1.0
+            } else {
+                SDL_GetWindowPixelDensity(window).clamp(1.0, 4.0)
+            };
+            let base_dst = viewport(
+                self.texture.size(),
+                (w, h),
+                self.settings.video_scaling,
+                self.settings.align_video_top,
+            );
+            let safe_insets = super::mobile_runtime::SafeInsets::of_window(window);
+            let dst = super::mobile_runtime::adjust_video_rect(
+                base_dst,
+                (w, h),
+                safe_insets,
+                density,
+                self.settings.safe_area_fit && cfg!(target_os = "ios"),
+                self.settings.picture_position_x,
+                self.settings.picture_position_y,
+                self.mobile.zoom_scale,
+                self.mobile.pan_x,
+                self.mobile.pan_y,
+            );
             let output = (dst.w as i32, dst.h as i32);
             let input = self.texture.size();
-            let density = {
-                let window = SDL_GetRenderWindow(renderer);
-                if window.is_null() { 1.0 } else { SDL_GetWindowPixelDensity(window).clamp(1.0, 4.0) }
-            };
             // An OS cursor is made at the size the picture draws it, and made again when a
             // resize or scaling change moves that scale.
             self.cursor.set_picture(&dst, input, density);
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             if self.settings.upscaling != config::Upscaling::MetalFx { self.metalfx = None; }
             let use_upscaler = self.settings.upscaling.is_shader() && !self.upscale_failed
                 && !self.texture.is_hdr() && output.0 >= input.0 && output.1 >= input.1 && output != input
@@ -165,7 +185,7 @@ impl Streaming {
                     if let Some(enhanced) = self.enhanced(renderer, output) { texture = enhanced; }
                 } else if self.settings.upscaling == config::Upscaling::MetalFx {
                     self.upscaler = None;
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "ios"))]
                     {
                         let source = self.texture.metalfx_source();
                         // Decided by the stream's settings and picture, not by this present's Frame
@@ -236,7 +256,12 @@ impl Streaming {
                         }
                     }
                 } else { self.upscaler = None; }
-                if !self.draw_direct(renderer, &dst, texture) {
+                if self.settings.flip_screen {
+                    if texture == self.texture.texture { texture = self.texture.sdl_texture(renderer); }
+                    let source = self.texture.source_rect(texture);
+                    let src_ptr = source.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+                    SDL_RenderTextureRotated(renderer, texture, src_ptr, &dst, 180.0, std::ptr::null(), SDL_FLIP_NONE);
+                } else if !self.draw_direct(renderer, &dst, texture) {
                     if texture == self.texture.texture { texture = self.texture.sdl_texture(renderer); }
                     // The video texture's alignment padding stays out of the picture.
                     let source = self.texture.source_rect(texture);
@@ -267,7 +292,7 @@ impl Streaming {
         let mode_tears = self.pacer.mode != PacingMode::Vsync;
         let holds = !mode_tears
             || self.vrr.distrusted
-            || (cfg!(target_os = "macos") && self.pacer.mode == PacingMode::HostTimes)
+            || (cfg!(any(target_os = "macos", target_os = "ios")) && self.pacer.mode == PacingMode::HostTimes)
             || self.vrr.sync == present::VrrSync::Present1
             || (probe && matches!(self.vrr.sync, present::VrrSync::Blank | present::VrrSync::Scan))
             || (probe && self.pacer.mode == PacingMode::HostTimes && self.keeper_on && self.keeper_repeats);

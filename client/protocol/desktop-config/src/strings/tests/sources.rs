@@ -1,7 +1,7 @@
 //! Source inventories for the desktop localization table tests (`SOURCES` and `MARKED_ONLY`).
 
 /// The UI sources, up to their test modules.
-pub(super) const SOURCES: [(&str, &str); 103] = [
+pub(super) const SOURCES: [(&str, &str); 106] = [
     ("strings.rs", include_str!("../../strings.rs")),
     ("app_types.rs", include_str!("../../app_types.rs")),
     ("gamepad_types.rs", include_str!("../../gamepad_types.rs")),
@@ -35,6 +35,7 @@ pub(super) const SOURCES: [(&str, &str); 103] = [
     ("ui/controller_studio.rs", include_str!("../../../../desktop-ui/src/ui/controller_studio.rs")),
     ("ui/settings_previews/strip.rs", include_str!("../../../../desktop-ui/src/ui/settings_previews/strip.rs")),
     ("ui/settings/rows.rs", include_str!("../../../../desktop-ui/src/ui/settings/rows.rs")),
+    ("ui/settings/ios.rs", include_str!("../../../../desktop-ui/src/ui/settings/ios.rs")),
     ("ui/settings/tv.rs", include_str!("../../../../desktop-ui/src/ui/settings/tv.rs")),
     ("ui/settings/video_sections.rs", include_str!("../../../../desktop-ui/src/ui/settings/video_sections.rs")),
     ("ui/settings/view.rs", include_str!("../../../../desktop-ui/src/ui/settings/view.rs")),
@@ -103,6 +104,8 @@ pub(super) const SOURCES: [(&str, &str); 103] = [
     ("ui/hub_conflict.rs", include_str!("../../../../desktop-ui/src/ui/hub_conflict.rs")),
     ("ui/party_audio.rs", include_str!("../../../../desktop-ui/src/ui/party_audio.rs")),
     ("ui/numpad.rs", include_str!("../../../../desktop-ui/src/ui/numpad.rs")),
+    ("ui/onscreen_pad.rs", include_str!("../../../../desktop-ui/src/ui/onscreen_pad.rs")),
+    ("ui/pc_keyboard.rs", include_str!("../../../../desktop-ui/src/ui/pc_keyboard.rs")),
     ("tray.rs", include_str!("../../../../desktop/src/tray.rs")),
     ("hosts/hub_sync.rs", include_str!("../../../../desktop/src/hosts/hub_sync.rs")),
 ];
