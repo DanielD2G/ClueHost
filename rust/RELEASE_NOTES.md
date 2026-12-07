@@ -34,7 +34,7 @@ Rubylight 7.5.0 adds per-game emulated controller override support for Nightjar 
 
 </details>
 
-**Tested.** Automated checks pending final verification pass before tagging.
+**Tested.** Automated checks passed on this release's code: `rustfmt`, host and Nightjar workspace `clippy -D warnings`, full host and interop Rust test suites (`5,806` passed) and doc tests, web console `svelte-check`, unit tests, and production build, `tools` (`231/231`), `rust/release` (`382/382`), and Homebrew cask (`5/5`) Python suites, full Nightjar Rust (`5,010` passed) and Android unit test suites, and `arch_check`, `i18n`, `code_map`, and generated-docs gates.
 
 ## New in 7.4.2
 
