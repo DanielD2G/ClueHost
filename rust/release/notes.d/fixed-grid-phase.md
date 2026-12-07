@@ -1,2 +1,0 @@
-# Fixed Grid capture phase alignment
-- **Lower capture wait in Fixed Grid pacing (#144):** Fixed Grid frame pacing (`frame_pacing = grid`) now smoothly aligns its slot phase behind steady capture updates (such as 60, 120, or 240 Hz WGC output) instead of holding every frame for an arbitrary startup phase offset. Irregular or variable-rate sources stay on the exact stream period, client Phase Lock remains authoritative whenever active, and default arrival pacing is unchanged.

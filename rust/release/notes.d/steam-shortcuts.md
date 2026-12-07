@@ -1,2 +1,0 @@
-# Non-Steam shortcuts
-- **Sync non-Steam shortcuts from Steam.** An opt-in **Include non-Steam shortcuts** (`steam_include_shortcuts`) toggle under Steam options imports visible non-Steam shortcuts from Steam's `userdata/*/config/shortcuts.vdf`, launches them through Steam's 64-bit `steam://rungameid/` URI, uses custom Steam grid artwork or local icon images without querying Steam's store CDN, and keeps synced shortcuts safe if `shortcuts.vdf` cannot be read.
