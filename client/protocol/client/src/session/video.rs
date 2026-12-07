@@ -580,8 +580,9 @@ fn receive_batch_stamped<'b>(
                 }
                 section_ended = signals[before..].iter().any(ends_section);
                 if let Some(d) = direct.as_deref_mut() {
-                    if !d.decoder.recovers_with_rfi() {
+                    if !d.rfi_cleared && !d.decoder.recovers_with_rfi() {
                         receiver.recover_with_idr_only();
+                        d.rfi_cleared = true;
                     }
                     if !d.ready.is_empty() {
                         break;
@@ -602,7 +603,16 @@ fn receive_batch_stamped<'b>(
         }
         // Outside the lock.
         if let Some(d) = direct.as_deref_mut().filter(|d| !d.ready.is_empty()) {
+            // Flush urgent signals (LTR acks, TransportFeedback, RequestIdr) before decoder
+            // submission can block waiting for an input buffer.
+            if !signals.is_empty() {
+                route_signals(signals);
+            }
             d.submit(shared);
+            if next >= count && !d.needs_settle() {
+                d.hand_back_done(shared);
+                break;
+            }
             continue;
         }
         if next >= count {

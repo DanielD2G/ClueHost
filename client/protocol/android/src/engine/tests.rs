@@ -161,6 +161,23 @@ fn the_decoders_own_reads_do_not_wait_for_the_session() {
 }
 
 #[test]
+fn jni_input_and_session_id_do_not_wait_for_the_session_lock() {
+    let _serial = lock(&ENGINE_TESTS);
+    let held = lock(&ENGINE.session);
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send((with_input(-2, |_| 0), session_id()));
+    });
+    let read = finished.recv_timeout(std::time::Duration::from_secs(5));
+    drop(held);
+    assert_eq!(
+        read,
+        Ok((-2, None)),
+        "JNI input and session_id waited for the ENGINE.session lock"
+    );
+}
+
+#[test]
 fn the_host_messages_are_known_before_a_session_is_stored() {
     let _serial = lock(&ENGINE_TESTS);
     // The video renderer starts inside Session::start, before the engine holds the session;

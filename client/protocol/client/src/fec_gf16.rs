@@ -94,9 +94,11 @@ struct Block {
     parity_shards: usize,
     shard_bytes: usize,
     data: Vec<u8>,
+    data_len: usize,
     have: Vec<bool>,
     data_received: usize,
     parity_data: Vec<u8>,
+    parity_len: usize,
     parity_have: Vec<bool>,
     parity_received: usize,
 }
@@ -108,9 +110,11 @@ impl Block {
             parity_shards: 0,
             shard_bytes: 0,
             data: Vec::new(),
+            data_len: 0,
             have: Vec::new(),
             data_received: 0,
             parity_data: Vec::new(),
+            parity_len: 0,
             parity_have: Vec::new(),
             parity_received: 0,
         };
@@ -118,7 +122,8 @@ impl Block {
         block
     }
 
-    /// Reshapes the block in place, reusing its existing backing allocations across frames.
+    /// Reshapes the block in place, reusing its existing backing allocations across frames
+    /// without shrinking or re-zeroing when frame sizes vary.
     fn reset(&mut self, header: &BlockHeader, shard_bytes: usize) {
         let data_shards = usize::from(header.data_shards);
         let parity_shards = usize::from(header.parity_shards);
@@ -126,15 +131,29 @@ impl Block {
         self.parity_shards = parity_shards;
         self.shard_bytes = shard_bytes;
         let data_len = data_shards * shard_bytes;
-        self.data.resize(data_len, 0);
+        self.data_len = data_len;
+        if self.data.len() < data_len {
+            self.data.resize(data_len, 0);
+        }
         self.have.clear();
         self.have.resize(data_shards, false);
         self.data_received = 0;
         let parity_len = parity_shards * shard_bytes;
-        self.parity_data.resize(parity_len, 0);
+        self.parity_len = parity_len;
+        if self.parity_data.len() < parity_len {
+            self.parity_data.resize(parity_len, 0);
+        }
         self.parity_have.clear();
         self.parity_have.resize(parity_shards, false);
         self.parity_received = 0;
+    }
+
+    fn active_data(&self) -> &[u8] {
+        &self.data[..self.data_len]
+    }
+
+    fn active_parity(&self) -> &[u8] {
+        &self.parity_data[..self.parity_len]
     }
 
     /// Places a shard; a duplicate is dropped, and one of another shape refused.
@@ -174,14 +193,15 @@ impl Block {
             return Ok(0);
         }
         let shard_bytes = self.shard_bytes;
+        let parity = self.active_parity();
         let recovery: Vec<(usize, &[u8])> = self
             .parity_have
             .iter()
             .enumerate()
             .filter(|&(_, &present)| present)
-            .map(|(j, _)| (j, &self.parity_data[j * shard_bytes..(j + 1) * shard_bytes]))
+            .map(|(j, _)| (j, &parity[j * shard_bytes..(j + 1) * shard_bytes]))
             .collect();
-        let mut slots: Vec<&mut [u8]> = self.data.chunks_mut(shard_bytes).collect();
+        let mut slots: Vec<&mut [u8]> = self.data[..self.data_len].chunks_mut(shard_bytes).collect();
         decoder.reconstruct(self.parity_shards, &mut slots, &self.have, &recovery)?;
         Ok(missing)
     }
@@ -240,11 +260,33 @@ impl Gf16FrameAssembler {
         }
     }
 
+    /// Returns whether `frame_index` is already finished or older than the frame currently being
+    /// assembled, so callers can pre-drop trailing parity before AEAD decryption when arrival
+    /// feedback is not active.
+    pub fn rejects_frame(&self, frame_index: u32) -> bool {
+        match self.frame {
+            Some(current) if frame_index == current => self.finished,
+            Some(current) => is_before(frame_index, current),
+            None => false,
+        }
+    }
+
     /// Takes one decrypted video packet; the frame once its last block can be rebuilt. A packet
     /// that is not GF(2^16) framed, or does not match its frame's shape, is refused with
     /// [`FecError::BadShards`]; a block with too little left to rebuild with
     /// [`FecError::TooFewShards`] once its frame is given up.
     pub fn push(&mut self, packet: &[u8]) -> Result<Option<Gf16Frame>, FecError> {
+        let mut buf = Vec::new();
+        self.push_into(packet, &mut buf)
+    }
+
+    /// Like [`Self::push`], reusing `out`'s allocation for the assembled frame payload when a
+    /// frame completes. `out` is left untouched when `Ok(None)` or `Err(_)` is returned.
+    pub fn push_into(
+        &mut self,
+        packet: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<Option<Gf16Frame>, FecError> {
         let (header, payload) = fec_gf16::parse_packet(packet).ok_or(FecError::BadShards)?;
         let index = u32::from_le_bytes(packet[20..24].try_into().map_err(|_| FecError::BadShards)?);
         match self.frame {
@@ -296,7 +338,7 @@ impl Gf16FrameAssembler {
         let mut total_raw = 0usize;
         for block in self.blocks.iter_mut().flatten() {
             recovered += block.finish(&mut self.decoder)?;
-            total_raw += block.data.len();
+            total_raw += block.data_len;
         }
         let slice = payload.len();
         let header_len = if self.capture_timing {
@@ -310,8 +352,9 @@ impl Gf16FrameAssembler {
         let mut header_buf = [0u8; 16];
         let mut copied = 0;
         for block in self.blocks.iter().flatten() {
-            let take = (header_len - copied).min(block.data.len());
-            header_buf[copied..copied + take].copy_from_slice(&block.data[..take]);
+            let bytes = block.active_data();
+            let take = (header_len - copied).min(bytes.len());
+            header_buf[copied..copied + take].copy_from_slice(&bytes[..take]);
             copied += take;
             if copied == header_len {
                 break;
@@ -339,18 +382,21 @@ impl Gf16FrameAssembler {
             0
         };
         let payload_len = total - header_len;
-        let mut data = Vec::with_capacity(payload_len);
+        let mut data = std::mem::take(out);
+        data.clear();
+        data.reserve(payload_len);
         let mut skip = header_len;
         let mut remaining = payload_len;
         for block in self.blocks.iter().flatten() {
             if remaining == 0 {
                 break;
             }
-            if skip >= block.data.len() {
-                skip -= block.data.len();
+            let bytes = block.active_data();
+            if skip >= bytes.len() {
+                skip -= bytes.len();
                 continue;
             }
-            let avail = &block.data[skip..];
+            let avail = &bytes[skip..];
             skip = 0;
             let take = avail.len().min(remaining);
             data.extend_from_slice(&avail[..take]);

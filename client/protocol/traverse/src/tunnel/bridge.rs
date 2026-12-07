@@ -181,12 +181,14 @@ impl Tunnel {
 
     /// Media from this side's local sockets goes out to the peer.
     pub(super) fn forward_media(&self, channel: u8, end: Arc<MediaEnd>) {
-        let mut buffer = vec![0u8; node::UDP_BUFFER_SIZE];
-        // Kept for every datagram, so sealing allocates nothing.
-        let mut sealed = Vec::with_capacity(buffer.len() + wire::OVERHEAD);
+        // Reserve leading header space and trailing AEAD tag space so each media datagram
+        // is received, sealed, and sent directly from one buffer without an extra copy.
+        let mut buffer = vec![0u8; node::UDP_BUFFER_SIZE + wire::OVERHEAD];
         let mut last_client: Option<SocketAddr> = None;
         while !self.is_closed() {
-            let Ok((length, from)) = end.socket.recv_from(&mut buffer) else {
+            let Ok((length, from)) = end.socket.recv_from(
+                &mut buffer[wire::HEADER_BYTES..wire::HEADER_BYTES + node::UDP_BUFFER_SIZE],
+            ) else {
                 continue;
             };
             if self.is_closed() {
@@ -204,10 +206,11 @@ impl Tunnel {
                 }
             }
             if let Some(peer) = self.shared.connected.load() {
-                self.shared
+                let total = self
+                    .shared
                     .sealer
-                    .seal_into(Kind::Media, channel, &buffer[..length], &mut sealed);
-                self.shared.node.send(peer, &sealed);
+                    .seal_media_in_place(channel, &mut buffer, length);
+                self.shared.node.send(peer, &buffer[..total]);
             }
         }
     }

@@ -463,23 +463,26 @@ fn receive_thread(
             }
         };
         session.received((0..count).map(|i| batch.length(i)).sum());
-        let now = now_us();
+        let mut fallback_now = None;
         for i in 0..count {
             let datagram = batch.datagram(i);
+            let arrival = batch
+                .arrival_us(i)
+                .unwrap_or_else(|| *fallback_now.get_or_insert_with(now_us));
             if !received && datagram.len() >= 12 {
                 received = true;
                 session.log("Received first audio packet");
             }
             if let Some(trace) = trace.as_mut() {
-                trace.push(now, datagram);
+                trace.push(arrival, datagram);
             }
-            receiver.receive(datagram, now, &mut |output| {
+            receiver.receive(datagram, arrival, &mut |output| {
                 shared.packets.fetch_add(1, Ordering::Relaxed);
                 let lost = matches!(output, AudioOutput::Lost);
                 let jitter = jitter.get_or_insert_with(|| {
                     ArrivalJitter::new(shared.packet_ms.load(Ordering::Relaxed))
                 });
-                if let Some(line) = jitter.packet(now, lost) {
+                if let Some(line) = jitter.packet(arrival, lost) {
                     session.log(&line);
                 }
                 let item = match output {

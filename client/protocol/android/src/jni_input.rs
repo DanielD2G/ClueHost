@@ -11,7 +11,7 @@ use crate::{engine, extras, touchpad};
 
 /// Runs an input call on the session: 0 or the C API's error code (-2 without a stream).
 fn input(f: impl FnOnce(&mut InputQueue) -> Result<(), nightjar_core::input::InputError>) -> jint {
-    engine::with_session(-2, |s| extras::input_result(s.input(f)))
+    engine::with_input(-2, |q| extras::input_result(f(q)))
 }
 
 #[unsafe(no_mangle)]
@@ -122,8 +122,8 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_touchpadTrans
     _: JNIEnv,
     _: JClass,
 ) -> jint {
-    engine::with_session(touchpad::TRANSPORT_NONE, |s| {
-        s.input(|q| touchpad::transport_code(q.feature_flags()))
+    engine::with_input(touchpad::TRANSPORT_NONE, |q| {
+        touchpad::transport_code(q.feature_flags())
     })
 }
 

@@ -46,13 +46,92 @@ const BOOTSTRAP_RETRY: Millis = 10_000;
 /// video. The OS may grant less; smaller sizes are tried down to [`RECEIVE_BUFFER_MIN`], as
 /// Nightjar's session sockets do.
 pub const RECEIVE_BUFFER: usize = 8 << 20;
+/// The send buffer asked for every internet play socket: prevents bursts of 4K video/FEC
+/// datagrams from overflowing the default Windows/macOS send buffer.
+pub const SEND_BUFFER: usize = 4 << 20;
 const RECEIVE_BUFFER_MIN: usize = 32767;
 const RECEIVE_BUFFER_STEP: usize = 16384;
 /// Per-datagram scratch buffer size for UDP receives: covers AC-3/E-AC-3 (4160 B+), jumbo
 /// video packets, and any valid IPv4/IPv6 UDP payload without truncation or `WSAEMSGSIZE`.
 pub(crate) const UDP_BUFFER_SIZE: usize = 65_536;
 
-/// A UDP socket bound at `address`, with as much of [`RECEIVE_BUFFER`] as the OS grants.
+/// Requests `target` bytes via `set`, falling back by exponential halving and binary search
+/// down to `step` granularity (stopping at `min`) so capped OSes converge in O(log N) calls.
+fn set_buffer_stepped(
+    mut set: impl FnMut(usize) -> io::Result<()>,
+    target: usize,
+    min: usize,
+    step: usize,
+) {
+    if set(target).is_ok() {
+        return;
+    }
+    let mut hi = target;
+    let mut lo = (target / 2).max(min);
+    while set(lo).is_err() {
+        if lo <= min {
+            return;
+        }
+        hi = lo;
+        lo = (lo / 2).max(min);
+    }
+    while hi.saturating_sub(lo) > step {
+        let mid = lo + (hi - lo) / 2;
+        let aligned = (mid / step) * step;
+        let probe = if aligned > lo { aligned } else { mid };
+        if set(probe).is_ok() {
+            lo = probe;
+        } else {
+            hi = probe;
+        }
+    }
+}
+
+/// Disables Winsock's `SIO_UDP_CONNRESET` so an ICMP Port Unreachable from a dead peer or
+/// NAT hole-punch probe does not surface as `WSAECONNRESET` on a shared UDP receive socket.
+#[cfg(windows)]
+fn disable_udp_connreset(socket: &socket2::Socket) {
+    use std::os::windows::io::AsRawSocket;
+
+    // SIO_UDP_CONNRESET = IOC_IN (0x8000_0000) | IOC_VENDOR (0x1800_0000) | 12
+    const SIO_UDP_CONNRESET: u32 = 0x9800_000C;
+
+    #[link(name = "ws2_32")]
+    unsafe extern "system" {
+        fn WSAIoctl(
+            s: usize,
+            dw_io_control_code: u32,
+            lpv_in_buffer: *const std::ffi::c_void,
+            cb_in_buffer: u32,
+            lpv_out_buffer: *mut std::ffi::c_void,
+            cb_out_buffer: u32,
+            lpcb_bytes_returned: *mut u32,
+            lp_overlapped: *mut std::ffi::c_void,
+            lp_completion_routine: *const std::ffi::c_void,
+        ) -> i32;
+    }
+
+    let behavior: u32 = 0; // FALSE
+    let mut bytes_returned: u32 = 0;
+    // SAFETY: `socket` is a live Winsock UDP socket handle; `behavior` and `bytes_returned`
+    // are valid aligned 4-byte stack values for synchronous `SIO_UDP_CONNRESET`.
+    unsafe {
+        WSAIoctl(
+            socket.as_raw_socket() as usize,
+            SIO_UDP_CONNRESET,
+            (&raw const behavior).cast(),
+            std::mem::size_of::<u32>() as u32,
+            std::ptr::null_mut(),
+            0,
+            &raw mut bytes_returned,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        );
+    }
+}
+
+/// A UDP socket bound at `address`, with as much of [`RECEIVE_BUFFER`] and [`SEND_BUFFER`] as
+/// the OS grants.
 pub fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
     use socket2::{Domain, Protocol, Socket, Type};
     let socket = Socket::new(
@@ -60,12 +139,20 @@ pub fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
         Type::DGRAM,
         Some(Protocol::UDP),
     )?;
-    let mut size = RECEIVE_BUFFER;
-    while socket.set_recv_buffer_size(size).is_err() && size > RECEIVE_BUFFER_MIN {
-        size = size
-            .saturating_sub(RECEIVE_BUFFER_STEP)
-            .max(RECEIVE_BUFFER_MIN);
-    }
+    #[cfg(windows)]
+    disable_udp_connreset(&socket);
+    set_buffer_stepped(
+        |size| socket.set_recv_buffer_size(size),
+        RECEIVE_BUFFER,
+        RECEIVE_BUFFER_MIN,
+        RECEIVE_BUFFER_STEP,
+    );
+    set_buffer_stepped(
+        |size| socket.set_send_buffer_size(size),
+        SEND_BUFFER,
+        RECEIVE_BUFFER_MIN,
+        RECEIVE_BUFFER_STEP,
+    );
     socket.bind(&address.into())?;
     Ok(socket.into())
 }
@@ -598,14 +685,86 @@ mod tests {
     fn sockets_get_a_larger_receive_buffer_than_the_default() {
         let plain = UdpSocket::bind("127.0.0.1:0").unwrap();
         let sized = bind_udp("127.0.0.1:0".parse().unwrap()).unwrap();
-        let size = |socket: &UdpSocket| socket2::SockRef::from(socket).recv_buffer_size().unwrap();
+        let recv_size = |socket: &UdpSocket| {
+            socket2::SockRef::from(socket).recv_buffer_size().unwrap()
+        };
+        let send_size = |socket: &UdpSocket| {
+            socket2::SockRef::from(socket).send_buffer_size().unwrap()
+        };
         assert!(
-            size(&sized) > size(&plain),
-            "{} < {}",
-            size(&sized),
-            size(&plain)
+            recv_size(&sized) > recv_size(&plain),
+            "{} <= {}",
+            recv_size(&sized),
+            recv_size(&plain)
         );
-        assert!(size(&sized) >= RECEIVE_BUFFER_MIN);
+        assert!(recv_size(&sized) >= RECEIVE_BUFFER_MIN);
+        assert!(
+            send_size(&sized) >= send_size(&plain) && send_size(&sized) >= RECEIVE_BUFFER_MIN,
+            "SO_SNDBUF {} vs default {}",
+            send_size(&sized),
+            send_size(&plain)
+        );
+        #[cfg(windows)]
+        assert!(
+            send_size(&sized) > send_size(&plain),
+            "Windows SO_SNDBUF {} should exceed default {}",
+            send_size(&sized),
+            send_size(&plain)
+        );
+    }
+
+    #[test]
+    fn buffer_binary_search_converges_near_cap_in_few_syscalls() {
+        for cap in [SEND_BUFFER, 2_500_000, 212_992, RECEIVE_BUFFER_MIN] {
+            let mut calls = 0usize;
+            let mut granted = 0usize;
+            set_buffer_stepped(
+                |size| {
+                    calls += 1;
+                    if size <= cap {
+                        granted = size;
+                        Ok(())
+                    } else {
+                        Err(io::Error::from_raw_os_error(12))
+                    }
+                },
+                RECEIVE_BUFFER,
+                RECEIVE_BUFFER_MIN,
+                RECEIVE_BUFFER_STEP,
+            );
+            assert!(
+                calls <= 18,
+                "cap {cap}: expected <= 18 calls, got {calls}"
+            );
+            assert!(
+                granted <= cap && cap - granted <= RECEIVE_BUFFER_STEP,
+                "cap {cap}: granted {granted} outside 16 KiB tolerance"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bind_udp_suppresses_windows_udp_connreset_on_unbound_loopback_port() {
+        let dead = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dead_addr = dead.local_addr().unwrap();
+        drop(dead);
+
+        let sock = bind_udp("127.0.0.1:0".parse().unwrap()).unwrap();
+        sock.set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        sock.send_to(b"probe", dead_addr).unwrap();
+        let mut buf = [0u8; 64];
+        let err = sock.recv_from(&mut buf).unwrap_err();
+        assert_ne!(
+            err.kind(),
+            io::ErrorKind::ConnectionReset,
+            "SIO_UDP_CONNRESET should suppress WSAECONNRESET: {err:?}"
+        );
+        assert!(
+            matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock),
+            "expected read timeout, got {err:?}"
+        );
     }
 
     /// The bootstrap names resolve once, not for every lookup: again after a long time, or

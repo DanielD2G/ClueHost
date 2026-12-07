@@ -72,16 +72,16 @@ const DISCONNECT_PROCESS_WAIT: Duration = Duration::from_secs(1);
 const SILENT_STOP_AFTER: Duration = Duration::from_secs(2);
 /// Longest sleep between control-thread services. A datagram ends the wait at once and ENet's own
 /// resend and ping deadlines end it when sooner; this cap only bounds what neither reports, such
-/// as the lost-block report's early deadline or a timer that moved after the wait began.
-const MAX_IDLE_WAIT: Duration = Duration::from_millis(10);
+/// as a timer that moved after the wait began.
+const MAX_IDLE_WAIT: Duration = Duration::from_millis(50);
 /// After a failed roaming attempt, the next silence starts another this long later at the
 /// earliest.
 const ROAM_RETRY_AFTER: Duration = Duration::from_secs(10);
 
 /// How long the control thread may sleep before its next service: the earliest of ENet's next
-/// resend or ping (`enet`) and the session and roaming timers, capped at `MAX_IDLE_WAIT`. A timer
-/// already due gives zero, so a due timer is served at once.
-fn service_wait(now: Instant, enet: Option<Duration>, timers: [Option<Instant>; 2]) -> Duration {
+/// resend or ping (`enet`) and the session, roaming, and held-disconnect timers, capped at
+/// `MAX_IDLE_WAIT`. A timer already due gives zero, so a due timer is served at once.
+fn service_wait(now: Instant, enet: Option<Duration>, timers: [Option<Instant>; 3]) -> Duration {
     let mut wait = MAX_IDLE_WAIT;
     if let Some(enet) = enet {
         wait = wait.min(enet);
@@ -327,7 +327,11 @@ pub fn connect(
                     }
                     return Err(ConnectError::TimedOut);
                 }
-                let wait = service_wait(now, host.next_service_in(peer), [Some(deadline), None]);
+                let wait = service_wait(
+                    now,
+                    host.next_service_in(peer),
+                    [Some(deadline), None, None],
+                );
                 host.socket().wait(wait);
             }
         }
@@ -614,6 +618,15 @@ impl ControlClient {
         }
     }
 
+    fn held_disconnect_deadline(&self) -> Option<Instant> {
+        self.disconnect_held_since
+            .map(|since| since + DISCONNECT_RECEIVE_WAIT)
+            .or_else(|| {
+                self.disconnect_released_at
+                    .map(|at| at + DISCONNECT_PROCESS_WAIT)
+            })
+    }
+
     fn install_next_socket(&mut self) {
         if self.roaming.is_some()
             && let Some(socket) = lock(&self.shared.next_socket).take()
@@ -667,7 +680,7 @@ impl ControlClient {
             let wait = service_wait(
                 now,
                 self.host.next_service_in(self.peer),
-                [timer, roam_timer],
+                [timer, roam_timer, self.held_disconnect_deadline()],
             );
             self.host.socket().wait(wait);
         }
@@ -707,7 +720,7 @@ impl ControlClient {
                 let wait = service_wait(
                     now,
                     self.host.next_service_in(self.peer),
-                    [Some(deadline), None],
+                    [Some(deadline), None, None],
                 );
                 self.host.socket().wait(wait);
             }

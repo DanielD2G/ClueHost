@@ -841,7 +841,7 @@ fn poll_host_and_poll_over_the_internet_skip_wan_when_internet_play_disabled() {
     assert!(!crate::internet::active("pc-internet-off"));
 
     // Defense-in-depth: direct `poll_over_the_internet_cancellable` also refuses without probing.
-    let pool = HostClientPool::new(Arc::new(fixture()));
+    let pool = Arc::new(HostClientPool::new(Arc::new(fixture())));
     let fail = poll_over_the_internet_cancellable(
         &pool,
         "pc-internet-off",
@@ -870,6 +870,77 @@ fn poll_host_and_poll_over_the_internet_skip_wan_when_internet_play_disabled() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn poll_over_the_internet_probes_wan_candidates_in_parallel_preserving_ipv6_preference() {
+    use super::poll::poll_over_the_internet_cancellable;
+    use crate::internet::Tried;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let _internet = crate::internet::test_lock_enabled(true);
+    let Ok(v6_listener) = TcpListener::bind("[::1]:0") else {
+        return;
+    };
+    let port = v6_listener.local_addr().unwrap().port();
+    let Ok(v4_listener) = TcpListener::bind(("127.0.0.1", port)) else {
+        return;
+    };
+
+    let v4_accepted = Arc::new(AtomicBool::new(false));
+    let v4_accepted_v4 = Arc::clone(&v4_accepted);
+    let v4_accepted_v6 = Arc::clone(&v4_accepted);
+    let xml = r#"<root status_code="200"><hostname>WanBox</hostname><uniqueid>pc-wan-par</uniqueid><state>MJ_SERVER_FREE</state><PairStatus>0</PairStatus><HttpsPort>47984</HttpsPort></root>"#;
+
+    let v4_srv = std::thread::spawn(move || {
+        let (mut sock, _) = v4_listener.accept().unwrap();
+        v4_accepted_v4.store(true, Ordering::SeqCst);
+        reply_http_xml(&mut sock, xml);
+    });
+    let v6_srv = std::thread::spawn(move || {
+        let (mut sock, _) = v6_listener.accept().unwrap();
+        let waited = Instant::now();
+        while !v4_accepted_v6.load(Ordering::SeqCst) && waited.elapsed() < Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        reply_http_xml(&mut sock, xml);
+    });
+
+    let secret_hex = "42".repeat(32);
+    // Duplicate `::1` verifies WAN deduplication; mapped `127.0.0.1` races in parallel with `::1`.
+    let reply_json = format!(
+        r#"{{"version":1,"enabled":true,"ipv6":["::1","::1"],"externalIpv4":"127.0.0.1","mappedPorts":true,"secret":"{secret_hex}","ports":{{"http":{port},"https":47984,"rtsp":48010,"video":47998,"audio":48000,"control":47999,"mic":48002}}}}"#
+    );
+    let pool = Arc::new(HostClientPool::new(Arc::new(fixture())));
+    let (addr, win) = poll_over_the_internet_cancellable(
+        &pool,
+        "pc-wan-par",
+        &reply_json,
+        Some("pc-wan-par"),
+        None,
+        &[],
+        Tried {
+            lan: true,
+            ipv6: false,
+            mapped: false,
+        },
+        true,
+        false,
+        None,
+    )
+    .expect("parallel WAN poll should succeed");
+
+    v4_srv.join().unwrap();
+    v6_srv.join().unwrap();
+    assert!(
+        v4_accepted.load(Ordering::SeqCst),
+        "IPv4 WAN candidate should be probed concurrently with IPv6"
+    );
+    assert!(
+        addr.is_ipv6() && addr.port() == port,
+        "IPv6 preference must win over faster IPv4 reply: got {addr}"
+    );
+    assert_eq!(win.info.unique_id, "pc-wan-par");
 }
 
 #[test]

@@ -16,6 +16,7 @@ pub(super) struct Direct {
     pub(super) ready: Vec<Frame>,
     decoded_key_frame: bool,
     need_refresh: bool,
+    pub(super) rfi_cleared: bool,
     refresh: KeyFrameRequests,
     pub(super) done: Vec<Frame>,
 }
@@ -27,6 +28,7 @@ impl Direct {
             ready: Vec::new(),
             decoded_key_frame: false,
             need_refresh: false,
+            rfi_cleared: false,
             refresh,
             done: Vec::new(),
         }
@@ -77,6 +79,22 @@ impl Direct {
         true
     }
 
+    /// Whether the last submission produced feedback that must be applied to the receiver before
+    /// the batch finishes (a decoded key frame, a refresh request, or a newly IDR-only decoder).
+    pub(super) fn needs_settle(&self) -> bool {
+        self.decoded_key_frame
+            || self.need_refresh
+            || (!self.rfi_cleared && !self.decoder.recovers_with_rfi())
+    }
+
+    /// Returns submitted frames via the lock-free return queue when no receiver feedback needs
+    /// settling, avoiding a redundant `shared.receiver` lock at the end of a direct-submit batch.
+    pub(super) fn hand_back_done(&mut self, shared: &VideoShared) {
+        for frame in self.done.drain(..) {
+            shared.returns.give(frame);
+        }
+    }
+
     /// Hands the submissions' feedback and frames back to the receiver.
     pub(super) fn settle(
         &mut self,
@@ -90,8 +108,9 @@ impl Direct {
         if std::mem::take(&mut self.decoded_key_frame) {
             receiver.frame_decoded(FrameType::Idr);
         }
-        if !self.decoder.recovers_with_rfi() {
+        if !self.rfi_cleared && !self.decoder.recovers_with_rfi() {
             receiver.recover_with_idr_only();
+            self.rfi_cleared = true;
         }
         if std::mem::take(&mut self.need_refresh) {
             let mut sink = Sink {

@@ -555,7 +555,7 @@ pub struct InternetPollFailure {
 /// optionally gating only [`internet::punch`] on `allow_punch`, computing `unreachable` on failure.
 #[allow(clippy::too_many_arguments)]
 pub fn poll_over_the_internet(
-    pool: &HostClientPool,
+    pool: &Arc<HostClientPool>,
     uuid: &str,
     internet_play_json: &str,
     expected_uuid: Option<&str>,
@@ -582,7 +582,7 @@ pub fn poll_over_the_internet(
 /// Cancellable variant of [`poll_over_the_internet`].
 #[allow(clippy::too_many_arguments)]
 pub fn poll_over_the_internet_cancellable(
-    pool: &HostClientPool,
+    pool: &Arc<HostClientPool>,
     uuid: &str,
     internet_play_json: &str,
     expected_uuid: Option<&str>,
@@ -615,80 +615,65 @@ pub fn poll_over_the_internet_cancellable(
     })?;
     let mut another_certificate = false;
 
+    // Probe deduplicated WAN candidates (IPv6 before mapped external IPv4) in parallel while
+    // strictly preserving IPv6 > IPv4 preference via `parallel_poll_direct_cancellable`.
+    let mut wan_candidates = Vec::new();
     for ip in &reply.ipv6 {
-        if is_cancelled() {
-            return Err(InternetPollFailure {
-                reason: "cancelled".into(),
-                another_certificate,
-            });
-        }
-        let addr_str = ip.to_string();
         tried.ipv6 = true;
+        let addr_str = ip.to_string();
         if direct_candidates
             .iter()
+            .chain(wan_candidates.iter())
             .any(|d| d.address == addr_str && d.port == reply.ports.http)
         {
             continue;
         }
-        let candidate = ProbeCandidate {
+        wan_candidates.push(ProbeCandidate {
             slot: CandidateSlot::Ipv6,
             address: addr_str,
             port: reply.ports.http,
             https_port: reply.ports.https,
-        };
-        match try_poll_ip_cancellable(
-            pool,
-            &candidate,
-            expected_uuid,
-            cert_der,
-            likely_online,
-            cancel,
-        ) {
-            Ok(win) => return Ok((SocketAddr::new(IpAddr::V6(*ip), candidate.port), win)),
-            Err(err) => {
-                if matches!(err.kind, PollErrorKind::CertificateMismatch) {
-                    another_certificate = true;
-                }
-            }
-        }
-    }
-
-    if is_cancelled() {
-        return Err(InternetPollFailure {
-            reason: "cancelled".into(),
-            another_certificate,
         });
     }
     if reply.mapped_ports
         && let Some(ip) = reply.external_ipv4
     {
-        let addr_str = ip.to_string();
         tried.mapped = true;
+        let addr_str = ip.to_string();
         if !direct_candidates
             .iter()
+            .chain(wan_candidates.iter())
             .any(|d| d.address == addr_str && d.port == reply.ports.http)
         {
-            let candidate = ProbeCandidate {
+            wan_candidates.push(ProbeCandidate {
                 slot: CandidateSlot::Remote,
                 address: addr_str,
                 port: reply.ports.http,
                 https_port: reply.ports.https,
-            };
-            match try_poll_ip_cancellable(
-                pool,
-                &candidate,
-                expected_uuid,
-                cert_der,
-                likely_online,
-                cancel,
-            ) {
-                Ok(win) => return Ok((SocketAddr::new(IpAddr::V4(ip), candidate.port), win)),
-                Err(err) => {
-                    if matches!(err.kind, PollErrorKind::CertificateMismatch) {
-                        another_certificate = true;
-                    }
-                }
-            }
+            });
+        }
+    }
+
+    if !wan_candidates.is_empty() {
+        let wan = parallel_poll_direct_cancellable(
+            pool,
+            &wan_candidates,
+            expected_uuid,
+            cert_der,
+            likely_online,
+            cancel,
+        );
+        another_certificate |= wan.another_certificate;
+        if let Some(win) = wan.winner
+            && let Ok(ip) = win.candidate.address.parse::<IpAddr>()
+        {
+            return Ok((SocketAddr::new(ip, win.candidate.port), win));
+        }
+        if is_cancelled() || matches!(wan.last_error, Some(PollErrorKind::Cancelled)) {
+            return Err(InternetPollFailure {
+                reason: "cancelled".into(),
+                another_certificate,
+            });
         }
     }
 

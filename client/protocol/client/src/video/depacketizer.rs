@@ -585,7 +585,7 @@ impl Depacketizer {
     /// Processes a whole frame reassembled from GF(2^16) FEC blocks.
     pub(super) fn process_gf16_frame<S: VideoSink>(
         &mut self,
-        gf: crate::fec_gf16::Gf16Frame,
+        gf: &crate::fec_gf16::Gf16Frame,
         extra_flags: u8,
         receive_time_us: u64,
         rtp_timestamp: u32,
@@ -650,19 +650,23 @@ impl Depacketizer {
                 0,
             ];
             let first_take = data.len().min(chunk_cap - 8);
-            let mut first_chunk = Vec::with_capacity(8 + first_take);
+            let mut first_chunk = std::mem::take(&mut self.pyro_header_buf);
+            first_chunk.clear();
+            first_chunk.reserve(8 + first_take);
             first_chunk.extend_from_slice(&nv_header);
             first_chunk.extend_from_slice(&data[..first_take]);
             let mut first_flags = PYRO_PACKET_FRAME_START | PYRO_PACKET_RECORD_START;
             if first_take == data.len() {
                 first_flags |= PYRO_PACKET_FRAME_END;
             }
-            if !self.append_pyrowave_packet(&first_chunk, first_flags) {
+            let ok = self.append_pyrowave_packet(&first_chunk, first_flags);
+            if ok && self.early {
+                io.sink.chunk(true, first_flags, &first_chunk);
+            }
+            self.pyro_header_buf = first_chunk;
+            if !ok {
                 self.cleanup_frame_state();
                 return;
-            }
-            if self.early {
-                io.sink.chunk(true, first_flags, &first_chunk);
             }
             let mut offset = first_take;
             while offset < data.len() {

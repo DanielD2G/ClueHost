@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant};
 
 use nightjar_core::control::ClientMessage;
@@ -14,8 +14,8 @@ use nightjar_core::control::clipboard_sync::{
 use nightjar_core::rtsp::MicrophoneState;
 use nightjar_core::sdp::{self, StreamConfig};
 use nightjar_core::session::{
-    AudioGauges, HostInfo, Interrupt, NetworkChange, NetworkHint, Session, SessionConfig,
-    VideoGauges,
+    AudioGauges, HostInfo, InputHandle, Interrupt, NetworkChange, NetworkHint, Session,
+    SessionConfig, VideoGauges,
 };
 use rubylight_protocol::capture_latency::{
     CaptureClockReply, CaptureClockTracker, CaptureLatencyStats, CaptureLatencyTracker,
@@ -97,10 +97,14 @@ impl CaptureLatencyState {
 }
 
 struct Engine {
-    /// Held only for one short call (input, a query, a send). Stop takes the session out
+    /// Held only for one short call (a query, a send, microphone). Stop takes the session out
     /// before tearing it down, so callbacks that query it while threads join cannot deadlock.
     /// Each session has its own id, from 1: USB forwarding tells this stream from the last.
     session: Mutex<Option<(u64, Session)>>,
+    /// Dedicated reader-writer slot for the running session's [`InputHandle`], published with
+    /// `session` so 120–1000 Hz JNI input takes a shared read lock and never serializes against
+    /// microphone sends, telemetry queries, or clock-sync probes on `ENGINE.session`.
+    input: RwLock<Option<(u64, InputHandle)>>,
     sessions: AtomicU64,
     active_session_id: AtomicU64,
     interrupt: Mutex<Interrupt>,
@@ -138,6 +142,7 @@ struct Engine {
 
 static ENGINE: LazyLock<Engine> = LazyLock::new(|| Engine {
     session: Mutex::new(None),
+    input: RwLock::new(None),
     sessions: AtomicU64::new(0),
     active_session_id: AtomicU64::new(0),
     interrupt: Mutex::new(Interrupt::default()),
@@ -180,9 +185,23 @@ pub fn with_session<R>(default: R, f: impl FnOnce(&Session) -> R) -> R {
     }
 }
 
+/// Runs `f` on the running session's input queue under a shared read lock without taking
+/// `ENGINE.session`, or returns `default` without an active stream.
+pub fn with_input<R>(
+    default: R,
+    f: impl FnOnce(&mut nightjar_core::input::InputQueue) -> R,
+) -> R {
+    let guard = ENGINE.input.read().unwrap_or_else(|p| p.into_inner());
+    match guard.as_ref() {
+        Some((_, handle)) => handle.input(f),
+        None => default,
+    }
+}
+
 /// The running session's id, unique in this process, or None without one.
 pub fn session_id() -> Option<u64> {
-    lock(&ENGINE.session).as_ref().map(|(id, _)| *id)
+    let id = ENGINE.active_session_id.load(Ordering::Acquire);
+    (id != 0).then_some(id)
 }
 
 /// Sends a control message; false when it was not sent (no stream, not announced, invalid).
@@ -368,10 +387,12 @@ pub fn start(bridge: Arc<Bridge>, params: StartParams) -> i32 {
         .store(microphone_state, Ordering::SeqCst);
     // Before the session is published: no controller arrives before the queue knows.
     session.input(|q| q.set_controller_identity(controller_identity));
+    let input_handle = session.input_handle();
     *lock(&ENGINE.video_gauges) = session.video_gauges();
     *lock(&ENGINE.audio_gauges) = Some(session.audio_gauges());
-    ENGINE.active_session_id.store(id, Ordering::SeqCst);
+    *ENGINE.input.write().unwrap_or_else(|p| p.into_inner()) = Some((id, input_handle));
     *lock(&ENGINE.session) = Some((id, session));
+    ENGINE.active_session_id.store(id, Ordering::SeqCst);
     crate::frame_warp::after_start();
     if events.started.load(Ordering::SeqCst) {
         bridge.post(bridge.m.connection_started, &[]);
@@ -397,6 +418,7 @@ pub(crate) fn is_current_session(session_id: u64) -> bool {
 /// `LiStopConnection`.
 pub fn stop() {
     ENGINE.active_session_id.store(0, Ordering::SeqCst);
+    *ENGINE.input.write().unwrap_or_else(|p| p.into_inner()) = None;
     let session = lock(&ENGINE.session).take();
     *lock(&ENGINE.video_gauges) = None;
     *lock(&ENGINE.audio_gauges) = None;

@@ -633,9 +633,10 @@ fn disconnect_datagrams_are_recognized() {
 #[test]
 fn an_idle_control_thread_waits_the_cap() {
     let now = Instant::now();
-    assert_eq!(service_wait(now, None, [None, None]), MAX_IDLE_WAIT);
+    assert_eq!(MAX_IDLE_WAIT, Duration::from_millis(50));
+    assert_eq!(service_wait(now, None, [None, None, None]), MAX_IDLE_WAIT);
     assert_eq!(
-        service_wait(now, Some(Duration::from_millis(250)), [None, None]),
+        service_wait(now, Some(Duration::from_millis(250)), [None, None, None]),
         MAX_IDLE_WAIT
     );
 }
@@ -644,30 +645,41 @@ fn an_idle_control_thread_waits_the_cap() {
 fn enet_sooner_than_the_cap_ends_the_wait() {
     let now = Instant::now();
     assert_eq!(
-        service_wait(now, Some(Duration::from_millis(3)), [None, None]),
+        service_wait(now, Some(Duration::from_millis(3)), [None, None, None]),
         Duration::from_millis(3)
     );
     assert_eq!(
-        service_wait(now, Some(Duration::from_millis(1)), [None, None]),
+        service_wait(now, Some(Duration::from_millis(1)), [None, None, None]),
         Duration::from_millis(1)
     );
 }
 
 #[test]
-fn session_and_roam_timers_end_the_wait_and_a_due_one_gives_zero() {
+fn session_roam_and_held_disconnect_timers_end_the_wait_and_a_due_one_gives_zero() {
     let now = Instant::now();
     let soon = now + Duration::from_millis(4);
+    let disconnect_due = now + Duration::from_millis(12);
     assert_eq!(
-        service_wait(now, None, [Some(soon), None]),
+        service_wait(now, None, [Some(soon), None, None]),
         Duration::from_millis(4)
     );
     assert_eq!(
-        service_wait(now, None, [None, Some(soon)]),
+        service_wait(now, None, [None, Some(soon), None]),
         Duration::from_millis(4)
     );
-    assert_eq!(service_wait(now, None, [Some(now), None]), Duration::ZERO);
+    assert_eq!(
+        service_wait(now, None, [None, None, Some(disconnect_due)]),
+        Duration::from_millis(12)
+    );
+    assert_eq!(
+        service_wait(now, None, [Some(now), None, None]),
+        Duration::ZERO
+    );
     let later = now + Duration::from_millis(7);
-    assert_eq!(service_wait(later, None, [Some(now), None]), Duration::ZERO);
+    assert_eq!(
+        service_wait(later, None, [Some(now), None, None]),
+        Duration::ZERO
+    );
 }
 
 #[test]
@@ -678,13 +690,25 @@ fn the_earliest_of_every_deadline_wins() {
         service_wait(
             now,
             Some(Duration::from_millis(2)),
-            [Some(timer), Some(now + Duration::from_millis(8))]
+            [Some(timer), Some(now + Duration::from_millis(8)), Some(now + Duration::from_millis(20))]
         ),
         Duration::from_millis(2)
     );
     assert_eq!(
-        service_wait(now, Some(Duration::from_millis(9)), [Some(timer), None]),
+        service_wait(
+            now,
+            Some(Duration::from_millis(9)),
+            [Some(timer), None, Some(now + Duration::from_millis(15))]
+        ),
         Duration::from_millis(6)
+    );
+    assert_eq!(
+        service_wait(
+            now,
+            Some(Duration::from_millis(30)),
+            [Some(now + Duration::from_millis(25)), None, Some(now + Duration::from_millis(11))]
+        ),
+        Duration::from_millis(11)
     );
 }
 

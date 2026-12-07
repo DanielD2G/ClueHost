@@ -26,6 +26,10 @@ use crate::rtsp::{self, Handshake, HandshakeParams, RtspError};
 use crate::sdp::{self, StreamConfig, StreamLocation};
 use crate::video::{VideoConfig, VideoReceiver};
 
+/// Receive buffer asked for on the audio UDP socket (`256 KiB` covers hundreds of milliseconds of
+/// uncompressed PCM or multi-second Opus bursts against OS scheduling jitter).
+const AUDIO_RECV_BUFFER: usize = 256 * 1024;
+
 /// The local/remote decision and the packet size cap for `Auto`.
 pub(super) fn decide_location(location: Location, remote: IpAddr, stream: &mut StreamConfig) {
     stream.location = match location {
@@ -203,9 +207,13 @@ pub(super) fn start(
         {
             // notifyAudioPortNegotiationComplete: ping before PLAY.
             let audio_target = net::with_port(remote, port);
-            let socket = net::bind_udp(local, 0, Qos::Audio, config.network_priority, |m| {
-                listener.warn(m)
-            })
+            let socket = net::bind_udp(
+                local,
+                AUDIO_RECV_BUFFER,
+                Qos::Audio,
+                config.network_priority,
+                |m| listener.warn(m),
+            )
             .and_then(|socket| {
                 socket.connect(audio_target)?;
                 Ok(socket)
@@ -653,7 +661,7 @@ pub(super) fn start(
             },
             roam::MediaPath {
                 qos: Qos::Audio,
-                buffer: 0,
+                buffer: AUDIO_RECV_BUFFER,
                 target: net::with_port(remote, outcome.audio_port),
                 ping: parts.audio_pinger.as_ref().map(net::Pinger::handle),
                 receive: parts.audio.is_some().then(|| parts.audio_next_socket.clone()),

@@ -274,3 +274,46 @@ fn assembler_recycles_blocks_across_varying_frame_sizes_and_recovery() {
         assert_eq!(frame.recovered, 1);
     }
 }
+
+#[test]
+fn push_into_reuses_buffer_and_rejects_finished_or_older_frames() {
+    let mut assembler = Gf16FrameAssembler::default();
+    let large: Vec<u8> = (0u8..=255).cycle().take(5000).collect();
+    let small: Vec<u8> = (77u8..=255).cycle().take(600).collect();
+    let mut scratch = Vec::with_capacity(8192);
+    let initial_ptr = scratch.as_ptr();
+
+    let packets1 = frame_packets(10, &large, 64, 16, 25);
+    assert!(!assembler.rejects_frame(10));
+    let mut got1 = None;
+    for pkt in &packets1 {
+        if let Some(frame) = assembler.push_into(pkt, &mut scratch).unwrap() {
+            got1 = Some(frame);
+            break;
+        }
+    }
+    let frame1 = got1.expect("frame 10 assembled");
+    assert_eq!(frame1.data, large);
+    assert_eq!(frame1.data.as_ptr(), initial_ptr, "scratch allocation reused");
+    assert!(assembler.rejects_frame(10), "finished frame is rejected");
+    assert!(assembler.rejects_frame(9), "older frame is rejected");
+    assert!(!assembler.rejects_frame(11), "newer frame is accepted");
+    scratch = frame1.data;
+    scratch.clear();
+
+    // Smaller frame reuses the block backing buffers without shrinking or re-zeroing them.
+    let packets2 = frame_packets(11, &small, 64, 16, 25);
+    let mut got2 = None;
+    for pkt in &packets2 {
+        if let Some(frame) = assembler.push_into(pkt, &mut scratch).unwrap() {
+            got2 = Some(frame);
+            break;
+        }
+    }
+    let frame2 = got2.expect("frame 11 assembled");
+    assert_eq!(frame2.data, small);
+    assert_eq!(frame2.data.as_ptr(), initial_ptr, "scratch allocation reused for smaller frame");
+    let block0 = assembler.blocks[0].as_ref().unwrap();
+    assert!(block0.data.len() > block0.data_len);
+    assert!(block0.parity_data.len() > block0.parity_len);
+}

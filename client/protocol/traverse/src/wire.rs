@@ -174,6 +174,31 @@ impl Sealer {
         out.extend_from_slice(payload);
         self.key.seal_after(nonce(seq), out, aad_bytes);
     }
+
+    /// Seals a [`Kind::Media`] datagram directly inside `buf`, where the caller has
+    /// placed `payload_len` plaintext bytes at `buf[HEADER_BYTES..HEADER_BYTES + payload_len]`.
+    /// Writes the 24-byte header at `0..HEADER_BYTES`, encrypts the payload in place, and
+    /// writes the 16-byte tag at `HEADER_BYTES + payload_len..OVERHEAD + payload_len`.
+    /// Returns the total sealed datagram length (`OVERHEAD + payload_len`).
+    pub fn seal_media_in_place(&self, channel: u8, buf: &mut [u8], payload_len: usize) -> usize {
+        let total = OVERHEAD + payload_len;
+        assert!(
+            buf.len() >= total,
+            "buffer too small for sealed media datagram"
+        );
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+        buf[0..3].copy_from_slice(&MAGIC);
+        buf[3] = VERSION;
+        buf[4] = Kind::Media as u8;
+        buf[5] = channel;
+        buf[6] = 0;
+        buf[7] = 0;
+        buf[8..16].copy_from_slice(&self.tag);
+        buf[16..24].copy_from_slice(&seq.to_be_bytes());
+        self.key
+            .seal_slice(nonce(seq), buf, HEADER_BYTES, payload_len);
+        total
+    }
 }
 
 /// How many sequence numbers behind the newest the replay window still takes. All channels
@@ -380,6 +405,28 @@ mod tests {
             sealer.seal_into(kind, channel, payload, &mut kept);
             assert_eq!(kept, reference(seq + 1, kind, channel, payload));
             seq += 2;
+        }
+    }
+
+    #[test]
+    fn seal_media_in_place_matches_seal_into_byte_for_byte() {
+        let expected_sealer = Sealer::new(&[1; 32], [2; 8], [3; 16]);
+        let inplace_sealer = Sealer::new(&[1; 32], [2; 8], [3; 16]);
+        let mut expected = Vec::new();
+        let payloads: [(u8, &[u8]); 4] = [
+            (CHANNEL_VIDEO, b""),
+            (CHANNEL_AUDIO, b"opus-frame"),
+            (CHANNEL_CONTROL, &[0x5a; 257]),
+            (CHANNEL_MIC, &[0xa5; 1400]),
+        ];
+        for (channel, payload) in payloads {
+            expected_sealer.seal_into(Kind::Media, channel, payload, &mut expected);
+            // Dirty buffer around the payload region ensures header and tag bytes are fully written.
+            let mut buf = vec![0xee; OVERHEAD + payload.len() + 32];
+            buf[HEADER_BYTES..HEADER_BYTES + payload.len()].copy_from_slice(payload);
+            let total = inplace_sealer.seal_media_in_place(channel, &mut buf, payload.len());
+            assert_eq!(total, expected.len());
+            assert_eq!(&buf[..total], expected.as_slice());
         }
     }
 

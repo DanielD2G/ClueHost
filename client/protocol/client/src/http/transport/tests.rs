@@ -542,3 +542,96 @@ fn cancellable_connect_handles_loopback_refusal_and_cancellation() {
         started.elapsed()
     );
 }
+
+#[test]
+fn happy_eyeballs_falls_back_after_stagger_and_interleaves_families() {
+    let v6_a: SocketAddr = "[2001:db8::1]:47984".parse().unwrap();
+    let v6_b: SocketAddr = "[2001:db8::2]:47984".parse().unwrap();
+    let v4_a: SocketAddr = "192.0.2.1:47984".parse().unwrap();
+    assert_eq!(interleave_address_families(&[v6_a, v6_b, v4_a]), vec![v6_a, v4_a, v6_b]);
+
+    // 1. Stalled primary (v6_a) triggers staggered fallback to v4_a after HAPPY_EYEBALLS_DELAY
+    //    instead of waiting for the full 3 s connect timeout, and cancels the losing v6_a attempt.
+    let v6_cancelled = Arc::new(AtomicBool::new(false));
+    let v6_cancelled_worker = Arc::clone(&v6_cancelled);
+    let started = std::time::Instant::now();
+    let winner = connect_happy_eyeballs_with(
+        &[v6_a, v4_a],
+        Duration::from_secs(3),
+        None,
+        &[],
+        HAPPY_EYEBALLS_DELAY,
+        move |addr, budget, cancel| {
+            if addr == v6_a {
+                let until = std::time::Instant::now() + budget;
+                while std::time::Instant::now() < until {
+                    if cancel.is_cancelled() {
+                        v6_cancelled_worker.store(true, Ordering::SeqCst);
+                        return Err(std::io::Error::new(ErrorKind::Interrupted, "cancelled"));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(ErrorKind::TimedOut.into())
+            } else {
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(addr)
+            }
+        },
+    )
+    .unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(winner, v4_a);
+    assert!(
+        elapsed >= HAPPY_EYEBALLS_DELAY.saturating_sub(Duration::from_millis(30))
+            && elapsed < Duration::from_secs(2),
+        "expected ~250 ms Happy Eyeballs fallback, took {elapsed:?}"
+    );
+    let wait_cancel = std::time::Instant::now();
+    while !v6_cancelled.load(Ordering::SeqCst) && wait_cancel.elapsed() < Duration::from_millis(200)
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(v6_cancelled.load(Ordering::SeqCst), "losing attempt must be cancelled");
+
+    // 2. Fast error on primary launches secondary immediately without waiting 250 ms.
+    let started = std::time::Instant::now();
+    let winner = connect_happy_eyeballs_with(
+        &[v6_a, v4_a],
+        Duration::from_secs(3),
+        None,
+        &[],
+        HAPPY_EYEBALLS_DELAY,
+        move |addr, _, _| {
+            if addr == v6_a {
+                Err(ErrorKind::ConnectionRefused.into())
+            } else {
+                Ok(addr)
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(winner, v4_a);
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "fast primary error should fall back immediately, took {:?}",
+        started.elapsed()
+    );
+
+    // 3. Fast primary answers before stagger: secondary is never attempted.
+    let attempts = Arc::new(AtomicU64::new(0));
+    let attempts_worker = Arc::clone(&attempts);
+    let winner = connect_happy_eyeballs_with(
+        &[v6_a, v4_a],
+        Duration::from_secs(3),
+        None,
+        &[],
+        HAPPY_EYEBALLS_DELAY,
+        move |addr, _, _| {
+            attempts_worker.fetch_add(1, Ordering::SeqCst);
+            Ok(addr)
+        },
+    )
+    .unwrap();
+    assert_eq!(winner, v6_a);
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+}

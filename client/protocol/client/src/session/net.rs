@@ -291,17 +291,45 @@ pub fn bind_udp(
 static TOS_REFUSED: AtomicBool = AtomicBool::new(false);
 
 fn set_recv_buffer_stepped(socket: &Socket, buffer_size: usize) {
-    let mut size = buffer_size;
-    while size != 0 {
-        if socket.set_recv_buffer_size(size).is_ok() || size <= RCV_BUFFER_SIZE_MIN {
+    let _ = set_recv_buffer_with(buffer_size, |size| {
+        socket.set_recv_buffer_size(size).is_ok()
+    });
+}
+
+/// Sets the largest accepted receive buffer up to `buffer_size` (down to `RCV_BUFFER_SIZE_MIN`)
+/// via exponential halving to bracket the OS cap followed by binary search to
+/// `RCV_BUFFER_SIZE_STEP` (16 KiB) granularity.
+fn set_recv_buffer_with(buffer_size: usize, mut try_set: impl FnMut(usize) -> bool) -> usize {
+    if buffer_size == 0 {
+        return 0;
+    }
+    if try_set(buffer_size) {
+        return buffer_size;
+    }
+    if buffer_size <= RCV_BUFFER_SIZE_MIN {
+        return 0;
+    }
+    let mut high = buffer_size;
+    let mut low = (buffer_size / 2).max(RCV_BUFFER_SIZE_MIN);
+    loop {
+        if try_set(low) {
             break;
         }
-        size = if size - RCV_BUFFER_SIZE_STEP <= RCV_BUFFER_SIZE_MIN {
-            RCV_BUFFER_SIZE_MIN
-        } else {
-            size - RCV_BUFFER_SIZE_STEP
-        };
+        if low <= RCV_BUFFER_SIZE_MIN {
+            return 0;
+        }
+        high = low;
+        low = (low / 2).max(RCV_BUFFER_SIZE_MIN);
     }
+    while high.saturating_sub(low) > RCV_BUFFER_SIZE_STEP {
+        let mid = low + (high - low) / 2;
+        if try_set(mid) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low
 }
 
 /// Probes the OS-granted UDP receive buffer for `local`'s address family without binding a port,

@@ -766,6 +766,204 @@ fn forged_encrypted_datagram_does_not_move_transport_feedback_base() {
     assert_eq!(reports[0].base, 0);
 }
 
+#[test]
+fn encrypted_gf8_trailing_parity_is_tallied_in_transport_feedback() {
+    use aes_gcm::aead::generic_array::GenericArray;
+    use aes_gcm::aead::{AeadInPlace, KeyInit};
+    use rubylight_protocol::transport_feedback::{NOT_RECEIVED, TransportFeedback};
+
+    let key = [9u8; 16];
+    let cipher = aes_gcm::Aes128Gcm::new(GenericArray::from_slice(&key));
+    let mut host = Host::new();
+    let mut cfg = config(0x1000);
+    cfg.encryption_key = Some(key);
+    let mut rx = VideoReceiver::new(cfg);
+    rx.enable_transport_feedback();
+    let mut events = Vec::new();
+    // 5000 bytes -> 6 data shards + 2 trailing FEC parity shards (20% FEC).
+    let payload = vec![0x3c; 5000];
+    let frame1 = host.frame(&payload, 2);
+    let frame2 = host.frame(&payload, 1);
+    let mut seq = 0u64;
+    let encrypt = |mut pkt: Vec<u8>, n: u64, frame_num: u32| {
+        let mut iv = [0u8; 12];
+        iv[..8].copy_from_slice(&n.to_le_bytes());
+        let tag = cipher
+            .encrypt_in_place_detached(GenericArray::from_slice(&iv), &[], &mut pkt)
+            .unwrap();
+        let mut out = iv.to_vec();
+        out.extend_from_slice(&frame_num.to_le_bytes());
+        out.extend_from_slice(&tag);
+        out.extend_from_slice(&pkt);
+        out
+    };
+    let frame1_len = frame1.len();
+    for pkt in frame1 {
+        rx.receive(&encrypt(pkt, seq, 1), 1_000 + seq * 100, &mut events);
+        seq += 1;
+    }
+    for pkt in frame2 {
+        rx.receive(&encrypt(pkt, seq, 2), 61_000 + seq * 100, &mut events);
+        seq += 1;
+    }
+    assert_eq!(rx.stats().decrypt_failures, 0);
+    assert_eq!(frames(&events).len(), 2);
+    let reports: Vec<&TransportFeedback> = events
+        .iter()
+        .filter_map(|e| match e {
+            VideoEvent::Signal(VideoSignal::TransportFeedback(r)) => Some(r),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].base, 0);
+    assert!(
+        reports[0].entries.len() >= frame1_len,
+        "report should cover all data and trailing parity shards of frame 1: {:?}",
+        reports[0]
+    );
+    assert!(
+        !reports[0].entries.contains(&NOT_RECEIVED),
+        "trailing encrypted FEC parity shards must not be reported as NOT_RECEIVED (0xFFFF): {:?}",
+        reports[0].entries
+    );
+}
+
+#[test]
+fn encrypted_gf16_trailing_parity_pre_drops_without_feedback_and_tallies_with_feedback() {
+    use aes_gcm::aead::generic_array::GenericArray;
+    use aes_gcm::aead::{AeadInPlace, KeyInit};
+    use rubylight_protocol::fec_gf16::{
+        BlockHeader, HEADER_OFFSET, MULTI_FEC_FLAG_GF16, MULTI_FEC_FLAGS_OFFSET, PAYLOAD_OFFSET,
+    };
+    use rubylight_protocol::transport_feedback::{NOT_RECEIVED, TransportFeedback};
+
+    let build_gf16_frame = |frame_no: u32, payload: &[u8]| -> Vec<Vec<u8>> {
+        let slice = 64usize;
+        let total = payload.len() + 8;
+        let mut bytes = vec![1, 0, 0, 2];
+        let last = total % slice;
+        bytes.extend_from_slice(&((if last == 0 { slice } else { last }) as u16).to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(payload);
+        bytes.resize(total.div_ceil(slice) * slice, 0);
+        let data: Vec<&[u8]> = bytes.chunks(slice).collect();
+        let parity_count = 1usize;
+        let mut enc =
+            reed_solomon_simd::ReedSolomonEncoder::new(data.len(), parity_count, slice).unwrap();
+        for shard in &data {
+            enc.add_original_shard(shard).unwrap();
+        }
+        let parity: Vec<Vec<u8>> = enc
+            .encode()
+            .unwrap()
+            .recovery_iter()
+            .map(<[u8]>::to_vec)
+            .collect();
+        data.iter()
+            .copied()
+            .chain(parity.iter().map(Vec::as_slice))
+            .enumerate()
+            .map(|(i, body)| {
+                let mut pkt = vec![0u8; PAYLOAD_OFFSET + slice];
+                pkt[0] = 0x90;
+                pkt[20..24].copy_from_slice(&frame_no.to_le_bytes());
+                pkt[MULTI_FEC_FLAGS_OFFSET] = 0x10 | MULTI_FEC_FLAG_GF16;
+                let hdr = BlockHeader {
+                    shard_index: i as u16,
+                    data_shards: data.len() as u16,
+                    parity_shards: parity_count as u16,
+                    block_index: 0,
+                    block_count: 1,
+                };
+                pkt[HEADER_OFFSET..PAYLOAD_OFFSET].copy_from_slice(&hdr.encode());
+                pkt[PAYLOAD_OFFSET..].copy_from_slice(body);
+                pkt
+            })
+            .collect()
+    };
+
+    let key = [11u8; 16];
+    let cipher = aes_gcm::Aes128Gcm::new(GenericArray::from_slice(&key));
+    let encrypt = |mut pkt: Vec<u8>, n: u64, frame_num: u32| {
+        let mut iv = [0u8; 12];
+        iv[..8].copy_from_slice(&n.to_le_bytes());
+        let tag = cipher
+            .encrypt_in_place_detached(GenericArray::from_slice(&iv), &[], &mut pkt)
+            .unwrap();
+        let mut out = iv.to_vec();
+        out.extend_from_slice(&frame_num.to_le_bytes());
+        out.extend_from_slice(&tag);
+        out.extend_from_slice(&pkt);
+        out
+    };
+
+    let payload = vec![0x42; 100];
+    // 1. Without TransportFeedback: trailing parity for a finished GF(2^16) frame is pre-dropped
+    //    before AEAD decryption (so a tampered tag does not even invoke decrypt / bump failures).
+    let mut cfg = config(0x1000);
+    cfg.encryption_key = Some(key);
+    let mut rx = VideoReceiver::new(cfg.clone());
+    rx.enable_gf16();
+    let mut events = Vec::new();
+    let pkts = build_gf16_frame(1, &payload);
+    assert_eq!(pkts.len(), 3);
+    rx.receive(&encrypt(pkts[0].clone(), 0, 1), 1_000, &mut events);
+    rx.receive(&encrypt(pkts[1].clone(), 1, 1), 1_100, &mut events);
+    assert_eq!(frames(&events).len(), 1);
+    let mut tampered_parity = encrypt(pkts[2].clone(), 2, 1);
+    tampered_parity[20] ^= 0xFF;
+    rx.receive(&tampered_parity, 1_200, &mut events);
+    assert_eq!(
+        rx.stats().decrypt_failures,
+        0,
+        "trailing GF(2^16) parity should pre-drop before AEAD when feedback is disabled"
+    );
+
+    // 2. With TransportFeedback: trailing parity is authenticated and tallied with zero 0xFFFF.
+    let mut rx_fb = VideoReceiver::new(cfg);
+    rx_fb.enable_gf16();
+    rx_fb.enable_transport_feedback();
+    let mut fb_events = Vec::new();
+    for (i, pkt) in pkts.iter().enumerate() {
+        rx_fb.receive(
+            &encrypt(pkt.clone(), i as u64, 1),
+            1_000 + (i as u64) * 100,
+            &mut fb_events,
+        );
+    }
+    for (i, pkt) in build_gf16_frame(2, &payload).into_iter().enumerate() {
+        rx_fb.receive(
+            &encrypt(pkt, (pkts.len() + i) as u64, 2),
+            61_000 + (i as u64) * 100,
+            &mut fb_events,
+        );
+    }
+    let reports: Vec<&TransportFeedback> = fb_events
+        .iter()
+        .filter_map(|e| match e {
+            VideoEvent::Signal(VideoSignal::TransportFeedback(r)) => Some(r),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reports.len(), 1);
+    assert!(
+        !reports[0].entries.contains(&NOT_RECEIVED),
+        "trailing GF(2^16) parity must be tallied when feedback is enabled: {:?}",
+        reports[0].entries
+    );
+
+    // 3. Unencrypted GF(2^16) bypasses packet-pool copy and assembles frames directly.
+    let mut rx_plain = VideoReceiver::new(config(0x1000));
+    rx_plain.enable_gf16();
+    let mut plain_events = Vec::new();
+    for pkt in &pkts {
+        rx_plain.receive(pkt, 2_000, &mut plain_events);
+    }
+    assert_eq!(frames(&plain_events).len(), 1);
+    assert_eq!(frames(&plain_events)[0].data(), payload.as_slice());
+}
+
 mod capture_timing;
 mod dolby_vision;
 pub(crate) mod early_chunks;

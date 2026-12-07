@@ -530,3 +530,43 @@ fn datagrams_of_one_batch_carry_their_own_kernel_arrival() {
         "20 ms apart on the wire: {first} and {second}"
     );
 }
+
+#[test]
+fn recv_buffer_binary_search_converges_near_cap_in_at_most_15_calls() {
+    for (asked, cap) in [
+        (120 << 20, 208 * 1024),
+        (64 << 20, 7 << 20),
+        (64 << 20, (64 << 20) - 1),
+        (64 << 20, 32_768),
+        (16 << 20, 16 << 20),
+        (16 << 20, 16 * 1024),
+        (0, 1024 * 1024),
+    ] {
+        let mut calls = 0usize;
+        let mut applied = 0usize;
+        let granted = set_recv_buffer_with(asked, |size| {
+            calls += 1;
+            if size <= cap {
+                applied = size;
+                true
+            } else {
+                false
+            }
+        });
+        assert!(
+            calls <= 15,
+            "asked={asked} cap={cap}: expected <= 15 syscalls, made {calls}"
+        );
+        if asked == 0 || cap < RCV_BUFFER_SIZE_MIN {
+            assert_eq!(granted, 0, "asked={asked} cap={cap}");
+            assert_eq!(applied, 0, "asked={asked} cap={cap}");
+        } else {
+            let target = asked.min(cap);
+            assert_eq!(granted, applied, "last accepted size matches returned size");
+            assert!(
+                granted <= target && target.saturating_sub(granted) <= RCV_BUFFER_SIZE_STEP,
+                "asked={asked} cap={cap}: granted={granted} target={target}"
+            );
+        }
+    }
+}
