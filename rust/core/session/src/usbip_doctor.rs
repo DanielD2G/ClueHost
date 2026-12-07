@@ -444,7 +444,7 @@ mod tests {
                 state: "not_installed".into(),
             },
             vhci_devnodes: vec![DevnodeProbe {
-                hardware_id: r"ROOT\USBIP2_UDE".into(),
+                hardware_id: r"ROOT\USBIP_WIN2\UDE".into(),
                 problem_code: 0,
                 started: true,
             }],

@@ -525,3 +525,32 @@ fn touch_moves_wait_for_the_end_of_the_pass_or_the_next_other_event() {
     injector.touch_device = None;
     injector.touches.clear();
 }
+
+#[test]
+fn release_mouse_keeps_held_keys_while_release_keyboard_mouse_releases_both() {
+    let _button1 = BUTTON1_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut injector = recording();
+    injector.apply(&key(0x4B, true)).unwrap();
+    injector.apply(&click(1, true)).unwrap();
+    calls();
+    assert!(!injector.keys.is_empty());
+    assert!(injector.buttons.contains(&1));
+
+    // Pointer handoff releases mouse buttons without touching held movement keys.
+    injector.release_mouse();
+    let mouse_only = calls();
+    assert_eq!(mouse_only, [described(&[Injector::button(1, false)])]);
+    assert!(!injector.keys.is_empty());
+    assert!(injector.buttons.is_empty());
+    assert!(injector.repeat.is_some());
+    assert!(!HELD.lock().unwrap().contains_key(&(false, 1)));
+
+    // Permission revocation releases the remaining held keyboard keys as well.
+    injector.release_keyboard_mouse();
+    let kbm_calls = calls();
+    assert_eq!(kbm_calls.len(), 1);
+    assert!(injector.keys.is_empty());
+    assert!(injector.repeat.is_none());
+}

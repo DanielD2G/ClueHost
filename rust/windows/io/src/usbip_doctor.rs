@@ -1,7 +1,7 @@
 //! Windows inspection and safe one-click repair for the shared `usbip-win2` stack.
 //!
 //! Inspects `usbip.exe`, uninstall registry version, SCM driver services (`usbip2_ude`,
-//! `usbip2_filter`), present `ROOT\USBIP2_UDE` PnP devnodes via `butterpollo_win_pnp`,
+//! `usbip2_filter`), present `ROOT\USBIP_WIN2\UDE` PnP devnodes via `butterpollo_win_pnp`,
 //! and stale legacy `usbip-win` v1 services and USB class filters.
 //!
 //! Repair reuses Rubylight's bounded PnP restart (`butterpollo_win_pnp::restart_verified_devnode`)
@@ -13,8 +13,7 @@ use butterpollo_session::usbip_doctor::{
     UsbipProbe, filter_legacy_entries,
 };
 use butterpollo_win_pnp::{
-    EnumScope, RestartOutcome, devnode_status, enumerate_present_candidates,
-    restart_verified_devnode,
+    RestartOutcome, devnode_status, registry_strings, restart_verified_devnode,
 };
 use std::{
     ffi::OsStr,
@@ -27,8 +26,12 @@ use std::{
 };
 use windows::{
     Win32::{
-        Devices::DeviceAndDriverInstallation::{DN_STARTED, SP_DEVINFO_DATA},
-        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SERVICE_ALREADY_RUNNING},
+        Devices::DeviceAndDriverInstallation::{
+            DIGCF_ALLCLASSES, DIGCF_PRESENT, DN_STARTED, HDEVINFO, SP_DEVINFO_DATA,
+            SPDRP_HARDWAREID, SPDRP_SERVICE, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
+            SetupDiGetClassDevsW,
+        },
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SERVICE_ALREADY_RUNNING},
         System::{
             Registry::{
                 HKEY, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_MULTI_SZ,
@@ -58,8 +61,65 @@ const UNINSTALL_KEYS: &[&str] = &[
     r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1",
     r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1",
 ];
-const VHCI_HARDWARE_IDS: &[&str] = &[r"ROOT\USBIP2_UDE", "USBIP2_UDE"];
+const VHCI_HARDWARE_IDS: &[&str] = &[r"ROOT\USBIP_WIN2\UDE"];
+const VHCI_SERVICE_NAME: &str = "usbip2_ude";
 const INSTALLER_TIMEOUT: Duration = Duration::from_secs(180);
+
+struct DevInfoSet(HDEVINFO);
+impl Drop for DevInfoSet {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an owned SetupAPI device information set closed once on drop.
+        let _ = unsafe { SetupDiDestroyDeviceInfoList(self.0) };
+    }
+}
+
+fn matches_vhci_devnode(hardware_ids: &[String], service: Option<&str>) -> bool {
+    hardware_ids.iter().any(|id| {
+        VHCI_HARDWARE_IDS
+            .iter()
+            .any(|expected| id.eq_ignore_ascii_case(expected))
+    }) || service.is_some_and(|svc| svc.eq_ignore_ascii_case(VHCI_SERVICE_NAME))
+}
+
+fn enumerate_vhci_devnodes() -> Result<(DevInfoSet, Vec<(SP_DEVINFO_DATA, String)>)> {
+    // SAFETY: static `ROOT` enumerator literal; read-only enumeration of present root devnodes.
+    let handle =
+        unsafe { SetupDiGetClassDevsW(None, w!("ROOT"), None, DIGCF_ALLCLASSES | DIGCF_PRESENT)? };
+    let set = DevInfoSet(handle);
+    let mut matches = Vec::new();
+    for index in 0..1024u32 {
+        let mut device = SP_DEVINFO_DATA {
+            cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: correctly sized `SP_DEVINFO_DATA` against live `set.0`.
+        match unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut device) } {
+            Ok(()) => {
+                let hardware_ids =
+                    registry_strings(set.0, &device, SPDRP_HARDWAREID).unwrap_or_default();
+                let service = registry_strings(set.0, &device, SPDRP_SERVICE)
+                    .ok()
+                    .and_then(|values| values.into_iter().next());
+                if matches_vhci_devnode(&hardware_ids, service.as_deref()) {
+                    let matched_hwid = hardware_ids
+                        .iter()
+                        .find(|id| {
+                            VHCI_HARDWARE_IDS
+                                .iter()
+                                .any(|expected| id.eq_ignore_ascii_case(expected))
+                        })
+                        .or_else(|| hardware_ids.first())
+                        .cloned()
+                        .unwrap_or_else(|| VHCI_HARDWARE_IDS[0].to_owned());
+                    matches.push((device, matched_hwid));
+                }
+            }
+            Err(error) if error.code() == ERROR_NO_MORE_ITEMS.to_hresult() => break,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok((set, matches))
+}
 
 struct ScHandle(SC_HANDLE);
 impl Drop for ScHandle {
@@ -252,29 +312,23 @@ fn write_multi_sz(subkey: &str, value_name: &str, values: &[String]) -> Result<(
 }
 
 fn inspect_vhci_devnodes() -> Vec<DevnodeProbe> {
-    let mut found = Vec::new();
-    for hwid in VHCI_HARDWARE_IDS {
-        let Ok((_set, candidates, _complete)) =
-            enumerate_present_candidates(EnumScope::Enumerator(w!("ROOT")), 256, hwid)
-        else {
-            continue;
-        };
-        for dev in candidates {
+    let Ok((_set, candidates)) = enumerate_vhci_devnodes() else {
+        return Vec::new();
+    };
+    candidates
+        .into_iter()
+        .map(|(dev, hardware_id)| {
             let (started, problem_code) = match devnode_status(dev.DevInst) {
                 Ok((status, prob)) => ((status.0 & DN_STARTED.0) != 0, prob.0),
                 Err(_) => (false, 0),
             };
-            found.push(DevnodeProbe {
-                hardware_id: (*hwid).to_owned(),
+            DevnodeProbe {
+                hardware_id,
                 problem_code,
                 started,
-            });
-        }
-        if !found.is_empty() {
-            break;
-        }
-    }
-    found
+            }
+        })
+        .collect()
 }
 
 fn installed_version() -> Option<String> {
@@ -398,41 +452,36 @@ pub fn repair(install_dir: &Path, diagnosis: &Diagnosis) -> Result<RepairOutcome
     }
 
     // Step 3: Restart failed/disabled PnP virtual host controller devnode via SetupAPI.
-    if plan.restart_vhci_devnode {
-        for hwid in VHCI_HARDWARE_IDS {
-            let Ok((set, candidates, _)) =
-                enumerate_present_candidates(EnumScope::Enumerator(w!("ROOT")), 256, hwid)
-            else {
-                continue;
-            };
-            for dev in candidates {
-                let mut attempted = false;
-                let res = restart_verified_devnode(
-                    set.raw(),
-                    &dev,
-                    |_set, d: &SP_DEVINFO_DATA| {
-                        Ok(devnode_status(d.DevInst)
-                            .map(|(st, prob)| prob.0 != 0 || (st.0 & DN_STARTED.0) == 0)
-                            .unwrap_or(false))
-                    },
-                    &mut attempted,
-                )?;
-                match res {
-                    RestartOutcome::Restarted => {
-                        outcome.repaired = true;
-                        outcome
-                            .steps
-                            .push(format!("Restarted PnP virtual controller ({hwid})"));
-                    }
-                    RestartOutcome::DeferredUntilReboot | RestartOutcome::RequiresSetupOrReboot => {
-                        outcome.repaired = true;
-                        outcome.restart_required = true;
-                        outcome.steps.push(format!(
-                            "Queued PnP restart for {hwid} (Windows restart required)"
-                        ));
-                    }
-                    RestartOutcome::NotEligible => {}
+    if plan.restart_vhci_devnode
+        && let Ok((set, candidates)) = enumerate_vhci_devnodes()
+    {
+        for (dev, hwid) in candidates {
+            let mut attempted = false;
+            let res = restart_verified_devnode(
+                set.0,
+                &dev,
+                |_set, d: &SP_DEVINFO_DATA| {
+                    Ok(devnode_status(d.DevInst)
+                        .map(|(st, prob)| prob.0 != 0 || (st.0 & DN_STARTED.0) == 0)
+                        .unwrap_or(false))
+                },
+                &mut attempted,
+            )?;
+            match res {
+                RestartOutcome::Restarted => {
+                    outcome.repaired = true;
+                    outcome
+                        .steps
+                        .push(format!("Restarted PnP virtual controller ({hwid})"));
                 }
+                RestartOutcome::DeferredUntilReboot | RestartOutcome::RequiresSetupOrReboot => {
+                    outcome.repaired = true;
+                    outcome.restart_required = true;
+                    outcome.steps.push(format!(
+                        "Queued PnP restart for {hwid} (Windows restart required)"
+                    ));
+                }
+                RestartOutcome::NotEligible => {}
             }
         }
     }
@@ -605,4 +654,41 @@ fn run_bundled_installer(install_dir: &Path) -> Result<bool> {
         stdout.trim()
     };
     bail!("Bundled USB/IP installer failed (exit code {code}): {detail}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_vhci_devnode;
+
+    #[test]
+    fn matches_vhci_devnode_accepts_usbip_win2_hwid_and_service_and_rejects_others() {
+        assert!(matches_vhci_devnode(&[r"ROOT\USBIP_WIN2\UDE".into()], None));
+        assert!(matches_vhci_devnode(
+            &[r"root\Usbip_Win2\ude".into()],
+            Some("other")
+        ));
+        assert!(matches_vhci_devnode(
+            &[r"ROOT\CUSTOM\0000".into()],
+            Some("usbip2_ude")
+        ));
+        assert!(matches_vhci_devnode(&[], Some("USBIP2_UDE")));
+
+        assert!(!matches_vhci_devnode(
+            &[r"ROOT\USB\0000".into()],
+            Some("usbhub")
+        ));
+        assert!(!matches_vhci_devnode(
+            &[r"ROOT\USBIP_WIN\VHCI".into()],
+            Some("usbip_vhci")
+        ));
+        assert!(!matches_vhci_devnode(
+            &[r"ROOT\USBIP_WIN\VHCI".into()],
+            Some("usbip_vhci_ude")
+        ));
+        assert!(!matches_vhci_devnode(
+            &[r"ROOT\USBIP2_UDE".into()],
+            Some("usbip2_filter")
+        ));
+        assert!(!matches_vhci_devnode(&[], None));
+    }
 }

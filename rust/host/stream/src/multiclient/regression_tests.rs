@@ -50,11 +50,11 @@ fn owner_release_restores_atomic_fast_path_prunes_seen_and_preserves_concurrent_
     let guests = &f.host.device_guests;
     let owner1 = f.session(f.client(u32::MAX), Role::Stream);
 
-    // Owner loses KBM to a guest: releasing becomes true, owner1 receives one release.
-    guests.release_later(Source::Owner);
+    // Owner loses pointer ownership to a guest: releasing becomes true, owner1 receives one release.
+    guests.release_later(Source::Owner, ReleaseKind::Mouse);
     assert!(guests.releasing.load(Ordering::Acquire));
-    assert!(guests.take_release(&owner1));
-    assert!(!guests.take_release(&owner1));
+    assert_eq!(guests.take_release(&owner1), Some(ReleaseKind::Mouse));
+    assert_eq!(guests.take_release(&owner1), None);
 
     // Sweep reconciles active owners, clears pending + seen, and restores the atomic fast path.
     sweep(&f.host);
@@ -63,17 +63,17 @@ fn owner_release_restores_atomic_fast_path_prunes_seen_and_preserves_concurrent_
 
     // A later solo owner session hits the lock-free fast path and never gets a stale release.
     let owner2 = f.session(f.client(u32::MAX), Role::Stream);
-    assert!(!guests.take_release(&owner2));
+    assert_eq!(guests.take_release(&owner2), None);
 
-    // Concurrent KBM handoff race: if a new `release_later(Source::Owner)` arrives after
+    // Concurrent KBM handoff race: if a new `release_later(Source::Owner, ...)` arrives after
     // `sweep` snapshotted `owner_gen_before` while guests are still streaming, `reconcile_releases`
     // must NOT clear `owner.pending` or `releasing`.
-    guests.release_later(Source::Owner);
+    guests.release_later(Source::Owner, ReleaseKind::Mouse);
     let gen_before = locked(&guests.owner_release).generation;
-    assert!(guests.take_release(&owner1));
-    assert!(guests.take_release(&owner2));
+    assert_eq!(guests.take_release(&owner1), Some(ReleaseKind::Mouse));
+    assert_eq!(guests.take_release(&owner2), Some(ReleaseKind::Mouse));
     // Simulate a second concurrent KBM handoff bumping generation past `gen_before`.
-    guests.release_later(Source::Owner);
+    guests.release_later(Source::Owner, ReleaseKind::Mouse);
     let live_guests: BTreeSet<u32> = [1].into_iter().collect();
     let live_owners: BTreeSet<String> = [owner1.launch.id.clone(), owner2.launch.id.clone()]
         .into_iter()
@@ -81,8 +81,8 @@ fn owner_release_restores_atomic_fast_path_prunes_seen_and_preserves_concurrent_
     guests.reconcile_releases(&live_guests, &live_owners, true, gen_before);
     assert!(guests.releasing.load(Ordering::Acquire));
     assert!(locked(&guests.owner_release).pending);
-    assert!(guests.take_release(&owner1));
-    assert!(guests.take_release(&owner2));
+    assert_eq!(guests.take_release(&owner1), Some(ReleaseKind::Mouse));
+    assert_eq!(guests.take_release(&owner2), Some(ReleaseKind::Mouse));
 
     // Once reconciled at the latest generation with all live owners accounted for, fast path returns.
     let gen_latest = locked(&guests.owner_release).generation;

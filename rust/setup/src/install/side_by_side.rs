@@ -547,11 +547,8 @@ pub(super) fn ensure_idle_positive(
 /// Wait until the host answers serverinfo at `address` as a Rust host.
 pub(crate) fn wait_ready(address: SocketAddr, version: Option<&str>) -> Result<()> {
     use std::io::{Read, Write};
-    let host = match address {
-        SocketAddr::V4(address) => address.ip().to_string(),
-        SocketAddr::V6(address) => format!("[{}]", address.ip()),
-    };
-    let request = format!("GET /serverinfo HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    let request =
+        format!("GET /serverinfo HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
     let deadline = Instant::now() + Duration::from_secs(90);
     while Instant::now() < deadline {
         if let Ok(mut socket) =

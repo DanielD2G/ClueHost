@@ -1,9 +1,9 @@
-//! The PC's own keyboard and mouse, told apart from what streams inject. Raw input from a device
+//! The PC's own mouse, told apart from what streams inject. Raw input from a device
 //! names that device; input from `SendInput`, which the host injects for its clients, names none.
-//! The host's own virtual devices (the USB/IP mouse and precision touchpad of
-//! `butterpollo_input_policy::virtual_hid`) do name one, and are a stream's input too, not the PC's.
-//! While a guest holds the keyboard and mouse (`butterpollo_session::multiclient::Kbm`), someone at
-//! the PC takes them back by using them.
+//! The host's own virtual devices (the virtual mouse, precision touchpad, and keyboard) do name
+//! one, and are a stream's input too, not the PC's.
+//! While a guest holds the mouse pointer (`butterpollo_session::multiclient::Kbm`), someone at
+//! the PC takes pointer control back by using the local mouse; keyboards are shared concurrently.
 use anyhow::{Context, Result};
 use std::{
     collections::HashMap,
@@ -55,7 +55,7 @@ impl Drop for Watch {
     }
 }
 
-/// Calls `on_input` when someone uses the PC's own keyboard or mouse, at most every
+/// Calls `on_input` when someone uses the PC's own mouse, at most every
 /// [`NOTICE_EVERY`]. Input a program injects never calls it.
 pub fn watch(on_input: impl Fn() + Send + 'static) -> Result<Watch> {
     use std::sync::{Arc, Mutex};
@@ -224,19 +224,15 @@ pub fn watch(on_input: impl Fn() + Send + 'static) -> Result<Watch> {
     }
 }
 
-/// Raw input for the mouse and keyboard, also while another window has the focus.
+/// Raw input for the mouse, also while another window has the focus.
+/// Keyboards are not registered: local typing never steals pointer ownership or drops a
+/// guest's held keys during shared-keyboard co-op.
 fn register(window: HWND) -> windows::core::Result<()> {
     let devices = [
-        // Generic desktop page: mouse (2) and keyboard (6).
+        // Generic desktop page: mouse (2) only.
         RAWINPUTDEVICE {
             usUsagePage: 1,
             usUsage: 2,
-            dwFlags: RIDEV_INPUTSINK,
-            hwndTarget: window,
-        },
-        RAWINPUTDEVICE {
-            usUsagePage: 1,
-            usUsage: 6,
             dwFlags: RIDEV_INPUTSINK,
             hwndTarget: window,
         },
@@ -266,8 +262,9 @@ fn from_local_device(input: HRAWINPUT, known: &mut HashMap<isize, bool>) -> bool
 /// is one of the host's own virtual devices.
 fn hosts_own(name: &str) -> bool {
     use butterpollo_input_policy::virtual_hid::{MOUSE_PRODUCT, TOUCHPAD_PRODUCT, VENDOR};
+    use rubylight_vgamepad_proto::profiles::vhid_input::KEYBOARD_PRODUCT_ID;
     let name = name.to_ascii_uppercase();
-    [MOUSE_PRODUCT, TOUCHPAD_PRODUCT]
+    [MOUSE_PRODUCT, TOUCHPAD_PRODUCT, KEYBOARD_PRODUCT_ID]
         .iter()
         .any(|product| name.contains(&format!("VID_{VENDOR:04X}&PID_{product:04X}")))
 }
@@ -318,11 +315,14 @@ mod tests {
     use super::hosts_own;
 
     #[test]
-    fn the_hosts_virtual_mouse_and_touchpad_are_not_the_pcs_own() {
+    fn the_hosts_virtual_mouse_touchpad_and_keyboard_are_not_the_pcs_own() {
         assert!(hosts_own(
             r"\\?\HID#VID_1209&PID_52B1&Col01#1&2d595ca7&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}"
         ));
         assert!(hosts_own(r"\\?\hid#vid_1209&pid_52b2&col02#1&1#{4d1e55b2}"));
+        assert!(hosts_own(
+            r"\\?\HID#VID_1209&PID_52B3&Col01#1&2d595ca7&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}"
+        ));
         assert!(!hosts_own(
             r"\\?\HID#VID_046D&PID_C08B&MI_00#7&1#{378de44c}"
         ));

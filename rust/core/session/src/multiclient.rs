@@ -85,11 +85,12 @@ pub fn guest_allows(permission: Permission, required: u32) -> bool {
     permission.input_mask() & required == required && required != 0
 }
 
-/// Whether an input event that needs `required` is keyboard or mouse input, which one holder at a
-/// time sends ([`Kbm`]).
+/// Whether an input event that needs `required` is mouse/pointer input, which one holder at a
+/// time sends ([`Kbm`]). Keyboards are shared concurrently across the host, owner, and guests
+/// with keyboard permission (e.g. shared-keyboard couch co-op).
 pub fn is_keyboard_mouse(required: u32) -> bool {
     const MOUSE: u32 = 1 << 11;
-    required & (MOUSE | butterpollo_input_policy::input::KEYBOARD_PERMISSION) != 0
+    required & MOUSE != 0
 }
 
 /// One guest in the running game's session.

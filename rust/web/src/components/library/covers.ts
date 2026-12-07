@@ -33,12 +33,22 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
 }
 
 /**
+ * Remove trademark/copyright symbols from a game title. Marks sandwiched between alphanumeric
+ * characters become a space so words stay separate; trailing or leading marks are dropped so
+ * punctuation like `"STAR WARS™: Squadrons"` does not gain a stray separator.
+ */
+function stripMarks(name: string): string {
+  return name
+    .replace(/(?<=[a-z0-9])(?:[™®©℠]|\((?:tm|r|c)\))(?=[a-z0-9])/gi, ' ')
+    .replace(/[™®©℠]|\((?:tm|r|c)\)/gi, '');
+}
+
+/**
  * "Half Life 2" → "half.life.2", as GameDB compares names. Trademark marks go first: a launcher
  * names a game "STAR WARS™ Battlefront™ II", GameDB "Star Wars Battlefront II".
  */
 function searchable(name: string): string {
-  return name
-    .replace(/[™®©℠]|\((?:tm|r|c)\)/gi, ' ')
+  return stripMarks(name)
     .trim()
     .replace(/\s+/g, '.')
     .toLowerCase();
@@ -46,7 +56,7 @@ function searchable(name: string): string {
 
 export function bucketOf(query: string): string {
   return (
-    query
+    stripMarks(query)
       .trim()
       .slice(0, 2)
       .toLowerCase()

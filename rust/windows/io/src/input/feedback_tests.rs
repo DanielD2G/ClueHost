@@ -192,8 +192,9 @@ fn idle_host() -> Result<()> {
     let mut stream = TcpStream::connect_timeout(&"127.0.0.1:47989".parse()?, timeout)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
-    stream
-        .write_all(b"GET /serverinfo HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")?;
+    stream.write_all(
+        b"GET /serverinfo HTTP/1.1\r\nHost: 127.0.0.1:47989\r\nConnection: close\r\n\r\n",
+    )?;
     let mut response = String::new();
     stream.read_to_string(&mut response)?;
     ensure!(response.starts_with("HTTP/1.1 200 "), "serverinfo failed");

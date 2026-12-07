@@ -365,7 +365,7 @@ pub fn serverinfo_response(
         ),
         (
             "RustHostProfile",
-            if crate::network::browser_on_this_pc(connection.peer, connection.local, headers) {
+            if local {
                 butterpollo_session::migration::profile_id(&h.directory)
             } else {
                 String::new()
@@ -578,6 +578,34 @@ mod tests {
         assert!(
             !proxied_body.contains("<RustHostApplicationActive>0</RustHostApplicationActive>"),
             "forwarded request on loopback must not count as local: {proxied_body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn serverinfo_fills_host_profile_for_matching_port_and_blanks_portless_host() {
+        let f = crate::state::test_support::Fixture::new();
+        let expected = butterpollo_session::migration::profile_id(&f.host.directory);
+        assert!(!expected.is_empty());
+        let expected_tag = format!("<RustHostProfile>{expected}</RustHostProfile>");
+
+        let mut with_port = axum::http::HeaderMap::new();
+        with_port.insert(axum::http::header::HOST, "127.0.0.1:47984".parse().unwrap());
+        let with_port_body = serverinfo_xml_with_headers(&f.host, &with_port, None).await;
+        assert!(
+            with_port_body.contains(&expected_tag),
+            "Host with matching port must fill RustHostProfile: {with_port_body}"
+        );
+
+        let mut portless = axum::http::HeaderMap::new();
+        portless.insert(axum::http::header::HOST, "127.0.0.1".parse().unwrap());
+        let portless_body = serverinfo_xml_with_headers(&f.host, &portless, None).await;
+        assert!(
+            portless_body.contains("<RustHostProfile></RustHostProfile>"),
+            "portless Host on non-default port must blank RustHostProfile: {portless_body}"
+        );
+        assert!(
+            !portless_body.contains(&expected_tag),
+            "portless Host must not leak profile id: {portless_body}"
         );
     }
 }

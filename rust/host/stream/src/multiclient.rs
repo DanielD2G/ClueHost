@@ -16,7 +16,7 @@ use butterpollo_session::{
     state::{Client, device_uuid},
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
@@ -37,14 +37,33 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Owner-side release state: generation incremented whenever [`Source::Owner`] loses KBM,
-/// whether an owner release is still pending delivery, and each owner session's acknowledged
-/// generation so every active owner session releases its held keys without keeping the
-/// atomic fast path permanently defeated.
+/// What held input a session must release on its next control pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseKind {
+    /// Pointer ownership changed hands: release mouse buttons/touches, keep held keys.
+    Mouse,
+    /// Guest lost keyboard-and-mouse permission: release both held keys and mouse buttons.
+    KeyboardMouse,
+}
+
+impl ReleaseKind {
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::KeyboardMouse, _) | (_, Self::KeyboardMouse) => Self::KeyboardMouse,
+            (Self::Mouse, Self::Mouse) => Self::Mouse,
+        }
+    }
+}
+
+/// Owner-side release state: generation incremented whenever [`Source::Owner`] loses pointer
+/// ownership, whether an owner release is still pending delivery, and each owner session's
+/// acknowledged generation so every active owner session releases its held mouse buttons without
+/// keeping the atomic fast path permanently defeated.
 #[derive(Default)]
 struct OwnerRelease {
     generation: u64,
     pending: bool,
+    kind: Option<ReleaseKind>,
     seen: std::collections::HashMap<String, u64>,
 }
 
@@ -99,8 +118,9 @@ pub struct DeviceGuests {
     kbm: Mutex<Kbm>,
     /// Whether any guest streams: the input path looks at guests only then.
     streaming: AtomicBool,
-    /// Holders that lost the keyboard and mouse and still hold keys or buttons on the PC.
-    release: Mutex<BTreeSet<u32>>,
+    /// Holders that lost pointer ownership or keyboard-and-mouse permission and still hold
+    /// buttons or keys on the PC.
+    release: Mutex<BTreeMap<u32, ReleaseKind>>,
     owner_release: Mutex<OwnerRelease>,
     releasing: AtomicBool,
     /// The PC's own keyboard and mouse, watched while a guest may hold them.
@@ -621,8 +641,8 @@ impl DeviceGuests {
         match verdict {
             Verdict::Accept => true,
             Verdict::Took { from } => {
-                tracing::info!(from = ?from, to = ?source, "keyboard and mouse change hands");
-                self.release_later(from);
+                tracing::info!(from = ?from, to = ?source, "mouse pointer changes hands");
+                self.release_later(from, ReleaseKind::Mouse);
                 true
             }
             Verdict::Drop => false,
@@ -642,11 +662,14 @@ impl DeviceGuests {
         })
     }
 
-    fn release_later(&self, source: Source) {
+    fn release_later(&self, source: Source, kind: ReleaseKind) {
         match source {
             Source::Guest(id) => {
                 let mut release = locked(&self.release);
-                release.insert(id);
+                release
+                    .entry(id)
+                    .and_modify(|existing| *existing = existing.merge(kind))
+                    .or_insert(kind);
                 self.releasing.store(true, Ordering::Release);
             }
             Source::Owner => {
@@ -655,6 +678,10 @@ impl DeviceGuests {
                 if owner.generation == 1 {
                     owner.seen.clear();
                 }
+                owner.kind = Some(match owner.kind.filter(|_| owner.pending) {
+                    Some(existing) => existing.merge(kind),
+                    None => kind,
+                });
                 owner.pending = true;
                 self.releasing.store(true, Ordering::Release);
             }
@@ -671,7 +698,7 @@ impl DeviceGuests {
         owner_gen_before: u64,
     ) {
         let mut release = locked(&self.release);
-        release.retain(|id| live_guests.contains(id));
+        release.retain(|id, _| live_guests.contains(id));
         let mut owner = locked(&self.owner_release);
         owner.seen.retain(|id, _| live_owners.contains(id));
         if owner.pending
@@ -682,6 +709,7 @@ impl DeviceGuests {
                         .all(|id| owner.seen.get(id).copied() == Some(owner.generation))))
         {
             owner.pending = false;
+            owner.kind = None;
             owner.seen.clear();
         }
         if release.is_empty() && !owner.pending {
@@ -689,12 +717,12 @@ impl DeviceGuests {
         }
     }
 
-    /// Whether session `s` must let go of the keys and buttons it holds: another holder took the
-    /// keyboard and mouse. Asked once per control pass and peer; without a pending release it
-    /// costs one atomic load.
-    pub fn take_release(&self, s: &Session) -> bool {
+    /// Whether session `s` must let go of held mouse buttons (pointer handoff) or both keys and
+    /// mouse buttons (permission revoked). Asked once per control pass and peer; without a
+    /// pending release it costs one atomic load.
+    pub fn take_release(&self, s: &Session) -> Option<ReleaseKind> {
         if !self.releasing.load(Ordering::Acquire) {
-            return false;
+            return None;
         }
         match s.launch.guest() {
             Some(id) => {
@@ -714,22 +742,22 @@ impl DeviceGuests {
                     if release.is_empty() && !owner.pending {
                         self.releasing.store(false, Ordering::Release);
                     }
-                    return false;
+                    return None;
                 }
                 let current = owner.generation;
                 if owner.seen.get(&s.launch.id).copied() == Some(current) {
-                    return false;
+                    return None;
                 }
                 owner.seen.insert(s.launch.id.clone(), current);
                 if owner.seen.len() > 32 {
                     owner.seen.retain(|_, seen| *seen == current);
                 }
-                true
+                Some(owner.kind.unwrap_or(ReleaseKind::Mouse))
             }
         }
     }
 
-    /// Someone used the PC's own keyboard or mouse.
+    /// Someone used the PC's own mouse.
     fn local_input(&self) {
         let verdict = locked(&self.kbm).input(Source::Owner, Instant::now());
         if let Verdict::Took {
@@ -738,9 +766,9 @@ impl DeviceGuests {
         {
             tracing::info!(
                 guest = id,
-                "the PC's own keyboard and mouse took them back from a guest"
+                "the PC's own mouse took pointer control back from a guest"
             );
-            self.release_later(Source::Guest(id));
+            self.release_later(Source::Guest(id), ReleaseKind::Mouse);
         }
     }
 
@@ -862,7 +890,7 @@ impl DeviceGuests {
         }
         if !permission.keyboard_mouse() {
             locked(&self.kbm).forget(id);
-            self.release_later(Source::Guest(id));
+            self.release_later(Source::Guest(id), ReleaseKind::KeyboardMouse);
         }
         // View only: its controllers leave the PC now; another permission plugs them in again
         // with the guest's next controller input.
@@ -894,7 +922,7 @@ impl DeviceGuests {
             None => Source::Owner,
         };
         if let Some(from) = locked(&self.kbm).give(to, Instant::now()) {
-            self.release_later(from);
+            self.release_later(from, ReleaseKind::Mouse);
         }
         tracing::info!(to = ?to, "keyboard and mouse handed over");
         Ok(())

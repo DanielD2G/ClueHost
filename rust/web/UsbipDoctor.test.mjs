@@ -16,7 +16,7 @@ const baseProbe = {
   expected_version: '0.9.8.1',
   ude_service: { present: true, running: true, disabled: false, state: 'running' },
   filter_service: { present: false, running: false, disabled: false, state: 'not_installed' },
-  vhci_devnodes: [{ hardware_id: 'ROOT\\USBIP2_UDE', problem_code: 0, started: true }],
+  vhci_devnodes: [{ hardware_id: 'ROOT\\USBIP_WIN2\\UDE', problem_code: 0, started: true }],
   legacy_vhci_leftovers: [],
   installer_bundle_present: true,
   active_streams: 0,

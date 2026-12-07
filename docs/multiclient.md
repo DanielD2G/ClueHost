@@ -59,22 +59,24 @@ The link is a secret, like a key to a guest seat: anyone who holds it before you
 | --- | --- |
 | **View only** (`view`) | The picture and sound. Its controller, keyboard and mouse are ignored, and no controller of its own is plugged in on the PC: a guest made view only loses the ones it had. |
 | **Controller** (`controller`) | A virtual controller of its own, as the next player. Its keyboard and mouse are ignored. |
-| **Controller, keyboard and mouse** (`controller-keyboard-mouse`) | Also the keyboard and mouse, one holder at a time (see below). It also gets the clipboard, USB forwarding and its microphone, where its own device permissions allow them. |
+| **Controller, keyboard and mouse** (`controller-keyboard-mouse`) | Also the keyboard (shared concurrently) and mouse pointer (one holder at a time, see below). It also gets the clipboard, USB forwarding and its microphone, where its own device permissions allow them. |
 
 A guest's touch and pen input is always ignored: on the PC they act as a mouse. A guest never gets more than its own device permissions allow.
 
-### One keyboard and mouse at a time
+### Shared keyboard and one mouse pointer at a time
 
-Only one person types and moves the pointer at a time:
+Keyboards are shared concurrently across the PC, the owner and any guest with keyboard and mouse permission, so shared-keyboard couch co-op works without players blocking each other's keys.
 
-- A guest with keyboard and mouse takes them by using them while nobody else has used them for two seconds.
-- The owner takes them back by using its own keyboard or mouse.
-- Someone at the PC takes them back by moving its mouse or pressing a key.
-- The owner and the console can also hand them to a guest or take them back with **Give keyboard** and **Take back keyboard**.
+Only one person moves and clicks the mouse pointer at a time:
 
-When a guest loses the keyboard and mouse, the host releases any key or button it still held down. Controllers are not part of this rule: every controller plays at once.
+- A guest with keyboard and mouse takes the pointer by using its mouse while nobody else has used the pointer for two seconds.
+- The owner takes the pointer back by using its own mouse.
+- Someone at the PC takes the pointer back by moving or clicking its mouse.
+- The owner and the console can also hand the pointer to a guest or take it back with **Give keyboard** and **Take back keyboard**.
 
-The PC's own mouse and keyboard are watched only while a guest with keyboard and mouse is streaming.
+When pointer ownership changes hands, the host releases only held mouse buttons and touches so held movement keys stay down. When a guest's keyboard-and-mouse permission is downgraded, the host releases both held keys and mouse buttons. Controllers are not part of this rule: every controller plays at once.
+
+The PC's own mouse is watched only while a guest with keyboard and mouse is streaming.
 
 ## Kick, block and expiry
 
@@ -115,7 +117,7 @@ Sound reaches each guest like any second stream of the PC.
 - The owner's device, the console and devices with Host control see each guest's and requester's device name, what it may do, and when it joined. Guests and other paired devices see the same list but can't change it.
 - An invited friend's device name and when its time ends are listed under **Invited devices** in the console. The host keeps the invite links in memory only, and the invited device with its paired devices until its time ends.
 - The host keeps the guest list in memory only. Nothing about guests is written to disk, except log lines that name the device and what happened (joined, let in, denied, kicked, blocked, ended).
-- Watching the PC's local mouse and keyboard uses raw input only to see that someone at the PC used them. Nothing about what was typed or where the mouse moved is kept or sent.
+- Watching the PC's local mouse uses raw input only to see that someone at the PC used it. Nothing about what was typed or where the mouse moved is kept or sent.
 
 See also [Privacy](privacy.md#your-own-devices).
 

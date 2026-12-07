@@ -120,19 +120,50 @@ test('a discovery reply without lists shows no launchers instead of breaking the
 });
 
 test('a cover search leaves out the trademark marks of a launcher\'s name', async () => {
-  const { searchCovers } = covers;
+  const { bucketOf, searchCovers } = covers;
   const realFetch = globalThis.fetch;
   const json = (body) => ({ ok: true, status: 200, statusText: 'OK', json: async () => body });
-  globalThis.fetch = async (url) =>
-    String(url).includes('/buckets/')
-      ? json({ 7: { name: 'Star Wars Battlefront II' }, 8: { name: 'Star Wars Battlefront' } })
-      : json({ id: 7, name: 'Star Wars Battlefront II', cover: { url: '//images.igdb.com/x/co1abc.jpg' } });
+  const fetchedUrls = [];
+  globalThis.fetch = async (url) => {
+    const href = String(url);
+    fetchedUrls.push(href);
+    if (href.endsWith('/buckets/st.json')) {
+      return json({
+        7: { name: 'Star Wars Battlefront II' },
+        8: { name: 'Star Wars Battlefront' },
+        9: { name: 'Star Wars: Squadrons' },
+      });
+    }
+    if (href.endsWith('/buckets/ha.json')) {
+      return json({ 11: { name: 'Halo' } });
+    }
+    if (href.endsWith('/games/9.json')) {
+      return json({ id: 9, name: 'Star Wars: Squadrons', cover: { url: '//images.igdb.com/x/co9xyz.jpg' } });
+    }
+    if (href.endsWith('/games/11.json')) {
+      return json({ id: 11, name: 'Halo', cover: { url: '//images.igdb.com/x/co11hlo.jpg' } });
+    }
+    return json({ id: 7, name: 'Star Wars Battlefront II', cover: { url: '//images.igdb.com/x/co1abc.jpg' } });
+  };
   try {
     const signal = new AbortController().signal;
     for (const name of ['STAR WARS™ Battlefront™ II', 'Star Wars(TM) Battlefront® II', 'star wars battlefront ii']) {
       const found = await searchCovers(name, signal);
       assert.deepEqual(found.map((cover) => cover.key), ['igdb_7'], name);
     }
+
+    const squadrons = await searchCovers('STAR WARS™: Squadrons', signal);
+    assert.deepEqual(squadrons.map((cover) => cover.key), ['igdb_9'], 'STAR WARS™: Squadrons');
+
+    assert.equal(bucketOf('(TM) Halo'), 'ha');
+    const halo = await searchCovers('(TM) Halo', signal);
+    assert.deepEqual(halo.map((cover) => cover.key), ['igdb_11'], '(TM) Halo');
+    assert.ok(fetchedUrls.some((href) => href.endsWith('/buckets/ha.json')));
+
+    const callsBefore = fetchedUrls.length;
+    const markOnly = await searchCovers('™', signal);
+    assert.deepEqual(markOnly, []);
+    assert.equal(fetchedUrls.length, callsBefore, 'mark-only query must not call fetch');
   } finally {
     globalThis.fetch = realFetch;
   }

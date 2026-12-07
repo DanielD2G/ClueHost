@@ -74,9 +74,9 @@ fn status(port: u16) -> Option<String> {
     socket
         .set_write_timeout(Some(Duration::from_millis(400)))
         .ok()?;
-    socket
-        .write_all(b"GET /serverinfo HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-        .ok()?;
+    let request =
+        format!("GET /serverinfo HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
+    socket.write_all(request.as_bytes()).ok()?;
     let mut text = String::new();
     socket.take(65536).read_to_string(&mut text).ok()?;
     Some(text)
@@ -412,6 +412,38 @@ mod tests {
         assert_eq!(
             service_need(State::Running, Type::Disabled),
             ServiceNeed::Ready
+        );
+    }
+    #[test]
+    fn status_sends_host_with_port_so_serverinfo_includes_profile() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let marker = "<RustHostProfile>profile-241</RustHostProfile>";
+        let reply = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<root>{marker}</root>");
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 256];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut chunk).unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..n]);
+            }
+            socket.write_all(reply.as_bytes()).unwrap();
+            String::from_utf8_lossy(&request).into_owned()
+        });
+        let response = status(port);
+        let received = server.join().unwrap();
+        assert!(
+            received.contains(&format!("Host: 127.0.0.1:{port}\r\n")),
+            "expected Host header with port, got {received:?}"
+        );
+        assert_eq!(launch_plan(true, response.as_deref(), marker), Launch::Open);
+        assert_eq!(
+            launch_plan(false, response.as_deref(), marker),
+            Launch::Open
         );
     }
 }

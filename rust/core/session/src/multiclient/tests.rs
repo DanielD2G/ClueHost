@@ -391,11 +391,31 @@ fn guest_permissions_gate_input_kinds() {
     assert!(allows(Permission::ControllerKeyboardMouse, &mouse));
     // Touch and pen move the PC's pointer: never a guest's.
     assert!(!allows(Permission::ControllerKeyboardMouse, &touch));
-    assert!(is_keyboard_mouse(
+    // Only mouse/pointer events are single-holder arbitrated; keyboards are shared concurrently
+    // among devices that have keyboard permission (View/Controller guests are still denied above).
+    let click = Input::MouseButton {
+        button: 1,
+        down: true,
+    };
+    let scroll = Input::Scroll {
+        amount: 120,
+        horizontal: false,
+    };
+    let text = Input::Text("hi".into());
+    assert!(!is_keyboard_mouse(
         butterpollo_input_policy::input::required_permission(&key)
+    ));
+    assert!(!is_keyboard_mouse(
+        butterpollo_input_policy::input::required_permission(&text)
     ));
     assert!(is_keyboard_mouse(
         butterpollo_input_policy::input::required_permission(&mouse)
+    ));
+    assert!(is_keyboard_mouse(
+        butterpollo_input_policy::input::required_permission(&click)
+    ));
+    assert!(is_keyboard_mouse(
+        butterpollo_input_policy::input::required_permission(&scroll)
     ));
     assert!(!is_keyboard_mouse(
         butterpollo_input_policy::input::required_permission(&pad)

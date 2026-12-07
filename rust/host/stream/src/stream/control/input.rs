@@ -322,6 +322,22 @@ pub(super) fn apply_input(
     p.inputs.clear();
 }
 
+/// Releases the input kinds required by `kind` for `p`'s injector: mouse handoffs release only
+/// mouse/pointer state so held keyboard keys stay down during shared-keyboard co-op, while
+/// permission revocation releases both keyboard and mouse and resets monitor-switch modifiers.
+pub(super) fn apply_guest_release(p: &mut ControlPeer, kind: crate::multiclient::ReleaseKind) {
+    let Some(i) = &mut p.injector else {
+        return;
+    };
+    match kind {
+        crate::multiclient::ReleaseKind::Mouse => i.release_mouse(),
+        crate::multiclient::ReleaseKind::KeyboardMouse => {
+            i.release_keyboard_mouse();
+            p.monitor_switch.reset();
+        }
+    }
+}
+
 /// Injects queued player input for every ready (or newly readiable) peer immediately after
 /// `host.service()`, before periodic feedback, QoS, clipboard, extension, or sweep work.
 /// Records peers injected in `injected` so `poll_peer` does not repeat `follow_session` and
@@ -336,14 +352,16 @@ pub(super) fn inject_pending_inputs(
     injected: &mut Vec<PeerID>,
 ) {
     injected.clear();
-    // Any guest that lost keyboard and mouse lets go before the new holder's input lands.
+    // Any peer that lost pointer ownership or keyboard-and-mouse permission lets go before the
+    // new holder's input lands.
     for p in peers.values_mut() {
-        let Some(s) = &p.session else { continue };
-        if let Some(i) = &mut p.injector
-            && h.device_guests.take_release(s)
+        if p.injector.is_some()
+            && let Some(kind) = p
+                .session
+                .as_deref()
+                .and_then(|s| h.device_guests.take_release(s))
         {
-            i.release_keyboard_mouse();
-            p.monitor_switch.reset();
+            apply_guest_release(p, kind);
         }
     }
     // Input first, for every peer: none waits for another peer's housekeeping
@@ -381,11 +399,10 @@ pub(super) fn inject_pending_inputs(
         }
         super::event_loop::follow_couch_menu(h, control_wake, p, &s);
         follow_session(h, p, &s);
-        if let Some(i) = &mut p.injector
-            && h.device_guests.take_release(&s)
+        if p.injector.is_some()
+            && let Some(kind) = h.device_guests.take_release(&s)
         {
-            i.release_keyboard_mouse();
-            p.monitor_switch.reset();
+            apply_guest_release(p, kind);
         }
         apply_input(h, p, &s, menus, monitor_switches, received);
         injected.push(*peer_id);

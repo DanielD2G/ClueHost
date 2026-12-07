@@ -621,7 +621,11 @@ fn the_health_check_asks_the_configured_bind_address() {
         String::from_utf8_lossy(&request[..length]).into_owned()
     });
     wait_ready(address, Some("9.9")).unwrap();
-    assert!(host.join().unwrap().contains("Host: 127.0.0.1\r\n"));
+    assert!(
+        host.join()
+            .unwrap()
+            .contains(&format!("Host: {address}\r\n"))
+    );
 }
 
 #[test]

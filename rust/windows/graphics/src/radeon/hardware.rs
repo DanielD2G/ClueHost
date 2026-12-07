@@ -49,7 +49,7 @@ fn assert_host_idle() {
         .set_read_timeout(Some(Duration::from_secs(5)))
         .expect("timeout");
     stream
-        .write_all(b"GET /serverinfo HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+        .write_all(b"GET /serverinfo HTTP/1.0\r\nHost: 127.0.0.1:47989\r\n\r\n")
         .expect("request");
     let mut body = String::new();
     let _ = stream.read_to_string(&mut body);
