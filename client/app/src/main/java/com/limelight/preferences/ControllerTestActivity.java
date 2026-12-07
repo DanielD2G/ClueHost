@@ -159,6 +159,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
                 rumbleActions, lightActions, rumbleNote, lightsNote);
         PreferenceConfiguration config = PreferenceConfiguration.readPreferences(this);
         outputs.configure(config);
+        outputs.start();
         usbBound = bindService(new Intent(this, UsbDriverService.class), usbConnection, Context.BIND_AUTO_CREATE);
         inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         inputManager.registerInputDeviceListener(this, handler);
@@ -180,6 +181,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         // Pausing turned a USB pad's motion reports off.
         outputs.armUsbMotion(usbController);
         outputs.registerSensors();
+        outputs.resumeCompanionRumble();
     }
 
     @Override
@@ -187,13 +189,14 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         resumed = false;
         backHoldStartMs = 0L;
         handler.removeCallbacks(leave);
-        outputs.release();
+        outputs.pause();
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
         inputManager.unregisterInputDeviceListener(this);
+        outputs.destroy();
         if (usbBinder != null) {
             usbBinder.setListener(null);
             usbBinder.stop();

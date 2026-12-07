@@ -31,6 +31,7 @@ import org.robolectric.util.ReflectionHelpers;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -86,6 +87,7 @@ public class GameSirHidRumbleSinkTest {
     @Implements(UsbDeviceConnection.class)
     public static class FakeUsbConnectionShadow {
         static final Map<Integer, byte[]> descriptorsByInterface = new ConcurrentHashMap<>();
+        static final Set<Integer> currentlyClaimed = ConcurrentHashMap.newKeySet();
         static final List<Integer> claimedInterfaces = new CopyOnWriteArrayList<>();
         static final List<Boolean> claimForceFlags = new CopyOnWriteArrayList<>();
         static final List<Integer> releasedInterfaces = new CopyOnWriteArrayList<>();
@@ -94,9 +96,11 @@ public class GameSirHidRumbleSinkTest {
         static final AtomicInteger closes = new AtomicInteger();
         static final AtomicBoolean claimSucceeds = new AtomicBoolean(true);
         static final AtomicBoolean failWrites = new AtomicBoolean(false);
+        static final AtomicBoolean requireClaimForDescriptor = new AtomicBoolean(false);
 
         static void reset() {
             descriptorsByInterface.clear();
+            currentlyClaimed.clear();
             claimedInterfaces.clear();
             claimForceFlags.clear();
             releasedInterfaces.clear();
@@ -105,18 +109,24 @@ public class GameSirHidRumbleSinkTest {
             closes.set(0);
             claimSucceeds.set(true);
             failWrites.set(false);
+            requireClaimForDescriptor.set(false);
         }
 
         @Implementation
         protected boolean claimInterface(UsbInterface usbInterface, boolean force) {
             claimedInterfaces.add(usbInterface.getId());
             claimForceFlags.add(force);
-            return claimSucceeds.get();
+            boolean ok = claimSucceeds.get();
+            if (ok) {
+                currentlyClaimed.add(usbInterface.getId());
+            }
+            return ok;
         }
 
         @Implementation
         protected boolean releaseInterface(UsbInterface usbInterface) {
             releasedInterfaces.add(usbInterface.getId());
+            currentlyClaimed.remove(usbInterface.getId());
             return true;
         }
 
@@ -124,6 +134,9 @@ public class GameSirHidRumbleSinkTest {
         protected int controlTransfer(int requestType, int request, int value, int index,
                                       byte[] buffer, int length, int timeout) {
             if (requestType == 0x81 && request == 0x06 && value == 0x2200) {
+                if (requireClaimForDescriptor.get() && !currentlyClaimed.contains(index)) {
+                    return -1;
+                }
                 byte[] desc = descriptorsByInterface.get(index);
                 if (desc == null || buffer == null) {
                     return -1;
@@ -374,6 +387,73 @@ public class GameSirHidRumbleSinkTest {
         assertTrue("Failure listener should fire after USB write error", failedLatch.await(3, TimeUnit.SECONDS));
         assertFalse(sink.isOperational());
         assertEquals(Arrays.asList(1), FakeUsbConnectionShadow.releasedInterfaces);
+        assertEquals(1, FakeUsbConnectionShadow.closes.get());
+    }
+
+    @Test
+    public void openClaimsOnlyOutBearingVendorInterfaceWhenUnclaimedDescriptorReturnsEbusy() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        UsbManager usbManager = (UsbManager) app.getSystemService(Context.USB_SERVICE);
+        ShadowUsbManager shadowUsb = shadowOf(usbManager);
+
+        // Interface 0 is the IN-only Generic Desktop gamepad interface and must NEVER be claimed.
+        UsbInterface gamepadIface = usbInterface(0, UsbConstants.USB_CLASS_HID, endpoint(0x81, 64));
+        // Interface 1 is the vendor 0xFF7A HID interface with an Interrupt OUT endpoint (0x03).
+        UsbInterface vendorIface = usbInterface(1, UsbConstants.USB_CLASS_HID, endpoint(0x82, 64), endpoint(0x03, 64));
+        UsbDevice dev = usbDevice("/dev/bus/usb/001/014", 0x3537, 0x0112, gamepadIface, vendorIface);
+        shadowUsb.addOrUpdateUsbDevice(dev, true);
+        FakeUsbConnectionShadow.requireClaimForDescriptor.set(true);
+        FakeUsbConnectionShadow.descriptorsByInterface.put(0, GAMEPAD_DESCRIPTOR);
+        FakeUsbConnectionShadow.descriptorsByInterface.put(1, VENDOR_FF7A_DESCRIPTOR);
+
+        GameSirHidRumbleSink sink = GameSirHidRumbleSink.open(usbManager, dev);
+        assertNotNull(sink);
+        try {
+            assertEquals(Arrays.asList(1), FakeUsbConnectionShadow.claimedInterfaces);
+            assertEquals(Arrays.asList(true), FakeUsbConnectionShadow.claimForceFlags);
+            assertTrue(FakeUsbConnectionShadow.releasedInterfaces.isEmpty());
+            assertTrue(sink.isOperational());
+
+            byte[] expectedActive = GameSirHidRumbleSink.buildRumbleReport((short) 0xFFFF, (short) 0x4000);
+            sink.rumble((short) 0xFFFF, (short) 0x4000);
+            await(() -> FakeUsbConnectionShadow.bulkOutputs.stream().anyMatch(b -> Arrays.equals(expectedActive, b)));
+        } finally {
+            sink.stop();
+        }
+        assertFalse(sink.isOperational());
+        assertEquals(Arrays.asList(1), FakeUsbConnectionShadow.releasedInterfaces);
+        assertTrue(FakeUsbConnectionShadow.currentlyClaimed.isEmpty());
+        assertEquals(1, FakeUsbConnectionShadow.closes.get());
+    }
+
+    @Test
+    public void openReleasesOutBearingInterfaceWhenClaimedDescriptorIsNotVendor() {
+        Application app = RuntimeEnvironment.getApplication();
+        UsbManager usbManager = (UsbManager) app.getSystemService(Context.USB_SERVICE);
+        ShadowUsbManager shadowUsb = shadowOf(usbManager);
+
+        byte[] otherVendorDescriptor = new byte[]{
+                0x06, 0x00, (byte) 0xFF, // Usage Page (0xFF00)
+                0x09, 0x01,
+                (byte) 0xA1, 0x01,
+                (byte) 0xC0
+        };
+
+        UsbInterface inOnlyGamepad = usbInterface(0, UsbConstants.USB_CLASS_HID, endpoint(0x81, 64));
+        UsbInterface outGamepad = usbInterface(1, UsbConstants.USB_CLASS_HID, endpoint(0x82, 64), endpoint(0x02, 64));
+        UsbInterface outOtherVendor = usbInterface(2, UsbConstants.USB_CLASS_HID, endpoint(0x83, 64), endpoint(0x03, 64));
+        UsbDevice dev = usbDevice("/dev/bus/usb/001/015", 0x3537, 0x0112,
+                inOnlyGamepad, outGamepad, outOtherVendor);
+        shadowUsb.addOrUpdateUsbDevice(dev, true);
+        FakeUsbConnectionShadow.requireClaimForDescriptor.set(true);
+        FakeUsbConnectionShadow.descriptorsByInterface.put(0, GAMEPAD_DESCRIPTOR);
+        FakeUsbConnectionShadow.descriptorsByInterface.put(1, GAMEPAD_DESCRIPTOR);
+        FakeUsbConnectionShadow.descriptorsByInterface.put(2, otherVendorDescriptor);
+
+        assertNull(GameSirHidRumbleSink.open(usbManager, dev));
+        assertEquals(Arrays.asList(1, 2), FakeUsbConnectionShadow.claimedInterfaces);
+        assertEquals(Arrays.asList(1, 2), FakeUsbConnectionShadow.releasedInterfaces);
+        assertTrue(FakeUsbConnectionShadow.currentlyClaimed.isEmpty());
         assertEquals(1, FakeUsbConnectionShadow.closes.get());
     }
 

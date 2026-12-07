@@ -1,6 +1,10 @@
 package com.limelight.preferences;
 
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.hardware.Sensor;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
@@ -8,6 +12,8 @@ import android.hardware.lights.Light;
 import android.hardware.lights.LightState;
 import android.hardware.lights.LightsManager;
 import android.hardware.lights.LightsRequest;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
 import android.os.Build;
 import android.os.CombinedVibration;
 import android.os.Handler;
@@ -28,10 +34,15 @@ import com.limelight.binding.input.ControllerButtonMap;
 import com.limelight.binding.input.ControllerTestModel;
 import com.limelight.binding.input.RumblePolicy;
 import com.limelight.binding.input.driver.AbstractController;
+import com.limelight.binding.input.haptics.GameSirHidRumbleSink;
+import com.limelight.binding.usb.UsbForwarding;
 import com.limelight.nvstream.jni.MoonBridge;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -40,11 +51,14 @@ import java.util.function.Supplier;
  */
 final class ControllerTestOutputs {
     private static final int RUMBLE_MS = 600;
+    private static final String ACTION_COMPANION_USB_PERMISSION =
+            "com.limelight.CONTROLLER_TEST_RUMBLE_USB_PERMISSION";
     private static final int[] LIGHT_COLORS = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF};
     private static final int[] LIGHT_NAMES = {R.string.controller_test_light_red,
             R.string.controller_test_light_green, R.string.controller_test_light_blue};
 
     private final Context context;
+    private final UsbManager usbManager;
     private final Handler handler;
     private final SensorEventListener sensorListener;
     private final Supplier<InputDevice> deviceSupplier;
@@ -59,17 +73,59 @@ final class ControllerTestOutputs {
 
     private VibratorManager vibratorManager;
     private Vibrator vibrator;
+    private GameSirHidRumbleSink companionRumbleSink;
+    private String companionDeviceKey;
+    private final Set<String> companionPermissionRequested = new HashSet<>();
+    private final Set<String> companionFailedKeys = new HashSet<>();
+    private boolean companionReceiverRegistered;
+    private boolean showingCompanionRumbleActions;
+    private boolean paused;
     private LightsManager.LightsSession lightsSession;
     private final List<Light> rgbLights = new ArrayList<>();
     private SensorManager sensorManager;
     private Sensor gyroSensor, accelSensor;
     private boolean hasTouchpad, hasMotion, usbLightActive;
 
+    private final BroadcastReceiver companionUsbReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context ctx, Intent intent) {
+            if (intent == null) {
+                return;
+            }
+            String action = intent.getAction();
+            if (ACTION_COMPANION_USB_PERMISSION.equals(action)) {
+                InputDevice current = deviceSupplier.get();
+                if (current != null && usbSupplier.get() == null
+                        && openCompanionRumbleIfAvailable(current, false)) {
+                    buildActions();
+                }
+            } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                InputDevice current = deviceSupplier.get();
+                if (!paused && current != null && usbSupplier.get() == null
+                        && openCompanionRumbleIfAvailable(current, true)) {
+                    buildActions();
+                }
+            } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                UsbDevice dev = extractUsbDevice(intent);
+                if (dev != null) {
+                    String key = usbDeviceKey(dev);
+                    companionPermissionRequested.remove(key);
+                    companionFailedKeys.remove(key);
+                    if (key.equals(companionDeviceKey)) {
+                        closeCompanionRumble();
+                        buildActions();
+                    }
+                }
+            }
+        }
+    };
+
     ControllerTestOutputs(Context context, Handler handler, SensorEventListener sensorListener,
                           Supplier<InputDevice> deviceSupplier, Supplier<AbstractController> usbSupplier,
                           ChipGroup rumbleActions, ChipGroup lightActions,
                           TextView rumbleNote, TextView lightsNote) {
         this.context = context;
+        this.usbManager = (UsbManager) context.getSystemService(Context.USB_SERVICE);
         this.handler = handler;
         this.sensorListener = sensorListener;
         this.deviceSupplier = deviceSupplier;
@@ -78,6 +134,67 @@ final class ControllerTestOutputs {
         this.lightActions = lightActions;
         this.rumbleNote = rumbleNote;
         this.lightsNote = lightsNote;
+    }
+
+    void start() {
+        if (companionReceiverRegistered || usbManager == null) {
+            return;
+        }
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(ACTION_COMPANION_USB_PERMISSION);
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        registerCompanionReceiver(filter);
+        companionReceiverRegistered = true;
+    }
+
+    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private void registerCompanionReceiver(IntentFilter filter) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(companionUsbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            context.registerReceiver(companionUsbReceiver, filter);
+        }
+    }
+
+    void pause() {
+        paused = true;
+        release();
+    }
+
+    void resumeCompanionRumble() {
+        paused = false;
+        InputDevice dev = deviceSupplier.get();
+        if (dev == null || usbSupplier.get() != null || vibratorManager != null || vibrator != null) {
+            if (showingCompanionRumbleActions) {
+                buildActions();
+            }
+            return;
+        }
+        if (companionRumbleSink != null && companionRumbleSink.isOperational()) {
+            if (!showingCompanionRumbleActions) {
+                buildActions();
+            }
+            return;
+        }
+        boolean opened = openCompanionRumbleIfAvailable(dev, true);
+        if (opened || showingCompanionRumbleActions) {
+            buildActions();
+        }
+    }
+
+    void destroy() {
+        paused = true;
+        release();
+        if (companionReceiverRegistered) {
+            companionReceiverRegistered = false;
+            try {
+                context.unregisterReceiver(companionUsbReceiver);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        companionPermissionRequested.clear();
+        companionFailedKeys.clear();
     }
 
     void configure(PreferenceConfiguration config) {
@@ -114,6 +231,7 @@ final class ControllerTestOutputs {
     // Leaves the controller as it was found: no rumble, the system's lights, no sensor listeners.
     void release() {
         stopRumble();
+        closeCompanionRumble();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lightsSession != null) {
             lightsSession.close();
             lightsSession = null;
@@ -133,6 +251,7 @@ final class ControllerTestOutputs {
     }
 
     void reset() {
+        closeCompanionRumble();
         vibratorManager = null;
         vibrator = null;
         rgbLights.clear();
@@ -149,8 +268,113 @@ final class ControllerTestOutputs {
         else if (dev.getVibrator().hasVibrator()) {
             vibrator = dev.getVibrator();
         }
+        if (vibratorManager == null && vibrator == null) {
+            openCompanionRumbleIfAvailable(dev, true);
+        }
         selectDeviceMotion(dev.getVendorId(), dev.getProductId(), dev.getName());
         hasTouchpad = detectTouchpad(dev);
+    }
+
+    private boolean openCompanionRumbleIfAvailable(InputDevice dev, boolean allowPermissionPrompt) {
+        if (paused || dev == null || usbManager == null || usbSupplier.get() != null
+                || vibratorManager != null || vibrator != null) {
+            return false;
+        }
+        if (dev.getVendorId() != GameSirHidRumbleSink.VENDOR_ID
+                || dev.getProductId() != GameSirHidRumbleSink.PRODUCT_ID) {
+            return false;
+        }
+        if (companionRumbleSink != null) {
+            if (companionRumbleSink.isOperational()) {
+                return false;
+            }
+            closeCompanionRumble();
+        }
+        Map<String, UsbDevice> devices;
+        try {
+            devices = usbManager.getDeviceList();
+        } catch (RuntimeException e) {
+            return false;
+        }
+        if (devices == null || devices.isEmpty()) {
+            return false;
+        }
+        UsbDevice matched = null;
+        for (UsbDevice usbDev : devices.values()) {
+            if (GameSirHidRumbleSink.matches(usbDev)
+                    && usbDev.getVendorId() == dev.getVendorId()
+                    && usbDev.getProductId() == dev.getProductId()) {
+                matched = usbDev;
+                break;
+            }
+        }
+        if (matched == null || UsbForwarding.isForwardingDevice(matched)) {
+            return false;
+        }
+        String key = usbDeviceKey(matched);
+        if (companionFailedKeys.contains(key)) {
+            return false;
+        }
+        if (!usbManager.hasPermission(matched)) {
+            if (allowPermissionPrompt && companionPermissionRequested.add(key)) {
+                requestCompanionPermission(matched);
+            }
+            return false;
+        }
+        GameSirHidRumbleSink sink = GameSirHidRumbleSink.open(usbManager, matched);
+        if (sink == null) {
+            companionFailedKeys.add(key);
+            return false;
+        }
+        companionRumbleSink = sink;
+        companionDeviceKey = key;
+        sink.setOnFailure(() -> handler.post(() -> {
+            if (companionRumbleSink == sink) {
+                companionRumbleSink = null;
+                companionDeviceKey = null;
+                companionFailedKeys.add(key);
+                buildActions();
+            }
+        }));
+        return true;
+    }
+
+    private void closeCompanionRumble() {
+        GameSirHidRumbleSink sink = companionRumbleSink;
+        companionRumbleSink = null;
+        companionDeviceKey = null;
+        if (sink != null) {
+            sink.setOnFailure(null);
+            sink.stop();
+        }
+    }
+
+    private void requestCompanionPermission(UsbDevice dev) {
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            flags |= PendingIntent.FLAG_MUTABLE;
+        }
+        Intent intent = new Intent(ACTION_COMPANION_USB_PERMISSION);
+        intent.setPackage(context.getPackageName());
+        PendingIntent pi = PendingIntent.getBroadcast(context, dev.getDeviceId(), intent, flags);
+        try {
+            usbManager.requestPermission(dev, pi);
+        } catch (RuntimeException e) {
+            LimeLog.warning("Controller test USB rumble permission request failed: " + e.getMessage());
+        }
+    }
+
+    private static String usbDeviceKey(UsbDevice dev) {
+        String name = dev.getDeviceName();
+        return name != null ? name : "id:" + dev.getDeviceId();
+    }
+
+    @SuppressWarnings("deprecation")
+    private static UsbDevice extractUsbDevice(Intent intent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice.class);
+        }
+        return intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
     }
 
     void selectUsbController(AbstractController controller) {
@@ -238,6 +462,7 @@ final class ControllerTestOutputs {
         AbstractController usbController = usbSupplier.get();
         rumbleActions.removeAllViews();
         lightActions.removeAllViews();
+        showingCompanionRumbleActions = false;
         short caps = usbController != null ? usbController.getCapabilities() : 0;
         if (usbController != null) {
             if ((caps & MoonBridge.LI_CCAP_RUMBLE) != 0) {
@@ -268,6 +493,12 @@ final class ControllerTestOutputs {
         }
         else if (vibrator != null) {
             addAction(rumbleActions, R.string.controller_test_rumble_any, v -> vibrate(vibrator));
+        }
+        else if (companionRumbleSink != null && companionRumbleSink.isOperational()) {
+            showingCompanionRumbleActions = true;
+            addAction(rumbleActions, R.string.controller_test_rumble_strong, v -> companionRumble((short) 0xFFFF, (short) 0));
+            addAction(rumbleActions, R.string.controller_test_rumble_weak, v -> companionRumble((short) 0, (short) 0xFFFF));
+            addAction(rumbleActions, R.string.controller_test_rumble_all, v -> companionRumble((short) 0xFFFF, (short) 0xFFFF));
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !rgbLights.isEmpty()) {
             for (int i = 0; i < LIGHT_COLORS.length; i++) {
@@ -365,12 +596,25 @@ final class ControllerTestOutputs {
         handler.postDelayed(rumbleTimeout, RUMBLE_MS);
     }
 
+    private void companionRumble(short strong, short weak) {
+        GameSirHidRumbleSink sink = companionRumbleSink;
+        if (sink == null || !sink.isOperational()) {
+            return;
+        }
+        sink.rumble(RumblePolicy.shapeMotor(strong, rumbleFeel), RumblePolicy.shapeMotor(weak, rumbleFeel));
+        handler.removeCallbacks(rumbleTimeout);
+        handler.postDelayed(rumbleTimeout, RUMBLE_MS);
+    }
+
     private void stopRumble() {
         handler.removeCallbacks(rumbleTimeout);
         AbstractController usbController = usbSupplier.get();
         if (usbController != null) {
             usbController.rumble((short) 0, (short) 0);
             usbController.rumbleTriggers((short) 0, (short) 0);
+        }
+        if (companionRumbleSink != null) {
+            companionRumbleSink.rumble((short) 0, (short) 0);
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && vibratorManager != null) {
             vibratorManager.cancel();
