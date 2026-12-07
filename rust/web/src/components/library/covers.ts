@@ -32,9 +32,16 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   return (await response.json()) as T;
 }
 
-/** "Half Life 2" → "half.life.2", as GameDB compares names. */
+/**
+ * "Half Life 2" → "half.life.2", as GameDB compares names. Trademark marks go first: a launcher
+ * names a game "STAR WARS™ Battlefront™ II", GameDB "Star Wars Battlefront II".
+ */
 function searchable(name: string): string {
-  return name.trim().replace(/\s+/g, '.').toLowerCase();
+  return name
+    .replace(/[™®©℠]|\((?:tm|r|c)\)/gi, ' ')
+    .trim()
+    .replace(/\s+/g, '.')
+    .toLowerCase();
 }
 
 export function bucketOf(query: string): string {
