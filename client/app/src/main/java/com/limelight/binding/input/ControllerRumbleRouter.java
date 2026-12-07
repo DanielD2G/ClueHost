@@ -77,12 +77,12 @@ final class ControllerRumbleRouter {
             return 0;
         }
 
-        long nextDeadline(long nowMs) {
+        long nextDeadline() {
             long min = Long.MAX_VALUE;
-            if (leftMag != 0 && leftUntilMs != Long.MIN_VALUE && leftUntilMs > nowMs) {
+            if (leftMag != 0 && leftUntilMs != Long.MIN_VALUE) {
                 min = Math.min(min, leftUntilMs);
             }
-            if (rightMag != 0 && rightUntilMs != Long.MIN_VALUE && rightUntilMs > nowMs) {
+            if (rightMag != 0 && rightUntilMs != Long.MIN_VALUE) {
                 min = Math.min(min, rightUntilMs);
             }
             return min;
@@ -166,9 +166,12 @@ final class ControllerRumbleRouter {
                 for (short slot : steamNativeActiveSlots) {
                     List<AbstractController> usbPads = handler.usb.usbPadsOf(slot);
                     if (usbPads == null || usbPads.isEmpty()) continue;
-                    for (AbstractController pad : usbPads) {
-                        if (pad.supportsNativeSteamHaptic()) {
-                            pad.steamHaptic(STEAM_HAPTIC_BOTH_OFF);
+                    synchronized (handler.usbRumbleLock) {
+                        if (handler.stopped) return;
+                        for (AbstractController pad : usbPads) {
+                            if (pad.supportsNativeSteamHaptic()) {
+                                pad.steamHaptic(STEAM_HAPTIC_BOTH_OFF);
+                            }
                         }
                     }
                 }
@@ -411,15 +414,19 @@ final class ControllerRumbleRouter {
         if (route == 1) {
             standardDeviceRumbleActive = rumbleSingleOut[0] != 0;
             priority.setDeviceHostRumble(standardDeviceRumbleActive || steamDeviceActive, nowMs);
-            vibrateSinglePlan(handler.deviceVibrator, (int) rumbleSingleOut[0], rumbleSingleOut[1], rumbleSingleOut[2]);
-            if (handler.stopped) handler.deviceVibrator.cancel();
+            if (handler.deviceVibrator != null && (rumbleSingleOut[0] != 0 || !steamDeviceActive)) {
+                vibrateSinglePlan(handler.deviceVibrator, (int) rumbleSingleOut[0], rumbleSingleOut[1], rumbleSingleOut[2]);
+            }
+            if (handler.stopped && handler.deviceVibrator != null) handler.deviceVibrator.cancel();
         }
         else if (route == 2) {
             handler.deviceVibratorForPlayerOne = true;
             standardDeviceRumbleActive = rumbleSingleOut[0] != 0;
             priority.setDeviceHostRumble(standardDeviceRumbleActive || steamDeviceActive, nowMs);
-            vibrateSinglePlan(handler.deviceVibrator, (int) rumbleSingleOut[0], rumbleSingleOut[1], rumbleSingleOut[2]);
-            if (handler.stopped) handler.deviceVibrator.cancel();
+            if (handler.deviceVibrator != null && (rumbleSingleOut[0] != 0 || !steamDeviceActive)) {
+                vibrateSinglePlan(handler.deviceVibrator, (int) rumbleSingleOut[0], rumbleSingleOut[1], rumbleSingleOut[2]);
+            }
+            if (handler.stopped && handler.deviceVibrator != null) handler.deviceVibrator.cancel();
         }
         if (lowFreqMotor == 0 && highFreqMotor == 0) {
             RumblePriorityTracker.ResolvedRumble fallback = priority.resolve(controllerNumber, nowMs);
@@ -587,7 +594,7 @@ final class ControllerRumbleRouter {
             return;
         }
         int shapedAmp = RumblePolicy.shapeAmplitude(amplitude, handler.rumbleFeel);
-        if (shapedAmp <= 0) {
+        if (shapedAmp <= 0 || standardDeviceRumbleActive) {
             return;
         }
         long clampedDurationMs = Math.max(1L, durationMs);
@@ -711,14 +718,17 @@ final class ControllerRumbleRouter {
         handler.backgroundThreadHandler.removeCallbacks(expireSteamHapticsRunnable);
         long nextDeadline = Long.MAX_VALUE;
         for (SteamMotorHold hold : steamSlotMotors.values()) {
-            nextDeadline = Math.min(nextDeadline, hold.nextDeadline(nowMs));
+            nextDeadline = Math.min(nextDeadline, hold.nextDeadline());
         }
-        if (steamDeviceActive && steamDeviceUntilMs != Long.MIN_VALUE && steamDeviceUntilMs > nowMs) {
+        if (steamDeviceActive && steamDeviceUntilMs != Long.MIN_VALUE) {
             nextDeadline = Math.min(nextDeadline, steamDeviceUntilMs);
         }
         if (nextDeadline != Long.MAX_VALUE) {
-            long delayMs = Math.max(1L, nextDeadline - nowMs);
-            handler.backgroundThreadHandler.postDelayed(expireSteamHapticsRunnable, delayMs);
+            if (nextDeadline <= nowMs) {
+                handler.backgroundThreadHandler.post(expireSteamHapticsRunnable);
+            } else {
+                handler.backgroundThreadHandler.postDelayed(expireSteamHapticsRunnable, nextDeadline - nowMs);
+            }
         }
     }
 

@@ -2736,7 +2736,7 @@ category = "category_gamepad_settings"
 tier = "more"
 kind = "list"
 xml_default = "auto"
-scope = "global"
+scope = "layer"
 desktop_key = "emulated_controller"
 advice = "Overrides the virtual controller type the PC emulates for this stream (including Steam Controller and per-game overrides). Automatic follows the PC's own controller setting and per-controller mapping."
 

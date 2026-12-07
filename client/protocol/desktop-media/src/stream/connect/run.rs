@@ -81,7 +81,7 @@ pub(crate) fn connect(
         rtx_hdr: settings.rtx_hdr,
         rtx_video: settings.rtx_video,
         hdr_static_only: settings.hdr_format.static_metadata_only(),
-        gamepad: (role != AppRole::RemoteMonitor)
+        gamepad: (settings.controllers && !plan.mic_only && role != AppRole::RemoteMonitor)
             .then_some(rl_gamepad)
             .flatten()
             .map(str::to_owned),
@@ -126,7 +126,7 @@ pub(crate) fn connect(
             &settings.emulated_controller,
             plan.info.capabilities.has(Feature::GamepadOverride),
         );
-        request.gamepad = (role != AppRole::RemoteMonitor)
+        request.gamepad = (settings.controllers && !plan.mic_only && role != AppRole::RemoteMonitor)
             .then_some(rl_gamepad)
             .flatten()
             .map(str::to_owned);

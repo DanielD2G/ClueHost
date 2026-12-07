@@ -6,7 +6,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use nightjar_policy::hosts::{
-    EndpointSlot, HostReachState, filter_probe_plan_for_vpn, probe_plan_with_extras, punches_now,
+    EndpointSlot, HostReachState, filter_probe_plan_for_vpn, has_non_wan_candidate,
+    is_wan_candidate, probe_plan_with_extras, punches_now,
 };
 
 use crate::http::{ServerInfo, certificate_sha256_der, pem_decode_certificate};
@@ -201,6 +202,7 @@ impl HostManager {
                     &win.info,
                     win.candidate.port,
                     &win.candidate,
+                    self.inner.vpn_active.load(Ordering::Acquire),
                 );
                 t.snapshot.state = HostReachState::Online;
                 t.snapshot.another_certificate = false;
@@ -583,6 +585,9 @@ impl HostManager {
         let cert_der = candidate.server_certificate_der();
         let slots = candidate.slots();
         let active_port = active_endpoint.as_ref().map(|e| e.port);
+        let active_online_address = (initial_state == HostReachState::Online)
+            .then(|| active_endpoint.as_ref().map(|e| e.address.as_str()))
+            .flatten();
         let vpn_active = self.inner.vpn_active.load(Ordering::Acquire);
         let probes = filter_probe_plan_for_vpn(
             probe_plan_with_extras(
@@ -594,7 +599,9 @@ impl HostManager {
                 candidate.shared.https_port,
             ),
             vpn_active,
+            active_online_address,
         );
+        let has_non_wan = has_non_wan_candidate(&probes);
         let expected_uuid = (!uuid.is_empty()).then_some(uuid.as_str());
         let likely_online = initial_state == HostReachState::Online;
         let direct = parallel_poll_direct_cancellable(
@@ -612,8 +619,7 @@ impl HostManager {
         if winner.is_none()
             && slots.pinned.is_none()
             && crate::internet::enabled()
-            && !vpn_active
-            && !self.inner.vpn_active.load(Ordering::Acquire)
+            && (!has_non_wan || (!vpn_active && !self.inner.vpn_active.load(Ordering::Acquire)))
             && let Some(reply_json) = candidate.shared.internet_play.as_deref()
         {
             let active_is_tunnel = active_endpoint
@@ -665,7 +671,13 @@ impl HostManager {
             server_info: None,
         };
         if let Some(win) = winner {
-            apply_server_info(&mut snap, &win.info, win.candidate.port, &win.candidate);
+            apply_server_info(
+                &mut snap,
+                &win.info,
+                win.candidate.port,
+                &win.candidate,
+                vpn_active || self.inner.vpn_active.load(Ordering::Acquire),
+            );
             snap.state = HostReachState::Online;
             snap.paired = win.info.paired && !win.should_clear_cert;
             if win.should_clear_cert {
@@ -701,6 +713,7 @@ pub(super) fn apply_server_info(
     info: &ServerInfo,
     answered_port: u16,
     candidate: &nightjar_policy::hosts::ProbeCandidate,
+    vpn_active: bool,
 ) {
     if !info.hostname.is_empty() && info.hostname != "UNKNOWN" {
         snap.entry.shared.name = info.hostname.clone();
@@ -721,6 +734,7 @@ pub(super) fn apply_server_info(
     if let Some(ref local_ip) = info.local_ip
         && !local_ip.is_empty()
         && !local_ip.starts_with("127.")
+        && !(vpn_active && is_wan_candidate(candidate) && snap.entry.local_endpoint.is_none())
     {
         snap.entry.local_endpoint = EndpointSlot::new(local_ip, answered_port);
     }
@@ -814,6 +828,7 @@ impl HostManager {
                     &win.info,
                     win.candidate.port,
                     &win.candidate,
+                    self.inner.vpn_active.load(Ordering::Acquire),
                 );
                 t.snapshot.state = HostReachState::Online;
                 t.snapshot.another_certificate = false;

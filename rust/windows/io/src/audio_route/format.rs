@@ -105,13 +105,14 @@ pub(super) fn is_usable_virtual_format(bytes: &[u8], target_channels: usize) -> 
     let rate = format.nSamplesPerSec;
     let tag = format.wFormatTag;
     let bits = format.wBitsPerSample;
+    let cb_size = format.cbSize;
     if usize::from(channels) != target_channels || rate != 48_000 {
         return false;
     }
     let (standard, float) = match tag {
         1 => (true, false),
         3 => (true, true),
-        65534 if bytes.len() >= size_of::<WAVEFORMATEXTENSIBLE>() => {
+        65534 if cb_size >= 22 && bytes.len() >= size_of::<WAVEFORMATEXTENSIBLE>() => {
             // SAFETY: `bytes` was just checked to hold a whole WAVEFORMATEXTENSIBLE, and the read
             // is unaligned.
             let extended =

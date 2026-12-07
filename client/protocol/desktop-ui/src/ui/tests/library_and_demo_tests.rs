@@ -271,10 +271,11 @@ fn the_button_hints_follow_the_last_input() {
         f.settle();
     }
     assert!(says(&f, "Options"), "a card with options takes focus by Tab: {:?}", f.placed);
-    assert!(says(&f, "F") && says(&f, "Enter"), "the keyboard's caps: {:?}", f.placed);
+    let go = if cfg!(target_os = "macos") { "Return" } else { "Enter" };
+    assert!(says(&f, "F") && says(&f, go), "the keyboard's caps: {:?}", f.placed);
     f.l.input_source = crate::input_source::InputSource::Pad(crate::glyphs::Style::PlayStation);
     f.settle();
-    assert!(says(&f, "Options") && !says(&f, "Enter"), "a pad's own labels: {:?}", f.placed);
+    assert!(says(&f, "Options") && !says(&f, go), "a pad's own labels: {:?}", f.placed);
     f.l.input_source = crate::input_source::InputSource::None;
     f.settle();
     assert!(!says(&f, "Options"), "none for a mouse");

@@ -84,7 +84,7 @@ public final class UsbRumbleCompanion {
             } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)
                     || UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
                 if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
-                    UsbDevice dev = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                    UsbDevice dev = extractUsbDevice(intent);
                     if (dev != null && dev.getDeviceName() != null) {
                         String key = dev.getDeviceName();
                         forwardedDeviceKeys.remove(key);
@@ -368,7 +368,19 @@ public final class UsbRumbleCompanion {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private static UsbDevice extractUsbDevice(Intent intent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice.class);
+        }
+        return intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+    }
+
     private void teardownCompanionLocked(String deviceKey) {
+        GameSirHidRumbleSink stopping = stoppingCompanions.remove(deviceKey);
+        if (stopping != null) {
+            stopping.awaitShutdown(300L);
+        }
         CompanionBinding binding = activeCompanions.remove(deviceKey);
         if (binding != null) {
             binding.sink.setOnFailure(null);

@@ -926,15 +926,19 @@ fn poll_host_skips_wan_remote_and_internet_play_when_vpn_active_but_keeps_remote
         "UDP hole-punch tunnel must not start while VPN is active"
     );
 
-    // Remote-only host (no Local or Manual slot): Remote remains reachable even while VPN is active.
+    // Remote-only host (no Local or Manual slot): Remote remains reachable even while VPN is
+    // active, and a `<LocalIP>` advertised by serverinfo must not self-poison Poll #2 into
+    // dropping Remote.
     let remote_only_srv_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let remote_only_port = remote_only_srv_listener.local_addr().unwrap().port();
     let srv = std::thread::spawn(move || {
-        let (mut sock, _) = remote_only_srv_listener.accept().unwrap();
-        reply_http_xml(
-            &mut sock,
-            r#"<root status_code="200"><hostname>RemoteOnlyPC</hostname><uniqueid>pc-vpn-remote-only</uniqueid><state>MJ_SERVER_FREE</state><PairStatus>0</PairStatus><HttpsPort>47984</HttpsPort></root>"#,
-        );
+        for _ in 0..2 {
+            let (mut sock, _) = remote_only_srv_listener.accept().unwrap();
+            reply_http_xml(
+                &mut sock,
+                r#"<root status_code="200"><hostname>RemoteOnlyPC</hostname><uniqueid>pc-vpn-remote-only</uniqueid><LocalIP>192.168.1.50</LocalIP><state>MJ_SERVER_FREE</state><PairStatus>0</PairStatus><HttpsPort>47984</HttpsPort></root>"#,
+            );
+        }
     });
 
     let mut remote_only = HostEntry::default();
@@ -947,8 +951,18 @@ fn poll_host_skips_wan_remote_and_internet_play_when_vpn_active_but_keeps_remote
     assert!(mgr.poll_host("pc-vpn-remote-only", true));
     let remote_snap = mgr.get_snapshot("pc-vpn-remote-only").unwrap();
     assert_eq!(remote_snap.state, HostReachState::Online);
+    assert_eq!(remote_snap.entry.local_endpoint, None);
     assert_eq!(
         remote_snap.active_endpoint,
+        EndpointSlot::new("127.0.0.1", remote_only_port)
+    );
+
+    // Poll #2 must keep reaching Remote rather than pivoting to the unreachable `<LocalIP>`.
+    let _ = mgr.poll_host("pc-vpn-remote-only", true);
+    let remote_snap2 = mgr.get_snapshot("pc-vpn-remote-only").unwrap();
+    assert_eq!(remote_snap2.state, HostReachState::Online);
+    assert_eq!(
+        remote_snap2.active_endpoint,
         EndpointSlot::new("127.0.0.1", remote_only_port)
     );
 

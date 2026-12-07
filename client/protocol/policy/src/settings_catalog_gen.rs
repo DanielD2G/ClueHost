@@ -437,7 +437,7 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         android_key: "list_emulated_controller",
         desktop_key: "emulated_controller",
         tier: "more",
-        scope: "global",
+        scope: "layer",
     },
     SharedSetting {
         android_key: "list_gamepad_menu_combo",

@@ -237,7 +237,25 @@ impl Gamepads {
                     self.send_removed(slot, q);
                 }
                 for &slot in &suppressed_slots {
-                    self.send_removed(slot, q);
+                    // A newly linked SC26 may already own `slot` in `self.active_mask()`; clear
+                    // its bit when announcing the evicted 28de:11ff removal so the host tears down
+                    // the old virtual pad before `sc26.announce_new` re-announces `slot` as Steam.
+                    if u16::from(slot) < u16::from(self.controller_limit()) {
+                        let cleared_mask = mask & !(1u16 << slot);
+                        if let Some(pad) = self.sent_as(u16::from(slot)).find(|pad| pad.announced) {
+                            send_state(pad, mask, q);
+                        } else {
+                            let _ = q.send_controller(
+                                u16::from(slot),
+                                cleared_mask,
+                                0,
+                                0,
+                                0,
+                                (0, 0),
+                                (0, 0),
+                            );
+                        }
+                    }
                 }
                 if needs_announce {
                     self.sc26.announce_new(mask, motion, q);

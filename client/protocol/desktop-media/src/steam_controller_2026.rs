@@ -1665,18 +1665,29 @@ fn run_sc26_worker(
         let mut i = 0;
         while i < devices.len() {
             let now = Instant::now();
-            if devices[i].is_ble()
+            if devices[i].linked
                 && now.saturating_duration_since(devices[i].last_keepalive_at)
                     >= ble_keepalive_interval
             {
                 devices[i].last_keepalive_at = now;
-                let imu_enabled = devices[i].imu_enabled;
-                let _ = devices[i]
-                    .device
-                    .send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
-                let _ = devices[i]
-                    .device
-                    .send_feature_report(&sc26_hid::build_link_settings_request(true, imu_enabled));
+                if devices[i].is_ble() {
+                    let imu_enabled = devices[i].imu_enabled;
+                    let _ = devices[i]
+                        .device
+                        .send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
+                    let _ = devices[i]
+                        .device
+                        .send_feature_report(&sc26_hid::build_link_settings_request(
+                            true,
+                            imu_enabled,
+                        ));
+                } else {
+                    // USB and Wireless Puck also keep SETTING_STEAM_WATCHDOG_ENABLE armed so a
+                    // crash recovers lizard mode; pet the watchdog without altering host-set IMU.
+                    let _ = devices[i]
+                        .device
+                        .send_feature_report(&sc26_hid::build_disable_lizard_mode_request());
+                }
             }
             let mut alive = true;
             for iter in 0..MAX_REPORTS_PER_TICK {
@@ -2082,21 +2093,28 @@ impl Sc26Manager {
         now: Instant,
         drained: &mut Sc26Drained,
     ) -> SyncDrainOutcome {
-        let (is_ble, is_puck, pid) = {
+        let (is_ble, is_puck, linked, pid) = {
             let c = &self.controllers[idx];
-            (c.is_ble(), c.is_puck(), c.info.pid)
+            (c.is_ble(), c.is_puck(), c.linked, c.info.pid)
         };
-        if is_ble
+        if linked
             && now.saturating_duration_since(self.controllers[idx].last_keepalive_at)
                 >= BLE_KEEPALIVE_INTERVAL
         {
             self.controllers[idx].last_keepalive_at = now;
             let imu_enabled = self.controllers[idx].imu_enabled;
             if let Some(device) = self.controllers[idx].device.as_deref_mut() {
-                let _ =
-                    device.send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
-                let _ = device
-                    .send_feature_report(&sc26_hid::build_link_settings_request(true, imu_enabled));
+                if is_ble {
+                    let _ = device
+                        .send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
+                    let _ = device.send_feature_report(&sc26_hid::build_link_settings_request(
+                        true,
+                        imu_enabled,
+                    ));
+                } else {
+                    let _ = device
+                        .send_feature_report(&sc26_hid::build_disable_lizard_mode_request());
+                }
             }
         }
         let mut buf = [0u8; FEATURE_REPORT_SIZE];

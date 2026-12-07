@@ -429,6 +429,9 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
                     }
                 }
             }
+            disarmConnectWatchdog();
+            disarmSetupWatchdog();
+            disarmWriteWatchdog();
             restore = g != null && (!writeQueue.isEmpty() || writeBusy || subscribingDescriptor != null);
             closing = restore;
             wasAnnounced = announced;
@@ -436,7 +439,11 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
             linkReady = false;
         }
         if (handler != null) {
-            handler.removeCallbacksAndMessages(null);
+            handler.removeCallbacks(keepAlive);
+            handler.removeCallbacks(rumbleRefresh);
+            handler.removeCallbacks(retryFlush);
+            handler.removeCallbacks(batteryRead);
+            handler.removeCallbacks(attributeQuery);
         }
         if (g != null && localDisableOnly != null) {
             for (BluetoothGattCharacteristic ch : localDisableOnly) {
@@ -1130,18 +1137,38 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
     private boolean subscribeNext(BluetoothGatt g) {
         BluetoothGattCharacteristic ch;
         synchronized (this) {
+            if (stopped || g != gatt) {
+                return true;
+            }
             ch = pendingSubscriptions.poll();
         }
         if (ch == null) {
             return false;
         }
-        if (!g.setCharacteristicNotification(ch, true)) {
-            onLinkLost(g);
+        boolean notifyOk;
+        try {
+            notifyOk = g.setCharacteristicNotification(ch, true);
+        } catch (SecurityException | IllegalStateException e) {
+            notifyOk = false;
+        }
+        if (!notifyOk) {
+            boolean wasStopped;
+            synchronized (this) {
+                wasStopped = stopped;
+            }
+            if (!wasStopped) {
+                onLinkLost(g);
+            } else {
+                flushWrites();
+            }
             return true;
         }
         BluetoothGattDescriptor cccd = ch.getDescriptor(CCCD);
         if (cccd == null) {
             synchronized (this) {
+                if (stopped || g != gatt) {
+                    return true;
+                }
                 if (!subscribedChars.contains(ch)) {
                     subscribedChars.add(ch);
                 }
@@ -1152,19 +1179,34 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
             return subscribeNext(g);
         }
         synchronized (this) {
+            if (stopped || g != gatt) {
+                return true;
+            }
             subscribingDescriptor = cccd;
             if (!subscribedChars.contains(ch)) {
                 subscribedChars.add(ch);
             }
         }
         cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-        if (!g.writeDescriptor(cccd)) {
+        boolean writeOk;
+        try {
+            writeOk = g.writeDescriptor(cccd);
+        } catch (SecurityException | IllegalStateException e) {
+            writeOk = false;
+        }
+        if (!writeOk) {
+            boolean wasStopped;
             synchronized (this) {
                 if (subscribingDescriptor == cccd) {
                     subscribingDescriptor = null;
                 }
+                wasStopped = stopped;
             }
-            onLinkLost(g);
+            if (!wasStopped) {
+                onLinkLost(g);
+            } else {
+                flushWrites();
+            }
         }
         return true;
     }
@@ -1249,11 +1291,16 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
     @SuppressLint("MissingPermission")
     private void onLinkLost(BluetoothGatt g) {
         boolean wasAnnounced;
+        boolean delegateClose = false;
         synchronized (this) {
             if (g == null || g != gatt) {
                 return;
             }
-            gatt = null;
+            if (stopped) {
+                delegateClose = true;
+            } else {
+                gatt = null;
+            }
             linkConnected = false;
             mtuRequested = false;
             earlyLost = null;
@@ -1296,6 +1343,10 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
         if (wasAnnounced) {
             releaseTouches();
             notifyDeviceRemoved();
+        }
+        if (delegateClose) {
+            closeLink.run();
+            return;
         }
         try {
             g.close();

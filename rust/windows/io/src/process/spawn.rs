@@ -259,14 +259,16 @@ impl Process {
             command.push(' ');
             command.push_str(&quote(arg)?);
         }
-        Self::spawn_command(
+        Self::spawn_command_with(
             program,
             &command,
             None,
             target,
             &BTreeMap::new(),
-            false,
+            WindowMode::NoConsole,
             true,
+            true,
+            None,
         )?;
         Ok(())
     }

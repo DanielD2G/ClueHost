@@ -255,32 +255,48 @@ fn is_wan_ipv6(address: &str) -> bool {
         && !is_overlay_ip(ip_addr)
 }
 
+/// Whether `candidate` targets a public WAN address (`Remote` or global public IPv6).
+pub fn is_wan_candidate(candidate: &ProbeCandidate) -> bool {
+    match candidate.slot {
+        CandidateSlot::Remote => true,
+        CandidateSlot::Ipv6 => is_wan_ipv6(&candidate.address),
+        CandidateSlot::Local | CandidateSlot::Manual | CandidateSlot::Pinned => false,
+    }
+}
+
+/// Whether `plan` contains at least one non-WAN candidate (`Local`, `Manual`, `Pinned`, or
+/// private/overlay/link-local `Ipv6`).
+pub fn has_non_wan_candidate(plan: &[ProbeCandidate]) -> bool {
+    plan.iter().any(|c| !is_wan_candidate(c))
+}
+
 /// Filters out public WAN candidates (`CandidateSlot::Remote` and global public IPv6
 /// `CandidateSlot::Ipv6`) when an OS VPN is active and the host already has at least one
 /// non-WAN (`Local`, `Manual`, or private/overlay/link-local `Ipv6`) candidate.
 ///
-/// Preserves explicit [`CandidateSlot::Pinned`] candidates and preserves WAN candidates when
-/// they are the host's only configured addresses (e.g. a remote-only host reached over VPN).
+/// Preserves explicit [`CandidateSlot::Pinned`] candidates, preserves WAN candidates when
+/// they are the host's only configured addresses (e.g. a remote-only host reached over VPN),
+/// and preserves WAN candidates while the host's currently active online endpoint is itself
+/// a WAN address (e.g. user enabled a commercial/ad-block VPN mid-session).
 pub fn filter_probe_plan_for_vpn(
     mut plan: Vec<ProbeCandidate>,
     vpn_active: bool,
+    active_online_address: Option<&str>,
 ) -> Vec<ProbeCandidate> {
     if !vpn_active || plan.iter().any(|c| c.slot == CandidateSlot::Pinned) {
         return plan;
     }
-    let has_non_wan = plan.iter().any(|c| match c.slot {
-        CandidateSlot::Local | CandidateSlot::Manual => true,
-        CandidateSlot::Ipv6 => !is_wan_ipv6(&c.address),
-        CandidateSlot::Remote | CandidateSlot::Pinned => false,
-    });
-    if !has_non_wan {
+    if !has_non_wan_candidate(&plan) {
         return plan;
     }
-    plan.retain(|c| match c.slot {
-        CandidateSlot::Remote => false,
-        CandidateSlot::Ipv6 => !is_wan_ipv6(&c.address),
-        CandidateSlot::Local | CandidateSlot::Manual | CandidateSlot::Pinned => true,
-    });
+    if let Some(active) = active_online_address
+        && plan
+            .iter()
+            .any(|c| is_wan_candidate(c) && c.address.eq_ignore_ascii_case(active))
+    {
+        return plan;
+    }
+    plan.retain(|c| !is_wan_candidate(c));
     plan
 }
 

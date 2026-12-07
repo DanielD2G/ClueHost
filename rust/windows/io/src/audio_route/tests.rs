@@ -2107,8 +2107,9 @@ fn restore_defers_format_change_while_virtual_sink_remains_active_default() -> R
     assert_eq!(*backend.current_format.lock().unwrap(), stereo);
     assert!(!has_pending_playback(dir.path()));
 
-    // Edge case: no saved physical defaults (`before` empty), `{steam}` still
-    // default -> format restore is still deferred and journal is NOT wiped.
+    // Edge case 1: no saved physical defaults (`before` empty, e.g. headless PC or
+    // custom virtual sink that was already default) -> no playback default restore failed,
+    // so format restore runs immediately and the journal clears instead of leaking forever.
     let headless_journal = Journal {
         before: Default::default(),
         applied: "{steam}".into(),
@@ -2124,11 +2125,39 @@ fn restore_defers_format_change_while_virtual_sink_remains_active_default() -> R
     *backend.current_format.lock().unwrap() = surround.clone();
     backend.set_format_calls.lock().unwrap().clear();
 
-    assert!(restore_with(dir.path(), &all, false, &backend).is_err());
-    assert!(backend.set_format_calls.lock().unwrap().is_empty());
-    assert!(has_pending_playback(dir.path()));
-    let persisted: Journal = serde_json::from_slice(&std::fs::read(path(dir.path()))?)?;
-    assert_eq!(persisted.format.as_ref().unwrap().before, stereo);
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert_eq!(
+        *backend.set_format_calls.lock().unwrap(),
+        vec![("{steam}".to_owned(), stereo.clone())]
+    );
+    assert_eq!(*backend.current_format.lock().unwrap(), stereo);
+    assert!(!has_pending_playback(dir.path()));
+
+    // Edge case 2: Console/Multimedia restore cleanly while Communications had no prior
+    // default (`None`) -> Communications stays on `{steam}`, no playback restore failed,
+    // so format restore completes and the journal clears cleanly.
+    let partial_journal = Journal {
+        before: [Some("{hdmi-tv}".into()), Some("{hdmi-tv}".into()), None],
+        applied: "{steam}".into(),
+        format: Some(FormatChange {
+            id: "{steam}".into(),
+            before: stereo.clone(),
+            applied: surround.clone(),
+        }),
+        capture_before: Default::default(),
+    };
+    save(dir.path(), &partial_journal)?;
+    *backend.playback.lock().unwrap() = std::array::from_fn(|_| Some("{steam}".into()));
+    *backend.current_format.lock().unwrap() = surround.clone();
+    backend.set_format_calls.lock().unwrap().clear();
+
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert_eq!(
+        *backend.set_format_calls.lock().unwrap(),
+        vec![("{steam}".to_owned(), stereo.clone())]
+    );
+    assert_eq!(*backend.current_format.lock().unwrap(), stereo);
+    assert!(!has_pending_playback(dir.path()));
     Ok(())
 }
 

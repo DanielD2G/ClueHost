@@ -314,6 +314,7 @@ final class GameConnection {
         if (game.streamGuests != null) { game.streamGuests.stop(); game.streamGuests = null; }
         if (game.audioHapticsEngine != null) { game.audioHapticsEngine.stop(); game.audioHapticsEngine = null; }
         if (game.usbWaveformCompanion != null) { game.usbWaveformCompanion.stop(); game.usbWaveformCompanion = null; }
+        if (game.usbRumbleCompanion != null) { game.usbRumbleCompanion.stop(); game.usbRumbleCompanion = null; }
         com.limelight.binding.usb.UsbForwarding detaching = game.usbForwarding;
         if (detaching != null) { detaching.stop(); game.usbForwarding = null; }
         com.limelight.binding.input.driver.SteamControllerBleManager stoppingBle = releaseUsbDriverBinder(true);
@@ -382,7 +383,11 @@ final class GameConnection {
                 if (Looper.myLooper() != Looper.getMainLooper()) {
                     bleManager.awaitClose(BLE_CLOSE_WAIT_MS);
                 } else {
-                    new Thread(() -> bleManager.awaitClose(BLE_CLOSE_WAIT_MS), "Stop BLE").start();
+                    Thread stopping = new Thread(() -> bleManager.awaitClose(BLE_CLOSE_WAIT_MS), "Stop BLE");
+                    if (game.connectionStopThread == null || !game.connectionStopThread.isAlive()) {
+                        game.connectionStopThread = stopping;
+                    }
+                    stopping.start();
                 }
             }
         }

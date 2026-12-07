@@ -197,6 +197,7 @@ fn restore_with_logging(
     // catches that so the journal stays pending until the endpoint returns or
     // the user selects another non-host device.
     let mut failed = None;
+    let mut playback_failed = false;
     let mut restored = 0;
     let mut playback_after: Option<[Option<String>; 3]> = None;
     for (flow, direction, saved) in [
@@ -209,6 +210,9 @@ fn restore_with_logging(
         let current = match backend.defaults_for(flow) {
             Ok(current) => current,
             Err(error) => {
+                if flow == eRender {
+                    playback_failed = true;
+                }
                 failed.get_or_insert(error);
                 continue;
             }
@@ -239,6 +243,9 @@ fn restore_with_logging(
                             "audio default could not be restored"
                         );
                     }
+                    if flow == eRender {
+                        playback_failed = true;
+                    }
                     failed.get_or_insert(error.context("restoring the previous audio endpoint"));
                 }
             }
@@ -266,6 +273,9 @@ fn restore_with_logging(
                                     actual = %device_name(all, actual),
                                     "Windows kept the host audio endpoint after restore; will retry when the previous device becomes active"
                                 );
+                            }
+                            if flow == eRender {
+                                playback_failed = true;
                             }
                             failed.get_or_insert_with(|| {
                                 anyhow::anyhow!(
@@ -301,6 +311,9 @@ fn restore_with_logging(
                             "could not verify restored audio defaults"
                         );
                     }
+                    if flow == eRender {
+                        playback_failed = true;
+                    }
                     failed.get_or_insert(error.context("verifying restored audio defaults"));
                 }
             }
@@ -320,17 +333,19 @@ fn restore_with_logging(
             }
             Ok(current) if current == format.applied => {
                 // Never reformat an endpoint that is still an active default playback
-                // device for any role (e.g. when restoring previous speakers failed and
-                // Steam Streaming Speakers remained default while a game is still
-                // running): changing the mix format invalidates running games' WASAPI
-                // clients (#226). Leave `journal.format` pending until defaults leave
-                // `format.id`.
-                let still_default = playback_after.as_ref().is_none_or(|defaults| {
-                    defaults
-                        .iter()
-                        .flatten()
-                        .any(|id| id.eq_ignore_ascii_case(&format.id))
-                });
+                // device because restoring the previous speakers failed (e.g. HDMI TV off
+                // while a game is still running on Steam Streaming Speakers): changing the
+                // mix format invalidates running games' WASAPI clients (#226). When no
+                // playback default restore failed (e.g. a headless PC, a custom virtual
+                // sink that was already default, or a role that had no prior default),
+                // restore the saved format immediately so the journal clears cleanly.
+                let still_default = playback_failed
+                    && playback_after.as_ref().is_none_or(|defaults| {
+                        defaults
+                            .iter()
+                            .flatten()
+                            .any(|id| id.eq_ignore_ascii_case(&format.id))
+                    });
                 if still_default {
                     if quiet_retry {
                         tracing::debug!(

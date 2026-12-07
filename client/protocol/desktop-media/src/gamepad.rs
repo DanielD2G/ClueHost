@@ -247,7 +247,7 @@ pub fn local_steam_running() -> bool {
             Some(&mut size),
         )
     };
-    if status != ERROR_SUCCESS || pid == 0 {
+    if status != ERROR_SUCCESS || size != std::mem::size_of::<u32>() as u32 || pid == 0 {
         return false;
     }
     // SAFETY: `OpenProcess` returns an owned process handle closed unconditionally below.

@@ -592,12 +592,12 @@ fn filter_probe_plan_for_vpn_skips_wan_when_local_or_manual_present_and_keeps_re
     let full = probe_plan_with_extras(&mixed, &extras, 47989, false, None, 0);
 
     // VPN off: every candidate remains in order.
-    let off = filter_probe_plan_for_vpn(full.clone(), false);
+    let off = filter_probe_plan_for_vpn(full.clone(), false, None);
     assert_eq!(off.len(), full.len());
 
     // VPN on with Local/Manual present: public Remote and global WAN IPv6 are dropped,
     // while Local, Manual, and private/overlay/link-local IPv6 stay.
-    let on = filter_probe_plan_for_vpn(full, true);
+    let on = filter_probe_plan_for_vpn(full.clone(), true, None);
     let on_addrs: Vec<&str> = on.iter().map(|c| c.address.as_str()).collect();
     assert_eq!(
         on_addrs,
@@ -610,6 +610,11 @@ fn filter_probe_plan_for_vpn_skips_wan_when_local_or_manual_present_and_keeps_re
         ]
     );
     assert!(on.iter().all(|c| c.slot != CandidateSlot::Remote));
+
+    // VPN on while already Online on a WAN address: WAN candidates stay intact so
+    // enabling a commercial/ad-block VPN mid-session does not drop the online host.
+    let active_wan = filter_probe_plan_for_vpn(full, true, Some("84.132.10.20"));
+    assert!(active_wan.iter().any(|c| c.slot == CandidateSlot::Remote));
 
     // VPN on with Manual-only + Remote: Remote is dropped so VPN probes only Manual.
     let manual_plus_remote = HostSlots {
@@ -626,6 +631,7 @@ fn filter_probe_plan_for_vpn_skips_wan_when_local_or_manual_present_and_keeps_re
     let manual_filtered = filter_probe_plan_for_vpn(
         probe_plan_with_extras(&manual_plus_remote, &[], 47989, false, None, 0),
         true,
+        None,
     );
     assert_eq!(
         manual_filtered
@@ -650,6 +656,7 @@ fn filter_probe_plan_for_vpn_skips_wan_when_local_or_manual_present_and_keeps_re
     let remote_kept = filter_probe_plan_for_vpn(
         probe_plan_with_extras(&remote_only, &[], 47989, false, None, 0),
         true,
+        None,
     );
     assert_eq!(
         remote_kept
@@ -678,6 +685,7 @@ fn filter_probe_plan_for_vpn_skips_wan_when_local_or_manual_present_and_keeps_re
     let pinned_kept = filter_probe_plan_for_vpn(
         probe_plan_with_extras(&pinned_wan, &[], 47989, false, None, 0),
         true,
+        None,
     );
     assert_eq!(pinned_kept.len(), 1);
     assert_eq!(pinned_kept[0].slot, CandidateSlot::Pinned);
