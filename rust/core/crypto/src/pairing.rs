@@ -722,9 +722,10 @@ tlIPpiA6PX26O01CikeHOUL+G7n6+xKlk01mdzBj6ymrsoeOuaioOhlo
         )
         .unwrap();
         let challenge = [11; 16];
-        let enc_challenge = crypto::aes_ecb_encrypt(&key, &challenge).unwrap();
-        let enc_response = pairing.challenge(&server, &enc_challenge).unwrap();
-        let dec_response = crypto::aes_ecb_decrypt(&key, &enc_response).unwrap();
+        let enc_response = pairing
+            .client_challenge(&server, &crypto::ecb(&key, &challenge, true).unwrap())
+            .unwrap();
+        let dec_response = crypto::ecb(&key, &enc_response, false).unwrap();
         assert_eq!(dec_response.len(), 48);
         let server_challenge = &dec_response[32..48];
         let client_sig = crypto::certificate_signature(&client_pem).unwrap();
@@ -733,9 +734,8 @@ tlIPpiA6PX26O01CikeHOUL+G7n6+xKlk01mdzBj6ymrsoeOuaioOhlo
         client_hash_input.extend_from_slice(&client_sig);
         let client_secret = [13; 16];
         client_hash_input.extend_from_slice(&client_secret);
-        let client_hash = crypto::hash(&client_hash_input);
-        let enc_client_hash = crypto::aes_ecb_encrypt(&key, &client_hash).unwrap();
-        let _server_secret = pairing.response(&server, &enc_client_hash).unwrap();
+        let enc_client_hash = crypto::ecb(&key, &crypto::hash(&client_hash_input), true).unwrap();
+        let _server_secret = pairing.server_response(&server, &enc_client_hash).unwrap();
 
         use rsa::pkcs1v15::SigningKey;
         use rsa::signature::{SignatureEncoding, Signer};
@@ -746,7 +746,6 @@ tlIPpiA6PX26O01CikeHOUL+G7n6+xKlk01mdzBj6ymrsoeOuaioOhlo
         let mut payload = client_secret.to_vec();
         payload.extend_from_slice(&sig);
         assert_eq!(payload.len(), 16 + 384);
-        let cert = pairing.verify(&payload).unwrap();
-        assert_eq!(cert, client_pem);
+        pairing.finish(&payload).unwrap();
     }
 }

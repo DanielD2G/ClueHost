@@ -682,10 +682,12 @@ fn poll_peer(
     }
     // Tag control UDP traffic for voice priority (DSCP 56 / WMM VO) when the client
     // requested QoS, matching audio so input ACKs and pings stay ahead of video bursts.
+    // Translate through `roaming.wire_of` so post-roam addresses get tagged too.
     if (s.config.audio_qos || s.config.video_qos)
         && let Some(address) = host.peer(peer_id).address()
     {
-        p.qos.follow(socket, address, true);
+        let wire = host.socket().roaming.wire_of(address);
+        p.qos.follow(socket, wire, true);
     }
     // A session takes roaming probes once its stream and ENet peer are up,
     // and only if its DESCRIBE offered roaming.

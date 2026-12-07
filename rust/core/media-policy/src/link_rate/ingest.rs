@@ -20,12 +20,15 @@ impl LinkRate {
         let slot = &mut self.ring[frame as usize % RING];
         if slot.at.is_some() && slot.frame == frame {
             // Reconcile a frame pre-recorded before block 0 left with its final sent counts
-            // without losing early-block `missing` / `clean_status` or double-counting `sent`.
-            self.events.sent = self
-                .events
-                .sent
-                .saturating_sub(u64::from(slot.packets))
-                .saturating_add(u64::from(packets));
+            // without losing early-block `missing` / `clean_status` or double-counting `sent`
+            // across a 500 ms `events.roll()` or `events.clear()`.
+            if slot.window_gen == self.events.window_gen {
+                self.events.sent = self
+                    .events
+                    .sent
+                    .saturating_sub(u64::from(slot.packets))
+                    .saturating_add(u64::from(packets));
+            }
             slot.packets = packets;
             slot.bytes = wire_bytes;
             return;
@@ -36,6 +39,7 @@ impl LinkRate {
             bytes: wire_bytes,
             missing: 0,
             clean_status: false,
+            window_gen: self.events.window_gen,
             at: Some(now),
         };
         self.events.sent += u64::from(packets);

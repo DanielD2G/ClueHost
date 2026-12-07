@@ -373,6 +373,7 @@ impl<P, A> Session<P, A> {
             && !self.client_fec_on.load(Ordering::Acquire)
             && !self.fec_split_on.load(Ordering::Acquire)
             && base > 0
+            && base < 50
             && (self.config.moonlight_features
                 & butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE
                 != 0);

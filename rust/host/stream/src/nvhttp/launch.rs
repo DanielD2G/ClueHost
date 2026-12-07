@@ -84,6 +84,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         && requested != 0
         && active.as_ref().is_some_and(|game| game.app.id == requested);
     let mut invited_view = false;
+    let mut guest_view_only = false;
     let authorized = validate_launch_client(&h, &connection, control, resume).or_else(|error| {
         // A device paired from an invite may not launch: it joins the game being played with
         // View streams alone, as a resume of it would.
@@ -104,6 +105,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
                     && !args.get("remote_monitor").is_some_and(|v| v == "1")
                     && !crate::nvhttp::launch_steps::mic_only_requested(&args) =>
             {
+                guest_view_only = true;
                 Ok(client)
             }
             _ => Err(error),
@@ -180,6 +182,20 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         }
         break (guest, transition);
     };
+    // If the running game exited before the launch lock was acquired, a View-streams-only
+    // client admitted solely for guest-join must not fall through to launching an app.
+    if guest_view_only && guest.is_none() {
+        tracing::warn!(
+            client = %client.name,
+            app_id = requested,
+            "guest-join view-only launch refused after running game ended"
+        );
+        return xml(
+            401,
+            &[],
+            Some("client lacks permission to launch applications".into()),
+        );
+    }
     let _started = h.launch_started(&client.uuid);
     // Whatever refuses this launch below, a press of Continue here it was for ends with it.
     let attempt = crate::continue_here::Attempt::new(
@@ -216,7 +232,10 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     };
     // A guest streams the running game, also when it named the game in a `/launch`.
     let required_permission = Some(
-        if resume || invited_view || matches!(control, Some(Control::Resume | Control::RunningGame))
+        if resume
+            || invited_view
+            || guest.is_some()
+            || matches!(control, Some(Control::Resume | Control::RunningGame))
         {
             1 << 25
         } else {
@@ -576,10 +595,15 @@ fn launch_back_half(
                 }
             } else if let Some(spec) = crate::controller_sessions::stock_bitmap_spec(args) {
                 // Stock Moonlight sends `gcmap` / `remoteControllersBitmap` (and optional `psmap`):
-                // pre-attach those controllers best-effort before starting the app so games that
-                // only enumerate controllers at startup see them, without failing launches on hosts
-                // without a virtual gamepad driver.
-                match crate::controller_sessions::prepare_best_effort(h, &launch, &spec) {
+                // pre-attach those controllers best-effort when controller types are unambiguous
+                // (explicit `psmap` or fixed host gamepad profile) with a short timeout so launches
+                // never stall without a driver or churn Xbox->DualSense under `gamepad=auto`.
+                match crate::controller_sessions::prepare_best_effort(
+                    h,
+                    &launch,
+                    &spec,
+                    args.contains_key("psmap"),
+                ) {
                     Ok(prepared) => prepared,
                     Err(error) => {
                         tracing::debug!(

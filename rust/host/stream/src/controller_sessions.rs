@@ -481,11 +481,8 @@ impl Drop for PreparedControllers {
 /// `remoteControllersBitmap` (and optional `psmap`) launch query parameters so
 /// controllers reported as already attached can be pre-plugged before app startup.
 pub fn stock_bitmap_spec(args: &std::collections::HashMap<String, String>) -> Option<String> {
-    let parse_mask = |key: &str| {
-        args.get(key)
-            .and_then(|v| v.parse::<i64>().ok())
-            .map(|v| (v as u64 & 0xffff) as u16)
-    };
+    // Reject negative values (e.g. `gcmap=-1`) so a signed sentinel never explodes into 16 pads.
+    let parse_mask = |key: &str| args.get(key).and_then(|v| v.parse::<u16>().ok());
     let mask = parse_mask("gcmap")
         .filter(|&m| m != 0)
         .or_else(|| parse_mask("remoteControllersBitmap"))
@@ -507,20 +504,41 @@ pub fn stock_bitmap_spec(args: &std::collections::HashMap<String, String>) -> Op
 }
 
 /// Best-effort controller pre-attachment for stock Moonlight `gcmap` / `remoteControllersBitmap`.
-/// Skipped in loopback test fixtures where no host virtual gamepad driver is installed.
+/// Skips loopback test fixtures and dynamic host profiles (`auto`/`vhf`/`vigem`) when `psmap` is
+/// absent (avoiding Xbox -> DualSense/Switch replug churn), and uses a short timeout so launches
+/// without a virtual gamepad driver never stall for 12 s.
 pub fn prepare_best_effort(
     h: &Shared,
     launch: &Launch,
     value: &str,
+    has_psmap: bool,
 ) -> Result<Option<PreparedControllers>> {
     #[cfg(any(test, feature = "test-support"))]
     if h.reconnect_fixture.is_some() {
         return Ok(None);
     }
-    prepare(h, launch, value)
+    let config = crate::stream::effective_config(h, launch)?;
+    if !has_psmap
+        && matches!(
+            config.get("gamepad", "auto"),
+            "auto" | "vhf" | "vigem" | "disabled"
+        )
+    {
+        return Ok(None);
+    }
+    prepare_with_timeout(h, launch, value, Duration::from_millis(1200))
 }
 
 pub fn prepare(h: &Shared, launch: &Launch, value: &str) -> Result<Option<PreparedControllers>> {
+    prepare_with_timeout(h, launch, value, Duration::from_secs(12))
+}
+
+fn prepare_with_timeout(
+    h: &Shared,
+    launch: &Launch,
+    value: &str,
+    timeout: Duration,
+) -> Result<Option<PreparedControllers>> {
     let events = arrivals(value)?;
     if events.is_empty() {
         return Ok(None);
@@ -549,7 +567,7 @@ pub fn prepare(h: &Shared, launch: &Launch, value: &str) -> Result<Option<Prepar
         }
         pads.send(event);
     }
-    let ready = pads.wait_ready(mask, Duration::from_secs(12));
+    let ready = pads.wait_ready(mask, timeout);
     pads.park();
     // Release our strong reference before returning an error so dropping `guard` removes and stops
     // a newly created session instead of seeing `strong_count > 1`.
@@ -965,6 +983,10 @@ mod tests {
         assert_eq!(stock_bitmap_spec(&args), None);
 
         args.insert("gcmap".into(), "0".into());
+        assert_eq!(stock_bitmap_spec(&args), None);
+
+        // Negative values must be rejected rather than sign-extended into 16 pads.
+        args.insert("gcmap".into(), "-1".into());
         assert_eq!(stock_bitmap_spec(&args), None);
 
         // Single Xbox controller via gcmap.

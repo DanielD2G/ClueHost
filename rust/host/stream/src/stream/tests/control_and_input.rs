@@ -700,10 +700,7 @@ fn early_audio_ping_while_launch_is_pending_records_peer_before_play() {
         found,
         Some(super::super::PingTarget::Pending { id: ref found_id, .. }) if found_id == &id
     ));
-    // Bare "PING" also resolves cleanly while exactly one launch is pending from that IP.
+    // Bare "PING" must NOT match a pending launch (preserves CGNAT isolation before PLAY).
     let bare = super::super::ping_session(&sessions.lock().unwrap(), &peers, b"PING", peer, true);
-    assert!(matches!(
-        bare,
-        Some(super::super::PingTarget::Pending { id: ref found_id, .. }) if found_id == &id
-    ));
+    assert!(bare.is_none());
 }

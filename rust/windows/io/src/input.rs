@@ -90,7 +90,7 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
     if config.boolean("controller", true)
         && !matches!(
             config.get("gamepad", "auto"),
-            "vhf_xbox" | "vhf_xbox_one" | "vigem_x360"
+            "disabled" | "vhf_xbox" | "vhf_xbox_one" | "vigem_x360"
         )
     {
         // Stock moonlight-common-c gates BOTH controller touchpad AND controller motion

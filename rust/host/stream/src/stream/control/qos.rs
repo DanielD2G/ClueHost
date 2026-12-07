@@ -188,37 +188,31 @@ pub(super) fn tick_and_send_qos(
     let revision = s.hdr_revision.load(Ordering::Acquire);
     if revision != p.hdr_seen {
         let hdr_active = s.hdr_active();
-        // Pure 8-bit SDR streams that never negotiated HDR or 10-bit SDR need no unsolicited
-        // `0x010e(0)` packet (which triggers HDMI mode re-checks on TV/Xbox clients). 10-bit
-        // streams (`config.hdr` or `config.sdr_10bit`) still send `0x010e(0)` once so the client
-        // distinguishes 10-bit SDR / HDR fallback from active PQ HDR.
-        if !hdr_active && p.hdr_metadata.is_none() && !s.config.hdr && !s.config.sdr_10bit {
-            p.hdr_seen = revision;
-        } else {
-            // Disabled (`0x010e(0)`) carries all-zero payload bytes so subsequent DXGI display
-            // luminance/EDID updates while in SDR never re-send redundant `0x010e(0)` packets.
-            let metadata = s
-                .hdr_metadata
-                .read()
-                .unwrap()
-                .map(|m| if hdr_active { m.wire(true) } else { [0; 27] });
-            match metadata {
-                // Nothing to send, or the client has it: this revision is done.
-                None => p.hdr_seen = revision,
-                Some(metadata) if p.hdr_metadata == Some(metadata) => {
+        // Disabled (`0x010e(0)`) carries all-zero payload bytes, matching Sunshine, so an
+        // SDR stream sends `0x010e(0)` once on startup and subsequent DXGI display
+        // luminance/EDID updates while in SDR never re-send redundant `0x010e(0)` packets
+        // (which trigger HDMI mode re-checks on TV/Xbox clients).
+        let metadata = s
+            .hdr_metadata
+            .read()
+            .unwrap()
+            .map(|m| if hdr_active { m.wire(true) } else { [0; 27] });
+        match metadata {
+            // Nothing to send, or the client has it: this revision is done.
+            None => p.hdr_seen = revision,
+            Some(metadata) if p.hdr_metadata == Some(metadata) => {
+                p.hdr_seen = revision;
+            }
+            // Seen only once it was sent: a failed one is retried next pass.
+            Some(metadata) => {
+                if let Ok(message) = p.encrypt(s, 0x010e, &metadata)
+                    && host
+                        .peer_mut(peer_id)
+                        .send(0, &Packet::new(message, PacketKind::Reliable))
+                        .is_ok()
+                {
+                    p.hdr_metadata = Some(metadata);
                     p.hdr_seen = revision;
-                }
-                // Seen only once it was sent: a failed one is retried next pass.
-                Some(metadata) => {
-                    if let Ok(message) = p.encrypt(s, 0x010e, &metadata)
-                        && host
-                            .peer_mut(peer_id)
-                            .send(0, &Packet::new(message, PacketKind::Reliable))
-                            .is_ok()
-                    {
-                        p.hdr_metadata = Some(metadata);
-                        p.hdr_seen = revision;
-                    }
                 }
             }
         }

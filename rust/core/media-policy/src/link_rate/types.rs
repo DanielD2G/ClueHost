@@ -345,6 +345,9 @@ pub(super) struct Sent {
     /// upstream `moonlight-common-c` (`RtpVideoQueue.c:644`) emits as a stale report
     /// when Block 0 of a multi-block frame is completely lost.
     pub(super) clean_status: bool,
+    /// `Events::window_gen` when `packets` were added to `Events::sent`, so reconciling
+    /// a pre-recorded frame after a 500 ms window roll/clear never double-counts packets.
+    pub(super) window_gen: u64,
     pub(super) at: Option<Instant>,
 }
 
@@ -387,6 +390,8 @@ pub(super) struct Events {
     /// Packets reported missing and packets sent in the current E2 window.
     pub(super) missing: u64,
     pub(super) sent: u64,
+    /// Monotonic counter bumped whenever `sent` is reset in `roll()` or `clear()`.
+    pub(super) window_gen: u64,
     pub(super) hot: u8,
     /// The oldest frame with any loss evidence; the delivered rate is
     /// measured from there, not diluted by the clean frames before the drop.
@@ -409,6 +414,7 @@ impl Events {
         self.window = None;
         self.missing = 0;
         self.sent = 0;
+        self.window_gen = self.window_gen.wrapping_add(1);
         self.hot = 0;
         self.first_loss = None;
         self.last_loss = None;
@@ -451,6 +457,7 @@ impl Events {
             self.window = Some(now);
             self.missing = 0;
             self.sent = 0;
+            self.window_gen = self.window_gen.wrapping_add(1);
             return;
         };
         if now.saturating_duration_since(start) < LOSS_WINDOW {
@@ -461,6 +468,7 @@ impl Events {
         self.hot = if hot { self.hot.saturating_add(1) } else { 0 };
         self.missing = 0;
         self.sent = 0;
+        self.window_gen = self.window_gen.wrapping_add(1);
         self.window = Some(now);
     }
 }

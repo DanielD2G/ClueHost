@@ -44,7 +44,7 @@ pub use test_support::clipboard;
 
 mod clipboard_route;
 pub(crate) mod launch;
-mod launch_steps;
+pub(crate) mod launch_steps;
 #[cfg(any(test, feature = "test-support"))]
 pub mod pairing;
 #[cfg(not(any(test, feature = "test-support")))]

@@ -367,8 +367,8 @@ mod tests {
         assert!(window.accept(11));
         assert!(!window.accept(11));
         assert!(window.accept(4000));
-        assert!(window.accept(9000));
-        assert!(!window.accept(9000 - REPLAY_WINDOW));
+        assert!(window.accept(20_000));
+        assert!(!window.accept(20_000 - REPLAY_WINDOW));
         assert!(window.accept(100_000));
         assert!(window.accept(99_999));
         assert!(!window.accept(99_999));

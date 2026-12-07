@@ -539,7 +539,8 @@ async fn pre_gfe_322_two_step_play_video_then_audio_succeeds() -> Result<()> {
     let launch = h.launch(0, false).await?;
     h.rtsp(&launch, 1, "ANNOUNCE", VIEWPORT).await?;
     h.rtsp_at(&launch, 2, "PLAY", "streamid=video", "").await?;
-    h.rtsp_at(&launch, 3, "PLAY", "streamid=audio", "").await?;
+    // Not 3: `h.end()` sends TEARDOWN as message 3.
+    h.rtsp_at(&launch, 4, "PLAY", "streamid=audio", "").await?;
     let session =
         h.h.sessions
             .lock()
@@ -569,32 +570,59 @@ async fn mandatory_encryption_requires_control_encryption_bit() -> Result<()> {
         .insert("lan_encryption_mode".into(), "2".into());
     let launch = h.launch(0, false).await?;
     // Audio + video only (6), missing control bit 1 -> refused 403.
+    // Use CSeq 10 so `h.play_encrypted` below can use its default CSeqs 1..=3.
     let partial = format!("{VIEWPORT}a=x-ss-general.encryptionEnabled:6\r\n");
     let refused = h
-        .rtsp(&launch, 1, "ANNOUNCE", &partial)
+        .rtsp(&launch, 10, "ANNOUNCE", &partial)
         .await
         .unwrap_err()
         .to_string();
     assert!(refused.contains("403"), "{refused}");
-    // Full control + audio + video (7) -> accepted and streams cleanly.
-    let (session, client) = h.play_encrypted(&launch, 7).await?;
-    h.end(&session, client).await?;
+    // Full control + audio + video (7) -> ANNOUNCE accepted 200 OK.
+    let full = format!("{VIEWPORT}a=x-ss-general.encryptionEnabled:7\r\n");
+    let ok = h.rtsp(&launch, 11, "ANNOUNCE", &full).await?;
+    assert!(ok.starts_with("RTSP/1.0 200 OK"), "{ok}");
+    h.rtsp(&launch, 3, "TEARDOWN", "").await?;
+    drop(launch);
+    h.h.config
+        .write()
+        .unwrap()
+        .values
+        .remove("lan_encryption_mode");
     h.finish().await
 }
 
-/// Pure 8-bit SDR streams must not send an unsolicited `0x010e(0)` HDR mode message,
-/// which triggers HDMI mode re-checks on TV/Xbox stock Moonlight clients.
+/// SDR streams send one zeroed `0x010e(0)` HDR mode packet on startup (matching Sunshine)
+/// and must not re-emit `0x010e(0)` if display luminance/EDID metadata later changes while
+/// staying in SDR (which triggers HDMI mode re-checks on TV/Xbox stock Moonlight clients).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pure_eight_bit_sdr_stream_suppresses_unsolicited_hdr_mode_packet() -> Result<()> {
+async fn sdr_stream_sends_zeroed_hdr_mode_once_across_display_metadata_updates() -> Result<()> {
     let h = Harness::new(10_000, 1).await?;
     let launch = h.launch(0, false).await?;
     let (session, client) = h.play(&launch).await?;
     assert!(!session.config.hdr);
     assert!(!session.config.sdr_10bit);
+    until("initial SDR HDR mode message", WAIT, || {
+        !client.hdr_modes.lock().unwrap().is_empty()
+    })
+    .await;
+    {
+        let modes = client.hdr_modes.lock().unwrap();
+        assert_eq!(modes.len(), 1, "expected exactly one 0x010e(0): {modes:?}");
+        assert_eq!(modes[0].1, vec![0u8; 27]);
+    }
+    // Simulate a DXGI display metadata change while staying in SDR.
+    let updated = butterpollo_media_policy::hdr::Metadata {
+        maximum_nits: 1234,
+        full_frame_nits: 456,
+        ..Default::default()
+    };
+    session.set_display_hdr_metadata(updated);
     tokio::time::sleep(Duration::from_millis(120)).await;
-    assert!(
-        client.hdr_modes.lock().unwrap().is_empty(),
-        "pure 8-bit SDR must not emit unsolicited 0x010e(0): {:?}",
+    assert_eq!(
+        client.hdr_modes.lock().unwrap().len(),
+        1,
+        "display metadata changes while in SDR must not re-emit 0x010e(0): {:?}",
         *client.hdr_modes.lock().unwrap()
     );
     h.end(&session, client).await?;

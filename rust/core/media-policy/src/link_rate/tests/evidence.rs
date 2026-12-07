@@ -557,45 +557,33 @@ fn prerecorded_on_sent_reconciles_early_fec_status_and_detects_stale_block0_clea
     let now = rig.now();
     rig.lr.on_sent(frame, 120, 120 * 1392, now);
     // Block 0 arrives clean while remaining blocks are still sending.
-    rig.lr.on_fec_status(
-        crate::link_rate::FecStatus {
-            frame,
-            received_data: 40,
-            received_parity: 0,
-            total_data: 40,
-            total_parity: 8,
-            fec_percent: 20,
-            block: 0,
-            blocks: 3,
-        },
-        now,
-    );
+    let clean_block = |frame: u32| crate::link_rate::Status {
+        frame,
+        highest_received: 39,
+        next_contiguous: 40,
+        missing_before_highest: 0,
+        data: 40,
+        parity: 8,
+        received_data: 40,
+        received_parity: 0,
+        percentage: 20,
+        block: 0,
+        blocks: 3,
+    };
+    rig.lr.on_status(&clean_block(frame), now);
     // Reconciling on_sent preserves the already-recorded block status.
     rig.lr.on_sent(frame, 120, 120 * 1392, now);
 
     // 2. Stock moonlight-common-c RtpVideoQueue.c:644 stale-block-0 bug: client sends clean
     // block 0 for 3 frames then immediately sends 0x0301 RFI for each frame because block >=1
     // was unrecoverable. LinkRate must promote those to unrecoverable frames and cut.
-    for i in 0..3u32 {
+    for _ in 0..3u32 {
         let f = rig.frame;
         rig.frame = rig.frame.wrapping_add(1);
         let t = rig.now();
         rig.lr.on_sent(f, 120, 120 * 1392, t);
-        rig.lr.on_fec_status(
-            crate::link_rate::FecStatus {
-                frame: f,
-                received_data: 40,
-                received_parity: 0,
-                total_data: 40,
-                total_parity: 8,
-                fec_percent: 20,
-                block: 0,
-                blocks: 3,
-            },
-            t,
-        );
+        rig.lr.on_status(&clean_block(f), t);
         rig.lr.on_invalidation(u64::from(f), u64::from(f), true, t);
-        let _ = i;
         rig.clean(120);
     }
     rig.clean(300);
@@ -615,9 +603,10 @@ fn uncovered_rfi_with_elevated_rtt_triggers_cut_even_when_fec_status_was_seen() 
     };
     let mut rig = Rig::with(LinkRate::new(true, &announced, 0, 20), 40_000);
     rig.clean(1_000);
-    // Elevate RTT so the network queue is visibly stressed, then send 3 RFIs for real sent
-    // frames that never received a 0x5502 status report (dropped entirely in transit).
+    // Elevate RTT so the network queue is visibly stressed, let tick() observe it, then send
+    // 3 RFIs for real sent frames that never received a 0x5502 status report.
     rig.rtt = Duration::from_millis(80);
+    rig.clean(100);
     for _ in 0..3 {
         let f = rig.frame;
         rig.frame = rig.frame.wrapping_add(1);

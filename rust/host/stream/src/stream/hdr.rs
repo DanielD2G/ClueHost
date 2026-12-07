@@ -62,9 +62,12 @@ impl Media {
         display: butterpollo_media_policy::hdr::Metadata,
     ) -> butterpollo_media_policy::hdr::Metadata {
         let hdr = s.hdr_active();
-        let previous = s.hdr_metadata.read().unwrap().map(|m| m.wire(hdr));
+        let wire = |m: butterpollo_media_policy::hdr::Metadata| {
+            if hdr { m.wire(true) } else { [0; 27] }
+        };
+        let previous = s.hdr_metadata.read().unwrap().map(wire);
         let metadata = s.set_display_hdr_metadata(display);
-        if previous != Some(metadata.wire(hdr)) {
+        if previous != Some(wire(metadata)) {
             let _ = self.control_wake.send(&[1]);
         }
         metadata

@@ -138,6 +138,9 @@ impl<P, A> Session<P, A> {
     pub fn set_remote_unknown_link(&self, remote: bool) {
         self.remote_unknown_link.store(remote, Ordering::Release);
     }
+    pub fn remote_unknown_link(&self) -> bool {
+        self.remote_unknown_link.load(Ordering::Acquire)
+    }
     pub(super) fn wireless_unknown_link(&self) -> bool {
         (self.config.client_wireless || self.remote_unknown_link.load(Ordering::Acquire))
             && self.client_link_mbps() == 0

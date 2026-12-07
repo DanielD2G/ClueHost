@@ -574,15 +574,18 @@ fn switch_profiles_advertise_controller_motion_capability_bit_for_stock_moonligh
     }
     let off = butterpollo_config::config::Config::parse("gamepad=disabled\n").unwrap();
     assert_eq!(capabilities(&off) & 2, 0);
+    let ctrl_off = butterpollo_config::config::Config::parse("controller=false\n").unwrap();
+    assert_eq!(capabilities(&ctrl_off) & 2, 0);
 }
 
 #[test]
 fn legacy_numlock_sets_extended_key_flag_for_stock_clients() {
     let mut injector = recording();
     injector.apply(&key(0x90, true)).unwrap();
-    let sent = calls();
+    let sent = CALLS.with_borrow_mut(std::mem::take);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].len(), 1);
+    // SAFETY: `sent[0][0]` is a keyboard INPUT recorded by `Injector::apply(&Event::Keyboard)`.
     let flags = unsafe { sent[0][0].Anonymous.ki.dwFlags };
     assert!(
         flags.contains(KEYEVENTF_EXTENDEDKEY),
@@ -598,22 +601,27 @@ fn right_click_hold_during_left_release_window_stays_pressed_until_released() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut injector = recording();
-    injector.left_release = Some(Instant::now() + Duration::from_millis(10));
-    injector.buttons.insert(1);
+    injector.absolute = true;
+    injector.policy.left_release_delay = Duration::from_secs(60);
+    // Press and release Left in absolute mode to enter the deferred left_release window.
+    injector.apply(&click(1, true)).unwrap();
+    injector.apply(&click(1, false)).unwrap();
+    assert!(injector.left_release.is_some());
     calls();
 
-    // Right press during left_release window flushes LEFTUP then emits RIGHTDOWN (no premature RIGHTUP).
+    // Right press during left_release window emits RIGHTDOWN (no premature RIGHTUP) and keeps
+    // left_release pending so touch long-press never opens a link before the context menu.
     injector.apply(&click(3, true)).unwrap();
     let pressed = calls();
-    assert_eq!(
-        pressed,
-        [described(&[
-            Injector::button(1, false),
-            Injector::button(3, true)
-        ])]
-    );
+    assert_eq!(pressed, [described(&[Injector::button(3, true)])]);
     assert!(injector.buttons.contains(&3));
-    assert!(injector.left_release.is_none());
+    assert!(injector.left_release.is_some());
+
+    // Expiring left_release emits LEFTUP cleanly while button 3 remains held.
+    *injector.left_release.as_mut().unwrap() = Instant::now();
+    injector.due().unwrap();
+    assert_eq!(calls(), [described(&[Injector::button(1, false)])]);
+    assert!(injector.buttons.contains(&3));
 
     // Actual right release emits RIGHTUP later.
     injector.apply(&click(3, false)).unwrap();
@@ -627,11 +635,12 @@ fn unicode_text_surrogate_pairs_emit_both_downs_before_both_ups() {
     let mut injector = recording();
     calls();
     injector.apply(&Event::Text("😀".into())).unwrap();
-    let sent = calls();
+    let sent = CALLS.with_borrow_mut(std::mem::take);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].len(), 4);
     let expected: Vec<u16> = "😀".encode_utf16().collect();
     assert_eq!(expected.len(), 2);
+    // SAFETY: `Event::Text` emits exclusively keyboard INPUT structs.
     let items: Vec<(u16, bool)> = sent[0]
         .iter()
         .map(|i| unsafe {

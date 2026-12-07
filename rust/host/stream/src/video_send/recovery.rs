@@ -398,7 +398,7 @@ pub(crate) fn apply_recovery_pace(
             safe,
             configured_kbps,
             network_pacing::route_is_wireless(route.wireless, session.config.client_wireless)
-                || session.automatic_pacing_enabled(),
+                || session.remote_unknown_link(),
         )
     } else {
         bps
@@ -461,9 +461,10 @@ pub(crate) fn pacing_reason(session: &Session, config: &Config) -> &'static str 
         session.keyframe_loss_reason().unwrap_or_else(|| {
             if config.manual_pacing_kbps().is_some() {
                 "configured pacing limit"
-            } else if config
-                .adaptive_packet_pacing(session.config.codec, session.config.client_wireless)
-            {
+            } else if config.adaptive_packet_pacing(
+                session.config.codec,
+                session.config.client_wireless || session.remote_unknown_link(),
+            ) {
                 "adaptive packet pacing"
             } else {
                 "route pacing"

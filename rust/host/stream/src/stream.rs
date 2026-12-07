@@ -325,8 +325,7 @@ fn ping_session(
 ) -> Option<PingTarget> {
     let ip = peer.ip().to_canonical();
     let from_ip = |s: &&Arc<Session>| s.client_ip() == ip;
-    let active_count = sessions.active.values().filter(from_ip).count();
-    let only_one_active = active_count == 1;
+    let only_one_active = sessions.active.values().filter(from_ip).count() == 1;
     if let Some(s) = sessions.active.values().filter(from_ip).find(|s| {
         if ping.len() >= 16 && crypto::equal(&ping[..16], s.launch.ping.as_bytes()) {
             return true;
@@ -343,19 +342,16 @@ fn ping_session(
         return Some(PingTarget::Active(s.clone(), s.roams()));
     }
     // Stock moonlight-common-c sends audio ping #1 immediately after RTSP `SETUP audio`
-    // before `PLAY` promotes the pending launch to active. Capture its peer here so
-    // audio starts immediately instead of waiting ~500 ms for ping #2.
-    let pending_from_ip = |l: &&crate::state::Launch| l.peer.to_canonical() == ip;
-    let only_one_pending =
-        active_count == 0 && sessions.pending.values().filter(pending_from_ip).count() == 1;
+    // before `PLAY` promotes the pending launch to active. Capture its peer using the
+    // per-launch 16-byte `X-SS-Ping-Payload` only (never bare `"PING"`, which would break
+    // CGNAT isolation before `moonlight_features` is known).
+    if ping.len() < 16 {
+        return None;
+    }
     let pending = sessions
         .pending
         .values()
-        .filter(pending_from_ip)
-        .find(|l| {
-            (ping.len() >= 16 && crypto::equal(&ping[..16], l.ping.as_bytes()))
-                || (ping == b"PING" && only_one_pending)
-        })?;
+        .find(|l| l.peer.to_canonical() == ip && crypto::equal(&ping[..16], l.ping.as_bytes()))?;
     Some(PingTarget::Pending {
         id: pending.id.clone(),
         client_name: pending.client.name.clone(),
@@ -394,14 +390,8 @@ fn take_media_ping(
         PingTarget::Active(s, roams) if still_current(&sessions, &s, roams) => {
             Some(PingTarget::Active(s, roams))
         }
-        PingTarget::Pending { id, client_name } => {
-            if let Some(active) = sessions.active.get(&id) {
-                Some(PingTarget::Active(active.clone(), active.roams()))
-            } else if sessions.pending.contains_key(&id) {
-                Some(PingTarget::Pending { id, client_name })
-            } else {
-                None
-            }
+        PingTarget::Pending { id, client_name } if sessions.pending.contains_key(&id) => {
+            Some(PingTarget::Pending { id, client_name })
         }
         _ => ping_session(&sessions, &m.peers, ping, peer, is_audio).inspect(|_| {
             socket.answer_from(peer, local);
@@ -437,12 +427,12 @@ fn take_media_ping(
             }
             live
         });
-        (peers.insert(&launch_id, is_audio, peer), stale)
+        let previous = peers.insert(&launch_id, is_audio, peer);
+        stale.retain(|&(_, addr)| addr != peer && !peers.contains(addr));
+        (previous, stale)
     };
     for (audio, stale) in stale_peers {
-        if stale != peer {
-            if audio { &m.audio } else { &m.video }.forget(stale);
-        }
+        if audio { &m.audio } else { &m.video }.forget(stale);
     }
     if previous == Some(peer) {
         return None;
@@ -556,6 +546,10 @@ impl ControlSeqMemory {
 /// and what the link-rate controller learned about the old path no longer holds.
 fn restart_on_new_path(s: &Session, c: &Config) {
     s.new_network_path();
+    let remote_unknown = !crate::network::local_network(s.client_ip()) && s.client_link_mbps() == 0;
+    s.set_remote_unknown_link(remote_unknown);
+    let wireless = s.config.client_wireless || remote_unknown;
+    s.configure_automatic_pacing(c.adaptive_packet_pacing(s.config.codec, wireless));
     s.request_host_keyframe();
     let mut stream = s.config.clone();
     s.requested_mode()

@@ -159,12 +159,24 @@ pub(super) fn encode_frame(
             // A decoder that cannot follow the long-term reference stays frozen, and
             // older Moonlight clients do not ask again: schedule a confirming IDR a second
             // later, cancelled early if a `0x0350` LTR ACK confirms decode past the repair.
-            let repair_frame = s.stats.video_frame.load(Ordering::Acquire);
-            confirm_keyframe.get_or_insert((Instant::now() + RFI_CONFIRM_KEYFRAME, repair_frame));
+            // Account for queued encode + send pipeline frames ahead of this repair frame.
+            let repair_frame = s
+                .stats
+                .video_frame
+                .load(Ordering::Acquire)
+                .saturating_add(encoding as u64)
+                .saturating_add(sending as u64)
+                .max(1);
+            let next_deadline = Instant::now() + RFI_CONFIRM_KEYFRAME;
+            *confirm_keyframe = Some(match *confirm_keyframe {
+                Some((_, prev)) => (next_deadline, prev.max(repair_frame)),
+                None => (next_deadline, repair_frame),
+            });
         }
     }
     if let Some((at, repair_frame)) = *confirm_keyframe {
-        if s.ltr_acks.lock().unwrap().newest() >= repair_frame {
+        let newest = s.ltr_acks.lock().unwrap().newest();
+        if newest > 0 && newest >= repair_frame {
             *confirm_keyframe = None;
         } else if Instant::now() >= at {
             s.request_confirming_keyframe();

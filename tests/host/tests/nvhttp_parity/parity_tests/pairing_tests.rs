@@ -508,28 +508,29 @@ async fn http_pair_checks_pairchallenge_auth_and_signals_already_in_progress() {
     assert_eq!(field(&unauth, "paired"), "0");
 
     // Paired peer over HTTPS mTLS receives paired=1.
-    f.client(0);
+    f.client(1 << 24);
     let authed = document(request(&f, true, "GET", "/pair?phrase=pairchallenge").await).await;
     assert_eq!(authed.attributes["status_code"], "200");
     assert_eq!(field(&authed, "paired"), "1");
 
-    // Concurrent pairing from a different certificate returns HTTP 200 <paired>1</paired>
-    // without <plaincert>, which stock Moonlight and Nightjar detect as ALREADY_IN_PROGRESS.
+    // Concurrent pairing from a different certificate sharing Moonlight's `uniqueid` returns
+    // HTTP 200 <paired>1</paired> without <plaincert>, which stock Moonlight and Nightjar
+    // detect as ALREADY_IN_PROGRESS.
     let peer = "127.0.0.1".parse().unwrap();
     let other_cert = crypto::Identity::generate().unwrap();
-    let active_id = pairing_id("first", peer);
+    let active_id = pairing_id("0123456789ABCDEF", peer);
     let pairing = butterpollo_crypto::pairing::Pairing::new(
-        active_id.clone(),
+        active_id,
         "First".into(),
         other_cert.certificate.clone(),
         &[1; 16],
         "1234",
     )
     .unwrap();
-    f.host.pairings.lock().unwrap().insert(active_id, pairing);
+    f.host.pairings.lock().unwrap().insert(pairing).unwrap();
     let cert_hex = hex::encode(f.host.identity.certificate.as_bytes());
     let path = format!(
-        "/pair?uniqueid=second&devicename=Second&phrase=getservercert&salt={}&clientcert={cert_hex}",
+        "/pair?uniqueid=0123456789ABCDEF&devicename=Second&phrase=getservercert&salt={}&clientcert={cert_hex}",
         hex::encode([2u8; 16])
     );
     let busy = document(request(&f, false, "GET", &path).await).await;

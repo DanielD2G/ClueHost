@@ -409,7 +409,7 @@ impl HostAdaptiveFec {
 
     pub fn new(base: usize, max: usize) -> Self {
         let base = base.min(100);
-        let max = max.clamp(base, 50);
+        let max = max.min(100).max(base);
         Self {
             base,
             max,

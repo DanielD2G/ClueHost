@@ -365,16 +365,16 @@ fn host_adaptive_fec_stays_at_base_when_clean_boosts_on_bursts_and_decays_back()
     );
     assert_eq!(fec.percent(), 50);
 
-    // Decay requires both 15 s clean AND >= 300 packets sent.
+    // Decay requires both 15 s clean AND >= 300 packets sent; an idle period resets the window.
     assert_eq!(fec.tick(start + Duration::from_secs(62), 3_000), None);
     assert_eq!(fec.percent(), 50);
     assert_eq!(
-        fec.tick(start + Duration::from_secs(62), 3_250),
+        fec.tick(start + Duration::from_secs(77), 3_350),
         Some((50, 45))
     );
     // Repeated clean intervals step down by 5% all the way back to base.
-    let mut now = start + Duration::from_secs(62);
-    let mut sent = 3_250u64;
+    let mut now = start + Duration::from_secs(77);
+    let mut sent = 3_350u64;
     for expected in [40, 35, 30, 25, 20] {
         now += Duration::from_secs(15);
         sent += 300;
@@ -382,4 +382,15 @@ fn host_adaptive_fec_stays_at_base_when_clean_boosts_on_bursts_and_decays_back()
     }
     assert!(!fec.boosted());
     assert_eq!(fec.tick(now + Duration::from_secs(30), sent + 1_000), None);
+
+    // Configured base > max (e.g. fec_percentage=60 with 50% adaptive ceiling) must never panic.
+    let mut high_base = HostAdaptiveFec::new(60, 50);
+    assert_eq!(high_base.percent(), 60);
+    assert!(!high_base.boosted());
+    assert_eq!(high_base.on_unrecoverable(start, 100), None);
+    assert_eq!(
+        high_base.on_unrecoverable(start + Duration::from_secs(1), 200),
+        None
+    );
+    assert_eq!(high_base.percent(), 60);
 }

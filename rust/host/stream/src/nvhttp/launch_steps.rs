@@ -498,8 +498,11 @@ pub(crate) fn parse_launch_mode_rate(
 ) -> Result<butterpollo_media_policy::framegen::Rate> {
     use butterpollo_media_policy::framegen::Rate;
     let trimmed = raw.trim();
+    if trimmed == "0" {
+        return Ok(Rate(60_000));
+    }
     if let Some((whole, frac)) = trimmed.split_once('.') {
-        if !whole.is_empty()
+        let rate = if !whole.is_empty()
             && whole.bytes().all(|c| c.is_ascii_digit())
             && !frac.is_empty()
             && frac.bytes().all(|c| c.is_ascii_digit())
@@ -507,20 +510,24 @@ pub(crate) fn parse_launch_mode_rate(
         {
             let value: f64 = trimmed.parse()?;
             let millihz = (value * 1000.0).round();
-            if !millihz.is_finite() || !(0.0..=1_000_000.0).contains(&millihz) {
-                bail!("frame limit is outside 0–1000 FPS");
+            if !millihz.is_finite() || !(1_000.0..=1_000_000.0).contains(&millihz) {
+                bail!("frame limit is outside 1–1000 FPS");
             }
-            let rate = millihz as u32;
-            return Ok(if rate == 0 { Rate(60_000) } else { Rate(rate) });
+            Rate(millihz as u32)
+        } else {
+            Rate::parse(trimmed)?
+        };
+        if rate.0 < 1_000 {
+            bail!("frame limit is outside 1–1000 FPS");
         }
-        let rate = Rate::parse(trimmed)?;
-        return Ok(if rate.0 == 0 { Rate(60_000) } else { rate });
+        return Ok(rate);
     }
     let parsed: u32 = trimmed.parse()?;
-    if parsed == 0 {
-        return Ok(Rate(60_000));
+    let rate = Rate::from_client(parsed);
+    if rate.0 < 1_000 {
+        bail!("frame limit is outside 1–1000 FPS");
     }
-    Ok(Rate::from_client(parsed))
+    Ok(rate)
 }
 
 pub(super) fn prepare_launch_display(
@@ -877,12 +884,14 @@ mod launch_mode_rate_tests {
 
     #[test]
     fn parses_zero_and_high_precision_stock_moonlight_mode_rates() {
-        assert_eq!(parse_launch_mode_rate("0").unwrap(), Rate::from_fps(60));
-        assert_eq!(parse_launch_mode_rate("60").unwrap(), Rate::from_fps(60));
+        assert_eq!(parse_launch_mode_rate("0").unwrap(), Rate(60_000));
+        assert_eq!(parse_launch_mode_rate("60").unwrap(), Rate(60_000));
         assert_eq!(parse_launch_mode_rate("59.94").unwrap(), Rate(59_940));
         assert_eq!(parse_launch_mode_rate("59.940000").unwrap(), Rate(59_940));
         assert_eq!(parse_launch_mode_rate("119.8801").unwrap(), Rate(119_880));
         assert!(parse_launch_mode_rate("-1").is_err());
+        assert!(parse_launch_mode_rate("0.0001").is_err());
+        assert!(parse_launch_mode_rate("0.5").is_err());
         assert!(parse_launch_mode_rate("abc").is_err());
     }
 }

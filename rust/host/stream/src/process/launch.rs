@@ -243,11 +243,7 @@ pub(super) fn launch_with_environment(
         environment.insert(name.into(), value);
     }
     if let Some(rate) = mode.get(2) {
-        let rate = if rate.contains('.') {
-            butterpollo_media_policy::framegen::Rate::parse(rate)?
-        } else {
-            butterpollo_media_policy::framegen::Rate::from_client(rate.parse()?)
-        };
+        let rate = crate::nvhttp::launch_steps::parse_launch_mode_rate(rate)?;
         environment.insert("SUNSHINE_CLIENT_FPS".into(), rate.to_string());
     }
     for (key, value) in args {

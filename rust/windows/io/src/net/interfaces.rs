@@ -477,30 +477,37 @@ pub fn routed_link(peer: SocketAddr) -> Link {
                 && !link.wireless
                 && matches!(row.Type, IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL)
             {
-                let probe = if peer.is_ipv6() {
-                    SocketAddr::from(([0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111], 80))
+                let v4_probe = SocketAddr::from(([1, 1, 1, 1], 80));
+                let probes: &[SocketAddr] = if peer.is_ipv6() {
+                    &[
+                        SocketAddr::from(([0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111], 80)),
+                        v4_probe,
+                    ]
                 } else {
-                    SocketAddr::from(([1, 1, 1, 1], 80))
+                    &[v4_probe]
                 };
-                let probe_addr = socket2::SockAddr::from(probe);
-                let mut uplink_index = 0;
-                if GetBestInterfaceEx(probe_addr.as_ptr().cast(), &mut uplink_index) == 0
-                    && uplink_index != index
-                {
-                    let mut uplink = MIB_IF_ROW2 {
-                        InterfaceIndex: uplink_index,
-                        ..Default::default()
-                    };
-                    if GetIfEntry2Ex(MibIfEntryNormalWithoutStatistics, &mut uplink).0 == 0
-                        && uplink.OperStatus == IfOperStatusUp
+                for &probe in probes {
+                    let probe_addr = socket2::SockAddr::from(probe);
+                    let mut uplink_index = 0;
+                    if GetBestInterfaceEx(probe_addr.as_ptr().cast(), &mut uplink_index) == 0
+                        && uplink_index != index
                     {
-                        let uplink_link = interface_link(&uplink);
-                        if uplink_link.wireless {
-                            return Link {
-                                interface,
-                                bps: 0,
-                                wireless: true,
-                            };
+                        let mut uplink = MIB_IF_ROW2 {
+                            InterfaceIndex: uplink_index,
+                            ..Default::default()
+                        };
+                        if GetIfEntry2Ex(MibIfEntryNormalWithoutStatistics, &mut uplink).0 == 0
+                            && uplink.OperStatus == IfOperStatusUp
+                        {
+                            let uplink_link = interface_link(&uplink);
+                            if uplink_link.wireless {
+                                return Link {
+                                    interface,
+                                    bps: 0,
+                                    wireless: true,
+                                };
+                            }
+                            break;
                         }
                     }
                 }

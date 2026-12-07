@@ -723,7 +723,8 @@ fn wired_fec_status_client_remembers_sustained_loss_and_probes_up_from_frame_one
 
 #[test]
 fn unmeasured_wan_stock_moonlight_starts_with_adaptive_pacing_from_frame_one() {
-    use butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE;
+    use butterpollo_media_policy::{packet::VideoPacketizer, rtsp::FEC_STATUS_FEATURE};
+    use butterpollo_win_io::net::Link;
 
     let f = Fixture::new();
     let mut launch = f.launch(f.client(0x071f1f00), Role::Stream);
@@ -742,5 +743,25 @@ fn unmeasured_wan_stock_moonlight_starts_with_adaptive_pacing_from_frame_one() {
     let keyframe_loss = crate::video_send::recovery::configure(&wan_stock, &config);
     assert!(!keyframe_loss);
     assert!(wan_stock.automatic_pacing_enabled());
-    assert!(wan_stock.wireless_unknown_link());
+    let packetizer = VideoPacketizer {
+        sequence: 0,
+        iv_counter: 0,
+        frame: 1,
+        packet_size: 1392,
+        fec_percent: 20,
+        min_fec: 2,
+        key: Some([0; 16]),
+    };
+    let period = Duration::from_secs_f64(1. / 60.);
+    let peer: std::net::SocketAddr = "198.51.100.25:12345".parse().unwrap();
+    let route = Link {
+        bps: 1_000_000_000,
+        wireless: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::video_send::recovery::pace(&wan_stock, &config, &packetizer, period, peer, route)
+            .bps,
+        80_000_000
+    );
 }

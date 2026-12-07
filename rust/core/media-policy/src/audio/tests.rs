@@ -649,22 +649,23 @@ fn surround_71_normal_couples_back_and_side_pairs_and_matches_stock_moonlight_ro
         (streams, coupled, mapping)
     };
 
-    // Stock DESCRIBE normal-quality lines after GFE rotation must match OpusLayout::select.
-    let sdp = crate::rtsp::describe(false, true, false, false, false);
-    let text = std::str::from_utf8(&sdp).unwrap();
-    let params: Vec<&str> = text
+    // Stock DESCRIBE emits 6 surround-params lines:
+    // [0] 2.0 normal, [1] 5.1 normal, [2] 7.1 normal, [3] 2.0 HQ, [4] 5.1 HQ, [5] 7.1 HQ.
+    let sdp = crate::rtsp::describe(3, 7, 1, true, true, false, false, false);
+    let params: Vec<&str> = sdp
         .lines()
         .filter_map(|l| l.strip_prefix("a=fmtp:97 surround-params="))
         .collect();
+    assert_eq!(params.len(), 6);
     assert_eq!(
-        rotate_moonlight(params[0]),
+        rotate_moonlight(params[1]),
         (layout_51.streams, layout_51.coupled, layout_51.mapping)
     );
     assert_eq!(
         rotate_moonlight(params[2]),
         (layout_71.streams, layout_71.coupled, layout_71.mapping)
     );
-    assert_eq!(params[3], "88001672345");
+    assert_eq!(params[5], "88001672345");
 
     // Custom surroundParams: gfe_wire_surround_params is the exact inverse of Moonlight's rotation.
     for custom in ["642014523", "85301672345", "85301456723"] {
@@ -682,7 +683,9 @@ fn surround_71_normal_couples_back_and_side_pairs_and_matches_stock_moonlight_ro
 fn resampler_bound_applies_two_ms_linear_fade_in_at_trim_boundary() {
     let mut r = Resampler::new(48_000, 2).unwrap();
     // Push 60 ms of constant DC 1.0, then trim to 20 ms when over 40 ms.
-    r.push(&vec![1.0f32; 48 * 60 * 2]);
+    for _ in 0..48 * 60 {
+        r.push(&[1.0, 1.0]);
+    }
     let dropped = r.bound(40, 20);
     assert_eq!(dropped, 48 * 40);
     let out = r.read(48 * 20).unwrap();
