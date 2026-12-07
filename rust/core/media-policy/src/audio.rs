@@ -20,8 +20,10 @@ impl OpusLayout {
             (2, true) => (1, 1, vec![0, 1], 512000),
             (6, false) => (4, 2, vec![0, 1, 4, 5, 2, 3], 256000),
             (6, true) => (6, 0, vec![0, 1, 4, 5, 2, 3], 1536000),
-            (8, false) => (5, 3, vec![0, 1, 4, 5, 6, 7, 2, 3], 450000),
-            (8, true) => (8, 0, vec![0, 1, 4, 5, 6, 7, 2, 3], 2048000),
+            // 7.1 Moonlight/Windows order is [FL, FR, C, LFE, BL, BR, SL, SR]: couple
+            // (FL, FR)=(0,1), (BL, BR)=(2,3), (SL, SR)=(4,5) and keep C=6, LFE=7 mono.
+            (8, false) => (5, 3, vec![0, 1, 6, 7, 2, 3, 4, 5], 450000),
+            (8, true) => (8, 0, vec![0, 1, 6, 7, 2, 3, 4, 5], 2048000),
             // 7.1.4, as the host's DESCRIBE offers it (`audio_ext::LAYOUT_714*`).
             (12, quality) => {
                 let (layout, bitrate) = if quality {
@@ -79,6 +81,23 @@ impl OpusLayout {
     pub fn valid_custom(text: &str) -> bool {
         matches!(text.as_bytes().first(), Some(b'6' | b'8'))
             && Self::parse_custom(usize::from(text.as_bytes()[0] - b'0'), text).is_some()
+    }
+    /// Converts a Moonlight-order `surroundParams` string (`FL FR C LFE RL RR [SL SR]`) into the
+    /// legacy GFE wire order (`FL FR C RL RR [SL SR] LFE`) expected on the first (normal-quality)
+    /// `a=fmtp:97 surround-params=` line, which both stock `moonlight-common-c` and Nightjar rotate
+    /// back into Moonlight order.
+    pub fn gfe_wire_surround_params(text: &str) -> String {
+        let b = text.as_bytes();
+        if !Self::valid_custom(text) {
+            return text.to_owned();
+        }
+        let mut wire = b.to_vec();
+        let n = wire.len();
+        // Mapping starts at index 3; index 6 is LFE (`mapping[3]`). Move it to the end.
+        let lfe = wire[6];
+        wire.copy_within(7..n, 6);
+        wire[n - 1] = lfe;
+        String::from_utf8(wire).expect("valid_custom ensures ASCII digits")
     }
 }
 
@@ -234,6 +253,17 @@ impl Resampler {
         }
         let excess = queued - frames(target_ms).min(queued);
         self.queue.drain(..excess * self.channels);
+        // Apply a brief 2 ms fade-in at the trim boundary to avoid an audible click/pop
+        // when discarding buffered audio after a late tick or clock drift.
+        let remaining = self.queue.len() / self.channels;
+        let fade_frames = ((self.rate as usize) / 500).min(remaining / 2);
+        for frame in 0..fade_frames {
+            let gain = frame as f32 / fade_frames as f32;
+            let base = frame * self.channels;
+            for ch in 0..self.channels {
+                self.queue[base + ch] *= gain;
+            }
+        }
         self.tail.clear();
         self.phase = 0.;
         excess

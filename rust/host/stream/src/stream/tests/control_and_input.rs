@@ -171,7 +171,10 @@ fn a_media_ping_finds_its_session_and_sees_a_teardown_or_roam_that_came_meanwhil
         super::super::ping_session(&sessions.lock().unwrap(), &peers, ping, peer, false)
     };
     // Its own ping payload, from its client's IP.
-    let (found, roams) = find(b"0123456789abcdef", peer).unwrap();
+    let super::super::PingTarget::Active(found, roams) = find(b"0123456789abcdef", peer).unwrap()
+    else {
+        panic!("expected active ping target");
+    };
     assert!(Arc::ptr_eq(&found, &s));
     assert_eq!(roams, 0);
     assert!(find(b"0123456789abcdeX", peer).is_none());
@@ -192,7 +195,13 @@ fn a_media_ping_finds_its_session_and_sees_a_teardown_or_roam_that_came_meanwhil
     assert!(!current(roams));
     assert!(find(b"PING", peer).is_none());
     peers.lock().unwrap().insert(&s.launch.id, false, peer);
-    assert_eq!(find(b"PING", peer).map(|(_, roams)| roams), Some(1));
+    assert_eq!(
+        find(b"PING", peer).map(|t| match t {
+            super::super::PingTarget::Active(_, roams) => roams,
+            super::super::PingTarget::Pending { .. } => panic!("expected active ping target"),
+        }),
+        Some(1)
+    );
     assert!(current(1));
     let other_port: SocketAddr = "127.0.0.1:50001".parse().unwrap();
     assert!(peers.lock().unwrap().contains(peer));
@@ -577,7 +586,9 @@ fn session_ping_feature_rejects_bare_ping() {
     };
     // Even with a single session on this IP, bare "PING" is refused when session ping is negotiated.
     assert!(find(b"PING").is_none());
-    let (found, _) = find(b"fedcba9876543210").unwrap();
+    let super::super::PingTarget::Active(found, _) = find(b"fedcba9876543210").unwrap() else {
+        panic!("expected active ping target");
+    };
     assert!(Arc::ptr_eq(&found, &s));
     peers.lock().unwrap().insert(&s.launch.id, false, peer);
     s.roamed(peer.ip(), Instant::now());
@@ -662,4 +673,37 @@ fn control_loop_config_cache_skips_config_lock_on_unchanged_version() {
     *f.host.config.write().unwrap() = Config::parse("ping_timeout=22000\n").unwrap();
     assert!(cached.refresh_housekeeping(&f.host));
     assert_eq!(cached.ping_timeout, Duration::from_millis(22000));
+}
+
+#[test]
+fn early_audio_ping_while_launch_is_pending_records_peer_before_play() {
+    use crate::state::test_support::Fixture;
+
+    let f = Fixture::new();
+    let client = f.client(0);
+    let mut launch = f.launch(client, Role::Stream);
+    launch.ping = "abcdef0123456789".into();
+    let id = launch.id.clone();
+    let sessions = &f.host.sessions;
+    sessions.lock().unwrap().pending.insert(id.clone(), launch);
+
+    let peers = Mutex::new(Peers::default());
+    let peer: SocketAddr = "127.0.0.1:51234".parse().unwrap();
+    let found = super::super::ping_session(
+        &sessions.lock().unwrap(),
+        &peers,
+        b"abcdef0123456789",
+        peer,
+        true,
+    );
+    assert!(matches!(
+        found,
+        Some(super::super::PingTarget::Pending { id: ref found_id, .. }) if found_id == &id
+    ));
+    // Bare "PING" also resolves cleanly while exactly one launch is pending from that IP.
+    let bare = super::super::ping_session(&sessions.lock().unwrap(), &peers, b"PING", peer, true);
+    assert!(matches!(
+        bare,
+        Some(super::super::PingTarget::Pending { id: ref found_id, .. }) if found_id == &id
+    ));
 }

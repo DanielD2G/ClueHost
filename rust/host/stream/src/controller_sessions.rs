@@ -477,6 +477,49 @@ impl Drop for PreparedControllers {
     }
 }
 
+/// Builds an `rlControllers`-format specification from stock Moonlight's `gcmap` /
+/// `remoteControllersBitmap` (and optional `psmap`) launch query parameters so
+/// controllers reported as already attached can be pre-plugged before app startup.
+pub fn stock_bitmap_spec(args: &std::collections::HashMap<String, String>) -> Option<String> {
+    let parse_mask = |key: &str| {
+        args.get(key)
+            .and_then(|v| v.parse::<i64>().ok())
+            .map(|v| (v as u64 & 0xffff) as u16)
+    };
+    let mask = parse_mask("gcmap")
+        .filter(|&m| m != 0)
+        .or_else(|| parse_mask("remoteControllersBitmap"))
+        .unwrap_or(0);
+    if mask == 0 {
+        return None;
+    }
+    let ps_mask = parse_mask("psmap").unwrap_or(0) & mask;
+    let mut parts = Vec::new();
+    for slot in 0..16u8 {
+        if mask & (1 << slot) == 0 {
+            continue;
+        }
+        // `1` = Xbox (`LI_CTYPE_XBOX`), `2` = PlayStation (`LI_CTYPE_PS`).
+        let kind = if ps_mask & (1 << slot) != 0 { 2 } else { 1 };
+        parts.push(format!("{slot}:{kind}:0:0"));
+    }
+    (!parts.is_empty()).then(|| parts.join(","))
+}
+
+/// Best-effort controller pre-attachment for stock Moonlight `gcmap` / `remoteControllersBitmap`.
+/// Skipped in loopback test fixtures where no host virtual gamepad driver is installed.
+pub fn prepare_best_effort(
+    h: &Shared,
+    launch: &Launch,
+    value: &str,
+) -> Result<Option<PreparedControllers>> {
+    #[cfg(any(test, feature = "test-support"))]
+    if h.reconnect_fixture.is_some() {
+        return Ok(None);
+    }
+    prepare(h, launch, value)
+}
+
 pub fn prepare(h: &Shared, launch: &Launch, value: &str) -> Result<Option<PreparedControllers>> {
     let events = arrivals(value)?;
     if events.is_empty() {
@@ -914,6 +957,32 @@ mod tests {
         );
         drop(reused);
         f.host.controller_sessions.unplug_all();
+    }
+
+    #[test]
+    fn stock_bitmap_spec_maps_gcmap_remote_controllers_bitmap_and_psmap() {
+        let mut args = std::collections::HashMap::new();
+        assert_eq!(stock_bitmap_spec(&args), None);
+
+        args.insert("gcmap".into(), "0".into());
+        assert_eq!(stock_bitmap_spec(&args), None);
+
+        // Single Xbox controller via gcmap.
+        args.insert("gcmap".into(), "1".into());
+        let spec = stock_bitmap_spec(&args).unwrap();
+        let events = arrivals(&spec).unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0], Input::Arrival { id: 0, kind: 1, .. }));
+
+        // Fallback to remoteControllersBitmap when gcmap=0, with psmap bit 1 marking PlayStation.
+        args.insert("gcmap".into(), "0".into());
+        args.insert("remoteControllersBitmap".into(), "3".into());
+        args.insert("psmap".into(), "2".into());
+        let spec = stock_bitmap_spec(&args).unwrap();
+        let events = arrivals(&spec).unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(events[0], Input::Arrival { id: 0, kind: 1, .. }));
+        assert!(matches!(events[1], Input::Arrival { id: 1, kind: 2, .. }));
     }
 
     mod properties {

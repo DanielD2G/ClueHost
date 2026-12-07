@@ -622,3 +622,74 @@ fn resampler_supports_hires_96_and_176_4_khz_output_rates() {
     assert!(measure(1_000.0) > 0.9);
     assert!(measure(80_000.0) < 0.05);
 }
+
+#[test]
+fn surround_71_normal_couples_back_and_side_pairs_and_matches_stock_moonlight_rotation() {
+    let layout_51 = OpusLayout::select(6, false, None).unwrap();
+    let layout_71 = OpusLayout::select(8, false, None).unwrap();
+    let layout_71_hq = OpusLayout::select(8, true, None).unwrap();
+
+    // 7.1 normal must couple (FL, FR)=(0,1), (BL, BR)=(2,3), (SL, SR)=(4,5) and keep C=6, LFE=7 mono.
+    assert_eq!((layout_71.streams, layout_71.coupled), (5, 3));
+    assert_eq!(layout_71.mapping, vec![0, 1, 6, 7, 2, 3, 4, 5]);
+    assert_eq!((layout_71_hq.streams, layout_71_hq.coupled), (8, 0));
+    assert_eq!(layout_71_hq.mapping, vec![0, 1, 6, 7, 2, 3, 4, 5]);
+
+    // Simulate stock moonlight-common-c's normal-quality surround-params rotation
+    // (RtspConnection.c:786-799: shifts mapping[3..n-1] right by 1 and puts mapping[n-1] at [3]).
+    let rotate_moonlight = |wire: &str| -> (i32, i32, Vec<u8>) {
+        let b = wire.as_bytes();
+        let channels = usize::from(b[0] - b'0');
+        let streams = i32::from(b[1] - b'0');
+        let coupled = i32::from(b[2] - b'0');
+        let mut mapping: Vec<u8> = b[3..3 + channels].iter().map(|v| v - b'0').collect();
+        let lfe = mapping[channels - 1];
+        mapping.copy_within(3..channels - 1, 4);
+        mapping[3] = lfe;
+        (streams, coupled, mapping)
+    };
+
+    // Stock DESCRIBE normal-quality lines after GFE rotation must match OpusLayout::select.
+    let sdp = crate::rtsp::describe(false, true, false, false, false);
+    let text = std::str::from_utf8(&sdp).unwrap();
+    let params: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("a=fmtp:97 surround-params="))
+        .collect();
+    assert_eq!(
+        rotate_moonlight(params[0]),
+        (layout_51.streams, layout_51.coupled, layout_51.mapping)
+    );
+    assert_eq!(
+        rotate_moonlight(params[2]),
+        (layout_71.streams, layout_71.coupled, layout_71.mapping)
+    );
+    assert_eq!(params[3], "88001672345");
+
+    // Custom surroundParams: gfe_wire_surround_params is the exact inverse of Moonlight's rotation.
+    for custom in ["642014523", "85301672345", "85301456723"] {
+        let wire = OpusLayout::gfe_wire_surround_params(custom);
+        let (s, c, m) = rotate_moonlight(&wire);
+        let expected = OpusLayout::select(m.len(), false, Some(custom)).unwrap();
+        assert_eq!(
+            (s, c, m),
+            (expected.streams, expected.coupled, expected.mapping)
+        );
+    }
+}
+
+#[test]
+fn resampler_bound_applies_two_ms_linear_fade_in_at_trim_boundary() {
+    let mut r = Resampler::new(48_000, 2).unwrap();
+    // Push 60 ms of constant DC 1.0, then trim to 20 ms when over 40 ms.
+    r.push(&vec![1.0f32; 48 * 60 * 2]);
+    let dropped = r.bound(40, 20);
+    assert_eq!(dropped, 48 * 40);
+    let out = r.read(48 * 20).unwrap();
+    let fade = 48_000 / 500; // 96 frames (2 ms)
+    assert_eq!(out[0], 0.0);
+    assert_eq!(out[1], 0.0);
+    assert!((out[(fade / 2) * 2] - 0.5).abs() < 0.02);
+    assert_eq!(out[fade * 2], 1.0);
+    assert_eq!(out[fade * 2 + 1], 1.0);
+}

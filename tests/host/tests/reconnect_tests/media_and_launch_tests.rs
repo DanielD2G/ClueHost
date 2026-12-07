@@ -529,3 +529,74 @@ async fn a_stalled_rtsp_connection_is_closed_at_its_deadline() -> Result<()> {
     h.end(&session, client).await?;
     h.finish().await
 }
+
+/// Pre-GFE-3.22 stock Moonlight clients send separate `PLAY streamid=video` and
+/// `PLAY streamid=audio` requests; the follow-up audio PLAY must answer 200 OK
+/// idempotently without disturbing the active session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pre_gfe_322_two_step_play_video_then_audio_succeeds() -> Result<()> {
+    let h = Harness::new(10_000, 1).await?;
+    let launch = h.launch(0, false).await?;
+    h.rtsp(&launch, 1, "ANNOUNCE", VIEWPORT).await?;
+    h.rtsp_at(&launch, 2, "PLAY", "streamid=video", "").await?;
+    h.rtsp_at(&launch, 3, "PLAY", "streamid=audio", "").await?;
+    let session =
+        h.h.sessions
+            .lock()
+            .unwrap()
+            .active
+            .get(&launch.id)
+            .cloned()
+            .expect("session active after two-step PLAY");
+    let client = Client::new(h.ports, launch)?;
+    assert!(
+        established(&session, &client).await,
+        "session did not stream after two-step PLAY"
+    );
+    h.end(&session, client).await?;
+    h.finish().await
+}
+
+/// Mandatory encryption (`lan_encryption_mode=2`) must require control-stream encryption
+/// (`SS_ENC_CONTROL_V2`, bit 1) in addition to audio and video encryption (bits 2 and 4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mandatory_encryption_requires_control_encryption_bit() -> Result<()> {
+    let h = Harness::new(10_000, 1).await?;
+    h.h.config
+        .write()
+        .unwrap()
+        .values
+        .insert("lan_encryption_mode".into(), "2".into());
+    let launch = h.launch(0, false).await?;
+    // Audio + video only (6), missing control bit 1 -> refused 403.
+    let partial = format!("{VIEWPORT}a=x-ss-general.encryptionEnabled:6\r\n");
+    let refused = h
+        .rtsp(&launch, 1, "ANNOUNCE", &partial)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("403"), "{refused}");
+    // Full control + audio + video (7) -> accepted and streams cleanly.
+    let (session, client) = h.play_encrypted(&launch, 7).await?;
+    h.end(&session, client).await?;
+    h.finish().await
+}
+
+/// Pure 8-bit SDR streams must not send an unsolicited `0x010e(0)` HDR mode message,
+/// which triggers HDMI mode re-checks on TV/Xbox stock Moonlight clients.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pure_eight_bit_sdr_stream_suppresses_unsolicited_hdr_mode_packet() -> Result<()> {
+    let h = Harness::new(10_000, 1).await?;
+    let launch = h.launch(0, false).await?;
+    let (session, client) = h.play(&launch).await?;
+    assert!(!session.config.hdr);
+    assert!(!session.config.sdr_10bit);
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(
+        client.hdr_modes.lock().unwrap().is_empty(),
+        "pure 8-bit SDR must not emit unsolicited 0x010e(0): {:?}",
+        *client.hdr_modes.lock().unwrap()
+    );
+    h.end(&session, client).await?;
+    h.finish().await
+}

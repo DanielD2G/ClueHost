@@ -267,7 +267,7 @@ pub fn build_launch_session(
     )
 }
 /// `rlMicOnly=1` on /launch ([`butterpollo_session::mic::ONLY_OPTION`]).
-fn mic_only_requested(args: &Args) -> bool {
+pub(super) fn mic_only_requested(args: &Args) -> bool {
     args.get(butterpollo_session::mic::ONLY_OPTION)
         .is_some_and(|v| v == "1")
 }
@@ -309,15 +309,7 @@ pub fn build_launch(
         requested_rate: args
             .get("mode")
             .and_then(|mode| mode.rsplit('x').next())
-            .and_then(|rate| {
-                if rate.contains('.') {
-                    butterpollo_media_policy::framegen::Rate::parse(rate).ok()
-                } else {
-                    rate.parse()
-                        .ok()
-                        .map(butterpollo_media_policy::framegen::Rate::from_client)
-                }
-            })
+            .and_then(|rate| parse_launch_mode_rate(rate).ok())
             .map_or(0, |rate| rate.0),
         audio_preparation: Default::default(),
         // A guest's id and PC-owned guest room options are the host's to set, never the client's.
@@ -497,6 +489,40 @@ pub fn validate_background_launch(h: &Shared, launch: &Launch) -> Result<bool> {
     }
     Ok(background)
 }
+/// Parses the FPS field of Moonlight's `/launch?mode=WxHxFPS`:
+/// - `0` (legacy Moonlight GFE >60 FPS SOPS workaround) defaults to 60 Hz;
+/// - decimal strings with >3 fractional digits (e.g. `59.940000`) are rounded to 3 decimals;
+/// - integer values follow [`Rate::from_client`] (Hz below 1000, millihertz at/above 1000).
+pub(crate) fn parse_launch_mode_rate(
+    raw: &str,
+) -> Result<butterpollo_media_policy::framegen::Rate> {
+    use butterpollo_media_policy::framegen::Rate;
+    let trimmed = raw.trim();
+    if let Some((whole, frac)) = trimmed.split_once('.') {
+        if !whole.is_empty()
+            && whole.bytes().all(|c| c.is_ascii_digit())
+            && !frac.is_empty()
+            && frac.bytes().all(|c| c.is_ascii_digit())
+            && frac.len() > 3
+        {
+            let value: f64 = trimmed.parse()?;
+            let millihz = (value * 1000.0).round();
+            if !millihz.is_finite() || !(0.0..=1_000_000.0).contains(&millihz) {
+                bail!("frame limit is outside 0–1000 FPS");
+            }
+            let rate = millihz as u32;
+            return Ok(if rate == 0 { Rate(60_000) } else { Rate(rate) });
+        }
+        let rate = Rate::parse(trimmed)?;
+        return Ok(if rate.0 == 0 { Rate(60_000) } else { rate });
+    }
+    let parsed: u32 = trimmed.parse()?;
+    if parsed == 0 {
+        return Ok(Rate(60_000));
+    }
+    Ok(Rate::from_client(parsed))
+}
+
 pub(super) fn prepare_launch_display(
     h: &Shared,
     args: &Args,
@@ -514,11 +540,7 @@ pub(super) fn prepare_launch_display(
     if dimensions.len() != 3 {
         bail!("launch mode must be WIDTHxHEIGHTxFPS");
     }
-    let rate = if dimensions[2].contains('.') {
-        butterpollo_media_policy::framegen::Rate::parse(dimensions[2])?
-    } else {
-        butterpollo_media_policy::framegen::Rate::from_client(dimensions[2].parse()?)
-    };
+    let rate = parse_launch_mode_rate(dimensions[2])?;
     let mut stream = butterpollo_media_policy::rtsp::Negotiated {
         // Encoders need even sizes. Moonlight rounds only the
         // height, and only later; a 2556x1179 phone was refused.
@@ -846,4 +868,21 @@ pub fn force_vsync<'a>(
         }
     }
     hold
+}
+
+#[cfg(test)]
+mod launch_mode_rate_tests {
+    use super::parse_launch_mode_rate;
+    use butterpollo_media_policy::framegen::Rate;
+
+    #[test]
+    fn parses_zero_and_high_precision_stock_moonlight_mode_rates() {
+        assert_eq!(parse_launch_mode_rate("0").unwrap(), Rate::from_fps(60));
+        assert_eq!(parse_launch_mode_rate("60").unwrap(), Rate::from_fps(60));
+        assert_eq!(parse_launch_mode_rate("59.94").unwrap(), Rate(59_940));
+        assert_eq!(parse_launch_mode_rate("59.940000").unwrap(), Rate(59_940));
+        assert_eq!(parse_launch_mode_rate("119.8801").unwrap(), Rate(119_880));
+        assert!(parse_launch_mode_rate("-1").is_err());
+        assert!(parse_launch_mode_rate("abc").is_err());
+    }
 }

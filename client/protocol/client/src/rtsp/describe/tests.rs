@@ -5,9 +5,9 @@ const RUBYLIGHT: &str = "a=x-ss-general.featureFlags:3\r\na=x-ss-general.encrypt
         a=x-rl-control:0x5530,0x5531,0x5532,0x5533,0x5534,0x5535,0x5536,0x5537\r\n\
         sprop-parameter-sets=AAAAAU\r\na=rtpmap:98 AV1/90000\r\n\
         a=rtpmap:99 PYROWAVE/90000\r\na=x-ss-pyrowave.bitstream:186f0393\r\n\
-        a=fmtp:97 surround-params=21101\r\na=fmtp:97 surround-params=642014523\r\n\
-        a=fmtp:97 surround-params=85301456723\r\na=fmtp:97 surround-params=21101\r\n\
-        a=fmtp:97 surround-params=660014523\r\na=fmtp:97 surround-params=88001456723\r\n\
+        a=fmtp:97 surround-params=21101\r\na=fmtp:97 surround-params=642014235\r\n\
+        a=fmtp:97 surround-params=85301623457\r\na=fmtp:97 surround-params=21101\r\n\
+        a=fmtp:97 surround-params=660014523\r\na=fmtp:97 surround-params=88001672345\r\n\
         a=x-nv-video[0].refPicInvalidation:1\r\n\
         m=audio 48012 RTP/AVP 96\r\na=rtpmap:96 opus/48000/1\r\na=fmtp:96 minptime=10;useinbandfec=1\r\n";
 
@@ -232,8 +232,8 @@ fn opus_layouts() {
         (surround.normal.streams, surround.normal.coupled_streams),
         (4, 2)
     );
-    // GFE's order with LFE moved after C.
-    assert_eq!(surround.normal.mapping[..6], [0, 1, 4, 3, 5, 2]);
+    // GFE's order with LFE moved after C matches OpusLayout::select(6, false, None).
+    assert_eq!(surround.normal.mapping[..6], [0, 1, 4, 5, 2, 3]);
     let hq = surround.high_quality.unwrap();
     assert_eq!(
         (hq.streams, hq.coupled_streams, hq.mapping[..6].to_vec()),
@@ -241,7 +241,7 @@ fn opus_layouts() {
     );
     let seven = parse_opus_configs(RUBYLIGHT, 8).unwrap();
     assert_eq!((seven.normal.streams, seven.normal.coupled_streams), (5, 3));
-    assert_eq!(seven.normal.mapping[..8], [0, 1, 4, 3, 5, 6, 7, 2]);
+    assert_eq!(seven.normal.mapping[..8], [0, 1, 6, 7, 2, 3, 4, 5]);
     assert!(parse_opus_configs("", 6).is_err());
     assert!(parse_opus_configs("", 8).is_err());
     assert!(parse_opus_configs("a=fmtp:97 surround-params=64201", 6).is_err());

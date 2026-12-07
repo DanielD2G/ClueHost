@@ -104,6 +104,9 @@ pub struct Ready {
     pub(super) _state: Arc<Mutex<Prepared>>,
     target: CaptureTarget,
     pub(super) mode: (u32, u32, u32, bool, bool),
+    /// Effective refresh rate in millihertz (initialized from `mode.2` and updated by `retime`
+    /// so subsequent `/resume` calls match a retimed display without retiming again).
+    effective_rate: std::sync::atomic::AtomicU32,
     display_hdr: Option<bool>,
     virtual_mode: bool,
     client_display: Option<HostDisplay>,
@@ -215,6 +218,7 @@ impl Ready {
             _state: state,
             target,
             mode,
+            effective_rate: std::sync::atomic::AtomicU32::new(mode.2),
             display_hdr,
             virtual_mode,
             client_display,
@@ -293,10 +297,12 @@ impl Ready {
                     }
                 }
             })?;
+        let mode = stream_mode(stream);
         let display = Arc::new(Self {
             _state: Arc::new(Mutex::new(prepared)),
             target,
-            mode: stream_mode(stream),
+            mode,
+            effective_rate: std::sync::atomic::AtomicU32::new(mode.2),
             display_hdr,
             virtual_mode: false,
             client_display: None,
@@ -463,7 +469,14 @@ impl Ready {
     }
 
     pub fn matches(&self, stream: &Negotiated, config: &Config) -> bool {
-        self.mode == stream_mode(stream) && self.matches_display_hdr(stream, config)
+        let mode = (
+            self.mode.0,
+            self.mode.1,
+            self.effective_rate.load(Ordering::Acquire),
+            self.mode.3,
+            self.mode.4,
+        );
+        mode == stream_mode(stream) && self.matches_display_hdr(stream, config)
     }
 
     pub fn resumes(&self, stream: &Negotiated, config: &Config) -> bool {
@@ -708,6 +721,17 @@ pub(super) fn keeps_fractional_launch_rate(launch_rate: u32, stream: &Negotiated
         && stream.fps == launch_rate.saturating_add(500) / 1000
 }
 
+/// Whether RTSP only refined an integer `/launch?mode=WxHxFPS` rate to its exact
+/// fractional NTSC/client rate via `clientRefreshRateX100` (e.g. 60 -> 59.94,
+/// 120 -> 119.88, 144 -> 143.98). A physical display already prepared for that
+/// integer rate must not be torn down and re-prepared twice during launch.
+pub(super) fn refines_integer_launch_rate(launch_rate: u32, stream: &Negotiated) -> bool {
+    let stream_rate = stream.fps_millihz();
+    launch_rate != stream_rate
+        && launch_rate.is_multiple_of(1000)
+        && stream_rate.saturating_add(500) / 1000 == launch_rate / 1000
+}
+
 pub fn retime(
     preparation: StreamPreparation,
     h: &Shared,
@@ -716,7 +740,7 @@ pub fn retime(
     config: &Config,
 ) -> Result<std::result::Result<StreamPreparation, StreamPreparation>> {
     let display = preparation.display.clone();
-    let launch_rate = display.mode.2;
+    let launch_rate = display.effective_rate.load(Ordering::Acquire);
     if !display.resumes(stream, config) {
         tracing::info!(
             client = %launch.client.name,
@@ -784,7 +808,25 @@ pub fn retime(
         Ok(Raise::Raised(applied))
     })?;
     let refresh = match raised {
-        Raise::Raised(refresh) => refresh,
+        Raise::Raised(refresh) => {
+            display
+                .effective_rate
+                .store(stream.fps_millihz(), Ordering::Release);
+            refresh
+        }
+        Raise::NotOwned if refines_integer_launch_rate(launch_rate, stream) => {
+            // Stock Moonlight launches with integer `mode=WxHx60` and refines to
+            // `clientRefreshRateX100:5994` in ANNOUNCE; keep the prepared physical
+            // display instead of tearing down and re-applying modes mid-launch.
+            {
+                let mut prepared = display._state.lock().unwrap();
+                prepared.framegen = framegen.clone();
+            }
+            display
+                .effective_rate
+                .store(stream.fps_millihz(), Ordering::Release);
+            launch_rate
+        }
         Raise::NotOwned => {
             tracing::info!(
                 client = %launch.client.name,

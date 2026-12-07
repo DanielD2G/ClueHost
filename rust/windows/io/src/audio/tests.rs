@@ -283,11 +283,23 @@ fn capture_discontinuities_keep_the_combined_backlog_bounded() {
             } else {
                 captured_ms
             };
-            assert_eq!(
-                output,
-                input[input.len() - kept_ms * 48 * 2..],
-                "{packet_ms} ms packets, {captured_ms} ms captured"
-            );
+            let expected = &input[input.len() - kept_ms * 48 * 2..];
+            assert_eq!(output.len(), expected.len());
+            if captured_ms > limit_ms {
+                // `Resampler::bound` applies a 2 ms (96-frame) fade-in at the trim boundary.
+                let fade = 48_000 / 500;
+                assert_eq!(output[0], 0.0);
+                assert_eq!(
+                    output[fade * 2..],
+                    expected[fade * 2..],
+                    "{packet_ms} ms packets, {captured_ms} ms captured"
+                );
+            } else {
+                assert_eq!(
+                    output, expected,
+                    "{packet_ms} ms packets, {captured_ms} ms captured"
+                );
+            }
         }
     }
 }

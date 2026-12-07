@@ -306,20 +306,28 @@ impl Peers {
         self.0.values().flatten().any(|known| *known == Some(peer))
     }
 }
-/// The active session a media ping from `peer` is for, and how often it had roamed
-/// then: its own ping payload, or a bare "PING" when only one session plays to that
-/// IP and, once it roamed, from the address that session already uses.
+/// Target matched by an incoming video/audio UDP ping: either an active session
+/// (with its roam generation) or a pending launch whose client (such as stock
+/// `moonlight-common-c`) began audio pings immediately after RTSP `SETUP`.
+enum PingTarget {
+    Active(Arc<Session>, u32),
+    Pending { id: String, client_name: String },
+}
+/// The active session or pending launch a media ping from `peer` is for: its
+/// own 16-byte `X-SS-Ping-Payload`, or a bare "PING" when only one session/launch
+/// uses that IP and, once active and roamed, from the address that session already uses.
 fn ping_session(
     sessions: &crate::state::Sessions,
     peers: &Mutex<Peers>,
     ping: &[u8],
     peer: SocketAddr,
     is_audio: bool,
-) -> Option<(Arc<Session>, u32)> {
+) -> Option<PingTarget> {
     let ip = peer.ip().to_canonical();
     let from_ip = |s: &&Arc<Session>| s.client_ip() == ip;
-    let only_one = sessions.active.values().filter(from_ip).count() == 1;
-    let s = sessions.active.values().filter(from_ip).find(|s| {
+    let active_count = sessions.active.values().filter(from_ip).count();
+    let only_one_active = active_count == 1;
+    if let Some(s) = sessions.active.values().filter(from_ip).find(|s| {
         if ping.len() >= 16 && crypto::equal(&ping[..16], s.launch.ping.as_bytes()) {
             return true;
         }
@@ -329,10 +337,29 @@ fn ping_session(
         // CGNAT anyone may share the client's IP.
         ping == b"PING"
             && (s.config.moonlight_features & 0x02) == 0
-            && only_one
+            && only_one_active
             && (s.roams() == 0 || peers.lock().unwrap().get(&s.launch.id, is_audio) == Some(peer))
-    })?;
-    Some((s.clone(), s.roams()))
+    }) {
+        return Some(PingTarget::Active(s.clone(), s.roams()));
+    }
+    // Stock moonlight-common-c sends audio ping #1 immediately after RTSP `SETUP audio`
+    // before `PLAY` promotes the pending launch to active. Capture its peer here so
+    // audio starts immediately instead of waiting ~500 ms for ping #2.
+    let pending_from_ip = |l: &&crate::state::Launch| l.peer.to_canonical() == ip;
+    let only_one_pending =
+        active_count == 0 && sessions.pending.values().filter(pending_from_ip).count() == 1;
+    let pending = sessions
+        .pending
+        .values()
+        .filter(pending_from_ip)
+        .find(|l| {
+            (ping.len() >= 16 && crypto::equal(&ping[..16], l.ping.as_bytes()))
+                || (ping == b"PING" && only_one_pending)
+        })?;
+    Some(PingTarget::Pending {
+        id: pending.id.clone(),
+        client_name: pending.client.name.clone(),
+    })
 }
 /// Whether `s`, found by [`ping_session`] when it had roamed `roams` times, is still
 /// active and has not roamed since.
@@ -358,28 +385,65 @@ fn take_media_ping(
     peer: SocketAddr,
     local: Option<IpAddr>,
 ) -> Option<Arc<Session>> {
-    let found = ping_session(&h.sessions.lock().unwrap(), &m.peers, ping, peer, is_audio);
-    let (found, roams) = found?;
+    let found = ping_session(&h.sessions.lock().unwrap(), &m.peers, ping, peer, is_audio)?;
     // Answer from the address the client reached: Windows may route a reply out of a
     // VPN address.
     socket.answer_from(peer, local);
     let sessions = h.sessions.lock().unwrap();
-    let s = if still_current(&sessions, &found, roams) {
-        found
-    } else if let Some((s, _)) = ping_session(&sessions, &m.peers, ping, peer, is_audio) {
-        socket.answer_from(peer, local);
-        s
-    } else {
+    let resolved = match found {
+        PingTarget::Active(s, roams) if still_current(&sessions, &s, roams) => {
+            Some(PingTarget::Active(s, roams))
+        }
+        PingTarget::Pending { id, client_name } => {
+            if let Some(active) = sessions.active.get(&id) {
+                Some(PingTarget::Active(active.clone(), active.roams()))
+            } else if sessions.pending.contains_key(&id) {
+                Some(PingTarget::Pending { id, client_name })
+            } else {
+                None
+            }
+        }
+        _ => ping_session(&sessions, &m.peers, ping, peer, is_audio).inspect(|_| {
+            socket.answer_from(peer, local);
+        }),
+    };
+    let Some(resolved) = resolved else {
         // What the answer pinned no longer belongs to anyone.
         if !m.peers.lock().unwrap().contains(peer) {
             socket.forget(peer);
         }
         return None;
     };
-    let previous = {
-        let mut peers = m.peers.lock().unwrap();
-        peers.insert(&s.launch.id, is_audio, peer)
+    let (launch_id, client_name, active_session) = match resolved {
+        PingTarget::Active(s, _) => (s.launch.id.clone(), s.launch.client.name.clone(), Some(s)),
+        PingTarget::Pending { id, client_name } => (id, client_name, None),
     };
+    let (previous, stale_peers) = {
+        let mut peers = m.peers.lock().unwrap();
+        // Prune early peers left behind by expired/abandoned pending launches.
+        let mut stale = Vec::new();
+        peers.0.retain(|id, pair| {
+            let live = id == &launch_id
+                || sessions.active.contains_key(id)
+                || sessions.pending.contains_key(id);
+            if !live {
+                for (audio, addr) in [false, true]
+                    .into_iter()
+                    .zip(*pair)
+                    .filter_map(|(a, p)| Some((a, p?)))
+                {
+                    stale.push((audio, addr));
+                }
+            }
+            live
+        });
+        (peers.insert(&launch_id, is_audio, peer), stale)
+    };
+    for (audio, stale) in stale_peers {
+        if stale != peer {
+            if audio { &m.audio } else { &m.video }.forget(stale);
+        }
+    }
     if previous == Some(peer) {
         return None;
     }
@@ -387,13 +451,14 @@ fn take_media_ping(
         socket.forget(previous);
     }
     tracing::info!(
-        client = %s.launch.client.name,
+        client = %client_name,
         %peer,
         local = %describe_local(local),
         stream = if is_audio { "audio" } else { "video" },
+        early = active_session.is_none(),
         "stream peer"
     );
-    (!is_audio && s.take_new_path()).then_some(s)
+    active_session.and_then(|s| (!is_audio && s.take_new_path()).then_some(s))
 }
 pub struct Media {
     video: Arc<ReplySocket>,

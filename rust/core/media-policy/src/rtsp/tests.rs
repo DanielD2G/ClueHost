@@ -625,3 +625,23 @@ fn fec_gf16_rejects_odd_packet_size() {
     };
     assert!(even.validate().is_ok());
 }
+
+#[test]
+fn eight_bit_rec2020_and_over_sixteen_video_slices_are_accepted() {
+    // 8-bit Rec. 2020 (csc_mode 4 = limited, 5 = full) must keep Rec. 2020 matrix (2).
+    let rec2020_8bit = Negotiated::from_sdp(
+        b"a=x-nv-vqos[0].bitStreamFormat:0\r\na=x-nv-video[0].encoderCscMode:4\r\n",
+    )
+    .unwrap();
+    assert!(!rec2020_8bit.ten_bit());
+    assert_eq!(rec2020_8bit.color_matrix(), 2);
+
+    // Stock moonlight-common-c may advertise up to 255 video slices; clamp >16 to 16 instead of 400.
+    let clamped =
+        Negotiated::from_sdp(b"a=x-nv-video[0].videoEncoderSlicesPerFrame:32\r\n").unwrap();
+    assert_eq!(clamped.slices, 16);
+    clamped.validate().unwrap();
+    let max_u8 =
+        Negotiated::from_sdp(b"a=x-nv-video[0].videoEncoderSlicesPerFrame:255\r\n").unwrap();
+    assert_eq!(max_u8.slices, 16);
+}

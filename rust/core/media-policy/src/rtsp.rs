@@ -357,7 +357,7 @@ impl Negotiated {
         } else {
             match self.csc_mode >> 1 {
                 0 => 0,
-                2 if self.ten_bit() => 2,
+                2 => 2,
                 _ => 1,
             }
         }
@@ -439,7 +439,12 @@ impl Negotiated {
         n.codec = u8::try_from(get("x-nv-vqos[0].bitStreamFormat", 0)?)?;
         n.hdr = get("x-nv-video[0].dynamicRangeMode", 0)? != 0;
         n.yuv444 = get("x-ss-video[0].chromaSamplingType", 0)? != 0;
+        // Stock moonlight-common-c sends an 8-bit slice count (1..=255); clamp above 16 so
+        // clients advertising higher slice hints still stream instead of failing ANNOUNCE.
         n.slices = get("x-nv-video[0].videoEncoderSlicesPerFrame", 1)?;
+        if (17..=255).contains(&n.slices) {
+            n.slices = 16;
+        }
         n.references = get("x-nv-video[0].maxNumReferenceFrames", 0)?;
         n.intra_refresh = get(
             "x-ss-video[0].intraRefresh",

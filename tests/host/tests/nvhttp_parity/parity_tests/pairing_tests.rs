@@ -498,3 +498,42 @@ async fn a_device_asking_again_replaces_its_own_waiting_pin_request() {
     ));
     task.abort();
 }
+
+#[tokio::test]
+async fn http_pair_checks_pairchallenge_auth_and_signals_already_in_progress() {
+    let f = Fixture::new();
+    // Unpaired peer calling pairchallenge receives paired=0.
+    let unauth = document(request(&f, true, "GET", "/pair?phrase=pairchallenge").await).await;
+    assert_eq!(unauth.attributes["status_code"], "200");
+    assert_eq!(field(&unauth, "paired"), "0");
+
+    // Paired peer over HTTPS mTLS receives paired=1.
+    f.client(0);
+    let authed = document(request(&f, true, "GET", "/pair?phrase=pairchallenge").await).await;
+    assert_eq!(authed.attributes["status_code"], "200");
+    assert_eq!(field(&authed, "paired"), "1");
+
+    // Concurrent pairing from a different certificate returns HTTP 200 <paired>1</paired>
+    // without <plaincert>, which stock Moonlight and Nightjar detect as ALREADY_IN_PROGRESS.
+    let peer = "127.0.0.1".parse().unwrap();
+    let other_cert = crypto::Identity::generate().unwrap();
+    let active_id = pairing_id("first", peer);
+    let pairing = butterpollo_crypto::pairing::Pairing::new(
+        active_id.clone(),
+        "First".into(),
+        other_cert.certificate.clone(),
+        &[1; 16],
+        "1234",
+    )
+    .unwrap();
+    f.host.pairings.lock().unwrap().insert(active_id, pairing);
+    let cert_hex = hex::encode(f.host.identity.certificate.as_bytes());
+    let path = format!(
+        "/pair?uniqueid=second&devicename=Second&phrase=getservercert&salt={}&clientcert={cert_hex}",
+        hex::encode([2u8; 16])
+    );
+    let busy = document(request(&f, false, "GET", &path).await).await;
+    assert_eq!(busy.attributes["status_code"], "200");
+    assert_eq!(field(&busy, "paired"), "1");
+    assert!(busy.get_child("plaincert").is_none());
+}

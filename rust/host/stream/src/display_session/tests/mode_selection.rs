@@ -321,3 +321,45 @@ fn retime_keeps_fractional_launch_rate_when_sdp_only_carries_rounded_integer_fps
         &explicit_different
     ));
 }
+
+#[test]
+fn retime_recognizes_integer_launch_rate_refined_to_fractional_sdp_rate() {
+    for (launch_rate, fps, millihz) in [
+        (60_000, 60, 59_940),
+        (120_000, 120, 119_880),
+        (144_000, 144, 143_980),
+    ] {
+        let refined = Negotiated {
+            fps,
+            rate_millihz: millihz,
+            ..Default::default()
+        };
+        assert!(super::lifecycle::refines_integer_launch_rate(
+            launch_rate,
+            &refined
+        ));
+    }
+    // Genuine rate changes or fractional-to-integer changes are not integer refinements.
+    let double_rate = Negotiated {
+        fps: 120,
+        rate_millihz: 120_000,
+        ..Default::default()
+    };
+    assert!(!super::lifecycle::refines_integer_launch_rate(
+        60_000,
+        &double_rate
+    ));
+    let exact_same = Negotiated {
+        fps: 60,
+        rate_millihz: 60_000,
+        ..Default::default()
+    };
+    assert!(!super::lifecycle::refines_integer_launch_rate(
+        60_000,
+        &exact_same
+    ));
+    assert!(!super::lifecycle::refines_integer_launch_rate(
+        59_940,
+        &exact_same
+    ));
+}

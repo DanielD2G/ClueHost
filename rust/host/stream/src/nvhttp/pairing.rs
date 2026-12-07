@@ -2,11 +2,22 @@
 
 use super::*;
 
+const ANOTHER_DEVICE_PAIRING_MSG: &str =
+    "another device is pairing with this PC; finish or cancel that first";
+
 pub(super) async fn pair(
     State(h): State<Shared>,
     Extension(connection): Extension<Connection>,
     Query(args): Query<Args>,
 ) -> Response {
+    if args.get("phrase").is_some_and(|s| s == "pairchallenge") {
+        let paired = authenticated(&h, &connection, 0).is_ok();
+        return xml(
+            200,
+            &[("paired", if paired { "1" } else { "0" }.into())],
+            None,
+        );
+    }
     match do_pair_peer(h, &args, connection.peer).await {
         Ok(fields) => xml(
             200,
@@ -16,6 +27,11 @@ pub(super) async fn pair(
                 .collect::<Vec<_>>(),
             None,
         ),
+        // Stock Moonlight and Nightjar detect ALREADY_IN_PROGRESS on HTTP 200 with
+        // `<paired>1</paired>` and no `<plaincert>`.
+        Err(e) if e.to_string() == ANOTHER_DEVICE_PAIRING_MSG => {
+            xml(200, &[("paired", "1".into())], None)
+        }
         Err(e) => xml(400, &[("paired", "0".into())], Some(e.to_string())),
     }
 }
@@ -73,6 +89,7 @@ pub fn pairing_id(id: &str, peer: std::net::IpAddr) -> String {
         hex::encode(crypto::hash(peer.to_canonical().to_string().as_bytes()))
     )
 }
+#[cfg(any(test, feature = "test-support"))]
 pub async fn do_pair(
     h: Shared,
     args: &Args,
@@ -142,7 +159,7 @@ async fn do_pair_peer(
             handshaking.as_ref().map(|(c, a)| (c.as_str(), *a)),
             &certificate,
         ) {
-            bail!("another device is pairing with this PC; finish or cancel that first");
+            bail!("{ANOTHER_DEVICE_PAIRING_MSG}");
         }
         // A new certificate request replaces this device's unfinished
         // pairing, as in the previous host. Moonlight abandons a pairing after
@@ -311,7 +328,8 @@ async fn do_pair_peer(
         }
         Step::Response(hex::decode(v)?)
     } else if let Some(v) = args.get("clientpairingsecret") {
-        if v.len() != 544 {
+        // 16-byte client secret + RSA-2048..8192 PKCS#1 signature (256..=1024 bytes).
+        if !(544..=2080).contains(&v.len()) || !v.len().is_multiple_of(2) {
             bail!("invalid pairing secret length");
         }
         Step::Secret(hex::decode(v)?)

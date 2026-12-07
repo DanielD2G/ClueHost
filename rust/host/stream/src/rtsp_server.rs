@@ -104,13 +104,16 @@ async fn read_message(socket: &mut TcpStream, launches: &[Launch]) -> Result<(La
         }
         bail!("RTSP authentication failed");
     }
-    if launches.len() != 1 {
+    let legacy: Vec<_> = launches.iter().filter(|l| !l.rtsp_encrypted).collect();
+    if legacy.len() > 1 {
         bail!("ambiguous legacy RTSP peer; use encrypted RTSP");
     }
-    let launch = &launches[0];
-    if launch.rtsp_encrypted {
-        bail!("unencrypted RTSP message for encrypted launch");
-    }
+    let Some(launch) = legacy.into_iter().next() else {
+        if !launches.is_empty() {
+            bail!("unencrypted RTSP message for encrypted launch");
+        }
+        bail!("ambiguous legacy RTSP peer; use encrypted RTSP");
+    };
     let mut message = rtsp::MessageBuffer::default();
     let mut complete = message.append(&first)?;
     let mut chunk = [0; 4096];
@@ -195,6 +198,7 @@ async fn connection(
             let announced = (req.method == "ANNOUNCE")
                 .then(|| Negotiated::from_sdp(&req.body).ok())
                 .flatten();
+            let host_header = req.headers.get("host").cloned();
             #[cfg(any(test, feature = "test-support"))]
             let panics = h
                 .reconnect_fixture
@@ -206,10 +210,17 @@ async fn connection(
                     panic!("the test's FFmpeg probe panics");
                 }
                 let directory = directory?;
-                Ok((
-                    dolby_codecs(&directory, channels),
-                    announced.map(|n| check_announce(&directory, &n)),
-                ))
+                let dolby = dolby_codecs(&directory, channels);
+                let check = announced.map(|mut n| {
+                    butterpollo_media_policy::audio_passthrough::apply_announce_audio(
+                        &mut n,
+                        dolby,
+                        channels,
+                        host_header.as_deref(),
+                    );
+                    check_announce(&directory, &n)
+                });
+                Ok((dolby, check))
             })
             .await
             .context("FFmpeg's passthrough audio probe did not finish")
@@ -282,11 +293,21 @@ async fn connection(
                     if let Some(custom) = launch.options.get("surroundParams")
                         && butterpollo_media_policy::audio::OpusLayout::valid_custom(custom)
                     {
+                        let normal_wire =
+                            butterpollo_media_policy::audio::OpusLayout::gfe_wire_surround_params(
+                                custom,
+                            );
                         let at = body
                             .windows(9)
                             .position(|b| b == b"a=fmtp:97")
                             .unwrap_or(body.len());
-                        body.splice(at..at, format!("a=fmtp:97 surround-params={custom}\r\na=fmtp:97 surround-params={custom}\r\n").bytes());
+                        body.splice(
+                            at..at,
+                            format!(
+                                "a=fmtp:97 surround-params={normal_wire}\r\na=fmtp:97 surround-params={custom}\r\n"
+                            )
+                            .bytes(),
+                        );
                     }
                     // Last: the lines after an m= line describe its stream.
                     let modes = h.packed_modes.load(std::sync::atomic::Ordering::Acquire);
@@ -488,9 +509,9 @@ async fn connection(
                         Some(message) => launch.warnings.set("stream_unencrypted", message),
                         None => launch.warnings.clear("stream_unencrypted"),
                     }
-                    if required_encryption && negotiated.encryption & 6 != 6 {
+                    if required_encryption && negotiated.encryption & 7 != 7 {
                         code = 403;
-                        reason = "Required audio and video encryption was not negotiated";
+                        reason = "Required control, audio and video encryption was not negotiated";
                         // The device reads why from `/serverinfo`, as for a refused launch.
                         h.record_launch_failure(&launch.client.uuid, &encryption_refusal(peer));
                     } else if (negotiated.ten_bit() && negotiated.codec == 0) || flags & bit == 0 {
@@ -571,11 +592,23 @@ async fn connection(
                 // microphone after the session has started.
                 "PLAY" if req.target.contains("streamid=mic") => {}
                 "PLAY" => {
-                    let config = configs
-                        .lock()
-                        .unwrap()
-                        .remove(&launch.id)
-                        .context("ANNOUNCE required before PLAY")?;
+                    let config = configs.lock().unwrap().remove(&launch.id);
+                    let Some(config) = config else {
+                        // Pre-GFE-3.22 stock Moonlight clients send separate PLAY requests for
+                        // `streamid=video` then `streamid=audio`; answer the follow-up audio
+                        // PLAY idempotently once active, while still rejecting duplicate `PLAY /`.
+                        if req.target.contains("streamid=audio")
+                            && h.sessions
+                                .lock()
+                                .unwrap()
+                                .active
+                                .get(&launch.id)
+                                .is_some_and(|s| !s.stopping())
+                        {
+                            return Ok(());
+                        }
+                        anyhow::bail!("ANNOUNCE required before PLAY");
+                    };
                     let check = {
                         let h = h.clone();
                         tokio::task::spawn_blocking(move || {

@@ -95,6 +95,17 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
                 invited_view = true;
                 Ok(client)
             }
+            // A later-paired stock Moonlight device with View streams sees `currentgame=0`
+            // in `/serverinfo` and sends `/launch?appid=X` when clicking the running game.
+            // When `guest_join` is enabled, admit it to the guest-join gate instead of 401.
+            Ok(client)
+                if h.config.read().unwrap().get("guest_join", "off") != "off"
+                    && !args.get("input_only").is_some_and(|v| v == "1")
+                    && !args.get("remote_monitor").is_some_and(|v| v == "1")
+                    && !crate::nvhttp::launch_steps::mic_only_requested(&args) =>
+            {
+                Ok(client)
+            }
             _ => Err(error),
         }
     });
@@ -552,21 +563,39 @@ fn launch_back_half(
     }
     // A co-op player's controller drives its slot's pad, never one of its own; a view-only
     // guest has none on the PC.
-    let prepared_controllers = if let Some(value) = args.get("rlControllers")
-        && launch.nucleus.is_none()
-        && h.device_guests.gamepads_allowed(&launch)
-    {
-        match crate::controller_sessions::prepare(h, &launch, value) {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                let canceled = h.sessions.lock().unwrap().pending.remove(&id);
-                drop(canceled);
-                return Err(error);
+    let prepared_controllers =
+        if launch.nucleus.is_none() && h.device_guests.gamepads_allowed(&launch) {
+            if let Some(value) = args.get("rlControllers") {
+                match crate::controller_sessions::prepare(h, &launch, value) {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        let canceled = h.sessions.lock().unwrap().pending.remove(&id);
+                        drop(canceled);
+                        return Err(error);
+                    }
+                }
+            } else if let Some(spec) = crate::controller_sessions::stock_bitmap_spec(args) {
+                // Stock Moonlight sends `gcmap` / `remoteControllersBitmap` (and optional `psmap`):
+                // pre-attach those controllers best-effort before starting the app so games that
+                // only enumerate controllers at startup see them, without failing launches on hosts
+                // without a virtual gamepad driver.
+                match crate::controller_sessions::prepare_best_effort(h, &launch, &spec) {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        tracing::debug!(
+                            client = %launch.client.name,
+                            %error,
+                            "stock controller pre-attach skipped"
+                        );
+                        None
+                    }
+                }
+            } else {
+                None
             }
-        }
-    } else {
-        None
-    };
+        } else {
+            None
+        };
     if let Some(session) = &session {
         session.app_starting();
     }
