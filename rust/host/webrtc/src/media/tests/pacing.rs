@@ -51,7 +51,16 @@ fn simulated_losses_are_counted_and_reported_only_with_the_switch_on() {
             ..control_packet()
         });
     }
-    send_due(&socket, &mut queue, &mut Batch::default(), &handle.shared);
+    let mut last_peer = None;
+    send_due(
+        &socket,
+        &mut queue,
+        &mut Batch::default(),
+        &handle.shared,
+        &mut last_peer,
+    );
+    assert_eq!(last_peer, Some(to));
+    assert_eq!(handle.peer(), Some(to));
     let stats = handle.stats();
     assert!(queue.is_empty());
     assert!(
@@ -102,7 +111,15 @@ fn a_batch_goes_out_in_order_in_fewer_writes_than_datagrams() {
         queue.push(packet);
     }
     let mut batch = Batch::default();
-    send_due(&socket, &mut queue, &mut batch, &handle.shared);
+    let mut last_peer = None;
+    send_due(
+        &socket,
+        &mut queue,
+        &mut batch,
+        &handle.shared,
+        &mut last_peer,
+    );
+    assert_eq!(last_peer, handle.peer());
     assert!(queue.is_empty());
     for (receiver, expected) in receivers.iter().zip(&expected) {
         for want in expected {

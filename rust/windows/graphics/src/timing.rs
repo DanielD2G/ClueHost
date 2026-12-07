@@ -224,22 +224,28 @@ impl Timer {
             }
             // Round up so converting to Windows' 100 ns units never expires early.
             let ticks = -(remaining.as_nanos().div_ceil(100).min(i64::MAX as u128) as i64);
-            let timeout = remaining
-                .as_nanos()
-                .div_ceil(1_000_000)
-                .min(u128::from(u32::MAX - 1)) as u32;
             let armed = arm(self.0, &ticks).is_ok();
             // SAFETY: Every handle stays open for its owner's borrow. Signals come first so a
             // simultaneous deadline and recovery notification preserves the notification.
+            // When the high-res timer is armed, wait with INFINITE so Windows does not arm a
+            // second coarse millisecond timer alongside it.
             let result = unsafe {
                 match (armed, count) {
+                    (true, 0) => WaitForSingleObject(self.0, INFINITE),
                     (true, _) => {
                         handles[count] = self.0;
-                        WaitForMultipleObjects(&handles[..=count], false, timeout)
+                        WaitForMultipleObjects(&handles[..=count], false, INFINITE)
                     }
                     // A timer unavailable after creation must still allow capture/recovery to
                     // interrupt its fallback wait; do not replace this with an ordinary sleep.
-                    (false, 1..) => WaitForMultipleObjects(&handles[..count], false, timeout),
+                    (false, 1..) => {
+                        let timeout = remaining
+                            .as_nanos()
+                            .div_ceil(1_000_000)
+                            .min(u128::from(u32::MAX - 1))
+                            as u32;
+                        WaitForMultipleObjects(&handles[..count], false, timeout)
+                    }
                     (false, 0) => {
                         std::thread::sleep(remaining);
                         WAIT_TIMEOUT

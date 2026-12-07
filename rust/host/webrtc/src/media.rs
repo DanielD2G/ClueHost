@@ -287,14 +287,15 @@ pub fn bind_socket(addr: SocketAddr) -> Result<UdpSocket> {
     };
     let socket = Socket::new(domain, Type::DGRAM, Some(SockProtocol::UDP))
         .context("creating the media socket")?;
-    socket
-        .set_send_buffer_size(SEND_BUFFER_BYTES)
-        .context("sizing the media send buffer")?;
     let _ = socket.set_recv_buffer_size(RECV_BUFFER_BYTES);
     socket
         .bind(&addr.into())
         .with_context(|| format!("binding the media socket to {addr}"))?;
-    Ok(socket.into())
+    let socket: UdpSocket = socket.into();
+    // Disables SIO_UDP_CONNRESET (preventing ICMP port-unreachable errors on Windows)
+    // and applies the 4 MiB send buffer matching `SEND_BUFFER_BYTES`.
+    butterpollo_win_io::net::configure_udp(&socket).context("configuring the media socket")?;
+    Ok(socket)
 }
 
 /// What `sdp::accept_answer` leaves behind, handed to the media thread.

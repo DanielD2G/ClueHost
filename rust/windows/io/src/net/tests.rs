@@ -640,6 +640,44 @@ fn batch_tracks_sent_mask_and_wait_budget_reuses_caller_backoff_timer() -> Resul
 }
 
 #[test]
+fn datagram_pass_reset_clears_deadlines_and_preserves_backoff_timer() -> Result<()> {
+    let mut pass = DatagramPass::new(AUDIO_ENOBUFS_WAIT);
+    let socket = UdpSocket::bind("127.0.0.1:0")?;
+    {
+        let future = std::time::Instant::now() + std::time::Duration::from_millis(20);
+        let mut budget = WaitBudget::for_frame_with_enobufs(
+            Some(future),
+            None,
+            Some(future),
+            None,
+            Some(&mut pass.backoff_timer),
+        );
+        assert!(buffer_available(&socket, WSAENOBUFS, &mut budget, None));
+        pass.deadline = Some(future);
+        pass.enobufs_deadline = budget.enobufs_deadline;
+    }
+    assert!(pass.deadline.is_some());
+    assert!(pass.enobufs_deadline.is_some());
+    let timer_before = pass
+        .backoff_timer
+        .as_ref()
+        .expect("congested pass populates reusable timer") as *const _;
+
+    pass.reset(AUDIO_ENOBUFS_WAIT);
+    assert!(pass.deadline.is_none());
+    assert!(pass.enobufs_deadline.is_none());
+    assert!(
+        pass.backoff_timer.is_some(),
+        "reset must preserve the allocated backoff timer across audio passes"
+    );
+    assert_eq!(
+        pass.backoff_timer.as_ref().unwrap() as *const _,
+        timer_before
+    );
+    Ok(())
+}
+
+#[test]
 fn classify_segmented_error_falls_back_on_enobufs_without_disabling_offload() {
     assert_eq!(
         classify_segmented_error(WSAENOBUFS),

@@ -674,8 +674,7 @@ impl AudioSink for GameStreamAudio<'_> {
     }
 
     fn begin_pass(&mut self) {
-        self.pass =
-            butterpollo_win_io::net::DatagramPass::new(butterpollo_win_io::net::AUDIO_ENOBUFS_WAIT);
+        self.pass.reset(butterpollo_win_io::net::AUDIO_ENOBUFS_WAIT);
     }
 
     fn set_redundant(&mut self, on: bool) {

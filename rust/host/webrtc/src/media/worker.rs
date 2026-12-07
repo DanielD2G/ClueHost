@@ -6,7 +6,7 @@ use super::{
 };
 use anyhow::{Context, Result};
 use butterpollo_win_graphics::timing::Timer;
-use std::net::UdpSocket;
+use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Sender};
@@ -115,12 +115,18 @@ pub(super) fn media_loop(
     rx: mpsc::Receiver<Command>,
     shared: Arc<Shared>,
 ) {
+    // Match the host's other video/pacing media threads under MMCSS; test workers must not
+    // boost their priority or consume MMCSS task slots.
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _priority = butterpollo_win_graphics::capture::Priority::new();
     let result = (|| -> Result<()> {
         // The high-resolution waitable timer the host's other senders pace with; it belongs to
         // this thread.
         let timer = Timer::new().context("creating the pacing timer")?;
         // The datagrams being sent, kept between batches.
         let mut batch = Batch::default();
+        // Cache the last reported peer address locally so steady-state sends skip `shared.peer.lock()`.
+        let mut last_peer: Option<SocketAddr> = None;
         loop {
             if shared.stop.load(Ordering::Acquire) {
                 return Ok(());
@@ -150,7 +156,7 @@ pub(super) fn media_loop(
             if engine.is_closed() {
                 return Ok(());
             }
-            send_due(&socket, &mut queue, &mut batch, &shared);
+            send_due(&socket, &mut queue, &mut batch, &shared, &mut last_peer);
             let (rejected, failed) = engine.dropped_datagrams();
             shared
                 .counters
@@ -326,6 +332,7 @@ pub(super) fn send_due(
     queue: &mut SendQueue,
     batch: &mut Batch,
     shared: &Shared,
+    last_peer: &mut Option<SocketAddr>,
 ) {
     let mut now = Instant::now();
     // The pacing timer wakes up to its learned lead early; that is on schedule.
@@ -334,11 +341,11 @@ pub(super) fn send_due(
         if batch.packets.is_empty() {
             break;
         }
-        if let Some(last) = batch.packets.last() {
-            let mut peer = shared.peer.lock().unwrap();
-            if *peer != Some(last.destination) {
-                *peer = Some(last.destination);
-            }
+        if let Some(last) = batch.packets.last()
+            && *last_peer != Some(last.destination)
+        {
+            *last_peer = Some(last.destination);
+            *shared.peer.lock().unwrap() = *last_peer;
         }
         // The simulated link loses them before the socket; the pacer still spent their time.
         let before = batch.packets.len();

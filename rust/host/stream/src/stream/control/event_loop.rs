@@ -8,7 +8,8 @@ use super::cursor::{handle_cursor_packet, send_cursor_updates};
 use super::extensions::{handle_extension_packet, send_extension_updates};
 use super::haptics::{game_suspended, haptics_negotiated, send_audio_haptics, send_pad_feedback};
 use super::input::{
-    apply_input, ensure_input_ready, follow_session, handle_input_packet, inject_pending_inputs,
+    apply_guest_release, apply_input, ensure_input_ready, follow_session, handle_input_packet,
+    inject_pending_inputs,
 };
 use super::peer::{ControlPeer, ReceiveScratch};
 use super::qos::{handle_qos_packet, send_clock_syncs, tick_and_send_qos};
@@ -302,18 +303,17 @@ impl Media {
             } else if priority.is_none() {
                 priority = Some(Priority::input());
             }
-            let enet_active = host
-                .peers()
-                .any(|peer| peer.state() != PeerState::Disconnected);
-            let idle_park = can_idle_park(
-                peers.is_empty(),
-                enet_active,
-                unattended.is_empty(),
-                m.roam_seqs.is_empty(),
-                m.control_seqs.is_empty(),
-                h.controller_sessions.in_use(),
-                h.sessions.lock().unwrap().active.is_empty(),
-            );
+            let idle_park = peers.is_empty()
+                && can_idle_park(
+                    true,
+                    host.peers()
+                        .any(|peer| peer.state() != PeerState::Disconnected),
+                    unattended.is_empty(),
+                    m.roam_seqs.is_empty(),
+                    m.control_seqs.is_empty(),
+                    h.controller_sessions.in_use(),
+                    h.sessions.lock().unwrap().active.is_empty(),
+                );
             let now = Instant::now();
             let timeout = if idle_park {
                 -1
@@ -717,12 +717,11 @@ fn poll_peer(
     follow_couch_menu(h, control_wake, p, &s);
     if !already_injected || !p.inputs.is_empty() {
         follow_session(h, p, &s);
-        // A guest that lost the keyboard and mouse lets go of what it holds.
-        if let Some(i) = &mut p.injector
-            && h.device_guests.take_release(&s)
+        // A peer that lost pointer ownership or keyboard-and-mouse permission lets go of what it holds.
+        if p.injector.is_some()
+            && let Some(kind) = h.device_guests.take_release(&s)
         {
-            i.release_keyboard_mouse();
-            p.monitor_switch.reset();
+            apply_guest_release(p, kind);
         }
         // What the pass above left: input of a peer whose injector or
         // co-op player was made just now, and the couch menu's timers.

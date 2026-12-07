@@ -630,3 +630,78 @@ fn open_packet_respects_single_pkcs7_and_legacy_modes() {
         legacy_opus
     );
 }
+
+#[test]
+fn resolve_aead_uses_cached_fast_path_and_handles_stop_recreate_and_peer_ip_change() {
+    use butterpollo_crypto::aead_media::MicAeadSealer;
+    use butterpollo_session::session::Role;
+
+    let f = Fixture::new();
+    let negotiated = butterpollo_media_policy::rtsp::Negotiated {
+        mic: true,
+        audio_aead: true,
+        ..Default::default()
+    };
+    let make_session = |id: &str, key: u8, key_id: u32| {
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        launch.id = id.into();
+        launch.key = [key; 16];
+        launch.key_id = key_id;
+        let session = Session::new(launch, negotiated.clone());
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(session.launch.id.clone(), session.clone());
+        session
+    };
+
+    let s1 = make_session("aead-mic-1", 0x11, 101);
+    let mut sealer1 = MicAeadSealer::new(MediaSuite::Aes128Gcm, &s1.launch.key, s1.launch.key_id);
+    let counters = Arc::new(Counters::default());
+    let mut receiver = Receiver::new(f.host.clone(), counters, PathBuf::new());
+    receiver.native = false;
+
+    let mut dg = Vec::new();
+    // 1. First packet populates the AEAD opener and cached session id.
+    sealer1.seal_opus(100, b"frame-0", &mut dg).unwrap();
+    let (resolved, seq) = receiver.resolve_aead(&dg, s1.client_ip()).unwrap();
+    assert!(Arc::ptr_eq(&resolved, &s1));
+    assert_eq!(seq, 0);
+    assert_eq!(receiver.cached_aead.as_deref(), Some("aead-mic-1"));
+
+    // 2. Subsequent packet hits the cached fast path without needing `h.sessions.lock()`.
+    sealer1.seal_opus(120, b"frame-1", &mut dg).unwrap();
+    let (resolved, seq) = receiver.resolve_aead(&dg, s1.client_ip()).unwrap();
+    assert!(Arc::ptr_eq(&resolved, &s1));
+    assert_eq!(seq, 1);
+
+    // 3. Peer IP change: spoofed/different peer IP is rejected; once the session roams,
+    // the old IP is rejected and the new IP succeeds on the cached opener.
+    let new_ip: std::net::IpAddr = "127.0.0.2".parse().unwrap();
+    sealer1.seal_opus(140, b"frame-2", &mut dg).unwrap();
+    assert!(receiver.resolve_aead(&dg, new_ip).is_none());
+    let old_ip = s1.client_ip();
+    s1.roamed(new_ip, Instant::now());
+    assert!(receiver.resolve_aead(&dg, old_ip).is_none());
+    let (resolved, seq) = receiver.resolve_aead(&dg, new_ip).unwrap();
+    assert!(Arc::ptr_eq(&resolved, &s1));
+    assert_eq!(seq, 2);
+
+    // 4. Stop and recreate session (even reusing the same launch id with a new key):
+    // stopped session packets are refused and the recreated session resolves with a fresh opener.
+    s1.stop();
+    sealer1.seal_opus(160, b"frame-3", &mut dg).unwrap();
+    assert!(receiver.resolve_aead(&dg, new_ip).is_none());
+    assert!(receiver.cached_aead.is_none());
+    assert!(receiver.aead_openers.is_empty());
+
+    let s2 = make_session("aead-mic-1", 0x22, 202);
+    let mut sealer2 = MicAeadSealer::new(MediaSuite::Aes128Gcm, &s2.launch.key, s2.launch.key_id);
+    sealer2.seal_opus(200, b"recreated-0", &mut dg).unwrap();
+    let (resolved, seq) = receiver.resolve_aead(&dg, s2.client_ip()).unwrap();
+    assert!(Arc::ptr_eq(&resolved, &s2));
+    assert_eq!(seq, 0);
+    assert_eq!(receiver.cached_aead.as_deref(), Some("aead-mic-1"));
+}

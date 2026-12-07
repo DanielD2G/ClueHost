@@ -150,6 +150,9 @@ struct Receiver {
     cached: Option<Cached>,
     /// Per-session AEAD openers with sliding replay windows for `x-rl-audio.aead:1` sessions.
     aead_openers: std::collections::HashMap<String, (Weak<Session>, MicAeadOpener)>,
+    /// Launch id of the last AEAD session a packet matched, tried first before scanning
+    /// other cached openers or locking `h.sessions`.
+    cached_aead: Option<String>,
     /// Shared with the render thread, which conceals dry spells with it.
     /// Lock order: the decoder before the playout, on both threads.
     decoder: Arc<Mutex<Option<OpusDecoder>>>,
@@ -173,6 +176,7 @@ impl Receiver {
             speaker: None,
             cached: None,
             aead_openers: std::collections::HashMap::new(),
+            cached_aead: None,
             decoder: Default::default(),
             playout: Default::default(),
             output: Output::default(),
@@ -321,8 +325,53 @@ impl Receiver {
         datagram: &[u8],
         peer: std::net::IpAddr,
     ) -> Option<(Arc<Session>, u16)> {
+        // Fast path 1: try the last matched AEAD session without locking `h.sessions` or allocating.
+        if let Some(cached_id) = self.cached_aead.as_deref()
+            && let Some((weak, opener)) = self.aead_openers.get_mut(cached_id)
+            && let Some(session) = weak.upgrade()
+            && session.config.mic
+            && session.config.audio_aead
+            && !session.stopping()
+            && session.client_ip() == peer
+            && let Ok((seq64, _ts, _plain)) = opener.open_opus(datagram, &mut self.opus)
+        {
+            return Some((session, seq64 as u16));
+        }
+        // Fast path 2: try any other live cached AEAD opener for `peer` (e.g. concurrent party talkers).
+        let mut matched_id = None;
+        let mut matched = None;
+        for (id, (weak, opener)) in &mut self.aead_openers {
+            if self.cached_aead.as_deref() == Some(id.as_str()) {
+                continue;
+            }
+            let Some(session) = weak.upgrade() else {
+                continue;
+            };
+            if session.config.mic
+                && session.config.audio_aead
+                && !session.stopping()
+                && session.client_ip() == peer
+                && let Ok((seq64, _ts, _plain)) = opener.open_opus(datagram, &mut self.opus)
+            {
+                matched_id = Some(id.clone());
+                matched = Some((session, seq64 as u16));
+                break;
+            }
+        }
+        if let Some(found) = matched {
+            self.cached_aead = matched_id;
+            return Some(found);
+        }
+        // Slow path: prune dead/stopping openers and look up active AEAD sessions from `h.sessions`.
         self.aead_openers
             .retain(|_, (weak, _)| weak.upgrade().is_some_and(|s| !s.stopping()));
+        if self
+            .cached_aead
+            .as_deref()
+            .is_some_and(|id| !self.aead_openers.contains_key(id))
+        {
+            self.cached_aead = None;
+        }
         let candidates: Vec<_> = self
             .h
             .sessions
@@ -336,21 +385,32 @@ impl Receiver {
             .cloned()
             .collect();
         for session in candidates {
+            let suite = if session.config.uses_chacha20() {
+                MediaSuite::ChaCha20Poly1305
+            } else {
+                MediaSuite::Aes128Gcm
+            };
             let entry = self
                 .aead_openers
                 .entry(session.launch.id.clone())
                 .or_insert_with(|| {
-                    let suite = if session.config.uses_chacha20() {
-                        MediaSuite::ChaCha20Poly1305
-                    } else {
-                        MediaSuite::Aes128Gcm
-                    };
                     (
                         Arc::downgrade(&session),
                         MicAeadOpener::new(suite, &session.launch.key, session.launch.key_id),
                     )
                 });
+            if !entry
+                .0
+                .upgrade()
+                .is_some_and(|existing| Arc::ptr_eq(&existing, &session))
+            {
+                *entry = (
+                    Arc::downgrade(&session),
+                    MicAeadOpener::new(suite, &session.launch.key, session.launch.key_id),
+                );
+            }
             if let Ok((seq64, _ts, _plain)) = entry.1.open_opus(datagram, &mut self.opus) {
+                self.cached_aead = Some(session.launch.id.clone());
                 return Some((session, seq64 as u16));
             }
         }

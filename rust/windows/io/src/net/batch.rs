@@ -484,22 +484,6 @@ impl Batch {
     }
 }
 
-/// WSABUFs over the first 64 of `packets`, the rest empty. They borrow the
-/// packets' bytes without the borrow checker knowing: use them while
-/// `packets` lives.
-fn wsa_buffers<T: AsRef<[u8]>>(packets: &[T]) -> [WSABUF; 64] {
-    let mut buffers = [WSABUF {
-        len: 0,
-        buf: windows::core::PSTR::null(),
-    }; 64];
-    for (buffer, packet) in buffers.iter_mut().zip(packets) {
-        let packet = packet.as_ref();
-        buffer.len = packet.len() as u32;
-        buffer.buf = windows::core::PSTR(packet.as_ptr().cast_mut());
-    }
-    buffers
-}
-
 /// Datagrams of any size from a plain socket to one peer, in order and in as
 /// few system calls as UDP segmentation allows: each run of equal-sized
 /// datagrams, the last of a run maybe shorter, goes in one WSASendMsg. For
@@ -508,12 +492,23 @@ fn wsa_buffers<T: AsRef<[u8]>>(packets: &[T]) -> [WSABUF; 64] {
 pub struct Segments {
     pub(super) offload: bool,
     pub system_calls: u64,
+    /// Scratch WSABUFs filled for each segmented run, so their 1 KiB is not
+    /// zeroed anew every run.
+    buffers: [WSABUF; 64],
+    /// The control data and address of the last segmented run, rebuilt only
+    /// when the peer or the first datagram's size changes.
+    segmented: Option<Segmented>,
 }
 impl Default for Segments {
     fn default() -> Self {
         Self {
             offload: true,
             system_calls: 0,
+            buffers: [WSABUF {
+                len: 0,
+                buf: windows::core::PSTR::null(),
+            }; 64],
+            segmented: None,
         }
     }
 }
@@ -623,20 +618,35 @@ impl Segments {
         packets: &[T],
         peer: SocketAddr,
     ) -> std::result::Result<usize, WSA_ERROR> {
-        let mut control = Ancillary::default();
         // A run is at most 65507 bytes, so its first datagram's size fits.
-        control.push(
-            IPPROTO_UDP,
-            UDP_SEND_MSG_SIZE,
-            packets[0].as_ref().len() as u32,
-        );
-        let buffers = wsa_buffers(packets);
+        let size = packets[0].as_ref().len() as u32;
+        if self
+            .segmented
+            .as_ref()
+            .is_none_or(|s| s.peer != peer || s.size != size)
+        {
+            let mut control = Ancillary::default();
+            control.push(IPPROTO_UDP, UDP_SEND_MSG_SIZE, size);
+            self.segmented = Some(Segmented {
+                peer,
+                size,
+                source: None,
+                control,
+                address: socket2::SockAddr::from(peer),
+            });
+        }
+        for (buffer, packet) in self.buffers.iter_mut().zip(packets) {
+            let packet = packet.as_ref();
+            buffer.len = packet.len() as u32;
+            buffer.buf = windows::core::PSTR(packet.as_ptr().cast_mut());
+        }
         self.system_calls += 1;
+        let segmented = self.segmented.as_ref().unwrap();
         send_message(
             socket,
-            &buffers[..packets.len()],
-            &socket2::SockAddr::from(peer),
-            &control,
+            &self.buffers[..packets.len()],
+            &segmented.address,
+            &segmented.control,
         )
     }
 }

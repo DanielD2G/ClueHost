@@ -178,33 +178,40 @@ pub(super) fn run(
             .store(frame.latency, Ordering::Relaxed);
         current.stats.frames.fetch_add(1, Ordering::Relaxed);
         let sent_at = Instant::now();
-        current.stats.performance.lock().unwrap().record_timing(
-            sent_at,
-            butterpollo_media_policy::performance::Timing {
-                period: current.stream_mode().period(),
-                encode: frame.latency,
-                host: frame.processing,
-                age: frame.age,
-                sent: micros(sent_at.saturating_duration_since(frame.claimed)),
-            },
-            sent as u64,
-        );
+        let period = current.stream_mode().period();
         // A frame with packets dropped on send never had its last packet sent.
-        if let Some(claim) = frame.claim.filter(|_| frame_drops.dropped == 0) {
-            let mut stamps = claim.sent(
-                frame.polled,
-                frame.packetized,
-                first_sent.unwrap_or(sent_at),
+        let stamps = frame
+            .claim
+            .filter(|_| frame_drops.dropped == 0)
+            .map(|claim| {
+                let mut stamps = claim.sent(
+                    frame.polled,
+                    frame.packetized,
+                    first_sent.unwrap_or(sent_at),
+                    sent_at,
+                );
+                stamps.prepared = frame.prepared;
+                stamps
+            });
+        {
+            let mut performance = current.stats.performance.lock().unwrap();
+            performance.record_timing(
                 sent_at,
+                butterpollo_media_policy::performance::Timing {
+                    period,
+                    encode: frame.latency,
+                    host: frame.processing,
+                    age: frame.age,
+                    sent: micros(sent_at.saturating_duration_since(frame.claimed)),
+                },
+                sent as u64,
             );
-            stamps.prepared = frame.prepared;
-            current
-                .stats
-                .performance
-                .lock()
-                .unwrap()
-                .record_stages(&stamps, frame.processing);
-            current.record_sent(frame.wire_frame, frame.timestamp, &stamps, start);
+            if let Some(stamps) = &stamps {
+                performance.record_stages(stamps, frame.processing);
+            }
+        }
+        if let Some(stamps) = &stamps {
+            current.record_sent(frame.wire_frame, frame.timestamp, stamps, start);
         }
     }
     Ok(())

@@ -185,6 +185,15 @@ impl DatagramPass {
             backoff_timer: None,
         }
     }
+
+    /// Start a new pass reusing any previously allocated backoff timer handle.
+    pub fn reset(&mut self, enobufs_wait: std::time::Duration) {
+        let now = std::time::Instant::now();
+        self.until = now + WRITABLE_WAIT;
+        self.enobufs_until = now + enobufs_wait;
+        self.deadline = None;
+        self.enobufs_deadline = None;
+    }
 }
 
 /// The writable wait left to one send call, started at its first full buffer.
