@@ -382,7 +382,9 @@ fn wanted(h: &Shared) -> Vec<Wanted> {
             safe.then(|| Wanted {
                 uuid,
                 name: app.name.clone(),
-                steam: butterpollo_session::steam::game_of(&value),
+                steam: (!butterpollo_session::steam::is_shortcut_app(&value))
+                    .then(|| butterpollo_session::steam::game_of(&value))
+                    .flatten(),
             })
         })
         .collect()

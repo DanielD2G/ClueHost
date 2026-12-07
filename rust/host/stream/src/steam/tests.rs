@@ -308,52 +308,67 @@ fn incomplete_steam_warning_logs_on_change_and_not_every_five_minutes() {
     let empty_apps = BTreeSet::new();
 
     // First incomplete scan warns immediately.
-    assert!(state.should_warn(t0, true, std::slice::from_ref(&lib_a), &empty_apps));
+    assert!(state.should_warn(t0, true, std::slice::from_ref(&lib_a), &empty_apps, false));
     // Repeated 5-minute syncs with the same unreadable library stay quiet.
     assert!(!state.should_warn(
         t0 + Duration::from_secs(300),
         true,
         std::slice::from_ref(&lib_a),
-        &empty_apps
+        &empty_apps,
+        false
     ));
     assert!(!state.should_warn(
         t0 + Duration::from_secs(3600),
         true,
         std::slice::from_ref(&lib_a),
-        &empty_apps
+        &empty_apps,
+        false
+    ));
+    // A newly unreadable shortcuts.vdf warns immediately even if libs/apps did not change.
+    assert!(state.should_warn(
+        t0 + Duration::from_secs(3700),
+        true,
+        std::slice::from_ref(&lib_a),
+        &empty_apps,
+        true
     ));
     // A changed unreadable set warns immediately regardless of path ordering.
     assert!(state.should_warn(
         t0 + Duration::from_secs(3900),
         true,
         &[lib_b.clone(), lib_a.clone()],
-        &empty_apps
+        &empty_apps,
+        false
     ));
     assert!(!state.should_warn(
         t0 + Duration::from_secs(4200),
         true,
         &[lib_a.clone(), lib_b.clone()],
-        &empty_apps
+        &empty_apps,
+        false
     ));
     // After the reminder interval, the same unreadable set warns again.
     assert!(state.should_warn(
         t0 + Duration::from_secs(3900) + INCOMPLETE_WARN_INTERVAL,
         true,
         &[lib_a.clone(), lib_b.clone()],
-        &empty_apps
+        &empty_apps,
+        false
     ));
     // Once readable again, a later failure warns immediately.
     assert!(!state.should_warn(
         t0 + Duration::from_secs(3900) + INCOMPLETE_WARN_INTERVAL + Duration::from_secs(300),
         false,
         &[],
-        &empty_apps
+        &empty_apps,
+        false
     ));
     assert!(state.should_warn(
         t0 + Duration::from_secs(3900) + INCOMPLETE_WARN_INTERVAL + Duration::from_secs(600),
         true,
         &[lib_a],
-        &empty_apps
+        &empty_apps,
+        false
     ));
 }
 
@@ -476,4 +491,69 @@ fn running_guard_releases_flag_even_after_panic() {
         "RAII guard must clear RUNNING flag on unwind"
     );
     assert!(RunningGuard::acquire(&TEST_FLAG).is_some());
+}
+
+#[test]
+fn steam_watch_fingerprint_detects_shortcuts_and_grid_changes() {
+    let f = Fixture::new();
+    let library = f.host.directory.join("steamapps");
+    std::fs::create_dir(&library).unwrap();
+    let config_dir = f.host.directory.join("userdata/1001/config");
+    let grid_dir = config_dir.join("grid");
+    std::fs::create_dir_all(&grid_dir).unwrap();
+    let shortcuts = config_dir.join("shortcuts.vdf");
+    std::fs::write(&shortcuts, b"\x00shortcuts\x00\x08\x08").unwrap();
+    let roots = [f.host.directory.clone()];
+    let mut settings = Settings::from_config(&Config::default());
+    let first = fingerprint(&settings, &roots);
+    assert_eq!(fingerprint(&settings, &roots), first);
+
+    let updated = b"\x00shortcuts\x00\x000\x00\x08\x08\x08";
+    std::fs::write(&shortcuts, updated).unwrap();
+    let after_shortcut = fingerprint(&settings, &roots);
+    assert_ne!(after_shortcut, first);
+
+    settings.include_shortcuts = true;
+    assert_ne!(fingerprint(&settings, &roots), after_shortcut);
+}
+
+#[test]
+fn syncing_non_steam_shortcut_skips_store_portrait_and_writes_64bit_command() {
+    let f = Fixture::new();
+    let appid = 0x8000_0099u32;
+    let games = [Game {
+        appid,
+        name: "Local Emulator".into(),
+        app_type: "shortcut".into(),
+        install_dir: f.host.directory.clone(),
+        installed: true,
+        shortcut: true,
+        ..Default::default()
+    }];
+    let settings = Settings::from_config(
+        &Config::parse("steam_enabled=true\nsteam_include_shortcuts=true").unwrap(),
+    );
+    let outcome = sync_games(&f.host, &settings, &games).unwrap();
+    assert!(outcome.changed);
+    assert_eq!((outcome.games, outcome.importable), (1, 1));
+
+    // No Steam CDN store download was attempted for the synthetic shortcut ID.
+    let failed_marker = f
+        .host
+        .directory
+        .join("covers")
+        .join(format!("steam_{appid}_600x900_2x.jpg.failed"));
+    assert!(!failed_marker.exists());
+
+    let appid_str = appid.to_string();
+    let saved = butterpollo_session::state::load_json(&f.host.apps_path, json!({})).unwrap();
+    let app = saved["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|app| app["steam-id"] == appid_str.as_str())
+        .unwrap();
+    assert_eq!(app["steam-app-type"], "shortcut");
+    assert_eq!(app["cmd"], steam::launch_command_for(&games[0]));
+    assert_eq!(app["image-path"], steam::FALLBACK_IMAGE);
 }

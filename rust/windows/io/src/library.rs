@@ -600,7 +600,9 @@ pub fn discover(settings: &library::Settings) -> Discovery {
         };
         let mut signed_out = false;
         let available = match source {
-            Source::Steam => launchers::scan_steam(&mut games, &mut errors),
+            Source::Steam => {
+                launchers::scan_steam(settings.steam_include_shortcuts, &mut games, &mut errors)
+            }
             Source::Epic => launchers::scan_epic(
                 &installs,
                 &program_data,

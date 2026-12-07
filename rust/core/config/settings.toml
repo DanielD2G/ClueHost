@@ -32,7 +32,7 @@ debug_group = "Debug switches"
 update_keys = ["updates"]
 always_on = []
 diagnostics = []
-games_page_keys = ["steam_enabled", "steam_include_tools", "steam_exclude_games", "library_epic_enabled", "epic_exclude_games", "library_battlenet_enabled", "battlenet_exclude_games", "library_microsoft_enabled", "microsoft_exclude_games", "library_ea_enabled", "ea_exclude_games", "library_ubisoft_enabled", "ubisoft_exclude_games", "library_gog_enabled", "gog_exclude_games"]
+games_page_keys = ["steam_enabled", "steam_include_tools", "steam_include_shortcuts", "steam_exclude_games", "library_epic_enabled", "epic_exclude_games", "library_battlenet_enabled", "battlenet_exclude_games", "library_microsoft_enabled", "microsoft_exclude_games", "library_ea_enabled", "ea_exclude_games", "library_ubisoft_enabled", "ubisoft_exclude_games", "library_gog_enabled", "gog_exclude_games"]
 origin_category = {}
 trailing_groups = [
   "Key remapping",
@@ -417,6 +417,7 @@ before_note = "The Games tab lists these as one row, Game sources, with a link t
 keys = [
   "steam_enabled",
   "steam_include_tools",
+  "steam_include_shortcuts",
   "steam_exclude_games",
   "library_epic_enabled",
   "epic_exclude_games",
@@ -3279,6 +3280,21 @@ category = "library"
 group = "Steam options"
 label = "Include Steam tools & DLC"
 description = "Also import Steam tools, runtimes, and redistributables alongside games."
+inactive_hint = "Enable Steam library to use this setting."
+control = { kind = "toggle" }
+visible_when = { ref = "steam" }
+
+[[setting]]
+key = "steam_include_shortcuts"
+part = "library"
+type = "bool"
+default = false
+tier = "games-page"
+advanced = true
+category = "library"
+group = "Steam options"
+label = "Include non-Steam shortcuts"
+description = "Also import non-Steam games and shortcuts added to Steam."
 inactive_hint = "Enable Steam library to use this setting."
 control = { kind = "toggle" }
 visible_when = { ref = "steam" }

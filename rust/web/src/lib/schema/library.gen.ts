@@ -143,6 +143,18 @@ export const settings: Setting[] = [
     advanced: true,
   },
   {
+    key: 'steam_include_shortcuts',
+    label: 'Include non-Steam shortcuts',
+    description: 'Also import non-Steam games and shortcuts added to Steam.',
+    category: 'library',
+    group: 'Steam options',
+    control: { kind: 'toggle' },
+    default: false,
+    inactiveHint: 'Enable Steam library to use this setting.',
+    visibleWhen: steam,
+    advanced: true,
+  },
+  {
     key: 'steam_exclude_games',
     label: 'Excluded games',
     description: 'JSON list of Steam app IDs or game names to exclude from sync, e.g. ["570", {"name": "Dota 2"}].',

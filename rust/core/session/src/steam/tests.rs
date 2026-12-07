@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 mod collections;
 mod launch;
+mod shortcuts;
 mod sync;
 
 fn binary_entry(appid: u32, kv: &[u8]) -> Vec<u8> {

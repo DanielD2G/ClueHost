@@ -1,4 +1,4 @@
-//! Valve's KeyValues documents: text VDF and the binary `appinfo.vdf`.
+//! Valve's KeyValues documents: text VDF and binary VDF (`appinfo.vdf`, `shortcuts.vdf`).
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How deep objects may nest. Both parsers recurse once per object, so a file nested
@@ -215,12 +215,37 @@ pub(super) fn appinfo_entries(data: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u
     }
     found
 }
+/// Parse a standalone Valve binary KeyValues document (such as `shortcuts.vdf`).
+/// Returns `None` on empty, truncated, or malformed input.
+pub(super) fn parse_binary(data: &[u8]) -> Option<Vdf> {
+    if data.is_empty() {
+        return None;
+    }
+    let mut cursor = 0;
+    let root = binary_object_with(data, &mut cursor, data.len(), None, 0, true)?;
+    if !data[cursor..].iter().all(|&b| matches!(b, 0x08 | 0x0b)) {
+        return None;
+    }
+    Some(root)
+}
+
 fn binary_object(
     data: &[u8],
     at: &mut usize,
     end: usize,
     keys: Option<&[String]>,
     depth: usize,
+) -> Option<Vdf> {
+    binary_object_with(data, at, end, keys, depth, false)
+}
+
+fn binary_object_with(
+    data: &[u8],
+    at: &mut usize,
+    end: usize,
+    keys: Option<&[String]>,
+    depth: usize,
+    allow_eof_root: bool,
 ) -> Option<Vdf> {
     if depth > MAX_DEPTH {
         return None;
@@ -256,7 +281,7 @@ fn binary_object(
             None => cstring(at)?,
         };
         let value = match kind {
-            0x00 => binary_object(data, at, end, keys, depth + 1)?,
+            0x00 => binary_object_with(data, at, end, keys, depth + 1, false)?,
             0x01 => Vdf::Text(cstring(at)?),
             0x02..=0x04 | 0x06 => Vdf::Text(fixed(at, 4)?.to_string()),
             0x07 | 0x0a => Vdf::Text(fixed(at, 8)?.to_string()),
@@ -275,5 +300,9 @@ fn binary_object(
         };
         entries.push((key, value));
     }
-    None
+    if allow_eof_root && depth == 0 && !entries.is_empty() {
+        Some(Vdf::Object(entries))
+    } else {
+        None
+    }
 }

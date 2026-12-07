@@ -108,7 +108,11 @@ pub(super) fn gog_registered(
     }
 }
 
-pub(super) fn scan_steam(games: &mut Vec<Game>, errors: &mut Vec<String>) -> bool {
+pub(super) fn scan_steam(
+    include_shortcuts: bool,
+    games: &mut Vec<Game>,
+    errors: &mut Vec<String>,
+) -> bool {
     let mut roots = crate::steam::roots();
     for (root, key) in locations(r"SOFTWARE\Valve\Steam") {
         for name in ["SteamPath", "InstallPath"] {
@@ -136,7 +140,8 @@ pub(super) fn scan_steam(games: &mut Vec<Game>, errors: &mut Vec<String>) -> boo
             }
         }
     }
-    for game in butterpollo_session::steam::discover(&roots) {
+    let discovery = butterpollo_session::steam::discover_checked_with(&roots, include_shortcuts);
+    for game in discovery.games {
         if !butterpollo_session::steam::importable(&game, false) {
             continue;
         }
@@ -146,7 +151,7 @@ pub(super) fn scan_steam(games: &mut Vec<Game>, errors: &mut Vec<String>) -> boo
             game.name.clone(),
             Path::new(&game.install_dir),
             Some(Launch::Uri {
-                uri: format!("steam://rungameid/{}", game.appid),
+                uri: butterpollo_session::steam::launch_uri(&game),
             }),
         );
         entry.cover = game.artwork().map(Path::to_path_buf);

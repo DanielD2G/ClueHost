@@ -53,7 +53,7 @@ fn scan_installed(settings: library::Settings) -> Scan {
         let roots = butterpollo_win_io::steam::roots();
         (
             discovery,
-            butterpollo_session::steam::discover(&roots),
+            butterpollo_session::steam::discover_checked_with(&roots, true).games,
             butterpollo_session::steam::collections(&roots),
         )
     });

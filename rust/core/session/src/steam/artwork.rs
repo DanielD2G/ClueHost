@@ -2,6 +2,18 @@
 use std::path::{Path, PathBuf};
 
 type Artwork = (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>);
+fn flat_with_id(dirs: &[PathBuf], id: &str, suffixes: &[String]) -> Option<PathBuf> {
+    for dir in dirs {
+        for suffix in suffixes {
+            let path = dir.join(format!("{id}{suffix}"));
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
 /// Portrait, header and icon from Steam's library cache, or the user's
 /// custom grid artwork.
 pub fn artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Artwork {
@@ -17,11 +29,7 @@ pub fn artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Artwork {
         }
     }
     let id = appid.to_string();
-    let flat = |dirs: &[PathBuf], suffixes: &[String]| {
-        dirs.iter()
-            .flat_map(|dir| suffixes.iter().map(|s| dir.join(format!("{id}{s}"))))
-            .find(|path| path.is_file())
-    };
+    let flat = |dirs: &[PathBuf], suffixes: &[String]| flat_with_id(dirs, &id, suffixes);
     let nested = |names: &[String]| {
         caches
             .iter()
@@ -46,6 +54,15 @@ pub fn artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Artwork {
     };
     let images = |stem: &str| ["jpg", "png", "webp"].map(|ext| format!("{stem}.{ext}"));
     let grid = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let rungame_id = (appid >= 0x8000_0000).then(|| super::shortcut_rungameid(appid).to_string());
+    let grid_any = |suffixes: &[&str]| {
+        let suffixes = grid(suffixes);
+        flat(&grids, &suffixes).or_else(|| {
+            rungame_id
+                .as_deref()
+                .and_then(|gid| flat_with_id(&grids, gid, &suffixes))
+        })
+    };
     let portrait = flat(&caches, &images("_library_600x900_2x"))
         .or_else(|| nested(&images("library_600x900_2x")))
         .or_else(|| flat(&caches, &images("_library_600x900")))
@@ -56,14 +73,14 @@ pub fn artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Artwork {
             names.extend(images("library_600x900"));
             hashed(&names)
         })
-        .or_else(|| flat(&grids, &grid(&["p.png", "p.jpg", "_p.png", "_p.jpg"])));
+        .or_else(|| grid_any(&["p.png", "p.jpg", "p.jpeg", "p.webp", "_p.png", "_p.jpg"]));
     let header = flat(&caches, &images("_header"))
         .or_else(|| nested(&images("header")))
         .or_else(|| hashed(&images("library_header")))
-        .or_else(|| flat(&grids, &grid(&["_hero.png", "_hero.jpg"])));
+        .or_else(|| grid_any(&["_hero.png", "_hero.jpg", "_hero.webp"]));
     let icon = flat(&caches, &images("_icon"))
         .or_else(|| nested(&images("icon")))
-        .or_else(|| flat(&grids, &grid(&["_icon.png", "_icon.jpg", ".png"])));
+        .or_else(|| grid_any(&["_icon.png", "_icon.jpg", ".png", ".jpg"]));
     (portrait, header, icon)
 }
 

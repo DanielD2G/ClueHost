@@ -1,11 +1,12 @@
 //! Steam library discovery and the apps it maintains, as in Vibepollo 2.0.
 //!
 //! Only local files are read: `libraryfolders.vdf`, `appmanifest_*.acf`,
-//! `userdata/*/config/localconfig.vdf`, `userdata/*/config/cloudstorage` (the
-//! collections, read only), `appcache/appinfo.vdf` and the
-//! library cache artwork. Apps the sync adds carry `steam-managed: "auto"`,
-//! a UUID derived from the Steam app ID and `synced-by: steam`; only the
-//! stamp makes an app the sync's own, since Vibepollo writes the rest too.
+//! `userdata/*/config/localconfig.vdf`, `userdata/*/config/shortcuts.vdf`,
+//! `userdata/*/config/cloudstorage` (the collections, read only),
+//! `appcache/appinfo.vdf` and the library cache artwork. Apps the sync adds
+//! carry `steam-managed: "auto"`, a UUID derived from the Steam app ID and
+//! `synced-by: steam`; only the stamp makes an app the sync's own, since
+//! Vibepollo writes the rest too.
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -17,6 +18,7 @@ use std::{
 mod artwork;
 mod collections;
 mod launch;
+mod shortcuts;
 mod sync;
 mod tracker;
 mod vdf;
@@ -25,8 +27,9 @@ use collections::collections_file;
 pub use collections::{Collections, LastCollections, MAX_FAILED_COLLECTION_READS, collections};
 pub use launch::{Launch, LibraryApp, game_executable, library_app, valve_anti_cheat};
 pub use sync::{
-    FALLBACK_IMAGE, Settings, app_id_of, canonical_uuid, game_of, id_names, importable,
-    is_excluded, launch_command, launched_through_steam, reconcile, reconcile_checked, select,
+    FALLBACK_IMAGE, Settings, app_id_of, canonical_uuid, command_is_shortcut, game_of, id_names,
+    importable, is_excluded, is_shortcut_app, launch_command, launch_command_for, launch_uri,
+    launched_through_steam, reconcile, reconcile_checked, select, shortcut_rungameid,
 };
 pub use tracker::{Process, Tracked, Tracker};
 use vdf::appinfo_entries;
@@ -40,6 +43,7 @@ pub struct Discovery {
     pub readable_libraries: Vec<PathBuf>,
     pub unreadable_libraries: Vec<PathBuf>,
     pub unreadable_apps: BTreeSet<u32>,
+    pub unreadable_shortcuts: bool,
     pub incomplete: bool,
 }
 
@@ -51,6 +55,9 @@ impl Discovery {
             && self.unreadable_apps.contains(&id)
         {
             return false;
+        }
+        if is_shortcut_app(app) {
+            return !self.unreadable_shortcuts;
         }
         let install_dir = app
             .get("steam-install-dir")
@@ -107,6 +114,7 @@ pub struct Game {
     pub portrait_path: Option<PathBuf>,
     pub header_path: Option<PathBuf>,
     pub icon_path: Option<PathBuf>,
+    pub shortcut: bool,
 }
 impl Game {
     /// The best local cover: portrait, else header, else icon.
@@ -138,10 +146,17 @@ pub fn discover(roots: &[PathBuf]) -> Vec<Game> {
 /// Like [`discover`], while recording any unreadable Steam roots, library
 /// folders, or manifests so sync never deletes apps on unreachable drives.
 pub fn discover_checked(roots: &[PathBuf]) -> Discovery {
+    discover_checked_with(roots, false)
+}
+
+/// Like [`discover_checked`], optionally including non-Steam shortcuts from
+/// `userdata/*/config/shortcuts.vdf`.
+pub fn discover_checked_with(roots: &[PathBuf], include_shortcuts: bool) -> Discovery {
     let mut discovery = Discovery::default();
     let local_roots = only_on_this_pc(roots);
     if local_roots.is_empty() {
         discovery.incomplete = true;
+        discovery.unreadable_shortcuts = true;
         return discovery;
     }
     let libraries = libraries_checked(&local_roots, &mut discovery);
@@ -187,10 +202,16 @@ pub fn discover_checked(roots: &[PathBuf]) -> Discovery {
             add_unique_path(&mut discovery.readable_libraries, steamapps.clone());
         }
     }
-    let steam_roots: Vec<&PathBuf> = local_roots
-        .iter()
-        .filter(|r| r.join("userdata").is_dir())
-        .collect();
+    let mut steam_roots = Vec::new();
+    let mut userdata_unreadable = false;
+    for root in &local_roots {
+        match std::fs::metadata(root.join("userdata")) {
+            Ok(meta) if meta.is_dir() => steam_roots.push(root),
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => userdata_unreadable = true,
+        }
+    }
     for root in &steam_roots {
         apply_history(root, &mut games);
     }
@@ -209,11 +230,25 @@ pub fn discover_checked(roots: &[PathBuf]) -> Discovery {
             break;
         }
     }
+    if include_shortcuts {
+        if userdata_unreadable {
+            discovery.unreadable_shortcuts = true;
+            discovery.incomplete = true;
+        }
+        if steam_roots.is_empty() && discovery.readable_libraries.is_empty() {
+            discovery.unreadable_shortcuts = true;
+        } else if shortcuts::discover_into(&steam_roots, &mut games) {
+            discovery.unreadable_shortcuts = true;
+            discovery.incomplete = true;
+        }
+    }
     for game in games.values_mut() {
         let (portrait, header, icon) = artwork(game.appid, &game.library_path, &local_roots);
         game.portrait_path = portrait;
         game.header_path = header;
-        game.icon_path = icon;
+        if let Some(icon) = icon {
+            game.icon_path = Some(icon);
+        }
     }
     discovery.games = games.into_values().filter(|g| !g.name.is_empty()).collect();
     discovery
@@ -299,6 +334,21 @@ pub fn library_stamp(roots: &[PathBuf]) -> u64 {
         if let Ok(metadata) = std::fs::metadata(&file) {
             metadata.len().hash(&mut hasher);
             metadata.modified().ok().hash(&mut hasher);
+        }
+    }
+    for root in only_on_this_pc(roots) {
+        let Ok(entries) = std::fs::read_dir(root.join("userdata")) else {
+            continue;
+        };
+        let mut users: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        users.sort();
+        for user in users {
+            let file = user.join("config").join("shortcuts.vdf");
+            if let Ok(metadata) = std::fs::metadata(&file) {
+                file.hash(&mut hasher);
+                metadata.len().hash(&mut hasher);
+                metadata.modified().ok().hash(&mut hasher);
+            }
         }
     }
     hasher.finish()

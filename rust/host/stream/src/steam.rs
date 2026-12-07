@@ -19,7 +19,7 @@ use std::{
 /// Re-warn at most this often when the exact same set of Steam libraries/apps stays unreadable.
 const INCOMPLETE_WARN_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
-type UnreadableKey = (Vec<PathBuf>, BTreeSet<u32>);
+type UnreadableKey = (Vec<PathBuf>, BTreeSet<u32>, bool);
 
 #[derive(Default)]
 struct IncompleteWarnState {
@@ -33,6 +33,7 @@ impl IncompleteWarnState {
         incomplete: bool,
         libraries: &[PathBuf],
         apps: &BTreeSet<u32>,
+        unreadable_shortcuts: bool,
     ) -> bool {
         if !incomplete {
             self.last = None;
@@ -41,7 +42,7 @@ impl IncompleteWarnState {
         let mut sorted_libs = libraries.to_vec();
         sorted_libs.sort();
         sorted_libs.dedup();
-        let key = (sorted_libs, apps.clone());
+        let key = (sorted_libs, apps.clone(), unreadable_shortcuts);
         if let Some((prev_key, prev_at)) = &self.last
             && *prev_key == key
             && now.saturating_duration_since(*prev_at) < INCOMPLETE_WARN_INTERVAL
@@ -79,7 +80,7 @@ pub fn catalog(settings: &Settings) -> Result<(Vec<PathBuf>, steam::Discovery)> 
     if roots.is_empty() {
         bail!("Steam installation was not found");
     }
-    let discovery = steam::discover_checked(&roots);
+    let discovery = steam::discover_checked_with(&roots, settings.include_shortcuts);
     Ok((roots, discovery))
 }
 /// Sync the managed Steam apps now.
@@ -108,7 +109,10 @@ fn sync_beside(
             importable: discovery
                 .games
                 .iter()
-                .filter(|g| steam::importable(g, settings.include_tools))
+                .filter(|g| {
+                    (!g.shortcut || settings.include_shortcuts)
+                        && steam::importable(g, settings.include_tools)
+                })
                 .count(),
         });
     }
@@ -127,21 +131,24 @@ fn sync_catalog(h: &Shared, settings: &Settings, discovery: &steam::Discovery) -
             .unwrap_or_else(PoisonError::into_inner);
         state.should_warn(
             Instant::now(),
-            discovery.incomplete,
+            discovery.incomplete || discovery.unreadable_shortcuts,
             &discovery.unreadable_libraries,
             &discovery.unreadable_apps,
+            discovery.unreadable_shortcuts,
         )
     };
     if warn_incomplete {
         tracing::warn!(
             unreadable_libraries = ?discovery.unreadable_libraries,
             unreadable_apps = ?discovery.unreadable_apps,
+            unreadable_shortcuts = discovery.unreadable_shortcuts,
             "some Steam libraries could not be read; keeping synced entries from those libraries"
         );
-    } else if discovery.incomplete {
+    } else if discovery.incomplete || discovery.unreadable_shortcuts {
         tracing::debug!(
             unreadable_libraries = ?discovery.unreadable_libraries,
             unreadable_apps = ?discovery.unreadable_apps,
+            unreadable_shortcuts = discovery.unreadable_shortcuts,
             "some Steam libraries could not be read; keeping synced entries from those libraries"
         );
     }
@@ -157,7 +164,10 @@ fn sync_catalog(h: &Shared, settings: &Settings, discovery: &steam::Discovery) -
         games: games.len(),
         importable: games
             .iter()
-            .filter(|g| steam::importable(g, settings.include_tools))
+            .filter(|g| {
+                (!g.shortcut || settings.include_shortcuts)
+                    && steam::importable(g, settings.include_tools)
+            })
             .count(),
     })
 }
@@ -207,11 +217,16 @@ fn cover(h: &Shared, game: &Game) -> Option<PathBuf> {
     let folder = h.directory.join("covers");
     let png = folder.join(format!("steam_{}.png", game.appid));
     let mut source = game.artwork().map(Path::to_owned);
-    let small = source.as_deref().is_none_or(|path| {
-        butterpollo_win_graphics::image::dimensions(path).is_ok_and(|(w, h)| w < 600 || h < 900)
-    });
-    if small && let Some(download) = store_portrait(&folder, game.appid, source.as_deref()) {
-        source = Some(download);
+    if !game.shortcut {
+        let small = source.as_deref().is_none_or(|path| {
+            let Ok((w, h)) = butterpollo_win_graphics::image::dimensions(path) else {
+                return false;
+            };
+            w < 600 || h < 900
+        });
+        if small && let Some(download) = store_portrait(&folder, game.appid, source.as_deref()) {
+            source = Some(download);
+        }
     }
     let Some(source) = source else {
         return png.is_file().then_some(png);
@@ -377,7 +392,10 @@ fn fingerprint(settings: &Settings, roots: &[PathBuf]) -> u64 {
         stamp(&root.join("appcache").join("appinfo.vdf"));
         stamp(&root.join("appcache").join("librarycache"));
         for user in users_of(&root.join("userdata")) {
-            stamp(&user.join("config").join("localconfig.vdf"));
+            let config = user.join("config");
+            stamp(&config.join("localconfig.vdf"));
+            stamp(&config.join("shortcuts.vdf"));
+            stamp(&config.join("grid"));
         }
         libraries.push(apps.clone());
         libraries.extend(vdf_libraries(&apps));
@@ -581,12 +599,15 @@ pub fn status(h: &Shared) -> Value {
     let games = if roots.is_empty() {
         vec![]
     } else {
-        steam::discover(&roots)
+        steam::discover_checked_with(&roots, settings.include_shortcuts).games
     };
     let installed: Vec<&Game> = games.iter().filter(|g| g.installed).collect();
     let importable = installed
         .iter()
-        .filter(|g| steam::importable(g, settings.include_tools))
+        .filter(|g| {
+            (!g.shortcut || settings.include_shortcuts)
+                && steam::importable(g, settings.include_tools)
+        })
         .count();
     let tools = installed
         .iter()
@@ -615,6 +636,7 @@ pub fn status(h: &Shared) -> Value {
         "recent_max_age_days": settings.recent_max_age_days,
         "autosync_remove_uninstalled": settings.remove_uninstalled,
         "include_tools": settings.include_tools,
+        "include_shortcuts": settings.include_shortcuts,
         "playnite_available": false,
     })
 }
@@ -633,7 +655,8 @@ pub fn games(h: &Shared, appid: Option<u32>) -> Result<Value> {
         .map(|game| {
             let cover = appid.and_then(|_| cover(h, game));
             let path = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
-            let importable = steam::importable(game, settings.include_tools);
+            let importable = (!game.shortcut || settings.include_shortcuts)
+                && steam::importable(game, settings.include_tools);
             let excluded = steam::is_excluded(game, &settings.exclusions);
             json!({
                 "appid": game.appid,
@@ -648,13 +671,14 @@ pub fn games(h: &Shared, appid: Option<u32>) -> Result<Value> {
                 "artwork_path": game.artwork(),
                 "artwork_client_path": cover,
                 "app_type": game.app_type,
+                "shortcut": game.shortcut,
                 "installed": game.installed,
                 "last_played": game.last_played,
                 "playtime_minutes": game.playtime_minutes,
                 "importable": importable,
                 "excluded": excluded,
                 "selected": selected.contains(&game.appid),
-                "launch_uri": format!("steam://rungameid/{}", game.appid),
+                "launch_uri": steam::launch_uri(game),
             })
         })
         .collect();
@@ -675,19 +699,20 @@ pub fn launch(h: &Shared, appid: u32) -> Result<Value> {
     else {
         bail!("Steam game {appid} is not installed");
     };
-    if !steam::importable(game, settings.include_tools)
+    if (game.shortcut && !settings.include_shortcuts)
+        || !steam::importable(game, settings.include_tools)
         || steam::is_excluded(game, &settings.exclusions)
     {
         bail!("Steam app {appid} is excluded");
     }
     let environment = butterpollo_win_io::process::user_environment()?;
     butterpollo_win_io::process::Process::shell_detached(
-        &steam::launch_command(appid),
+        &steam::launch_command_for(game),
         None,
         false,
         &environment,
     )?;
-    Ok(json!({"status": true, "launch_uri": format!("steam://rungameid/{appid}")}))
+    Ok(json!({"status": true, "launch_uri": steam::launch_uri(game)}))
 }
 
 #[cfg(test)]

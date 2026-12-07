@@ -232,6 +232,8 @@ pub struct Settings {
     /// Steam's switch, `steam_enabled` as Steam's own sync reads it (`crate::steam::Settings`):
     /// off, the scan skips Steam as it skips any launcher that is off.
     pub steam: bool,
+    /// Whether Steam's discovery includes non-Steam shortcuts (`steam_include_shortcuts`).
+    pub steam_include_shortcuts: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -266,6 +268,7 @@ impl Settings {
         if let Some(rom) = sources.get_mut(&Source::Rom) {
             rom.enabled = !rom_profiles.is_empty();
         }
+        let steam = crate::steam::Settings::from_config(config);
         Self {
             sources,
             local_folders,
@@ -275,7 +278,8 @@ impl Settings {
                 .map(|entry| entry.trim().to_owned())
                 .collect(),
             rom_profiles,
-            steam: crate::steam::Settings::from_config(config).enabled,
+            steam: steam.enabled,
+            steam_include_shortcuts: steam.include_shortcuts,
         }
     }
     /// A synced source's options; `None` for Steam.
@@ -500,7 +504,12 @@ impl Game {
             .as_ref()
             .context("No launch action was found.")?;
         let command = if self.source == Source::Steam {
-            crate::steam::launch_command(self.id.parse()?)
+            match launch {
+                Launch::Uri { uri } if uri.to_ascii_lowercase().starts_with("steam://") => {
+                    format!("cmd /c start \"\" {uri}")
+                }
+                _ => crate::steam::launch_command(self.id.parse()?),
+            }
         } else {
             launch.command()
         };
@@ -518,6 +527,9 @@ impl Game {
             app["steam-id"] = json!(self.id);
             app["steam-managed"] = json!("manual");
             app["steam-install-dir"] = json!(self.install_dir);
+            if crate::steam::command_is_shortcut(&command) {
+                app["steam-app-type"] = json!("shortcut");
+            }
         }
         Ok(app)
     }

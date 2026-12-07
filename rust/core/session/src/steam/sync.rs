@@ -20,6 +20,7 @@ pub struct Settings {
     pub recent_max_age_days: u64,
     pub remove_uninstalled: bool,
     pub include_tools: bool,
+    pub include_shortcuts: bool,
     pub exclusions: Vec<(String, String)>,
 }
 impl Settings {
@@ -44,6 +45,7 @@ impl Settings {
                 config.boolean("library_autosync_remove_uninstalled", true),
             ),
             include_tools: config.boolean("steam_include_tools", false),
+            include_shortcuts: config.boolean("steam_include_shortcuts", false),
             exclusions: id_names(config.get("steam_exclude_games", "")),
         }
     }
@@ -92,7 +94,7 @@ pub fn id_names(value: &str) -> Vec<(String, String)> {
 }
 /// Not a game: tools, runtimes, redistributables and DLC.
 pub fn importable(game: &Game, include_tools: bool) -> bool {
-    if include_tools {
+    if game.shortcut || include_tools {
         return true;
     }
     if matches!(
@@ -120,7 +122,11 @@ pub fn is_excluded(game: &Game, exclusions: &[(String, String)]) -> bool {
 pub fn select<'a>(games: &'a [Game], settings: &Settings, now: u64) -> Vec<&'a Game> {
     let mut selected: Vec<&Game> = games
         .iter()
-        .filter(|g| importable(g, settings.include_tools) && !is_excluded(g, &settings.exclusions))
+        .filter(|g| {
+            (!g.shortcut || settings.include_shortcuts)
+                && importable(g, settings.include_tools)
+                && !is_excluded(g, &settings.exclusions)
+        })
         .filter(|g| g.installed && (settings.sync_all_installed || g.last_played > 0))
         .collect();
     if settings.sync_all_installed {
@@ -183,8 +189,8 @@ pub fn game_of(app: &Value) -> Option<u32> {
         })
         .or_else(|| command_app_id(app.get("cmd")?.as_str()?))
 }
-/// The app ID in a `steam://rungameid/<id>` or `steam://run/<id>` command.
-fn command_app_id(command: &str) -> Option<u32> {
+/// The raw numeric ID in a `steam://rungameid/<id>` or `steam://run/<id>` command.
+fn command_raw_id(command: &str) -> Option<u64> {
     let lower = command.to_ascii_lowercase();
     let rest = ["steam://rungameid/", "steam://run/"]
         .iter()
@@ -193,6 +199,20 @@ fn command_app_id(command: &str) -> Option<u32> {
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len());
     rest[..digits].parse().ok()
+}
+/// The app ID in a `steam://rungameid/<id>` or `steam://run/<id>` command.
+/// Decodes both 32-bit Steam app IDs and 64-bit non-Steam shortcut rungameids.
+fn command_app_id(command: &str) -> Option<u32> {
+    let id = command_raw_id(command)?;
+    if let Ok(appid) = u32::try_from(id) {
+        return Some(appid);
+    }
+    ((id & 0xFFFF_FFFF) == 0x0200_0000).then_some((id >> 32) as u32)
+}
+/// Whether a command launches a 64-bit non-Steam Steam shortcut `rungameid`.
+pub fn command_is_shortcut(command: &str) -> bool {
+    command_raw_id(command)
+        .is_some_and(|id| id > u64::from(u32::MAX) && (id & 0xFFFF_FFFF) == 0x0200_0000)
 }
 /// Whether an app entry starts through Steam, so the games it runs read controllers through
 /// Steam Input: a Steam game by any of its marks ([`game_of`]: an imported entry's UUID or app
@@ -228,10 +248,37 @@ fn id_of(app: &Value) -> String {
         |id| id.to_string(),
     )
 }
+/// The 64-bit Steam `rungameid` for a non-Steam shortcut's 32-bit app ID.
+pub fn shortcut_rungameid(appid: u32) -> u64 {
+    (u64::from(appid) << 32) | 0x0200_0000
+}
+/// Whether a saved app entry represents a non-Steam Steam shortcut (either
+/// synced with `steam-app-type: "shortcut"` or launching a 64-bit shortcut URI).
+pub fn is_shortcut_app(app: &Value) -> bool {
+    app.get("steam-app-type")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("shortcut"))
+        || app
+            .get("cmd")
+            .and_then(Value::as_str)
+            .is_some_and(command_is_shortcut)
+}
+/// The `steam://rungameid/...` URI for `game` (64-bit game ID for non-Steam shortcuts).
+pub fn launch_uri(game: &Game) -> String {
+    if game.shortcut {
+        format!("steam://rungameid/{}", shortcut_rungameid(game.appid))
+    } else {
+        format!("steam://rungameid/{}", game.appid)
+    }
+}
 /// How a Steam game starts: through the Steam client, so Steam's overlay,
 /// cloud saves and launch options apply.
 pub fn launch_command(appid: u32) -> String {
     format!("cmd /c start \"\" steam://rungameid/{appid}")
+}
+/// How a Steam game or non-Steam shortcut starts through the Steam client.
+pub fn launch_command_for(game: &Game) -> String {
+    format!("cmd /c start \"\" {}", launch_uri(game))
 }
 /// The fallback cover for Steam apps without artwork.
 pub const FALLBACK_IMAGE: &str = "./assets/steam.png";
@@ -266,7 +313,7 @@ pub(super) fn update(app: &mut Value, game: &Game, source: &str, cover: Option<&
     fields.insert(library::SYNCED_BY.into(), json!("steam"));
     fields.insert("steam-source".into(), json!(source));
     set_or_remove(fields, "steam-app-type", Some(game.app_type.clone()));
-    fields.insert("cmd".into(), json!(launch_command(game.appid)));
+    fields.insert("cmd".into(), json!(launch_command_for(game)));
     fields.insert("auto-detach".into(), json!(true));
     fields.insert("wait-all".into(), json!(false));
     set_or_remove(
@@ -364,7 +411,8 @@ pub fn reconcile_checked(
         .iter()
         .copied()
         .filter(|g| {
-            importable(g, settings.include_tools)
+            (!g.shortcut || settings.include_shortcuts)
+                && importable(g, settings.include_tools)
                 && !is_excluded(g, &settings.exclusions)
                 && !dismissed.contains(&library::dismissed_key(
                     library::Source::Steam,

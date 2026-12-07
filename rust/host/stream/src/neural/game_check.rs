@@ -201,6 +201,7 @@ pub fn install(app: &App) -> Option<PathBuf> {
 pub fn steam_refusal(app: &App, paths: &[PathBuf], roots: &[PathBuf]) -> Option<String> {
     let appid = serde_json::to_value(app)
         .ok()
+        .filter(|app| !butterpollo_session::steam::is_shortcut_app(app))
         .and_then(|app| butterpollo_session::steam::game_of(&app));
     // A Steam game's link is asked once: its flag names no file.
     let paths = if appid.is_some() {

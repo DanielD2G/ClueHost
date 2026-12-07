@@ -1382,6 +1382,7 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 | --- | --- | --- | --- |
 | Steam options: Steam library | `steam_enabled` | `true` | Sync installed Steam games and cover art into your library, and end the stream when the game exits. |
 | Steam options: Include Steam tools & DLC | `steam_include_tools` | `false` | Also import Steam tools, runtimes, and redistributables alongside games. |
+| Steam options: Include non-Steam shortcuts | `steam_include_shortcuts` | `false` | Also import non-Steam games and shortcuts added to Steam. |
 | Steam options: Excluded games | `steam_exclude_games` | none | JSON list of Steam app IDs or game names to exclude from sync, e.g. ["570", {"name": "Dota 2"}]. |
 | Epic Games options: Epic Games library | `library_epic_enabled` | `true` | Sync installed Epic Games titles and cover art into your library, and end the stream when the game exits. |
 | Epic Games options: Excluded games | `epic_exclude_games` | none | JSON list of Epic Games names or IDs to exclude from sync, e.g. [{"name": "Fortnite"}]. |

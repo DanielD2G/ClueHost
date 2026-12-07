@@ -650,6 +650,10 @@ test('every launcher adds every installed game unless the shared setting is fals
   assert.equal(recent.visibleWhen({ library_sync_all_installed: false }), true);
   assert.equal(settings.get('steam_exclude_games').advanced, true);
   assert.equal(settings.get('steam_enabled').group, 'Steam options');
+  const shortcuts = settings.get('steam_include_shortcuts');
+  assert.deepEqual([shortcuts.category, shortcuts.group, shortcuts.default, shortcuts.advanced], ['library', 'Steam options', false, true]);
+  assert.equal(shortcuts.visibleWhen({}), true);
+  assert.equal(shortcuts.visibleWhen({ steam_enabled: false }), false);
 });
 
 test('the host virtual display scale says a device that asks for its own scale gets it', () => {
@@ -998,7 +1002,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 226);
+  assert.equal(parts.length, 227);
 });
 
 test('stream-scoped Steam Big Picture and physical monitor privacy curtain default off and are overridable', () => {
