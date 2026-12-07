@@ -72,6 +72,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
     private static final int STATE_REPORT_MTU = 48;
 
     private static final long KEEPALIVE_INTERVAL_MS = 1000L;
+    private static final long STALE_CCCD_SCRUB_DELAY_MS = 350L;
     private static final long BATTERY_READ_DELAY_MS = 500L;
     private static final long ATTRIBUTE_QUERY_DELAY_MS = 750L;
     private static final long RECONNECT_DELAY_MS = 2000L;
@@ -79,8 +80,9 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
     private static final long WRITE_WATCHDOG_MS = 2000L;
     private static final long SETUP_WATCHDOG_MS = 10_000L;
     private static final long CONNECT_WATCHDOG_MS = 40_000L;
-    private static final long WRITE_RETRY_MS = 50L;
-    static final long CLOSE_FALLBACK_MS = 1500L;
+    static final long WRITE_RETRY_MS = 50L;
+    static final int MAX_CLOSING_RETRIES = 3;
+    static final long CLOSE_FALLBACK_MS = 2500L;
     private static final long RUMBLE_RESEND_MS = 40L;
     private static final long RUMBLE_HOLD_MS = 500L;
     private static final int MAX_PENDING_WRITES = 32;
@@ -116,6 +118,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
     private final ArrayDeque<BluetoothGattCharacteristic> pendingSubscriptions = new ArrayDeque<>();
     private final List<BluetoothGattCharacteristic> subscribedChars = new ArrayList<>();
     private final List<BluetoothGattCharacteristic> lizardChars = new ArrayList<>();
+    private final List<BluetoothGattCharacteristic> vendorNotifyChars = new ArrayList<>();
     private BluetoothGattDescriptor subscribingDescriptor;
     private final BluetoothGattCharacteristic[] outputChars = new BluetoothGattCharacteristic[OUTPUT_REPORT_COUNT];
     private final boolean[] outputProbed = new boolean[OUTPUT_REPORT_COUNT];
@@ -153,6 +156,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
         final boolean hostSettings;
         final boolean read;
         final boolean batteryRead;
+        int closingRetries;
 
         Pending(BluetoothGattCharacteristic ch, byte[] bytes, boolean output, boolean hostSettings, boolean read) {
             this(ch, null, bytes, output, hostSettings, read, false);
@@ -402,6 +406,11 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
                     cccdTargets.add(ch);
                 }
             }
+            for (BluetoothGattCharacteristic ch : vendorNotifyChars) {
+                if (!cccdTargets.contains(ch)) {
+                    cccdTargets.add(ch);
+                }
+            }
             if (g != null && (writeChar != null || !cccdTargets.isEmpty())) {
                 writeQueue.clear();
                 if (writeChar != null) {
@@ -442,6 +451,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
             handler.removeCallbacks(keepAlive);
             handler.removeCallbacks(rumbleRefresh);
             handler.removeCallbacks(retryFlush);
+            handler.removeCallbacks(staleCccdScrub);
             handler.removeCallbacks(batteryRead);
             handler.removeCallbacks(attributeQuery);
         }
@@ -459,10 +469,10 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
                     armWriteWatchdog(writeAttempt);
                 }
             }
-            flushWrites();
             if (handler != null) {
                 handler.postDelayed(closeLink, CLOSE_FALLBACK_MS);
             }
+            flushWrites();
         } else {
             closeLink.run();
         }
@@ -510,6 +520,8 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
         public void run() {
             if (handler != null) {
                 handler.removeCallbacks(this);
+                handler.removeCallbacks(retryFlush);
+                handler.removeCallbacks(staleCccdScrub);
             }
             BluetoothGatt toClose;
             boolean quitThread;
@@ -523,6 +535,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
                 pendingSubscriptions.clear();
                 subscribedChars.clear();
                 lizardChars.clear();
+                vendorNotifyChars.clear();
                 writeQueue.clear();
                 disarmConnectWatchdog();
                 disarmSetupWatchdog();
@@ -640,6 +653,46 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
             }
             if (ch != null) {
                 enqueue(Pending.batteryRead(ch));
+            }
+        }
+    };
+
+    /**
+     * Disables any stale non-selected vendor-service notify/indicate CCCDs left persisted in bonded
+     * NVRAM (for example by pre-7.5.0 builds that subscribed to every notify characteristic in
+     * {@link #VALVE_SERVICE}) without delaying {@link #isLinkReady()}.
+     */
+    final Runnable staleCccdScrub = new Runnable() {
+        @Override
+        public void run() {
+            List<Pending> stale = null;
+            synchronized (SteamControllerBleDriver.this) {
+                if (stopped || closing || gatt == null) {
+                    return;
+                }
+                List<BluetoothGattCharacteristic> candidates = new ArrayList<>(vendorNotifyChars);
+                for (BluetoothGattCharacteristic ch : lizardChars) {
+                    if (!candidates.contains(ch)) {
+                        candidates.add(ch);
+                    }
+                }
+                for (BluetoothGattCharacteristic ch : candidates) {
+                    if (subscribedChars.contains(ch)) {
+                        continue;
+                    }
+                    BluetoothGattDescriptor cccd = ch.getDescriptor(CCCD);
+                    if (cccd != null) {
+                        if (stale == null) {
+                            stale = new ArrayList<>();
+                        }
+                        stale.add(Pending.disableCccd(ch, cccd));
+                    }
+                }
+            }
+            if (stale != null) {
+                for (Pending p : stale) {
+                    enqueue(p);
+                }
             }
         }
     };
@@ -781,6 +834,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
                 pendingSubscriptions.clear();
                 subscribedChars.clear();
                 lizardChars.clear();
+                vendorNotifyChars.clear();
                 subscribingDescriptor = null;
                 stateSubscribed = false;
                 stateChar = null;
@@ -797,8 +851,13 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
                     long shortId = shortUuid(ch.getUuid());
                     int props = ch.getProperties();
                     boolean notify = (props & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0;
+                    boolean indicate = (props & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0;
                     boolean writable = (props & (BluetoothGattCharacteristic.PROPERTY_WRITE
                             | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0;
+                    if ((notify || indicate) && ch.getDescriptor(CCCD) != null
+                            && !vendorNotifyChars.contains(ch)) {
+                        vendorNotifyChars.add(ch);
+                    }
                     if (shortId == LIZARD_MOUSE_SHORT || shortId == LIZARD_KEYBOARD_SHORT) {
                         lizardChars.add(ch);
                     } else if ((shortId == STATE_45_SHORT || shortId == STATE_47_SHORT) && notify) {
@@ -859,6 +918,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
             boolean teardownComplete = false;
             boolean drainNext = false;
             boolean wasSetup = false;
+            boolean wasQueueDescriptor = false;
             boolean isStopped;
             synchronized (SteamControllerBleDriver.this) {
                 if (g != gatt) {
@@ -882,14 +942,29 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
                         teardownComplete = writeQueue.isEmpty();
                         drainNext = !teardownComplete;
                     } else if (wasSetup && !writeBusy) {
+                        disarmWriteWatchdog();
                         teardownComplete = writeQueue.isEmpty();
                         drainNext = !teardownComplete;
                     }
-                } else if (status == BluetoothGatt.GATT_SUCCESS && carriesState(descriptor.getCharacteristic())) {
+                } else if (!wasSetup && inFlight != null && inFlight.isDescriptorWrite()) {
+                    inFlight = null;
+                    writeRejectedSinceMs = -1L;
+                    disarmWriteWatchdog();
+                    writeBusy = false;
+                    wasQueueDescriptor = true;
+                } else if (status == BluetoothGatt.GATT_SUCCESS && descriptor != null
+                        && carriesState(descriptor.getCharacteristic())) {
                     stateSubscribed = true;
                 }
             }
             if (isStopped) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    long shortId = (descriptor != null && descriptor.getCharacteristic() != null)
+                            ? shortUuid(descriptor.getCharacteristic().getUuid())
+                            : -1L;
+                    LimeLog.warning("SteamControllerBle: teardown CCCD write failed for 0x"
+                            + Long.toHexString(shortId) + " (status=" + status + ")");
+                }
                 if (teardownComplete) {
                     if (handler != null) {
                         handler.post(closeLink);
@@ -899,6 +974,17 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
                 } else if (drainNext) {
                     flushWrites();
                 }
+                return;
+            }
+            if (wasQueueDescriptor) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    long shortId = (descriptor != null && descriptor.getCharacteristic() != null)
+                            ? shortUuid(descriptor.getCharacteristic().getUuid())
+                            : -1L;
+                    LimeLog.warning("SteamControllerBle: stale CCCD disable failed for 0x"
+                            + Long.toHexString(shortId) + " (status=" + status + ")");
+                }
+                flushWrites();
                 return;
             }
             if (!subscribeNext(g)) {
@@ -1269,14 +1355,18 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
         disarmSetupWatchdog();
         enqueueWrite(new byte[] {SteamController2026Driver.CMD_CLEAR_DIGITAL_MAPPINGS, 0});
         enqueueWrite(buildLinkSettingsCommand(true, imuActive));
-        if (batteryChar != null) {
-            handler.removeCallbacks(batteryRead);
-            handler.postDelayed(batteryRead, BATTERY_READ_DELAY_MS);
+        if (handler != null) {
+            handler.removeCallbacks(staleCccdScrub);
+            handler.postDelayed(staleCccdScrub, STALE_CCCD_SCRUB_DELAY_MS);
+            if (batteryChar != null) {
+                handler.removeCallbacks(batteryRead);
+                handler.postDelayed(batteryRead, BATTERY_READ_DELAY_MS);
+            }
+            handler.removeCallbacks(attributeQuery);
+            handler.postDelayed(attributeQuery, ATTRIBUTE_QUERY_DELAY_MS);
+            handler.removeCallbacks(keepAlive);
+            handler.postDelayed(keepAlive, KEEPALIVE_INTERVAL_MS);
         }
-        handler.removeCallbacks(attributeQuery);
-        handler.postDelayed(attributeQuery, ATTRIBUTE_QUERY_DELAY_MS);
-        handler.removeCallbacks(keepAlive);
-        handler.postDelayed(keepAlive, KEEPALIVE_INTERVAL_MS);
         synchronized (this) {
             if (stopped || announced) {
                 return;
@@ -1312,6 +1402,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
                 handler.removeCallbacks(keepAlive);
                 handler.removeCallbacks(rumbleRefresh);
                 handler.removeCallbacks(retryFlush);
+                handler.removeCallbacks(staleCccdScrub);
                 handler.removeCallbacks(batteryRead);
                 handler.removeCallbacks(attributeQuery);
             }
@@ -1326,6 +1417,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
             pendingSubscriptions.clear();
             subscribedChars.clear();
             lizardChars.clear();
+            vendorNotifyChars.clear();
             subscribingDescriptor = null;
             stateSubscribed = false;
             Arrays.fill(outputChars, null);
@@ -1403,14 +1495,14 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
             } else if (p.batteryRead) {
                 writeQueue.removeIf(q -> q.batteryRead);
             }
-            if (!p.output && !p.hostSettings && !p.read && p.bytes.length > 0) {
+            if (!p.output && !p.hostSettings && !p.read && !p.isDescriptorWrite() && p.bytes.length > 0) {
                 if (p.bytes[0] == SteamController2026Driver.CMD_SET_SETTINGS_VALUES) {
-                    writeQueue.removeIf(q -> !q.output && !q.hostSettings && !q.read
+                    writeQueue.removeIf(q -> !q.output && !q.hostSettings && !q.read && !q.isDescriptorWrite()
                             && q.bytes.length > 0
                             && q.bytes[0] == SteamController2026Driver.CMD_SET_SETTINGS_VALUES);
                 } else if (p.bytes[0] == SteamController2026Driver.CMD_CLEAR_DIGITAL_MAPPINGS) {
                     for (Pending q : writeQueue) {
-                        if (!q.output && !q.hostSettings && !q.read
+                        if (!q.output && !q.hostSettings && !q.read && !q.isDescriptorWrite()
                                 && q.bytes.length > 0
                                 && q.bytes[0] == SteamController2026Driver.CMD_CLEAR_DIGITAL_MAPPINGS) {
                             return;
@@ -1434,7 +1526,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
             if (writeQueue.size() >= MAX_PENDING_WRITES) {
                 Pending victim = null;
                 for (Pending q : writeQueue) {
-                    if (!q.hostSettings && stopKey(q.bytes, q.output) < 0) {
+                    if (!q.hostSettings && !q.isDescriptorWrite() && stopKey(q.bytes, q.output) < 0) {
                         victim = q;
                         break;
                     }
@@ -1464,92 +1556,175 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
     @SuppressLint("MissingPermission")
     @SuppressWarnings("deprecation")
     private void flushWrites() {
-        BluetoothGatt g;
-        Pending p;
-        byte[] value;
-        boolean noResponse;
-        long attempt;
-        synchronized (this) {
-            g = gatt;
-            if (writeBusy || subscribingDescriptor != null || g == null || (stopped && !closing)) {
-                return;
-            }
-            p = writeQueue.poll();
-            if (p == null) {
-                return;
-            }
-            writeBusy = true;
-            attempt = ++writeAttempt;
-            boolean probe = false;
-            if (p.isDescriptorWrite()) {
-                value = p.bytes;
-            } else if (p.read) {
-                value = null;
-            } else if (p.output) {
-                int index = outputCharIndex(p.id());
-                value = stripOutputReportId(p.bytes);
-                probe = index >= 0 && !outputProbed[index]
-                        && (p.ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0;
-            } else {
-                value = p.bytes;
-            }
-            // Teardown writes always require ATT Write Response (WRITE_TYPE_DEFAULT) so closeLink
-            // never disconnects while restore commands are still sitting in Android's local TX queue.
-            noResponse = !closing && !p.read && !p.isDescriptorWrite() && (p.output || forceNoResponse) && !probe
-                    && (p.ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0;
-            inFlight = p;
-            inFlightWithResponse = !noResponse;
-        }
-        boolean accepted = false;
-        try {
-            if (p.isDescriptorWrite()) {
-                try {
-                    g.setCharacteristicNotification(p.ch, false);
-                } catch (SecurityException | IllegalStateException ignored) {
-                }
-                p.descriptor.setValue(value);
-                accepted = g.writeDescriptor(p.descriptor);
-            } else if (p.read) {
-                accepted = g.readCharacteristic(p.ch);
-            } else {
-                p.ch.setWriteType(noResponse
-                        ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                        : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-                p.ch.setValue(value);
-                accepted = g.writeCharacteristic(p.ch);
-            }
-        } catch (SecurityException | IllegalStateException ignored) {
-        }
-        if (accepted) {
+        while (true) {
+            BluetoothGatt g;
+            Pending p;
+            byte[] value;
+            boolean noResponse;
+            boolean wasClosing;
+            long attempt;
+            boolean finishClose = false;
             synchronized (this) {
-                if (g != gatt || writeAttempt != attempt || inFlight != p) {
+                g = gatt;
+                if (writeBusy || subscribingDescriptor != null || g == null || (stopped && !closing)) {
                     return;
                 }
-                writeRejectedSinceMs = -1L;
-                armWriteWatchdog(attempt);
+                p = writeQueue.poll();
+                if (p == null) {
+                    finishClose = closing;
+                    if (!finishClose) {
+                        return;
+                    }
+                    value = null;
+                    noResponse = false;
+                    wasClosing = true;
+                    attempt = 0L;
+                } else {
+                    writeBusy = true;
+                    attempt = ++writeAttempt;
+                    wasClosing = closing;
+                    boolean probe = false;
+                    if (p.isDescriptorWrite()) {
+                        value = p.bytes;
+                    } else if (p.read) {
+                        value = null;
+                    } else if (p.output) {
+                        int index = outputCharIndex(p.id());
+                        value = stripOutputReportId(p.bytes);
+                        probe = index >= 0 && !outputProbed[index]
+                                && (p.ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0;
+                    } else {
+                        value = p.bytes;
+                    }
+                    // Teardown writes always require ATT Write Response (WRITE_TYPE_DEFAULT) so closeLink
+                    // never disconnects while restore commands are still sitting in Android's local TX queue.
+                    noResponse = !wasClosing && !p.read && !p.isDescriptorWrite()
+                            && (p.output || forceNoResponse) && !probe
+                            && (p.ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0;
+                    inFlight = p;
+                    inFlightWithResponse = !noResponse;
+                }
             }
-            return;
-        }
-        boolean expired;
-        synchronized (this) {
-            if (g != gatt || writeAttempt != attempt || inFlight != p || (stopped && !closing)) {
+            if (finishClose) {
+                if (handler != null) {
+                    handler.post(closeLink);
+                } else {
+                    closeLink.run();
+                }
                 return;
             }
-            inFlight = null;
-            writeBusy = false;
-            long now = SystemClock.uptimeMillis();
-            if (writeRejectedSinceMs < 0L) writeRejectedSinceMs = now;
-            expired = now - writeRejectedSinceMs >= WRITE_WATCHDOG_MS;
-            writeQueue.addFirst(p);
-        }
-        if (handler != null) {
-            handler.removeCallbacks(retryFlush);
-        }
-        if (expired) {
-            if (closing) closeLink.run();
-            else onLinkLost(g);
-        } else if (handler != null) {
-            handler.postDelayed(retryFlush, WRITE_RETRY_MS);
+            boolean accepted = false;
+            try {
+                if (p.isDescriptorWrite()) {
+                    try {
+                        g.setCharacteristicNotification(p.ch, false);
+                    } catch (SecurityException | IllegalStateException ignored) {
+                    }
+                    p.descriptor.setValue(value);
+                    accepted = g.writeDescriptor(p.descriptor);
+                } else if (p.read) {
+                    accepted = g.readCharacteristic(p.ch);
+                } else {
+                    p.ch.setWriteType(noResponse
+                            ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                            : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                    p.ch.setValue(value);
+                    accepted = g.writeCharacteristic(p.ch);
+                }
+            } catch (SecurityException | IllegalStateException ignored) {
+            }
+            if (accepted) {
+                synchronized (this) {
+                    if (g != gatt || writeAttempt != attempt || inFlight != p) {
+                        return;
+                    }
+                    writeRejectedSinceMs = -1L;
+                    armWriteWatchdog(attempt);
+                }
+                return;
+            }
+            boolean expired = false;
+            boolean skipped = false;
+            boolean boundedRetry = false;
+            boolean droppedPreClose = false;
+            boolean teardownComplete = false;
+            synchronized (this) {
+                if (g != gatt || writeAttempt != attempt || inFlight != p || (stopped && !closing)) {
+                    return;
+                }
+                inFlight = null;
+                writeBusy = false;
+                if (closing && !wasClosing) {
+                    // stop() replaced writeQueue with teardown ops while this pre-stop op failed
+                    // synchronously; drop it instead of re-queueing ahead of teardown.
+                    droppedPreClose = true;
+                    writeRejectedSinceMs = -1L;
+                    teardownComplete = writeQueue.isEmpty();
+                } else if (closing || p.isDescriptorWrite()) {
+                    if (p.closingRetries < MAX_CLOSING_RETRIES) {
+                        p.closingRetries++;
+                        writeQueue.addFirst(p);
+                        boundedRetry = true;
+                    } else {
+                        skipped = true;
+                        writeRejectedSinceMs = -1L;
+                        teardownComplete = closing && writeQueue.isEmpty();
+                    }
+                } else {
+                    long now = SystemClock.uptimeMillis();
+                    if (writeRejectedSinceMs < 0L) writeRejectedSinceMs = now;
+                    expired = now - writeRejectedSinceMs >= WRITE_WATCHDOG_MS;
+                    writeQueue.addFirst(p);
+                }
+            }
+            if (handler != null) {
+                handler.removeCallbacks(retryFlush);
+            }
+            if (droppedPreClose) {
+                if (teardownComplete) {
+                    if (handler != null) {
+                        handler.post(closeLink);
+                    } else {
+                        closeLink.run();
+                    }
+                    return;
+                }
+                continue;
+            }
+            if (skipped) {
+                if (p.isDescriptorWrite()) {
+                    LimeLog.warning("SteamControllerBle: skipping rejected CCCD write for 0x"
+                            + Long.toHexString(shortUuid(p.ch.getUuid()))
+                            + " after " + MAX_CLOSING_RETRIES + " retries");
+                } else {
+                    LimeLog.warning("SteamControllerBle: skipping rejected teardown op 0x"
+                            + Integer.toHexString(p.id()) + " on 0x"
+                            + Long.toHexString(shortUuid(p.ch.getUuid()))
+                            + " after " + MAX_CLOSING_RETRIES + " retries");
+                }
+                if (teardownComplete) {
+                    if (handler != null) {
+                        handler.post(closeLink);
+                    } else {
+                        closeLink.run();
+                    }
+                    return;
+                }
+                continue;
+            }
+            if (boundedRetry) {
+                if (handler != null) {
+                    handler.postDelayed(retryFlush, WRITE_RETRY_MS);
+                    return;
+                }
+                continue;
+            }
+            if (expired) {
+                onLinkLost(g);
+            } else if (handler != null) {
+                handler.postDelayed(retryFlush, WRITE_RETRY_MS);
+            }
+            return;
         }
     }
 

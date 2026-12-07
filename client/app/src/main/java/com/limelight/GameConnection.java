@@ -70,7 +70,7 @@ final class GameConnection {
 
     static final long STOP_REPORT_MS = 10_000;
     static final long USB_DETACH_WAIT_MS = 500;
-    static final long BLE_CLOSE_WAIT_MS = 2000;
+    static final long BLE_CLOSE_WAIT_MS = 3000;
     @VisibleForTesting static final int MOVE_WATCH_READS = 50;
 
     final LaunchCurtainController launchCurtain;
