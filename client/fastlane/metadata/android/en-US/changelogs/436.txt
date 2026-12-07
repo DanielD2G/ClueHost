@@ -1,6 +1,5 @@
-• Fixed 5.1 HDMI AVR audio going silent on Android TV / Shield TV reconnects.
-• Added GameSir G8+ MFi Android USB rumble and Steam haptics output routing.
-• Stopped WAN/punch probes over VPN or when internet play is off, and enforced Wake-on-LAN off.
-• Added per-game emulated controller selection (including Steam Controller).
-• Allowed resetting RTX HDR/Video to PC setting in Android profiles; skipped RTX HDR on SDR.
-• Fixed 2026 Steam Controller Bluetooth losing lizard mode on exit.
+• Fixed Local cursor disappearing after typing or opening keyboard controls, and restored the HEVC low-latency decoding setting (Auto/On/Off).
+• Fixed Shield TV Pro HDR decoder restarts, 5.1 AVR reconnect audio, and VPN/WoL probes.
+• Added GameSir G8+ USB rumble, Steam haptics routing, and per-game emulated controller selection.
+• Fixed 2026 Steam Controller Bluetooth lizard mode and RTX HDR profile resets.
+• Improved video, FEC, and input networking latency.

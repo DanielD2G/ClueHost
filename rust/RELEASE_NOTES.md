@@ -8,7 +8,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 7.5.0
 
-Rubylight 7.5.0 adds per-game emulated controller override support for Nightjar and fixes emulators launching with hidden windows, RTX HDR staying stuck on when overridden off, multi-second audio stalls and silent games after reconnecting, and false `audio_loss` warnings right after connecting.
+Rubylight 7.5.0 adds per-game emulated controller override support for Nightjar and fixes hidden emulator windows, disappearing Local cursor pointers, DualSense speaker crackle, shared-keyboard co-op blocking, RTX HDR override precedence, reconnect audio stalls, launcher port checks, and USB/IP driver doctor false warnings, alongside host network latency improvements.
 
 #### What's new
 
@@ -17,21 +17,24 @@ Rubylight 7.5.0 adds per-game emulated controller override support for Nightjar 
 
 #### Fixes
 
-- **Emulators and direct apps launching with audio but no video:** Fixed games imported from ROM folders, local folders, GOG, or Battle.net (such as Eden) receiving `SW_HIDE` in Windows startup info, which left their main window hidden behind the desktop. Direct launches are also tracked immediately by PID, and unmodified imported command lines keep literal `$` characters intact.
+- **Emulators and direct apps launching with audio but no video (#239):** Fixed games imported from ROM folders, local folders, GOG, or Battle.net (such as Eden) receiving `SW_HIDE` in Windows startup info, which left their main window hidden behind the desktop. Direct launches are also tracked immediately by PID, and unmodified imported command lines keep literal `$` characters intact.
+- **Local cursor disappearing after typing or display changes:** Absolute virtual-mouse moves and Local cursor opt-in now wake Windows' suppressed or typing-vanished cursor with zero pointer drift, and toggling Local cursor mid-stream on a static desktop triggers an immediate frame pass so the cursor shape and position arrive right away.
+- **DualSense speaker audio crackling on high-pitched sounds and SFX tails (#242):** Preserved full signed 16-bit PCM precision and smooth resampling for forwarded DualSense controller speaker audio instead of truncating samples or dropping quiet tails over USB/IP.
+- **Host keyboard blocking guest keyboards in shared-keyboard co-op (#243):** Separated keyboard and pointer ownership cleanly so typing on the host PC no longer steals or blocks guest keyboard input during couch co-op sessions.
 - **RTX HDR staying on despite explicit Off overrides (#236):** Client `rlRtxHdr` and `rlRtxVideo` launch parameters no longer override an explicit per-device or per-app **Off** set on the host, per-app RTX HDR in the web console is now a three-state setting (host / on / off), and virtual display reuse checks now account for the effective Windows HDR mode when switching between RTX HDR and native HDR.
-- **Audio stalls and silent games after reconnecting (#226):** Skipped redundant Windows audio format writes and default-endpoint switches when the virtual speaker already matches 48 kHz and the target channel count, and deferred restoring its channel format while a failed playback default restore leaves it active.
-- **False `audio_loss` warnings right after connecting:** Started the WASAPI low-latency keepalive before loopback capture initialization and ignored initial capture priming jumps during the first 100 ms so streams do not emit a false `audio_loss` warning at startup.
+- **Audio stalls, silent reconnects, and startup `audio_loss` warnings (#226):** Skipped redundant Windows audio format writes and default-endpoint switches when the virtual speaker already matches 48 kHz and the target channel count, deferred format restore when playback restore fails, and started WASAPI keepalive before loopback capture with a 100 ms priming window.
+- **Launcher port check, USB/IP driver doctor, and cover search (#241, #233, #238):** Fixed `Start Rubylight.exe` falsely reporting a port conflict on non-default ports by including the port in the HTTP `Host` header, recognized healthy `ROOT\USBIP_WIN2\UDE` virtual bus devices in USB/IP driver doctor, and stripped `™`/`®` trademark marks when searching for game covers. Thanks to **Jonathan Norén** (`@johonathan`, #238).
 
 <details>
 <summary>Under the hood</summary>
 
-- `butterpollo-win-io` separates `WindowMode::{Visible, NoConsole, Hidden}` so `library::launch` opens programs without `STARTF_USESHOWWINDOW`/`SW_HIDE` while `spawn_detached` keeps `CREATE_NO_WINDOW` for helper processes (`--open-web`), and `Tracker::seed` seeds direct launches immediately while excluding store clients.
-- `butterpollo-stream` tracks explicit host overrides (`marker && !key`) in `apply_launch`, logs the activation source when RTX HDR runs, and compares `requested_display_hdr` in display lease `resumes()`/`matches()`.
-- `audio_route` checks `is_usable_virtual_format` before calling `SetDeviceFormat`, gates deferred format restore on `playback_failed` so headless PCs and always-default virtual sinks still clear `audio-recovery.json`, and `audio::Loopback` initializes `KeepAlive` ahead of `IAudioClient::Initialize`/`Start`.
+- **Network and transport tuning:** Enabled ENet `round_up_srtt` on the host control socket so smoothed RTT converges back down after spikes, batched UDP datagram sends, tightened WebRTC pacing and worker wakeups, reduced microphone and audio-sink queue overhead, and removed unnecessary per-packet allocations in PyroWave and control event loops.
+- **Input and cursor:** `butterpollo-win-io` separates `WindowMode::{Visible, NoConsole, Hidden}`, tracks keyboard-driven `SPI_GETMOUSEVANISH` state for one-shot zero-drift `VHF_MOUSE.wake_cursor()` wakes on `Op::Absolute`, adds `ClientCursor::needs_frame()` for static-desktop cursor toggles, and splits `Kbm` keyboard vs. pointer release routing for multiclient co-op.
+- **Audio and display:** `audio_route` checks `is_usable_virtual_format` before calling `SetDeviceFormat`, gates deferred format restore on `playback_failed`, `audio::Loopback` starts `KeepAlive` before `IAudioClient::Initialize`/`Start`, `butterpollo-stream` tracks explicit host RTX HDR overrides (`marker && !key`) and `requested_display_hdr` in display lease checks, and DualSense USB/IP speaker buffering uses smooth continuous resampling without idle-tail clipping.
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: `cargo fmt`, host and Nightjar workspace `clippy -D warnings`, all 15 host Rust crates (including the Win32 window-visibility test in `butterpollo-win-io` and `rubylight-interop`), web console `svelte-check`, unit tests, and production build, `tools` (`62/62`) and `rust/release` (`94/94`) Python suites, full Nightjar protocol/desktop Rust suites (`5,276+` tests), and full Nightjar Android unit tests (`7,090` tests) and `:app:lintDebug`. Pre-release Windows hardware validation runs on the green RC build before tagging.
+**Tested.** Automated checks pending final verification pass before tagging.
 
 ## New in 7.4.2
 
