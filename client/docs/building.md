@@ -194,7 +194,16 @@ The workflow passes them to Gradle as the `BP_*` variables above, so local build
 
 ### Google Play
 
-Publishing a GitHub release (directly from `.github/workflows/release.yml` via `workflow_call`, or making a draft public by hand; prereleases and release candidates are skipped) runs `.github/workflows/play.yml`. It downloads that release's `nightjar-<version>.aab`, the bundle's mapping and the native symbols and runs `scripts/play_upload.py`, which uploads them to Google Play and sets the release on one track with the notes from `fastlane/metadata/android/<locale>/changelogs/<versionCode>.txt` (`de` becomes `de-DE`; Play allows 500 characters per language). The track is the `PLAY_TRACK` repository variable (`production` when unset; set `alpha` for closed testing). Committing the upload sends it, with any other pending Play Console changes, for review straight away (managed publishing is off). If Play accepts only a draft release, the script uploads a draft and says so, and the release is rolled out in Play Console. To upload a release again or to another track, run the workflow by hand with the tag and track.
+Publishing a GitHub release (directly from `.github/workflows/release.yml` via `workflow_call`, or making a draft public by hand; prereleases and release candidates are skipped) runs `.github/workflows/play.yml`. It downloads that release's `nightjar-<version>.aab`, the bundle's mapping and the native symbols and runs `scripts/play_upload.py`, which uploads them to Google Play and sets the release on one track with the notes from `fastlane/metadata/android/<locale>/changelogs/<versionCode>.txt` (`de` becomes `de-DE`; Play allows 500 characters per language). The track is the `PLAY_TRACK` repository variable (`production` when unset; set `alpha` for closed testing).
+
+Set the `PLAY_AUTO_UPLOAD` repository variable to `false` to pause automatic uploads on GitHub releases while still allowing manual `workflow_dispatch` runs:
+
+```sh
+gh variable set PLAY_AUTO_UPLOAD --body false -R RamazanKara/nightjar
+gh variable delete PLAY_AUTO_UPLOAD -R RamazanKara/nightjar
+```
+
+Commits pass `changesInReviewBehavior=ERROR_IF_IN_REVIEW` by default so neither an automatic release nor a store listing sync silently cancels a Google Play review that is already in progress. When a review is active, automatic runs discard the uncommitted edit and exit cleanly with a warning; manual runs fail without cancelling the active review unless `cancel_in_review=true` is passed (for urgent hotfixes). If Play accepts only a draft release, the script uploads a draft and says so, and the release is rolled out in Play Console. To upload a release again or to another track, run the workflow by hand with the tag and track.
 
 It needs the `PLAY_SERVICE_ACCOUNT_JSON` secret: the JSON key of a Google Cloud service account with the Google Play Android Developer API enabled in its project, invited in Play Console (Users and permissions) with release rights for Nightjar. Without it the run only leaves a notice. Set it from the key file and delete the file afterwards:
 
