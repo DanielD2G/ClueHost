@@ -339,6 +339,7 @@ pub(super) fn advance_pacing(
     vrr: bool,
     phase_lock_enabled: bool,
     fresh: bool,
+    fresh_captured: Option<Instant>,
     recovering: bool,
     pacing: &capture::PacingSnapshot,
     display_hz: Option<u32>,
@@ -418,7 +419,16 @@ pub(super) fn advance_pacing(
                 *grid_period = interval;
             }
             None => {
-                cadence.submitted(begin);
+                if let Some(captured) = fresh_captured {
+                    // `raw_image.captured` is the pre-deferral presentation timestamp
+                    // (sampled before any `ClaimGrid` hold in WGC/bridge, and
+                    // `Capture::set_claim_grid` only feeds `idd-push`'s rate hint), so
+                    // aligning `Cadence` to it cannot form a feedback loop with
+                    // `update_claim_grid(..., cadence.deadline())` on >1.67x displays.
+                    cadence.submitted_captured(begin, captured);
+                } else {
+                    cadence.submitted(begin);
+                }
                 if !phase_lock_enabled {
                     s.phase_sync.lock().unwrap().set_enabled(false);
                 }

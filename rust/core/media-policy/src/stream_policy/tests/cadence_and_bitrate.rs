@@ -669,3 +669,403 @@ fn warp_requests_at_the_clients_bitrate_fit_a_100_mbps_client_port() {
     assert!(overloaded.unrecoverable_frames > 540, "{overloaded:?}");
     assert!(overloaded.standing_queue > Duration::from_millis(75));
 }
+
+struct GridSim {
+    steady_fps: f64,
+    steady_age_p50_ms: f64,
+    steady_age_p99_ms: f64,
+    steady_repeats: usize,
+    min_slot: Duration,
+    max_slot: Duration,
+}
+
+fn regular_grid_frames(
+    source_fps: f64,
+    seconds: f64,
+    detect_ms: f64,
+    jitter_ms: f64,
+    seed: u64,
+) -> Vec<(u64, u64)> {
+    let interval_ns = 1e9 / source_fps;
+    let detect_ns = (detect_ms * 1e6).round() as u64;
+    let count = ((seconds + 1.0) * source_fps).ceil() as usize;
+    let mut frames: Vec<(u64, u64)> = (0..count)
+        .map(|i| {
+            let jitter = (noise(i, seed) * 2.0 - 1.0) * jitter_ms * 1e6;
+            let captured = (i as f64 * interval_ns + jitter).max(0.0).round() as u64;
+            (captured, captured + detect_ns)
+        })
+        .collect();
+    frames.sort_by_key(|&(captured, _)| captured);
+    frames
+}
+
+fn simulate_grid_frames(
+    stream_fps: f64,
+    frames_ns: &[(u64, u64)],
+    start_phase_ms: f64,
+    seconds: f64,
+    settle_fraction: f64,
+) -> GridSim {
+    let start = Instant::now();
+    let period = Duration::from_nanos((1e9 / stream_fps).round() as u64);
+    let offset = Duration::from_nanos((start_phase_ms * 1e6).round() as u64);
+    let mut cadence = Cadence::new(start + offset, period, true);
+    let ticks = (seconds * stream_fps).round() as usize;
+    let steady_from = (ticks as f64 * settle_fraction).round() as usize;
+    let wake_delay = Duration::from_micros(200);
+    let encode_lead = Duration::from_micros(100);
+    let mut frame_idx = 0usize;
+    let mut last_claimed: Option<usize> = None;
+    let mut slots = Vec::with_capacity(ticks);
+    let mut ages = Vec::new();
+    let mut steady_repeats = 0usize;
+
+    for tick in 0..ticks {
+        let due = cadence.deadline();
+        slots.push(due);
+        let wake = due + wake_delay;
+        let wake_ns = wake.saturating_duration_since(start).as_nanos() as u64;
+        while frame_idx + 1 < frames_ns.len() && frames_ns[frame_idx + 1].1 <= wake_ns {
+            frame_idx += 1;
+        }
+        let (captured_ns, published_ns) = frames_ns[frame_idx];
+        let fresh = if published_ns <= wake_ns {
+            let is_new = last_claimed != Some(frame_idx);
+            last_claimed = Some(frame_idx);
+            is_new
+        } else {
+            false
+        };
+        let begin = wake + encode_lead;
+        if fresh {
+            let captured = start + Duration::from_nanos(captured_ns);
+            if tick >= steady_from {
+                ages.push(wake.saturating_duration_since(captured).as_secs_f64() * 1000.);
+            }
+            cadence.submitted_captured(begin, captured);
+        } else {
+            if tick >= steady_from {
+                steady_repeats += 1;
+            }
+            cadence.submitted(begin);
+        }
+    }
+
+    let steady_slots = &slots[steady_from..];
+    let first = *steady_slots.first().unwrap();
+    let last = *steady_slots.last().unwrap();
+    let span = last.duration_since(first).as_secs_f64();
+    let steady_fps = (steady_slots.len() - 1) as f64 / span;
+    ages.sort_by(f64::total_cmp);
+    let steady_age_p50_ms = ages[ages.len() / 2];
+    let steady_age_p99_ms = ages[ages.len() * 99 / 100];
+    let min_slot = slots
+        .windows(2)
+        .map(|w| w[1].duration_since(w[0]))
+        .min()
+        .unwrap();
+    let max_slot = slots
+        .windows(2)
+        .map(|w| w[1].duration_since(w[0]))
+        .max()
+        .unwrap();
+    GridSim {
+        steady_fps,
+        steady_age_p50_ms,
+        steady_age_p99_ms,
+        steady_repeats,
+        min_slot,
+        max_slot,
+    }
+}
+
+#[test]
+fn fixed_grid_phase_aligns_arbitrary_startup_offsets_smoothly_at_60_fps() {
+    let period = Duration::from_nanos((1e9 / 60.0_f64).round() as u64);
+    let max_step = period / 16;
+
+    // Normal WGC detection delay (0.3 ms) across mid-period, near-end, cliff-zone,
+    // and edge-straddling arbitrary startup phases.
+    let frames_fast = regular_grid_frames(60.0, 10.0, 0.3, 0.3, 11);
+    for start_phase_ms in [9.0, 16.4, 0.2, 0.3] {
+        let sim = simulate_grid_frames(60.0, &frames_fast, start_phase_ms, 10.0, 0.25);
+        assert!(
+            (sim.steady_fps - 60.0).abs() < 0.05,
+            "phase {start_phase_ms}: fps {}",
+            sim.steady_fps
+        );
+        assert_eq!(sim.steady_repeats, 0, "phase {start_phase_ms}");
+        assert!(
+            sim.steady_age_p50_ms < 2.6,
+            "phase {start_phase_ms}: p50 {:.2} ms",
+            sim.steady_age_p50_ms
+        );
+        assert!(
+            sim.steady_age_p99_ms < 3.0,
+            "phase {start_phase_ms}: p99 {:.2} ms",
+            sim.steady_age_p99_ms
+        );
+        assert!(sim.min_slot >= period - max_step, "p={start_phase_ms}");
+        assert!(sim.max_slot <= period + max_step, "p={start_phase_ms}");
+    }
+
+    // Elevated capture/detection delay (2.0 ms): must adapt its safety floor without
+    // falling behind a full period or oscillating across the availability cliff.
+    let frames_slow = regular_grid_frames(60.0, 10.0, 2.0, 0.3, 13);
+    for start_phase_ms in [9.0, 0.8, 1.8] {
+        let sim = simulate_grid_frames(60.0, &frames_slow, start_phase_ms, 10.0, 0.25);
+        assert!(
+            (sim.steady_fps - 60.0).abs() < 0.05,
+            "slow phase {start_phase_ms}: fps {}",
+            sim.steady_fps
+        );
+        assert_eq!(sim.steady_repeats, 0, "slow phase {start_phase_ms}");
+        assert!(
+            sim.steady_age_p50_ms < 4.5,
+            "slow phase {start_phase_ms}: p50 {:.2} ms",
+            sim.steady_age_p50_ms
+        );
+        assert!(
+            sim.steady_age_p99_ms < 5.0,
+            "slow phase {start_phase_ms}: p99 {:.2} ms",
+            sim.steady_age_p99_ms
+        );
+        assert!(sim.min_slot >= period - max_step);
+        assert!(sim.max_slot <= period + max_step);
+    }
+}
+
+#[test]
+fn fixed_grid_phase_aligns_120hz_and_240hz_regular_sources_on_60_fps_grid() {
+    for (src_fps, stream_fps, start_phase_ms, detect_ms, jitter_ms, p50_cap) in [
+        (120.0, 60.0, 5.0, 0.3, 0.3, 2.0),
+        (120.0, 60.0, 0.3, 0.3, 0.3, 2.8),
+        (120.0, 60.0, 5.0, 1.3, 0.2, 4.0),
+        (120.0, 60.0, 5.0, 1.5, 0.2, 4.0),
+        (120.0, 60.0, 5.0, 2.0, 0.3, 4.5),
+        (240.0, 60.0, 3.0, 0.3, 0.2, 2.0),
+        (240.0, 60.0, 3.0, 1.3, 0.1, 3.8),
+        (240.0, 60.0, 3.0, 2.0, 0.2, 4.0),
+        (240.0, 120.0, 3.0, 1.1, 0.05, 3.0),
+    ] {
+        let stream_period = Duration::from_nanos((1e9_f64 / stream_fps).round() as u64);
+        let stream_max_step = stream_period / 16;
+        let frames = regular_grid_frames(src_fps, 10.0, detect_ms, jitter_ms, 19);
+        let sim = simulate_grid_frames(stream_fps, &frames, start_phase_ms, 10.0, 0.25);
+        assert!(
+            (sim.steady_fps - stream_fps).abs() < 0.05,
+            "{src_fps}->{stream_fps} Hz phi={start_phase_ms} d={detect_ms}: fps {}",
+            sim.steady_fps
+        );
+        assert_eq!(
+            sim.steady_repeats, 0,
+            "{src_fps}->{stream_fps} Hz phi={start_phase_ms} d={detect_ms}"
+        );
+        assert!(
+            sim.steady_age_p50_ms < p50_cap,
+            "{src_fps}->{stream_fps} Hz phi={start_phase_ms} d={detect_ms}: p50 {:.2} ms",
+            sim.steady_age_p50_ms
+        );
+        assert!(sim.min_slot >= stream_period - stream_max_step);
+        assert!(sim.max_slot <= stream_period + stream_max_step);
+    }
+}
+
+#[test]
+fn fixed_grid_phase_alignment_does_not_drift_rate_on_unlocked_sources() {
+    let period = Duration::from_nanos((1e9 / 60.0_f64).round() as u64);
+
+    for src_fps in [47.0, 55.0, 58.0, 59.0, 61.0, 62.0, 65.0, 73.0, 90.0, 144.0] {
+        let frames = regular_grid_frames(src_fps, 10.0, 0.3, 0.3, 17);
+        let sim = simulate_grid_frames(60.0, &frames, 9.0, 10.0, 0.25);
+        assert!(
+            (sim.steady_fps - 60.0).abs() < 0.05,
+            "unlocked {src_fps} fps drifted grid to {:.3} fps",
+            sim.steady_fps
+        );
+        assert_eq!(sim.min_slot, period, "unlocked {src_fps} fps");
+        assert_eq!(sim.max_slot, period, "unlocked {src_fps} fps");
+    }
+
+    // Irregular variable frame times (12..24 ms) must keep the exact stream period.
+    let mut variable = Vec::new();
+    let mut now_ns = 0u64;
+    let mut index = 0usize;
+    while now_ns < 11_000_000_000 {
+        variable.push((now_ns, now_ns + 300_000));
+        now_ns += ((12.0 + 12.0 * noise(index, 23)) * 1e6).round() as u64;
+        index += 1;
+    }
+    let sim = simulate_grid_frames(60.0, &variable, 9.0, 10.0, 0.25);
+    assert!(
+        (sim.steady_fps - 60.0).abs() < 0.05,
+        "variable source drifted grid to {:.3} fps",
+        sim.steady_fps
+    );
+    assert_eq!(sim.min_slot, period);
+    assert_eq!(sim.max_slot, period);
+}
+
+#[test]
+fn fixed_grid_static_repeats_preserve_alignment_and_long_pauses_reset_cleanly() {
+    // Locked 30 Hz source on a 60 fps grid interleaves fresh frames and static repeats;
+    // repeats must not clear the observe window or disturb alignment.
+    let frames_30 = regular_grid_frames(30.0, 10.0, 0.3, 0.3, 29);
+    let sim_30 = simulate_grid_frames(60.0, &frames_30, 9.0, 10.0, 0.25);
+    assert!((sim_30.steady_fps - 60.0).abs() < 0.05);
+    assert!(
+        sim_30.steady_age_p50_ms < 2.0,
+        "30 Hz on 60 fps grid: p50 {:.2} ms",
+        sim_30.steady_age_p50_ms
+    );
+
+    // A long static pause (repeats via `submitted`) keeps exact `period` spacing and
+    // re-aligns cleanly when fresh frames resume at a new phase (+8 ms).
+    let start = Instant::now();
+    let period = Duration::from_nanos(16_666_667);
+    let mut cadence = Cadence::new(start + Duration::from_millis(9), period, true);
+    let wake_delay = Duration::from_micros(200);
+    let mut source_phase = start;
+    for _ in 0..40 {
+        let due = cadence.deadline();
+        while source_phase + period <= due {
+            source_phase += period;
+        }
+        cadence.submitted_captured(due + wake_delay, source_phase);
+    }
+    let due = cadence.deadline();
+    let initial_age = due.saturating_duration_since(source_phase + period);
+    assert!(initial_age < Duration::from_millis(2));
+
+    // 180 static repeats (~3 s): every slot must stay strictly `period` apart.
+    for _ in 0..180 {
+        let due = cadence.deadline();
+        cadence.submitted(due + wake_delay);
+        assert_eq!(cadence.deadline().duration_since(due), period);
+    }
+
+    // Resume motion shifted +8 ms relative to the static grid; cadence must re-align.
+    let resume_due = cadence.deadline();
+    let mut shifted_source = resume_due - Duration::from_millis(8);
+    for _ in 0..40 {
+        let due = cadence.deadline();
+        while shifted_source + period <= due {
+            shifted_source += period;
+        }
+        cadence.submitted_captured(due + wake_delay, shifted_source);
+    }
+    let due = cadence.deadline();
+    let settled_age = due.saturating_duration_since(shifted_source + period);
+    assert!(
+        settled_age < Duration::from_millis(2),
+        "expected re-alignment after static pause, got {settled_age:?}"
+    );
+}
+
+#[test]
+fn fixed_grid_phase_lock_overrides_alignment_and_resets_cleanly_on_release() {
+    let start = Instant::now();
+    let period = Duration::from_nanos(16_666_667);
+    let client_period = Duration::from_nanos(16_661_000);
+    let wake_delay = Duration::from_micros(200);
+    let mut cadence = Cadence::new(start + Duration::from_millis(9), period, true);
+    let mut source = start;
+
+    // Converge Fixed Grid phase first.
+    for _ in 0..40 {
+        let due = cadence.deadline();
+        while source + period <= due {
+            source += period;
+        }
+        cadence.submitted_captured(due + wake_delay, source);
+    }
+
+    // Phase Lock takes over: every single interval must match `client_period` exactly.
+    for _ in 0..200 {
+        let due = cadence.deadline();
+        cadence.submitted_after(due + wake_delay, client_period);
+        assert_eq!(cadence.deadline().duration_since(due), client_period);
+    }
+
+    // Release Phase Lock with a shifted source (+7 ms): Fixed Grid must re-settle cleanly.
+    let mut released_source = cadence.deadline() - Duration::from_millis(7);
+    for _ in 0..40 {
+        let due = cadence.deadline();
+        while released_source + period <= due {
+            released_source += period;
+        }
+        cadence.submitted_captured(due + wake_delay, released_source);
+    }
+    let due = cadence.deadline();
+    let settled_age = due.saturating_duration_since(released_source + period);
+    assert!(
+        settled_age < Duration::from_millis(2),
+        "expected re-alignment after Phase Lock release, got {settled_age:?}"
+    );
+}
+
+#[test]
+fn fixed_grid_phase_alignment_scales_to_high_refresh_rates() {
+    for (hz, start_phase_ms, detect_ms, jitter_ms, p50_cap) in [
+        (120.0, 4.5, 0.3, 0.2, 1.6),
+        (144.0, 3.5, 0.2, 0.2, 1.4),
+        (240.0, 2.2, 0.2, 0.15, 1.0),
+        (360.0, 1.4, 0.15, 0.1, 0.8),
+    ] {
+        let period = Duration::from_nanos((1e9_f64 / hz).round() as u64);
+        let max_step = period / 16;
+        let frames = regular_grid_frames(hz, 6.0, detect_ms, jitter_ms, 31);
+        let sim = simulate_grid_frames(hz, &frames, start_phase_ms, 6.0, 0.25);
+        assert!(
+            (sim.steady_fps - hz).abs() < 0.1,
+            "{hz} Hz: fps {:.2}",
+            sim.steady_fps
+        );
+        assert_eq!(sim.steady_repeats, 0, "{hz} Hz");
+        assert!(
+            sim.steady_age_p50_ms < p50_cap,
+            "{hz} Hz: p50 {:.2} ms",
+            sim.steady_age_p50_ms
+        );
+        assert!(sim.min_slot >= period - max_step, "{hz} Hz");
+        assert!(sim.max_slot <= period + max_step, "{hz} Hz");
+    }
+}
+
+#[test]
+fn fixed_grid_unsmooth_and_out_of_window_captures_do_not_corrupt_cadence() {
+    let start = Instant::now();
+    let period = Duration::from_millis(16);
+
+    // Unsmoothed cadence always anchors to `now + period`.
+    let mut unsmooth = Cadence::new(start, period, false);
+    let now = start + Duration::from_micros(300);
+    unsmooth.submitted_captured(now, start);
+    assert_eq!(unsmooth.deadline(), now + period);
+
+    // Delayed captures (`captured > due + base_margin`) and stale captures
+    // (`age >= 1.5 * period`) keep exact `period` without shifting the grid.
+    let mut cadence = Cadence::new(start + Duration::from_millis(40), period, true);
+    let due0 = cadence.deadline();
+    let delayed_now = due0 + Duration::from_millis(5);
+    let delayed_cap = due0 + Duration::from_millis(4);
+    cadence.submitted_captured(delayed_now, delayed_cap);
+    assert_eq!(cadence.deadline(), due0 + period);
+
+    let due1 = cadence.deadline();
+    let stale_now = due1 + Duration::from_micros(200);
+    let stale_cap = due1 - Duration::from_millis(30);
+    cadence.submitted_captured(stale_now, stale_cap);
+    assert_eq!(cadence.deadline(), due1 + period);
+
+    // Gentle fractional refresh (59.94 Hz on 60.00 Hz grid) stays locked with zero repeats.
+    let ntsc = regular_grid_frames(59.94, 20.0, 0.3, 0.3, 41);
+    let sim = simulate_grid_frames(60.0, &ntsc, 9.0, 20.0, 0.2);
+    assert_eq!(sim.steady_repeats, 0);
+    assert!(
+        sim.steady_age_p50_ms < 2.0,
+        "59.94 Hz: p50 {:.2} ms",
+        sim.steady_age_p50_ms
+    );
+}

@@ -390,6 +390,7 @@ impl SessionThread<'_> {
                     &mut enhancer,
                     &mut frame_warp,
                     &mut pacer,
+                    &mut cadence,
                     s,
                     latest,
                     &capture_wake,
@@ -469,6 +470,7 @@ impl SessionThread<'_> {
                     &mut enhancer,
                     &mut frame_warp,
                     &mut pacer,
+                    &mut cadence,
                     s,
                     latest,
                     &capture_wake,
@@ -816,6 +818,7 @@ impl SessionThread<'_> {
                 vrr,
                 config::phase_lock_enabled(&runtime_config),
                 fresh,
+                (fresh && raw_image.desktop_updated).then_some(raw_image.captured),
                 recovering,
                 &pacing,
                 raw_image.gpu.refresh_hz(),
@@ -849,6 +852,7 @@ fn release_capture_resources(
     enhancer: &mut crate::nvidia_enhance::Enhancer,
     frame_warp: &mut crate::stream::frame_warp::VideoFrameWarp,
     pacer: &mut butterpollo_media_policy::stream_policy::Pacer,
+    cadence: &mut butterpollo_media_policy::stream_policy::Cadence,
     s: &Session,
     latest: &Arc<Source>,
     capture_wake: &Arc<capture::Consumer>,
@@ -866,6 +870,7 @@ fn release_capture_resources(
     enhancer.reset();
     frame_warp.reset();
     pacer.reset_source_phase();
+    cadence.reset_phase();
     latest.release_generation(capture_wake);
     *backend_due = true;
 }
