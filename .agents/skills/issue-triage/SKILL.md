@@ -5,7 +5,7 @@ description: Take one GitHub issue (Rubylight host or Nightjar mirror) from read
 
 # Issue Triage (one issue, end to end)
 
-Use this skill for a single issue. When several issues are to be fixed at once, use the `merge-train` skill (native `/swarm` in Antigravity, or `issue-batch` in Claude Code).
+Use this skill for a single issue or feature request. When draining several issues or requests at once, use `rubylight-backlog` (or `merge-train` for a release batch).
 
 ## 1. Read
 
@@ -41,13 +41,26 @@ Use this skill for a single issue. When several issues are to be fixed at once, 
 
 | Outcome | Action |
 | --- | --- |
-| Fix now | Regression test, fix, narrow check, release-note fragment in `rust/release/notes.d` or `client/notes.d`, land. |
+| Fix / build now | Regression test, implementation, narrow check, release-note fragment in `rust/release/notes.d` or `client/notes.d`, land. Pair non-trivial features with `rubylight-feature-spec`, `nightjar-parity`, and `visual-ux-review`. |
+| Reframe & fix | Real user pain, but the requested solution is a hack, extra toggle, or wrong-layer workaround (XY problem): implement the cleaner root-cause fix or safe automatic default instead, and explain why in the reply. |
+| Hold / propose | Major architectural or protocol change, breaking UX/default shift, or genuinely borderline decline: leave open and draft a concrete proposal (`rubylight-feature-spec`) for the maintainer instead of guessing or closing prematurely. |
 | Already fixed | Name the commit and the release (or the next build), then close. |
 | Needs info | Ask only for what is missing (exact version, support bundle or problem report, steps); label `needs info`; leave open. |
-| Declined | Niche, low adoption or out of scope: say so and why, close with `gh issue close <n> --reason "not planned"`. |
+| Declined | Clearly fails the rubric below: give a short, respectful plain-English reason, close with `gh -R <repo> issue close <n> --reason "not planned"`. |
 | Duplicate | Link the original, move new facts there, label `duplicate`, close. |
 
-Meaningful bugs and broadly useful features come first. Pass `-R <repo>` to every `gh issue` command.
+### Smart-choice & feature evaluation rubric
+
+Meaningful bugs and broadly useful features come first. Decline cleanly (or reframe if the underlying pain is real) when a request asks for:
+
+- **Third-party host workarounds in Nightjar**: never add client hacks for third-party host bugs (such as duplicate `<uniqueid>` on Sunshine/Vibepollo); fix Rubylight host bugs on the host, otherwise explain it is a host-side bug.
+- **Single-report vendor/chipset overrides or silent fallbacks**: never switch a renderer, decoder, encoder, or transport for an entire vendor/chipset/device class or override a user setting from one report (requires multi-device evidence and a visible user notice). Fail visibly instead of silently switching encoders.
+- **Settings bloat**: prefer a safe, measured automatic default over adding a new toggle or power-user knob; merge related switches and hide what does not apply.
+- **Placebo tweaks or copycat asks**: reject unmeasured performance tweaks or *"fork X has it"* requests without clear, real user value.
+- **Invariant violations**: breaking stock Moonlight `PROTOCOL_VERSION` compatibility, host-brand gating instead of `HostCapabilities`, adding latency to the default stream path, adding stream-time blur/compositor work, breaking Android+Desktop parity (touch controls are Android-only), breaking AMD AMF / NVIDIA NVENC / Windows 10 / physical displays / WGC / Desktop Duplication / D3D11, or introducing forbidden copy (`"Experimental"`, mod names, port credits in UI/notes, `"Close game"` instead of `"Quit game"`).
+- **Niche, low-adoption, or high-maintenance hacks**: edge cases whose ongoing complexity or platform fragility outweighs their benefit.
+
+Pass `-R <repo>` to every `gh issue` command.
 
 ## 6. Reply (`AGENTS.md`, "GitHub issues & PRs")
 
