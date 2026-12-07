@@ -15,7 +15,8 @@
 //!
 //! The old bundle stays in the hidden folder, as Nightjar is still running from it. A later
 //! launch removes the folder (`remove_stale`), as it does one whose copy was never used: the
-//! update was cancelled or refused just as the copy was done.
+//! update was cancelled or refused just as the copy was done. It also unmounts the image of a
+//! Nightjar that ended while it was mounted (`unmounted`).
 
 use std::path::Path;
 #[cfg(target_os = "macos")]
@@ -150,6 +151,36 @@ pub(super) fn install(part: &Path, bundle: &Path) -> Result<(), Failure> {
     let mut arguments = vec!["-n".to_owned(), bundle.to_string_lossy().into_owned(), "--args".to_owned()];
     arguments.extend(super::restart_arguments());
     super::start_watched(Path::new("/usr/bin/open"), &arguments, OPEN_WATCH, || false).map_err(Failure::Restart)
+}
+
+/// Whether nothing is mounted at `folder`, one of this user's leftovers, so that it can be judged
+/// and removed as any other. A disk image is still mounted there when its Nightjar ended in the
+/// seconds between mounting and unmounting it (it was quit, stopped or crashed during an update):
+/// nothing else unmounts it before the Mac restarts, and it is unmounted here. One whose Nightjar
+/// is still running is in use and stays.
+#[cfg(target_os = "macos")]
+pub(super) fn unmounted(folder: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let device = |path: &Path| std::fs::metadata(path).map(|data| data.dev()).ok();
+    if folder.parent().is_none_or(|parent| device(folder) == device(parent)) { return true; }
+    if maker(folder).is_none_or(running) { return false; }
+    run(Command::new("/usr/bin/hdiutil").args(["detach", "-force"]).arg(folder)).map_err(|e| eprintln!("nightjar: update: leftover {}: {e}", folder.display())).is_ok()
+}
+
+/// The process that named `folder`: a download and what is made of it are `<prefix><pid>-<count>`.
+/// None for a name that is not one of those, which is nothing of ours to unmount.
+#[cfg(target_os = "macos")]
+fn maker(folder: &Path) -> Option<libc::pid_t> {
+    folder.file_name()?.to_str()?.strip_prefix(super::PART_PREFIX)?.split('-').next()?.parse().ok().filter(|pid| *pid > 0)
+}
+
+#[cfg(target_os = "macos")]
+fn running(pid: libc::pid_t) -> bool {
+    // SAFETY: signal 0 sends nothing: it only asks whether the process is there.
+    let answered = unsafe { libc::kill(pid, 0) } == 0;
+    // There, and another user's.
+    answered || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// Copies the image's bundle to `new`. The image is mounted at `mount`, where Finder does not show

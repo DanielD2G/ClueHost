@@ -232,6 +232,45 @@ mod on_a_mac {
         assert_eq!(left_in(&apps), ["Nightjar 7.app"]);
     }
 
+    /// Nightjar was quit, or crashed, in the seconds its update had the image mounted.
+    #[test]
+    fn an_image_that_a_nightjar_that_is_gone_left_mounted_is_unmounted() {
+        use crate::self_update::tests::left_in;
+        use std::os::unix::fs::MetadataExt;
+        let dir = folder("mac-orphan");
+        let (image, update) = (dir.join("image.dmg"), dir.join("update"));
+        image_of(&signed_bundle(&dir.join("made"), IMAGE_APP, BUNDLE_ID, "9.9.9"), &image);
+        std::fs::create_dir(&update).unwrap();
+        let mounted = |at: &Path| std::fs::metadata(at).unwrap().dev() != std::fs::metadata(&update).unwrap().dev();
+        let mount = |at: &Path| {
+            std::fs::create_dir(at).unwrap();
+            run(Command::new("/usr/bin/hdiutil").args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"]).arg(at).arg(&image));
+            assert!(mounted(at) && at.join(IMAGE_APP).is_dir());
+        };
+
+        // This process is one that is still running: its image is in use.
+        let mine = update.join(format!(".nightjar-update-{}-0.mount", std::process::id()));
+        mount(&mine);
+        assert!(!unmounted(&mine));
+        crate::self_update::remove_stale(&update, true);
+        assert!(mounted(&mine) && mine.join(IMAGE_APP).is_dir(), "the image of a Nightjar that is running stays");
+        run(Command::new("/usr/bin/hdiutil").arg("detach").arg(&mine));
+        assert!(unmounted(&mine), "nothing is mounted there any more");
+
+        // No process has this number, as none had after the Nightjar that made the folder ended.
+        let gone = update.join(format!(".nightjar-update-{}-0.mount", i32::MAX));
+        mount(&gone);
+        crate::self_update::remove_stale(&update, true);
+        assert!(gone.is_dir() && !mounted(&gone) && std::fs::read_dir(&gone).unwrap().next().is_none(), "unmounted at once; the folder itself is young");
+        assert_eq!((maker(&gone), maker(&update.join(".nightjar-update-12-3"))), (Some(i32::MAX), Some(12)));
+        assert_eq!((maker(&update.join(".nightjar-update-none.mount")), maker(&update.join(".nightjar-update-0-1.mount")), maker(&dir)), (None, None, None), "a name no download gave");
+        for folder in [&mine, &gone] {
+            std::fs::File::open(folder).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(7200)).unwrap();
+        }
+        crate::self_update::remove_stale(&update, true);
+        assert_eq!(left_in(&update), Vec::<String>::new(), "and both folders go once they are old");
+    }
+
     #[test]
     fn a_download_that_is_no_disk_image_changes_nothing() {
         use crate::self_update::tests::left_in;

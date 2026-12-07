@@ -591,15 +591,21 @@ fn make_runnable_like(_: &Path, target: &Path) -> std::io::Result<()> {
 /// which are still in use while Nightjar comes back, or the folder with the bundle a Mac's update
 /// replaced, which Nightjar was still running from. In a folder that isn't Nightjar's own
 /// (`own_dir`) a setup with that name is the user's, and only what carries the downloads' name counts.
+/// On a Mac the disk image of a Nightjar that ended while it was mounted is unmounted first,
+/// however young: nothing else would before the Mac restarts.
 pub fn remove_stale(dir: &Path, own_dir: bool) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let ours = name.starts_with(PART_PREFIX) || (own_dir && name.starts_with("nightjar-desktop-") && (name.ends_with("-setup.exe") || name.ends_with("-setup.log")));
-        let old = || entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STALE_AFTER));
-        if !ours || !old() { continue; }
+        if !ours { continue; }
         let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        // Before its age is read: a mounted image answers with its own.
+        #[cfg(target_os = "macos")]
+        if folder && !mac_app::unmounted(&entry.path()) { continue; }
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STALE_AFTER));
+        if !old { continue; }
         let removed = if folder { std::fs::remove_dir_all(entry.path()) } else { std::fs::remove_file(entry.path()) };
         if let Err(e) = removed { eprintln!("nightjar: update: leftover {name}: {e}"); }
     }
