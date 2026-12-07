@@ -625,6 +625,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     }
 
     static boolean isController(InputDevice device) { return ControllerDeviceClassifier.isController(device); }
+    public static boolean isRemoteControlDevice(InputDevice device) { return ControllerDeviceClassifier.isRemoteControlDevice(device); }
     public static boolean isRemoteControlEvent(KeyEvent event) { return ControllerDeviceClassifier.isRemoteControlEvent(event); }
     public static boolean isGameControllerDevice(InputDevice device) { return ControllerDeviceClassifier.isGameControllerDevice(device); }
     public static short getAttachedControllerMask(Context context) { return ControllerDeviceClassifier.getAttachedControllerMask(context); }

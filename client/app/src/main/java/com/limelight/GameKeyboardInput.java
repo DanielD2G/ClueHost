@@ -372,6 +372,144 @@ final class GameKeyboardInput {
         return true;
     }
 
+    /**
+     * Returns whether {@code event} is a mouse-synthesized Back/Forward navigation key event
+     * (from a plain mouse or a composite non-alphabetic mouse/keyboard dongle) rather than an
+     * alphabetic keyboard+touchpad folio or virtual navigation key (nightjar#317).
+     */
+    static boolean isMouseNavigationKeyEvent(KeyEvent event) {
+        if (event == null || (event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
+            return false;
+        }
+        int keyCode = event.getKeyCode();
+        if (keyCode != KeyEvent.KEYCODE_BACK && keyCode != KeyEvent.KEYCODE_FORWARD) {
+            return false;
+        }
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+                !event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
+            return false;
+        }
+        if (!event.isFromSource(InputDevice.SOURCE_KEYBOARD)) {
+            return true;
+        }
+        InputDevice device = event.getDevice();
+        return device != null
+                && !device.isVirtual()
+                && device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+    }
+
+    /**
+     * Returns whether {@code event} is a Back/Forward key event from a mouse's secondary
+     * non-alphabetic HID consumer interface (carrying {@code SOURCE_KEYBOARD} rather than
+     * {@code SOURCE_MOUSE}, so {@link GameMouseInput} will not receive a matching
+     * {@link MotionEvent}; nightjar#317).
+     */
+    static boolean isMouseConsumerNavigationKeyEvent(KeyEvent event) {
+        if (event == null || (event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
+            return false;
+        }
+        int keyCode = event.getKeyCode();
+        if (keyCode != KeyEvent.KEYCODE_BACK && keyCode != KeyEvent.KEYCODE_FORWARD) {
+            return false;
+        }
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) ||
+                event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
+            return false;
+        }
+        InputDevice device = event.getDevice();
+        if (device == null || device.isVirtual()) {
+            return false;
+        }
+        boolean external = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || device.isExternal();
+        if (!external || device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
+            return false;
+        }
+        if (ControllerHandler.isRemoteControlDevice(device)) {
+            return false;
+        }
+        int sources = device.getSources();
+        if (GameMouseInput.isExcludedMouseDevice(false, sources, false, device.getName())
+                || (sources & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD
+                || GameMouseInput.isTrackpadDeviceName(device.getName())) {
+            return false;
+        }
+        if (GameMouseInput.isExternalMouseOrRelativeCandidate(false, true, sources, false, device.getName())) {
+            return true;
+        }
+        return hasAttachedMouseWithVidPid(device.getVendorId(), device.getProductId());
+    }
+
+    private static boolean hasAttachedMouseWithVidPid(int vendorId, int productId) {
+        if (vendorId == 0 || productId == 0) {
+            return false;
+        }
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice candidate = InputDevice.getDevice(id);
+            if (candidate == null) {
+                continue;
+            }
+            if (candidate.getVendorId() != vendorId || candidate.getProductId() != productId) {
+                continue;
+            }
+            int candidateSources = candidate.getSources();
+            if ((candidateSources & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD
+                    || GameMouseInput.isTrackpadDeviceName(candidate.getName())) {
+                continue;
+            }
+            boolean external = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || candidate.isExternal();
+            if (GameMouseInput.isExternalMouseOrRelativeCandidate(
+                    candidate.isVirtual(), external, candidateSources, false, candidate.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean handleMouseNavigationKey(KeyEvent event, boolean down) {
+        if (isMouseNavigationKeyEvent(event)) {
+            // Like other mouse input, synthetic Back must respect capture. If mouse
+            // navigation buttons are enabled, handleMotionEvent() handles the click.
+            // KEYCODE_FORWARD never maps to right-click, but must still be consumed so it
+            // does not leak to Android or ControllerHandler.
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK
+                    && game.grabbedInput
+                    && !game.prefConfig.mouseNavButtons
+                    && game.conn != null
+                    && game.conn.canSendInput()) {
+                if (down) {
+                    if (event.getRepeatCount() == 0) {
+                        game.conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+                    }
+                } else {
+                    game.conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                }
+            }
+            // Always return true, otherwise Back/Forward will be propagated
+            // up to the parent, open the stream menu, or finish the activity.
+            return true;
+        }
+
+        if (game.prefConfig.mouseNavButtons && isMouseConsumerNavigationKeyEvent(event)) {
+            // Secondary HID consumer interfaces on composite 2.4GHz mice do not emit a
+            // MotionEvent, so translate Back/Forward directly to X1/X2 while captured.
+            if (game.grabbedInput && game.conn != null && game.conn.canSendInput()) {
+                byte button = event.getKeyCode() == KeyEvent.KEYCODE_BACK
+                        ? MouseButtonPacket.BUTTON_X1
+                        : MouseButtonPacket.BUTTON_X2;
+                if (down) {
+                    if (event.getRepeatCount() == 0) {
+                        game.conn.sendMouseButtonDown(button);
+                    }
+                } else {
+                    game.conn.sendMouseButtonUp(button);
+                }
+            }
+            return true;
+        }
+
+        return false;
+    }
+
     private boolean canConsumeUngrabbedEscape(int keyCode) {
         return keyCode == KeyEvent.KEYCODE_ESCAPE
                 && game.connected
@@ -392,23 +530,8 @@ final class GameKeyboardInput {
             return false;
         }
 
-        // Handle a synthetic back button event that some Android OS versions
-        // create as a result of a right-click. This event WILL repeat if
-        // the right mouse button is held down, so we ignore those.
-        // Do not misclassify composite keyboard+touchpad folios whose KeyEvent also carries SOURCE_KEYBOARD.
-        if ((event.isFromSource(InputDevice.SOURCE_MOUSE) ||
-                event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) &&
-                !event.isFromSource(InputDevice.SOURCE_KEYBOARD) &&
-                event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-
-            // Like other mouse input, synthetic Back must respect capture. If mouse
-            // navigation buttons are enabled, handleMotionEvent() handles the click.
-            if (game.grabbedInput && !game.prefConfig.mouseNavButtons) {
-                game.conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
-            }
-
-            // Always return true, otherwise the back press will be propagated
-            // up to the parent and finish the activity.
+        // Handle mouse-synthesized Back/Forward events and composite mouse HID consumer keys.
+        if (handleMouseNavigationKey(event, true)) {
             return true;
         }
 
@@ -494,21 +617,8 @@ final class GameKeyboardInput {
             return false;
         }
 
-        // Handle a synthetic back button event that some Android OS versions
-        // create as a result of a right-click.
-        if ((event.isFromSource(InputDevice.SOURCE_MOUSE) ||
-                event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) &&
-                !event.isFromSource(InputDevice.SOURCE_KEYBOARD) &&
-                event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-
-            // Releasing capture already releases held mouse buttons. Ignore any
-            // late synthetic Back release, while still consuming Android navigation.
-            if (game.grabbedInput && !game.prefConfig.mouseNavButtons) {
-                game.conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
-            }
-
-            // Always return true, otherwise the back press will be propagated
-            // up to the parent and finish the activity.
+        // Handle mouse-synthesized Back/Forward events and composite mouse HID consumer keys.
+        if (handleMouseNavigationKey(event, false)) {
             return true;
         }
 

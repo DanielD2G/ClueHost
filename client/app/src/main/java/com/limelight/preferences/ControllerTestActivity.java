@@ -85,6 +85,9 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
     private final ServiceConnection usbConnection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
+            if (!(service instanceof UsbDriverService.UsbDriverBinder)) {
+                return;
+            }
             usbBinder = (UsbDriverService.UsbDriverBinder) service;
             usbBinder.setListener(ControllerTestActivity.this);
             usbBinder.start();
@@ -461,46 +464,66 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         render();
     }
 
+    private void onMainThread(Runnable action) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (!isFinishing() && !isDestroyed()) {
+                action.run();
+            }
+            return;
+        }
+        handler.post(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                action.run();
+            }
+        });
+    }
+
     @Override
     public void reportControllerState(int controllerId, int buttonFlags, float leftStickX, float leftStickY,
                                       float rightStickX, float rightStickY, float leftTrigger, float rightTrigger) {
-        if (usbController == null || usbController.getControllerId() != controllerId) {
-            boolean activeInput = buttonFlags != 0 || leftTrigger > 0.25f || rightTrigger > 0.25f
-                    || Math.abs(leftStickX) > 0.25f || Math.abs(leftStickY) > 0.25f
-                    || Math.abs(rightStickX) > 0.25f || Math.abs(rightStickY) > 0.25f;
-            AbstractController other = activeInput ? findUsbController(controllerId) : null;
-            if (other == null) return;
-            activateUsbController(other);
-        }
-        usbButtons = buttonFlags;
-        leftX = leftStickX;
-        leftY = leftStickY;
-        rightX = rightStickX;
-        rightY = rightStickY;
-        this.leftTrigger = leftTrigger;
-        this.rightTrigger = rightTrigger;
-        renderSticks();
-        renderButtons();
+        onMainThread(() -> {
+            if (usbController == null || usbController.getControllerId() != controllerId) {
+                boolean activeInput = buttonFlags != 0 || leftTrigger > 0.25f || rightTrigger > 0.25f
+                        || Math.abs(leftStickX) > 0.25f || Math.abs(leftStickY) > 0.25f
+                        || Math.abs(rightStickX) > 0.25f || Math.abs(rightStickY) > 0.25f;
+                AbstractController other = activeInput ? findUsbController(controllerId) : null;
+                if (other == null) return;
+                activateUsbController(other);
+            }
+            usbButtons = buttonFlags;
+            leftX = leftStickX;
+            leftY = leftStickY;
+            rightX = rightStickX;
+            rightY = rightStickY;
+            this.leftTrigger = leftTrigger;
+            this.rightTrigger = rightTrigger;
+            renderSticks();
+            renderButtons();
+        });
     }
 
     @Override
     public void reportControllerTouch(int controllerId, byte eventType, int pointerId, float x, float y, float pressure) {
-        if (usbController == null || usbController.getControllerId() != controllerId) return;
-        if (eventType == MoonBridge.LI_TOUCH_EVENT_UP || eventType == MoonBridge.LI_TOUCH_EVENT_CANCEL) {
-            touch = null;
-            renderTouch();
-        }
-        else {
-            showTouch(x, y);
-        }
+        onMainThread(() -> {
+            if (usbController == null || usbController.getControllerId() != controllerId) return;
+            if (eventType == MoonBridge.LI_TOUCH_EVENT_UP || eventType == MoonBridge.LI_TOUCH_EVENT_CANCEL) {
+                touch = null;
+                renderTouch();
+            }
+            else {
+                showTouch(x, y);
+            }
+        });
     }
 
     @Override
     public void reportControllerMotion(int controllerId, byte motionType, float x, float y, float z) {
-        if (usbController == null || usbController.getControllerId() != controllerId) return;
-        if (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) gyro = new float[] {x, y, z};
-        else if (motionType == MoonBridge.LI_MOTION_TYPE_ACCEL) accel = new float[] {x, y, z};
-        renderMotion();
+        onMainThread(() -> {
+            if (usbController == null || usbController.getControllerId() != controllerId) return;
+            if (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) gyro = new float[] {x, y, z};
+            else if (motionType == MoonBridge.LI_MOTION_TYPE_ACCEL) accel = new float[] {x, y, z};
+            renderMotion();
+        });
     }
 
     @Override
@@ -508,28 +531,32 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
 
     @Override
     public void deviceAdded(AbstractController controller) {
-        if (!usbControllers.contains(controller)) {
-            usbControllers.add(controller);
-        }
-        if (usbController == null) {
-            activateUsbController(controller);
-        }
+        onMainThread(() -> {
+            if (!usbControllers.contains(controller)) {
+                usbControllers.add(controller);
+            }
+            if (usbController == null) {
+                activateUsbController(controller);
+            }
+        });
     }
 
     @Override
     public void deviceRemoved(AbstractController controller) {
-        usbControllers.remove(controller);
-        if (usbController != controller) return;
-        outputs.cancelRumbleTimeout();
-        resetReadings();
-        usbController = null;
-        if (!usbControllers.isEmpty()) {
-            activateUsbController(usbControllers.get(0));
-            return;
-        }
-        outputs.buildActions();
-        render();
-        selectSingleConnectedController();
+        onMainThread(() -> {
+            usbControllers.remove(controller);
+            if (usbController != controller) return;
+            outputs.cancelRumbleTimeout();
+            resetReadings();
+            usbController = null;
+            if (!usbControllers.isEmpty()) {
+                activateUsbController(usbControllers.get(0));
+                return;
+            }
+            outputs.buildActions();
+            render();
+            selectSingleConnectedController();
+        });
     }
 
     private void render() {

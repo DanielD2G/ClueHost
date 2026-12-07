@@ -33,6 +33,7 @@ final class GamePcKeyboardInput {
     private final Game game;
     private final GameKeyboardInput owner;
     private boolean metaKeyCaptureEnabled;
+    private boolean metaKeyCaptureUnavailableLogged;
 
     GamePcKeyboardInput(Game game, GameKeyboardInput owner) {
         this.game = game;
@@ -50,6 +51,7 @@ final class GamePcKeyboardInput {
         else {
             // This uses custom APIs present on some Samsung devices to allow capture of
             // meta key events while streaming.
+            boolean samsungCaptured = false;
             try {
                 Class<?> semWindowManager = Class.forName("com.samsung.android.view.SemWindowManager");
                 Method getInstanceMethod = semWindowManager.getMethod("getInstance");
@@ -61,6 +63,7 @@ final class GamePcKeyboardInput {
                     parameterTypes[1] = boolean.class;
                     Method requestMetaKeyEventMethod = semWindowManager.getDeclaredMethod("requestMetaKeyEvent", parameterTypes);
                     requestMetaKeyEventMethod.invoke(manager, game.getComponentName(), enabled);
+                    samsungCaptured = true;
                 }
                 else {
                     LimeLog.warning("SemWindowManager.getInstance() returned null");
@@ -72,6 +75,11 @@ final class GamePcKeyboardInput {
                 e.printStackTrace();
             } catch (IllegalAccessException e) {
                 e.printStackTrace();
+            }
+            if (enabled && !samsungCaptured && !metaKeyCaptureUnavailableLogged) {
+                metaKeyCaptureUnavailableLogged = true;
+                LimeLog.info("System keys capture (Win/Meta): unavailable on Android API "
+                        + Build.VERSION.SDK_INT + " (requires Android 16.1+ or Samsung One UI)");
             }
         }
     }

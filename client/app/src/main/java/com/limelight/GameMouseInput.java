@@ -69,8 +69,19 @@ final class GameMouseInput {
         return (sources & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE;
     }
 
-    private static boolean isExcludedMouseDevice(boolean virtual, int sources,
-                                                 boolean steamControllerLizard, String name) {
+    /**
+     * Pure classifier for whether an {@link InputDevice} is an external mouse, including when
+     * pointer capture switches its reported source to {@code SOURCE_MOUSE_RELATIVE} (nightjar#317).
+     */
+    static boolean isExternalMouseOrRelativeCandidate(boolean virtual, boolean external, int sources,
+                                                      boolean steamControllerLizard, String name) {
+        if (!external || isExcludedMouseDevice(virtual, sources, steamControllerLizard, name)) return false;
+        return (sources & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+                || (sources & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE;
+    }
+
+    static boolean isExcludedMouseDevice(boolean virtual, int sources,
+                                         boolean steamControllerLizard, String name) {
         if (virtual || steamControllerLizard) return true;
         if (name != null) {
             String lower = name.toLowerCase(java.util.Locale.ROOT);
