@@ -60,7 +60,7 @@ accesskit_unix = { version = "0.24", default-features = false, features = ["toki
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-# The AppImage's update check and download (update_net.rs); Windows has WinHTTP.
+# The update check and download of the AppImage and the Mac app (update_net.rs); Windows has WinHTTP.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
