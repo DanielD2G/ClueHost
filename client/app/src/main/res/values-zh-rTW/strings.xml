@@ -569,7 +569,7 @@
     <string name="controller_studio_touchpad">觸控板</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · 扳機 %2$d%%</string>
     <string name="controller_studio_a11y_summary">控制器工作室：%1$s 按鍵配置，搖桿死區 %2$d%%，扳機死區 %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">為防止畫面凍結，已自動為此解碼器關閉 HEVC 低延遲旗標。</string>
+    <string name="hevc_low_latency_auto_disabled_notice">為防止畫面凍結，已自動為此解碼器關閉 HEVC 低延遲旗標。可在「設定 → 進階」中覆寫。</string>
     <string name="hub_sync_sheet_title">已同步設定檔與 PC 覆寫</string>
     <string name="hub_sync_sheet_summary">與此 PC 同步的設定檔、控制器配置與主機覆寫設定</string>
     <string name="hub_sync_revision">已與 PC 同步（修訂版 %1$d）</string>
@@ -717,4 +717,9 @@
     <string name="title_list_emulated_controller">模擬控制器</string>
     <string name="summary_list_emulated_controller">選擇電腦上遊戲看到的控制器類型。自動會使用電腦的設定以及每個控制器自身的類型。</string>
     <string name="emulated_controller_auto">自動</string>
+    <string name="title_disable_hevc_low_latency">HEVC 低延遲旗標</string>
+    <string name="summary_disable_hevc_low_latency">控制 HEVC 解碼器的低延遲旗標。自動會略過已知有問題的解碼器；若 HEVC 卡頓或凍結，請選擇關閉。</string>
+    <string name="hevc_low_latency_auto">自動</string>
+    <string name="hevc_low_latency_on">開啟</string>
+    <string name="hevc_low_latency_off">關閉</string>
 </resources>

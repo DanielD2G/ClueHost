@@ -159,6 +159,8 @@ public class SettingsCatalogGen {
     static final String GAMEPAD_MOTION_SENSORS_PREF_STRING = "checkbox_gamepad_motion_sensors";
     static final String GAMEPAD_MOTION_FALLBACK_PREF_STRING = "checkbox_gamepad_motion_fallback";
     static final String REPORT_DEVICE_BATTERY_PREF_STRING = "checkbox_report_device_battery";
+    public static final String DISABLE_HEVC_LOW_LATENCY_PREF_STRING = "checkbox_disable_hevc_low_latency";
+    public static final String HEVC_LOW_LATENCY_MODE_PREF_STRING = "list_hevc_low_latency_mode";
     public static final int HEVC_LOW_LATENCY_AUTO = 0;
     public static final int HEVC_LOW_LATENCY_ON = 1;
     public static final int HEVC_LOW_LATENCY_OFF = 2;
@@ -293,8 +295,6 @@ public class SettingsCatalogGen {
             "checkbox_codec_low_latency",
             "checkbox_vendor_low_latency",
             "checkbox_codec_performance",
-            "list_hevc_low_latency_mode",
-            "checkbox_disable_hevc_low_latency",
             "checkbox_submit_hint",
             "checkbox_codec_direct",
             "checkbox_receive_decode_priority",

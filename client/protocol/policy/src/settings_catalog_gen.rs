@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 202;
+pub const ANDROID_SETTING_COUNT: usize = 203;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
 pub const DESKTOP_SETTING_COUNT: usize = 134;
 
@@ -108,8 +108,6 @@ pub const ANDROID_RETIRED_KEYS: &[RetiredKey] = &[
     RetiredKey { key: "checkbox_codec_low_latency", replacement: "" },
     RetiredKey { key: "checkbox_vendor_low_latency", replacement: "" },
     RetiredKey { key: "checkbox_codec_performance", replacement: "" },
-    RetiredKey { key: "list_hevc_low_latency_mode", replacement: "" },
-    RetiredKey { key: "checkbox_disable_hevc_low_latency", replacement: "" },
     RetiredKey { key: "checkbox_submit_hint", replacement: "" },
     RetiredKey { key: "checkbox_codec_direct", replacement: "" },
     RetiredKey { key: "checkbox_receive_decode_priority", replacement: "" },

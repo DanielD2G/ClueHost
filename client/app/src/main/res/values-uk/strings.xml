@@ -569,7 +569,7 @@
     <string name="controller_studio_touchpad">Тачпад</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Курок %2$d%%</string>
     <string name="controller_studio_a11y_summary">Студія геймпада: розкладка %1$s, мертва зона стіка %2$d%%, мертва зона курків %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">Прапорці низької затримки HEVC автоматично вимкнено для цього декодера, щоб запобігти зависанням.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">Прапорці низької затримки HEVC автоматично вимкнено для цього декодера, щоб запобігти зависанням. Змініть у Налаштування → Додатково.</string>
     <string name="hub_sync_sheet_title">Синхронізовані профілі та перевизначення ПК</string>
     <string name="hub_sync_sheet_summary">Профілі, розкладки контролера та перевизначення, синхронізовані з цим ПК</string>
     <string name="hub_sync_revision">Синхронізовано з ПК (версія %1$d)</string>
@@ -717,4 +717,9 @@
     <string name="title_list_emulated_controller">Емульований контролер</string>
     <string name="summary_list_emulated_controller">Виберіть тип контролера, який бачать ігри на ПК. Автоматично використовує налаштування ПК і власний тип кожного контролера.</string>
     <string name="emulated_controller_auto">Автоматично</string>
+    <string name="title_disable_hevc_low_latency">Прапорці низької затримки HEVC</string>
+    <string name="summary_disable_hevc_low_latency">Керує прапорцями низької затримки для декодерів HEVC. Авто пропускає відомі проблемні декодери; виберіть Вимкнено, якщо HEVC гальмує або зависає.</string>
+    <string name="hevc_low_latency_auto">Авто</string>
+    <string name="hevc_low_latency_on">Увімк.</string>
+    <string name="hevc_low_latency_off">Вимк.</string>
 </resources>

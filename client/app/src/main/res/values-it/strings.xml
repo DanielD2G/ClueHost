@@ -569,7 +569,7 @@
     <string name="controller_studio_touchpad">Touchpad</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Grilletto %2$d%%</string>
     <string name="controller_studio_a11y_summary">Studio controller: tasti %1$s, zona morta stick %2$d%%, zona morta grilletti %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">Opzioni HEVC a bassa latenza disattivate automaticamente per questo decoder per evitare blocchi.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">Opzioni HEVC a bassa latenza disattivate automaticamente per questo decoder per evitare blocchi. Modificabile in Impostazioni → Avanzate.</string>
     <string name="hub_sync_sheet_title">Profili sincronizzati e sovrascritture PC</string>
     <string name="hub_sync_sheet_summary">Profili, layout controller e sovrascritture sincronizzati con questo PC</string>
     <string name="hub_sync_revision">Sincronizzato con il PC (revisione %1$d)</string>
@@ -717,4 +717,9 @@
     <string name="title_list_emulated_controller">Controller emulato</string>
     <string name="summary_list_emulated_controller">Scegli quale tipo di controller vedono i giochi sul PC. Automatico usa l\'impostazione del PC e il tipo proprio di ciascun controller.</string>
     <string name="emulated_controller_auto">Automatico</string>
+    <string name="title_disable_hevc_low_latency">Opzioni HEVC a bassa latenza</string>
+    <string name="summary_disable_hevc_low_latency">Controlla i flag a bassa latenza dei decoder HEVC. Auto evita i decoder problematici noti; scegli Disattivato se HEVC scatta o si blocca.</string>
+    <string name="hevc_low_latency_auto">Automatico</string>
+    <string name="hevc_low_latency_on">Attivato</string>
+    <string name="hevc_low_latency_off">Disattivato</string>
 </resources>

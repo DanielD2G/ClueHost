@@ -569,7 +569,7 @@
     <string name="controller_studio_touchpad">Touchpad</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Trigger %2$d%%</string>
     <string name="controller_studio_a11y_summary">Controller-Studio: Tastenlayout %1$s, Stick-Totzone %2$d%%, Trigger-Totzone %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">HEVC-Latenzflags wurden für diesen Decoder automatisch deaktiviert, um Einfrieren zu verhindern.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">HEVC-Latenzflags wurden für diesen Decoder automatisch deaktiviert, um Einfrieren zu verhindern. In Einstellungen → Erweitert überschreiben.</string>
     <string name="hub_sync_sheet_title">Synchronisierte Profile &amp; PC-Überschreibungen</string>
     <string name="hub_sync_sheet_summary">Mit diesem PC synchronisierte Profile, Controller-Layouts und PC-Überschreibungen</string>
     <string name="hub_sync_revision">Mit PC synchronisiert (Revision %1$d)</string>
@@ -717,4 +717,9 @@
     <string name="title_list_emulated_controller">Emulierter Controller</string>
     <string name="summary_list_emulated_controller">Wähle aus, welchen Controllertyp Spiele auf dem PC sehen. Automatisch nutzt die PC-Einstellung und den eigenen Typ jedes Controllers.</string>
     <string name="emulated_controller_auto">Automatisch</string>
+    <string name="title_disable_hevc_low_latency">HEVC-Latenzflags</string>
+    <string name="summary_disable_hevc_low_latency">Steuert Niedriglatenz-Flags für HEVC-Decoder. Automatisch überspringt bekannte Problem-Decoder; wähle Aus, wenn HEVC ruckelt oder einfriert.</string>
+    <string name="hevc_low_latency_auto">Auto</string>
+    <string name="hevc_low_latency_on">Ein</string>
+    <string name="hevc_low_latency_off">Aus</string>
 </resources>

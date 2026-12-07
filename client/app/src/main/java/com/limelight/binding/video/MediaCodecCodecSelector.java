@@ -142,7 +142,7 @@ final class MediaCodecCodecSelector {
         }
 
         boolean androidLowLatency = !MediaCodecHelper.hasLowLatencyCorruptingDecoder();
-        int hevcLowLatencyMode = PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO;
+        int hevcLowLatencyMode = prefs.hevcLowLatency();
         if (r.hevcDecoder != null) {
             r.refFrameInvalidationHevc = MediaCodecHelper.decoderSupportsRefFrameInvalidationHevc(r.hevcDecoder,
                     androidLowLatency, true, hevcLowLatencyMode);
@@ -150,7 +150,8 @@ final class MediaCodecCodecSelector {
 
             if (r.refFrameInvalidationHevc) {
                 LimeLog.info("Decoder " + r.hevcDecoder.getName() + " will use reference frame invalidation for HEVC");
-            } else if (MediaCodecHelper.autoOmitsHevcLowLatencyFlags(r.hevcDecoder.getName())) {
+            } else if (hevcLowLatencyMode == PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO &&
+                    MediaCodecHelper.autoOmitsHevcLowLatencyFlags(r.hevcDecoder.getName())) {
                 LimeLog.warning("Disabling HEVC RFI for " + r.hevcDecoder.getName() +
                         " because HEVC low-latency flags are omitted automatically");
             }
@@ -180,6 +181,7 @@ final class MediaCodecCodecSelector {
             optimalSlicesPerFrame10 = (byte) Math.max(avcOptimalSlicesPerFrame,
                     MediaCodecHelper.getDecoderOptimalSlicesPerFrame(r.hevcDecoder10.getName()));
             if (!r.refFrameInvalidationHevc10 &&
+                    hevcLowLatencyMode == PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO &&
                     MediaCodecHelper.autoOmitsHevcLowLatencyFlags(r.hevcDecoder10.getName())) {
                 LimeLog.warning("Disabling 10-bit HEVC RFI for " + r.hevcDecoder10.getName() +
                         " because HEVC low-latency flags are omitted automatically");
@@ -272,8 +274,9 @@ final class MediaCodecCodecSelector {
     }
 
     private boolean runsCorruptingLowLatency(MediaCodecInfo decoder, String mimeType) {
+        int hevcLowLatencyMode = r.prefs != null ? r.prefs.hevcLowLatency() : PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO;
         if (decoder == null || !MediaCodecHelper.runsCorruptingLowLatency(mimeType, decoder.getName(),
-                !MediaCodecHelper.hasLowLatencyCorruptingDecoder(), PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO)) {
+                !MediaCodecHelper.hasLowLatencyCorruptingDecoder(), hevcLowLatencyMode)) {
             return false;
         }
         LimeLog.warning("Decoder " + decoder.getName() + " in Android low latency: no RFI for " + mimeType);

@@ -569,7 +569,7 @@
     <string name="controller_studio_touchpad">터치패드</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · 트리거 %2$d%%</string>
     <string name="controller_studio_a11y_summary">컨트롤러 스튜디오: 버튼 배열 %1$s, 스틱 데드존 %2$d%%, 트리거 데드존 %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">화면 멈춤을 방지하기 위해 이 디코더의 HEVC 저지연 플래그를 자동으로 껐습니다.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">화면 멈춤을 방지하기 위해 이 디코더의 HEVC 저지연 플래그를 자동으로 껐습니다. 설정 → 고급에서 변경할 수 있습니다.</string>
     <string name="hub_sync_sheet_title">동기화된 프로필 및 PC 재정의</string>
     <string name="hub_sync_sheet_summary">이 PC와 동기화된 프로필, 컨트롤러 레이아웃 및 재정의</string>
     <string name="hub_sync_revision">PC와 동기화됨 (수정 번호 %1$d)</string>
@@ -717,4 +717,9 @@
     <string name="title_list_emulated_controller">에뮬레이트된 컨트롤러</string>
     <string name="summary_list_emulated_controller">PC의 게임에 표시할 컨트롤러 유형을 선택합니다. 자동은 PC 설정과 각 컨트롤러의 기본 유형을 사용합니다.</string>
     <string name="emulated_controller_auto">자동</string>
+    <string name="title_disable_hevc_low_latency">HEVC 저지연 플래그</string>
+    <string name="summary_disable_hevc_low_latency">HEVC 디코더의 저지연 플래그를 제어합니다. 자동은 알려진 문제 디코더를 건너뛰며, HEVC가 끊기거나 멈추면 끄기를 선택하세요.</string>
+    <string name="hevc_low_latency_auto">자동</string>
+    <string name="hevc_low_latency_on">켜기</string>
+    <string name="hevc_low_latency_off">끄기</string>
 </resources>

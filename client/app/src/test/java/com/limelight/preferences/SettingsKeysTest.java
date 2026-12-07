@@ -137,8 +137,6 @@ public class SettingsKeysTest {
             "checkbox_codec_low_latency",
             "checkbox_vendor_low_latency",
             "checkbox_codec_performance",
-            "list_hevc_low_latency_mode",
-            "checkbox_disable_hevc_low_latency",
             "checkbox_submit_hint",
             "checkbox_codec_direct",
             "checkbox_receive_decode_priority",
@@ -413,6 +411,7 @@ public class SettingsKeysTest {
         reads.put("list_languages", new Read("default", "de", c -> c.language));
         reads.put("checkbox_small_icon_mode", new Read(false, true, c -> c.smallIconMode));
         reads.put("checkbox_quick_resume", new Read(false, true, c -> c.quickResume));
+        reads.put("list_hevc_low_latency_mode", new Read("auto", "on", c -> c.hevcLowLatencyMode));
         reads.put("checkbox_phone_performance_hints", new Read(true, false, c -> c.phonePerformanceHints));
         reads.put("checkbox_fractional_vsync", new Read(true, false, c -> c.fractionalVsync));
         reads.put("checkbox_vulkan_render", new Read(false, true, c -> c.vulkanRender));

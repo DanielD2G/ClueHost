@@ -569,7 +569,7 @@
     <string name="controller_studio_touchpad">Dokunmatik yüzey</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Tetik %2$d%%</string>
     <string name="controller_studio_a11y_summary">Kumanda Stüdyosu: %1$s tuş düzeni, çubuk ölü bölgesi %2$d%%, tetik ölü bölgesi %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">Donmaları önlemek için bu kod çözücüde HEVC düşük gecikme bayrakları otomatik kapatıldı.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">Donmaları önlemek için bu kod çözücüde HEVC düşük gecikme bayrakları otomatik kapatıldı. Ayarlar → Gelişmiş bölümünden değiştirebilirsiniz.</string>
     <string name="hub_sync_sheet_title">Eşitlenen profiller ve PC geçersiz kılmaları</string>
     <string name="hub_sync_sheet_summary">Bu PC ile eşitlenen profiller, kumanda düzenleri ve geçersiz kılmalar</string>
     <string name="hub_sync_revision">PC ile eşitlendi (revizyon %1$d)</string>
@@ -717,4 +717,9 @@
     <string name="title_list_emulated_controller">Öykünülen kontrolcü</string>
     <string name="summary_list_emulated_controller">Bilgisayardaki oyunların hangi kontrolcü türünü göreceğini seçin. Otomatik, bilgisayarın ayarını ve her kontrolcünün kendi türünü kullanır.</string>
     <string name="emulated_controller_auto">Otomatik</string>
+    <string name="title_disable_hevc_low_latency">HEVC düşük gecikme bayrakları</string>
+    <string name="summary_disable_hevc_low_latency">HEVC kod çözücüler için düşük gecikme bayraklarını denetler. Otomatik, bilinen sorunlu kod çözücüleri atlar; HEVC takılıyor veya donuyorsa Kapalı seçin.</string>
+    <string name="hevc_low_latency_auto">Otomatik</string>
+    <string name="hevc_low_latency_on">Açık</string>
+    <string name="hevc_low_latency_off">Kapalı</string>
 </resources>

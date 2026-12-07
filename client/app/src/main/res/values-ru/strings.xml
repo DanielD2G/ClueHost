@@ -569,7 +569,7 @@
     <string name="controller_studio_touchpad">Тачпад</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Курок %2$d%%</string>
     <string name="controller_studio_a11y_summary">Студия геймпада: раскладка %1$s, мёртвая зона стика %2$d%%, мёртвая зона курков %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">Флаги низкой задержки HEVC автоматически отключены для этого декодера во избежание зависаний.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">Флаги низкой задержки HEVC автоматически отключены для этого декодера во избежание зависаний. Изменить можно в Настройки → Дополнительно.</string>
     <string name="hub_sync_sheet_title">Синхронизированные профили и переопределения ПК</string>
     <string name="hub_sync_sheet_summary">Профили, раскладки контроллера и переопределения, синхронизированные с этим ПК</string>
     <string name="hub_sync_revision">Синхронизировано с ПК (версия %1$d)</string>
@@ -717,4 +717,9 @@
     <string name="title_list_emulated_controller">Эмулируемый контроллер</string>
     <string name="summary_list_emulated_controller">Выберите тип контроллера, который игры видят на ПК. Автоматически использует настройку ПК и собственный тип каждого контроллера.</string>
     <string name="emulated_controller_auto">Автоматически</string>
+    <string name="title_disable_hevc_low_latency">Флаги низкой задержки HEVC</string>
+    <string name="summary_disable_hevc_low_latency">Управляет флагами низкой задержки для декодеров HEVC. Авто пропускает известные проблемные декодеры; выберите Выкл., если HEVC тормозит или зависает.</string>
+    <string name="hevc_low_latency_auto">Авто</string>
+    <string name="hevc_low_latency_on">Вкл.</string>
+    <string name="hevc_low_latency_off">Выкл.</string>
 </resources>

@@ -234,6 +234,10 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean gamepadTouchpadAsMouse;
     public boolean gamepadMotionSensorsFallbackToDevice;
     public boolean reportDeviceBattery;
+    /** The HEVC low-latency mode is Off; reference-frame invalidation for HEVC goes with it. */
+    public boolean disableHevcLowLatency;
+    /** Auto or On while {@link #disableHevcLowLatency} is false; use {@link #hevcLowLatency()}. */
+    public int hevcLowLatencyMode;
     public boolean phonePerformanceHints;
     public boolean fractionalVsync;
     public boolean clientRoaming, roamingMetered;
@@ -528,6 +532,27 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
 
     public static void migrateToNativeDefaults(Context context) {
         PreferenceMigrations.migrateToNativeDefaults(context);
+    }
+
+    /** The HEVC low-latency mode. */
+    public static int readHevcLowLatencyMode(SharedPreferences prefs) {
+        if (prefs.getBoolean(DISABLE_HEVC_LOW_LATENCY_PREF_STRING, false)) return HEVC_LOW_LATENCY_OFF;
+        return "on".equals(prefs.getString(HEVC_LOW_LATENCY_MODE_PREF_STRING, "auto")) ?
+                HEVC_LOW_LATENCY_ON : HEVC_LOW_LATENCY_AUTO;
+    }
+
+    /** The HEVC low-latency mode the decoder uses: Off whenever {@link #disableHevcLowLatency} says so. */
+    public int hevcLowLatency() {
+        return disableHevcLowLatency ? HEVC_LOW_LATENCY_OFF : hevcLowLatencyMode;
+    }
+
+    static void writeHevcLowLatencyMode(SharedPreferences.Editor editor, int mode) {
+        editor.putBoolean(DISABLE_HEVC_LOW_LATENCY_PREF_STRING, mode == HEVC_LOW_LATENCY_OFF)
+                .putString(HEVC_LOW_LATENCY_MODE_PREF_STRING, hevcLowLatencyModeValue(mode));
+    }
+
+    static String hevcLowLatencyModeValue(int mode) {
+        return mode == HEVC_LOW_LATENCY_ON ? "on" : mode == HEVC_LOW_LATENCY_OFF ? "off" : "auto";
     }
 
     static boolean migrateAutoReconnectDefault(SharedPreferences prefs) {

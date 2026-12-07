@@ -569,7 +569,7 @@
     <string name="controller_studio_touchpad">Touchpad</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Spust %2$d%%</string>
     <string name="controller_studio_a11y_summary">Studio kontrolera: układ przycisków %1$s, martwa strefa drążka %2$d%%, martwa strefa spustów %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">Flagi niskich opóźnień HEVC zostały automatycznie wyłączone dla tego dekodera, aby zapobiec zawieszaniu.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">Flagi niskich opóźnień HEVC zostały automatycznie wyłączone dla tego dekodera, aby zapobiec zawieszaniu. Zmień w Ustawienia → Zaawansowane.</string>
     <string name="hub_sync_sheet_title">Zsynchronizowane profile i nadpisania PC</string>
     <string name="hub_sync_sheet_summary">Profile, układy kontrolera i nadpisania zsynchronizowane z tym PC</string>
     <string name="hub_sync_revision">Zsynchronizowano z PC (wersja %1$d)</string>
@@ -717,4 +717,9 @@
     <string name="title_list_emulated_controller">Emulowany kontroler</string>
     <string name="summary_list_emulated_controller">Wybierz typ kontrolera widoczny dla gier na komputerze. Automatycznie używa ustawienia komputera i własnego typu każdego kontrolera.</string>
     <string name="emulated_controller_auto">Automatycznie</string>
+    <string name="title_disable_hevc_low_latency">Flagi niskich opóźnień HEVC</string>
+    <string name="summary_disable_hevc_low_latency">Steruje flagami niskiego opóźnienia dla dekoderów HEVC. Automatycznie pomija znane problematyczne dekodery; wybierz Wyłączone, jeśli HEVC przycina lub się zawiesza.</string>
+    <string name="hevc_low_latency_auto">Automatycznie</string>
+    <string name="hevc_low_latency_on">Wł.</string>
+    <string name="hevc_low_latency_off">Wył.</string>
 </resources>

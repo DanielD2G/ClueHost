@@ -374,16 +374,18 @@ final class MediaCodecSession {
 
     static boolean lowLatencyOptions(MediaFormat format, MediaCodecInfo decoder, int tryNumber,
                                      PreferenceConfiguration prefs, boolean vendorLowLatency) {
+        int hevcLowLatencyMode = prefs != null ? prefs.hevcLowLatency() : PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO;
         return MediaCodecHelper.setDecoderLowLatencyOptions(format, decoder, tryNumber,
                 !MediaCodecHelper.hasLowLatencyCorruptingDecoder(),
-                vendorLowLatency, true, PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO);
+                vendorLowLatency, true, hevcLowLatencyMode);
     }
 
     private List<String> vendorAddedKeys(List<String> triedKeys, String mimeType, MediaCodecInfo decoder, int tryNumber,
                                          List<String> vendorParams) {
+        int hevcLowLatencyMode = r.prefs != null ? r.prefs.hevcLowLatency() : PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO;
         return MediaCodecHelper.vendorAddedKeys(triedKeys, createBaseMediaFormat(mimeType), decoder, tryNumber,
                 !MediaCodecHelper.hasLowLatencyCorruptingDecoder(), true,
-                PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO, vendorParams);
+                hevcLowLatencyMode, vendorParams);
     }
 
     boolean dropsVendorKeysAfterHang(String decoderName, String mimeType) {
@@ -588,6 +590,7 @@ final class MediaCodecSession {
         }
         if (!hevcLowLatencyAutoNoticeShown && "video/hevc".equals(mimeType) &&
                 selectedDecoderInfo != null && r.prefs != null &&
+                r.prefs.hevcLowLatency() == PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO &&
                 MediaCodecHelper.autoOmitsHevcLowLatencyFlags(selectedDecoderInfo.getName())) {
             hevcLowLatencyAutoNoticeShown = true;
             LimeLog.info("HEVC low-latency flags and RFI skipped automatically for " +
