@@ -18,10 +18,13 @@ fn replay_window_accepts_reordering_but_rejects_duplicates_and_wraps() {
     assert!(window.accept(1));
     assert!(!window.accept(1));
     // Older than the window, or reusing a slot a newer sequence cleared.
-    assert!(window.accept(10_000));
-    assert!(!window.accept(10_000 - 4096));
-    assert!(window.accept(10_000 - 4095));
-    assert!(!window.accept(10_000 - 4095));
+    assert!(window.accept(20_000));
+    // Sequences well past the old 4096-entry horizon are accepted under high-rate stock input.
+    assert!(window.accept(20_000 - 4096));
+    assert!(!window.accept(20_000 - 4096));
+    assert!(!window.accept(20_000 - 16_384));
+    assert!(window.accept(20_000 - 16_383));
+    assert!(!window.accept(20_000 - 16_383));
     assert!(window.accept(u32::MAX));
     assert!(!window.accept(0));
 }

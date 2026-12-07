@@ -23,8 +23,40 @@ impl Injector {
                 }
             }
         }
+        // Fast path: if every event in this pass is a gamepad/motion/battery/arrival event,
+        // submit them in one batch without taking the global keyboard/mouse `SEND_ORDER` mutex.
+        if !events.is_empty() && events.iter().all(is_gamepad_event) {
+            let mut pad_batch = Vec::with_capacity(events.len());
+            for e in events {
+                if !self.policy.allows(e) {
+                    continue;
+                }
+                if let Event::Haptics(enabled) = *e {
+                    self.haptics = enabled;
+                    if let Some(gamepads) = &self.gamepads {
+                        gamepads.set_haptics(enabled);
+                    }
+                } else {
+                    pad_batch.push(e.clone());
+                }
+            }
+            if !pad_batch.is_empty() {
+                match self.gamepads() {
+                    Ok(gamepads) => gamepads.send_batch(pad_batch),
+                    Err(error) => self.pending.errors.push(error.into()),
+                }
+            }
+            return std::mem::take(&mut self.pending.errors);
+        }
+        let mut pad_batch: Vec<Event> = Vec::new();
         let order = SEND_ORDER.lock().unwrap();
         for e in events {
+            if is_gamepad_event(e) && !matches!(e, Event::Haptics(_)) {
+                if self.policy.allows(e) {
+                    pad_batch.push(e.clone());
+                }
+                continue;
+            }
             if let Err(error) = self.stage(e, &order) {
                 self.pending.errors.push(error);
             }
@@ -34,6 +66,12 @@ impl Injector {
         }
         self.flush_and_sync_locked(&order);
         drop(order);
+        if !pad_batch.is_empty() {
+            match self.gamepads() {
+                Ok(gamepads) => gamepads.send_batch(pad_batch),
+                Err(error) => self.pending.errors.push(error.into()),
+            }
+        }
         std::mem::take(&mut self.pending.errors)
     }
     /// Add an event's keyboard and mouse input to the pass, or apply it.
@@ -137,16 +175,18 @@ impl Injector {
                 y,
                 width,
                 height,
-                // SAFETY: GetSystemMetrics uses valid metric constants and does not borrow any pointers.
-            } => unsafe {
+            } => {
                 self.absolute = true;
                 let Some(rect) = self.display() else {
                     return Ok(None);
                 };
-                let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
-                let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
-                let w = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
-                let h = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+                let screen = *self
+                    .virtual_screen
+                    .get_or_insert_with(display_rect::virtual_screen);
+                let left = screen.left;
+                let top = screen.top;
+                let w = (screen.right - screen.left).max(1);
+                let h = (screen.bottom - screen.top).max(1);
                 // The client's far edge is the display's last pixel, not the
                 // first pixel of its neighbour.
                 let (width, height) = (i64::from(*width).max(1), i64::from(*height).max(1));
@@ -166,28 +206,34 @@ impl Injector {
                             picture,
                         );
                         (
-                            rect.left + (fx * span_x as f64) as i32,
-                            rect.top + (fy * span_y as f64) as i32,
+                            rect.left + (fx * span_x as f64).round() as i32,
+                            rect.top + (fy * span_y as f64).round() as i32,
                         )
                     }
                     None => (
-                        rect.left + (i64::from(*x).clamp(0, width) * span_x / width) as i32,
-                        rect.top + (i64::from(*y).clamp(0, height) * span_y / height) as i32,
+                        rect.left
+                            + ((i64::from(*x).clamp(0, width) * span_x + width / 2) / width) as i32,
+                        rect.top
+                            + ((i64::from(*y).clamp(0, height) * span_y + height / 2) / height)
+                                as i32,
                     ),
                 };
+                let denom_x = i64::from((w - 1).max(1));
+                let denom_y = i64::from((h - 1).max(1));
                 self.pending.push_auto(Self::mouse(
-                    ((i64::from(px - left) * 65535) / i64::from((w - 1).max(1))) as i32,
-                    ((i64::from(py - top) * 65535) / i64::from((h - 1).max(1))) as i32,
+                    ((i64::from(px - left) * 65535 + denom_x / 2) / denom_x) as i32,
+                    ((i64::from(py - top) * 65535 + denom_y / 2) / denom_y) as i32,
                     0,
                     MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
                 ));
-            },
+            }
             MouseButton { button, down } => {
                 // With absolute input (touch, pen, a tablet), Moonlight sends a
                 // right press right after a left release for a long press: the
                 // left click would land first and open a link. Hold the left
-                // release back briefly and click right meanwhile, as Sunshine does.
-                // `absolute_left_release_delay` = 0 sends it at once.
+                // release back briefly while letting any right-button press and
+                // release flow through normally so both touch long-press context
+                // menus and mouse right-hold/drag/ADS work cleanly.
                 if *button == 1 && self.absolute && !self.policy.left_release_delay.is_zero() {
                     if !*down && self.buttons.contains(button) {
                         self.buttons.remove(button);
@@ -204,16 +250,6 @@ impl Injector {
                         }
                         return Ok(None);
                     }
-                }
-                if *button == 3 && *down && self.left_release.is_some() {
-                    let route = if self.virtual_mouse_ready() {
-                        MouseRoute::Virtual
-                    } else {
-                        MouseRoute::Injection
-                    };
-                    self.pending.push_routed(Self::button(3, true), route);
-                    self.pending.push_routed(Self::button(3, false), route);
-                    return Ok(None);
                 }
                 let owned = self.buttons.contains(button);
                 let virtual_route = if *down {
@@ -428,9 +464,15 @@ impl Injector {
                 }
             }
             Text(s) => {
-                for v in s.encode_utf16() {
-                    self.pending.push_auto(Self::key(v, true, true));
-                    self.pending.push_auto(Self::key(v, false, true));
+                let mut units = [0u16; 2];
+                for ch in s.chars() {
+                    let encoded = ch.encode_utf16(&mut units);
+                    for &v in encoded.iter() {
+                        self.pending.push_auto(Self::key(v, true, true));
+                    }
+                    for &v in encoded.iter() {
+                        self.pending.push_auto(Self::key(v, false, true));
+                    }
                 }
             }
             Touch {
@@ -486,4 +528,18 @@ impl Injector {
         }
         Ok(None)
     }
+}
+
+fn is_gamepad_event(e: &Event) -> bool {
+    matches!(
+        e,
+        Event::Controller { .. }
+            | Event::SteamAttributes(_)
+            | Event::ControllerIdentity(_)
+            | Event::Arrival { .. }
+            | Event::ControllerTouch { .. }
+            | Event::Motion { .. }
+            | Event::Battery { .. }
+            | Event::Haptics(_)
+    )
 }

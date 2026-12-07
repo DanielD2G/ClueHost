@@ -554,3 +554,100 @@ fn release_mouse_keeps_held_keys_while_release_keyboard_mouse_releases_both() {
     assert!(injector.keys.is_empty());
     assert!(injector.repeat.is_none());
 }
+
+#[test]
+fn switch_profiles_advertise_controller_motion_capability_bit_for_stock_moonlight() {
+    for profile in [
+        "vhf",
+        "vhf_ds4",
+        "vhf_dualsense",
+        "vhf_switch",
+        "usbip_switch2",
+    ] {
+        let cfg =
+            butterpollo_config::config::Config::parse(&format!("gamepad={profile}\n")).unwrap();
+        assert_ne!(
+            capabilities(&cfg) & 2,
+            0,
+            "gamepad={profile} must set LI_FF_CONTROLLER_TOUCH_EVENTS (0x02) so stock Moonlight sends gyro/accel"
+        );
+    }
+    let off = butterpollo_config::config::Config::parse("gamepad=disabled\n").unwrap();
+    assert_eq!(capabilities(&off) & 2, 0);
+}
+
+#[test]
+fn legacy_numlock_sets_extended_key_flag_for_stock_clients() {
+    let mut injector = recording();
+    injector.apply(&key(0x90, true)).unwrap();
+    let sent = calls();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].len(), 1);
+    let flags = unsafe { sent[0][0].Anonymous.ki.dwFlags };
+    assert!(
+        flags.contains(KEYEVENTF_EXTENDEDKEY),
+        "VK_NUMLOCK without MODIFIER_EXTENDED must still set KEYEVENTF_EXTENDEDKEY"
+    );
+    injector.apply(&key(0x90, false)).unwrap();
+    calls();
+}
+
+#[test]
+fn right_click_hold_during_left_release_window_stays_pressed_until_released() {
+    let _button1 = BUTTON1_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut injector = recording();
+    injector.left_release = Some(Instant::now() + Duration::from_millis(10));
+    injector.buttons.insert(1);
+    calls();
+
+    // Right press during left_release window flushes LEFTUP then emits RIGHTDOWN (no premature RIGHTUP).
+    injector.apply(&click(3, true)).unwrap();
+    let pressed = calls();
+    assert_eq!(
+        pressed,
+        [described(&[
+            Injector::button(1, false),
+            Injector::button(3, true)
+        ])]
+    );
+    assert!(injector.buttons.contains(&3));
+    assert!(injector.left_release.is_none());
+
+    // Actual right release emits RIGHTUP later.
+    injector.apply(&click(3, false)).unwrap();
+    let released = calls();
+    assert_eq!(released, [described(&[Injector::button(3, false)])]);
+    assert!(!injector.buttons.contains(&3));
+}
+
+#[test]
+fn unicode_text_surrogate_pairs_emit_both_downs_before_both_ups() {
+    let mut injector = recording();
+    calls();
+    injector.apply(&Event::Text("😀".into())).unwrap();
+    let sent = calls();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].len(), 4);
+    let expected: Vec<u16> = "😀".encode_utf16().collect();
+    assert_eq!(expected.len(), 2);
+    let items: Vec<(u16, bool)> = sent[0]
+        .iter()
+        .map(|i| unsafe {
+            (
+                i.Anonymous.ki.wScan,
+                i.Anonymous.ki.dwFlags.contains(KEYEVENTF_KEYUP),
+            )
+        })
+        .collect();
+    assert_eq!(
+        items,
+        vec![
+            (expected[0], false),
+            (expected[1], false),
+            (expected[0], true),
+            (expected[1], true),
+        ]
+    );
+}

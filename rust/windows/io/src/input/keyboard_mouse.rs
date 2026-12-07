@@ -522,11 +522,12 @@ pub(super) fn inject(inputs: &[INPUT]) -> usize {
 const MODIFIER_EXTENDED: u8 = 0x10;
 pub(super) const EXPLICIT_EXTENDED_KEY: u32 = 1 << 16;
 fn legacy_extended_key(key: u16) -> bool {
-    // Older clients do not mark these VKs extended. Without E0, media
-    // scans become letter keys and browser scans become function keys.
+    // Older/non-Windows clients do not mark these VKs extended. Without E0, media
+    // scans become letter keys, browser scans become function keys, and NumLock
+    // (0x90, scan 0x45) becomes Pause/Break on `SendInput`.
     matches!(
         key,
-        0x21..=0x28 | 0x2c..=0x2e | 0xa3 | 0xa5..=0xb7 | 0x5b | 0x5c | 0x5d | 0x6f
+        0x21..=0x28 | 0x2c..=0x2e | 0x5b | 0x5c | 0x5d | 0x6f | 0x90 | 0xa3 | 0xa5..=0xb7
     )
 }
 pub(super) fn mapped_keyboard_identity(

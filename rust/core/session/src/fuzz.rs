@@ -371,11 +371,11 @@ proptest! {
     }
 
     /// The replay window takes a sequence once, any newer one, and an older unseen one only
-    /// within its 4096.
+    /// within its 16384.
     #[test]
     fn the_replay_window_takes_each_sequence_once(
         start in any::<u32>(),
-        steps in vec(prop_oneof![-5000i64..5000, -64i64..64, Just(0i64)], 1..200),
+        steps in vec(prop_oneof![-18_000i64..18_000, -64i64..64, Just(0i64)], 1..200),
     ) {
         let mut window = packet::ReplayWindow::default();
         let mut seen = BTreeSet::new();
@@ -387,7 +387,7 @@ proptest! {
             let expected = match newest {
                 None => true,
                 Some(n) if sequence > n => true,
-                Some(n) => n - sequence < 4096 && !seen.contains(&sequence),
+                Some(n) => n - sequence < 16_384 && !seen.contains(&sequence),
             };
             prop_assert_eq!(window.accept(sequence), expected, "sequence {}", sequence);
             if expected {

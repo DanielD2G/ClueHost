@@ -2,13 +2,13 @@
 use crate::crypto;
 use anyhow::{Result, bail};
 
-pub const REPLAY_WINDOW: u32 = 4096;
+pub const REPLAY_WINDOW: u32 = 16384;
 /// Authenticate a message before recording its sequence. Moonlight numbers
 /// control messages with one counter across ENet channels, which are only
-/// ordered within themselves: a resent keyframe request can arrive after
-/// hundreds of 200 Hz motion reports on other channels. A 64-entry window
-/// rejected it as a replay (a stall of a second or two, or a stuck key);
-/// accept unseen sequences within a wider window instead.
+/// ordered within themselves: a resent keyframe request or KeyUp can arrive
+/// after thousands of 1000 Hz mouse, 400 Hz IMU, and gamepad reports on other
+/// channels. A 16384-entry window (2 KiB) covers ~7-10 s of retransmission
+/// under high-rate multi-channel load without rejecting late reliable packets.
 pub struct ReplayWindow {
     newest: Option<u32>,
     seen: Box<[u64; REPLAY_WINDOW as usize / 64]>,
@@ -144,8 +144,7 @@ impl ControlCipher {
 
     /// Whether this is the AES-128-GCM cipher for `key` and protocol version `v2`.
     pub fn is_for(&self, key: &[u8; 16], v2: bool) -> bool {
-        self.v2 == v2
-            && matches!(&self.aead, ControlAead::Aes128Gcm(k, _) if crypto::equal(k, key))
+        self.v2 == v2 && matches!(&self.aead, ControlAead::Aes128Gcm(k, _) if crypto::equal(k, key))
     }
 
     /// Whether this is the ChaCha20-Poly1305 cipher for `key`.

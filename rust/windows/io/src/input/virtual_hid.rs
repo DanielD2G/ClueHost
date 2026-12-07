@@ -749,16 +749,22 @@ pub(super) fn wake_suppressed_cursor_for_absolute(vanish_pending: &std::cell::Ce
         return;
     }
     let state = vanish_pending.get();
-    if state == VanishWake::Idle {
-        let now_ms = WAKE_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1;
-        let prev = LAST_CURSOR_WAKE_MS.load(Ordering::Relaxed);
-        if now_ms.saturating_sub(prev) < CURSOR_WAKE_INTERVAL_MS
-            || LAST_CURSOR_WAKE_MS
-                .compare_exchange(prev, now_ms, Ordering::Relaxed, Ordering::Relaxed)
-                .is_err()
-        {
-            return;
-        }
+    let interval_ms = if state == VanishWake::Idle {
+        CURSOR_WAKE_INTERVAL_MS
+    } else {
+        // Bound `GetCursorInfo` + `GetSystemMetrics` probes during the post-keydown vanish
+        // grace window so 1000 Hz absolute mouse moves while typing do not run Win32 queries
+        // on every packet.
+        16
+    };
+    let now_ms = WAKE_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1;
+    let prev = LAST_CURSOR_WAKE_MS.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(prev) < interval_ms
+        || LAST_CURSOR_WAKE_MS
+            .compare_exchange(prev, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
+        return;
     }
     let mut ci = CURSORINFO {
         cbSize: size_of::<CURSORINFO>() as u32,

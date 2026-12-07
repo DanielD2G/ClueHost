@@ -346,6 +346,105 @@ fn drop_uninjectable_input_deduplicates_setup_events_and_caps_total() {
     ];
     drop_uninjectable_input(&mut small);
     assert_eq!(small, vec![arrival(0, 2), input::Input::Haptics(true)]);
+
+    // Latest battery report per controller also survives while controllers finish acquiring.
+    let mut battery = vec![
+        input::Input::Relative { x: 10, y: 5 },
+        input::Input::Battery {
+            id: 0,
+            state: 2,
+            percent: 40,
+        },
+        input::Input::Battery {
+            id: 1,
+            state: 3,
+            percent: 90,
+        },
+        input::Input::Battery {
+            id: 0,
+            state: 2,
+            percent: 45,
+        },
+    ];
+    drop_uninjectable_input(&mut battery);
+    assert_eq!(
+        battery,
+        vec![
+            input::Input::Battery {
+                id: 1,
+                state: 3,
+                percent: 90,
+            },
+            input::Input::Battery {
+                id: 0,
+                state: 2,
+                percent: 45,
+            },
+        ]
+    );
+}
+
+#[test]
+fn queue_input_coalesces_interleaved_mouse_imu_and_gamepad_without_reordering_clicks() {
+    let mut queue = Vec::new();
+    // 1000 Hz mouse + 200 Hz gyro + 200 Hz accel + 1000 Hz gamepad interleaved 200 times
+    // must coalesce down to 4 events instead of overflowing the 512-event queue.
+    for i in 0..200i16 {
+        assert!(queue_input(
+            &mut queue,
+            input::Input::Relative { x: 1, y: -1 }
+        ));
+        assert!(queue_input(
+            &mut queue,
+            input::Input::Motion {
+                id: 0,
+                kind: 1,
+                xyz: [f32::from(i), 0.0, 0.0],
+            }
+        ));
+        assert!(queue_input(
+            &mut queue,
+            input::Input::Motion {
+                id: 0,
+                kind: 2,
+                xyz: [0.0, f32::from(i), 0.0],
+            }
+        ));
+        assert!(queue_input(
+            &mut queue,
+            input::Input::Controller {
+                id: 0,
+                active: 1,
+                buttons: 0,
+                left_trigger: 0,
+                right_trigger: 0,
+                sticks: [i, 0, 0, 0],
+            }
+        ));
+    }
+    assert_eq!(queue.len(), 4);
+    assert_eq!(queue[0], input::Input::Relative { x: 200, y: -200 });
+
+    // Ordering barriers remain strict: Relative must not merge across MouseButton.
+    let mut click_queue = Vec::new();
+    assert!(queue_input(
+        &mut click_queue,
+        input::Input::Relative { x: 5, y: 0 }
+    ));
+    assert!(queue_input(
+        &mut click_queue,
+        input::Input::MouseButton {
+            button: 1,
+            down: true,
+        }
+    ));
+    assert!(queue_input(
+        &mut click_queue,
+        input::Input::Relative { x: 7, y: 0 }
+    ));
+    assert_eq!(click_queue.len(), 3);
+    assert_eq!(click_queue[0], input::Input::Relative { x: 5, y: 0 });
+    assert_eq!(click_queue[2], input::Input::Relative { x: 7, y: 0 });
 }
 #[test]
 fn keyboard_and_mouse_go_on_while_the_controllers_wait_and_theirs_is_held() {

@@ -442,6 +442,7 @@ struct TouchpadInner {
     handle: Option<OwnedHandle>,
     epoch: Option<Instant>,
     failed_at: Option<Instant>,
+    confirmed_active: bool,
 }
 
 pub struct VhfTouchpadSlot {
@@ -455,6 +456,7 @@ pub static VHF_TOUCHPAD: VhfTouchpadSlot = VhfTouchpadSlot {
         handle: None,
         epoch: None,
         failed_at: None,
+        confirmed_active: false,
     }),
     ready: AtomicBool::new(false),
 };
@@ -487,6 +489,7 @@ impl VhfTouchpadSlot {
             tracing::info!("first-party VHF Precision Touchpad closed");
         }
         inner.epoch = None;
+        inner.confirmed_active = false;
     }
 
     /// Opens the VHF Precision Touchpad lazily on first packet with the device's physical dimensions.
@@ -519,6 +522,7 @@ impl VhfTouchpadSlot {
                 inner.handle = Some(handle);
                 inner.epoch = Some(Instant::now());
                 inner.failed_at = None;
+                inner.confirmed_active = false;
                 self.ready.store(true, Ordering::Release);
                 Availability::Ready
             }
@@ -571,12 +575,16 @@ impl VhfTouchpadSlot {
             }
             tracing::warn!(%err, lost, "VHF Precision Touchpad submit failed");
             inner.handle = None;
+            inner.confirmed_active = false;
             // On sleep/resume (`ERROR_DEVICE_REMOVED` / lost handle), allow immediate re-open
             // without poisoning `failed_at` so `touchpad_packet()` recreates VHF instead of
             // permanently falling back to usbip-win2.
             inner.failed_at = (!lost).then(Instant::now);
             self.ready.store(false, Ordering::Release);
             return None;
+        }
+        if inner.confirmed_active {
+            return Some((true, 0));
         }
         let q = VhidSimpleRequest::new().to_bytes();
         let status = ioctl(
@@ -588,7 +596,12 @@ impl VhfTouchpadSlot {
         .ok()
         .and_then(|bytes| VhidTouchpadStatusResponse::from_bytes(&bytes));
         match status {
-            Some(s) => Some((s.active != 0, u64::from(s.early_contacts))),
+            Some(s) => {
+                if s.active != 0 {
+                    inner.confirmed_active = true;
+                }
+                Some((s.active != 0, u64::from(s.early_contacts)))
+            }
             None => Some((true, 0)),
         }
     }

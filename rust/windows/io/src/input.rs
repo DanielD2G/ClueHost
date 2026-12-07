@@ -90,14 +90,15 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
     if config.boolean("controller", true)
         && !matches!(
             config.get("gamepad", "auto"),
-            "vhf_xbox" | "vhf_xbox_one" | "vhf_switch" | "usbip_switch2" | "vigem_x360"
+            "vhf_xbox" | "vhf_xbox_one" | "vigem_x360"
         )
     {
-        // Moonlight has one general controller-touch feature bit; there is
-        // no separate host bit for dual touchpads. The virtual DualShock 4 and
-        // DualSense have one touch surface, so a client's second touchpad
-        // (a Steam Deck's right trackpad) is placed on its right half; apply()
-        // ignores any other touchpad.
+        // Stock moonlight-common-c gates BOTH controller touchpad AND controller motion
+        // (`LiSendControllerMotionEvent`, InputStream.c) on `LI_FF_CONTROLLER_TOUCH_EVENTS` (0x02).
+        // Keep it advertised for Switch / Switch 2 profiles so stock Moonlight sends gyro and
+        // accelerometer reports; touchpad events on Switch pads are ignored by `Gamepads`.
+        // The virtual DualShock 4 and DualSense have one touch surface, so a client's second
+        // touchpad (a Steam Deck's right trackpad) is placed on its right half.
         flags |= 2;
     }
     if config.boolean("mouse", true)

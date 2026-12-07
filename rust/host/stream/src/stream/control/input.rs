@@ -428,15 +428,55 @@ pub(in crate::stream) const INPUT_QUEUE: usize = 512;
 
 pub(in crate::stream) const INPUT_OVERFLOW: &str = "Input queue overflow: more than 512 input events waited for injection, so the stream was stopped. Reconnect to continue.";
 
-/// Queues `event` for the next pass, merged into the last one where it can
-/// be. False when the queue is full: the caller stops the stream with
-/// `INPUT_OVERFLOW`.
+fn is_gamepad_event(event: &input::Input) -> bool {
+    matches!(
+        event,
+        input::Input::Controller { .. }
+            | input::Input::Arrival { .. }
+            | input::Input::ControllerTouch { .. }
+            | input::Input::Motion { .. }
+            | input::Input::Battery { .. }
+            | input::Input::Haptics(_)
+            | input::Input::SteamAttributes(_)
+            | input::Input::ControllerIdentity(_)
+    )
+}
+
+fn is_gamepad_barrier(event: &input::Input) -> bool {
+    matches!(
+        event,
+        input::Input::Arrival { .. }
+            | input::Input::Haptics(_)
+            | input::Input::SteamAttributes(_)
+            | input::Input::ControllerIdentity(_)
+    )
+}
+
+/// Queues `event` for the next pass, coalescing across non-conflicting
+/// interleaved streams (e.g. 1000 Hz mouse + 200 Hz accel + 200 Hz gyro +
+/// 1000 Hz gamepad) without reordering within the desktop HID stream or
+/// crossing controller arrival/button boundaries.
+/// False when the queue is full: the caller stops the stream with `INPUT_OVERFLOW`.
 pub(in crate::stream) fn queue_input(inputs: &mut Vec<input::Input>, event: input::Input) -> bool {
-    if inputs
-        .last_mut()
-        .is_some_and(|last| last.merge(&event) == input::Batch::Merged)
-    {
-        return true;
+    let incoming_gamepad = is_gamepad_event(&event);
+    if !is_gamepad_barrier(&event) {
+        for prior in inputs.iter_mut().rev() {
+            match prior.merge(&event) {
+                input::Batch::Merged => return true,
+                input::Batch::Skip => continue,
+                input::Batch::Stop => {
+                    if incoming_gamepad {
+                        if is_gamepad_barrier(prior)
+                            || std::mem::discriminant(&*prior) == std::mem::discriminant(&event)
+                        {
+                            break;
+                        }
+                    } else if !is_gamepad_event(prior) {
+                        break;
+                    }
+                }
+            }
+        }
     }
     if inputs.len() >= INPUT_QUEUE {
         return false;
@@ -762,6 +802,13 @@ pub(in crate::stream) fn drop_uninjectable_input(inputs: &mut Vec<input::Input>)
             }
             input::Input::ControllerIdentity(c) => {
                 let key = (std::mem::discriminant(event), c.controller);
+                !seen_setup.contains(&key) && {
+                    seen_setup.push(key);
+                    true
+                }
+            }
+            input::Input::Battery { id, .. } => {
+                let key = (std::mem::discriminant(event), *id);
                 !seen_setup.contains(&key) && {
                     seen_setup.push(key);
                     true

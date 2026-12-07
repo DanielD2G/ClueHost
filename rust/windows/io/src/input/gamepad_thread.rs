@@ -38,8 +38,8 @@ use worker::keep_setup;
 use worker::run;
 
 /// How often feedback is polled and the back button emulated while a pad is
-/// plugged in, as the control loop and the C++ host's feedback thread did.
-const POLL: Duration = Duration::from_millis(8);
+/// plugged in (4 ms halves worst-case VHF rumble/trigger-rumble feedback delay).
+const POLL: Duration = Duration::from_millis(4);
 /// Graduated retry backoff for driver handle refusals and failed opens (#138):
 /// 2 s -> 5 s -> 15 s -> 60 s instead of jumping straight to a 60 s lockout.
 /// From the LOST_LIMIT'th refusal without pads that worked for LOST_SPAN in
@@ -514,34 +514,50 @@ impl GamepadThread {
             .is_none_or(JoinHandle::is_finished)
     }
     pub fn send(&self, event: Event) {
-        if let Event::Arrival { id, .. } = &event
-            && *id < 16
-        {
-            self.shared.ready.fetch_and(!(1 << *id), Ordering::Release);
-        }
-        if let Event::ControllerIdentity(identity) = &event {
-            self.identities.lock().unwrap().insert(
-                u16::from(identity.controller),
-                (identity.vendor, identity.product),
-            );
-        }
+        self.send_batch(std::iter::once(event));
+    }
+    /// Enqueues a pass's gamepad/motion/arrival events under a single queue lock
+    /// and wakes the gamepad worker once.
+    pub fn send_batch(&self, events: impl IntoIterator<Item = Event>) {
+        let mut any = false;
+        let mut pending = Vec::new();
         let unmapped_grips = self.unmapped_grips.load(Ordering::Acquire);
-        if let Event::Controller { id, buttons, .. } = &event
-            && buttons & unmapped_grips != 0
-            && buttons & unmapped_grips & !self.pad_back_grips(*id) != 0
-        {
-            self.shared.warnings.lock().unwrap().event(
-                "input_back_grips",
-                butterpollo_input_policy::input_policy::BACK_GRIP_HINT,
-                butterpollo_session::session::EVENT_PERIOD,
-            );
+        for event in events {
+            any = true;
+            if let Event::Arrival { id, .. } = &event
+                && *id < 16
+            {
+                self.shared.ready.fetch_and(!(1 << *id), Ordering::Release);
+            }
+            if let Event::ControllerIdentity(identity) = &event {
+                self.identities.lock().unwrap().insert(
+                    u16::from(identity.controller),
+                    (identity.vendor, identity.product),
+                );
+            }
+            if let Event::Controller { id, buttons, .. } = &event
+                && buttons & unmapped_grips != 0
+                && buttons & unmapped_grips & !self.pad_back_grips(*id) != 0
+            {
+                self.shared.warnings.lock().unwrap().event(
+                    "input_back_grips",
+                    butterpollo_input_policy::input_policy::BACK_GRIP_HINT,
+                    butterpollo_session::session::EVENT_PERIOD,
+                );
+            }
+            pending.push(event);
+        }
+        if !any {
+            return;
         }
         let mut queue = self.shared.queue.lock().unwrap();
         if queue.oldest.is_none() {
             queue.oldest = Some(Instant::now());
         }
-        if !enqueue(&mut queue.events, event) && !std::mem::replace(&mut queue.full, true) {
-            self.shared.warnings.lock().unwrap().event("input_gamepad_queue", "Virtual gamepad driver is not keeping up; controller input was dropped. Check the virtual gamepad driver or choose another supported profile.", butterpollo_session::session::EVENT_PERIOD);
+        for event in pending {
+            if !enqueue(&mut queue.events, event) && !std::mem::replace(&mut queue.full, true) {
+                self.shared.warnings.lock().unwrap().event("input_gamepad_queue", "Virtual gamepad driver is not keeping up; controller input was dropped. Check the virtual gamepad driver or choose another supported profile.", butterpollo_session::session::EVENT_PERIOD);
+            }
         }
         drop(queue);
         self.shared.wake();
