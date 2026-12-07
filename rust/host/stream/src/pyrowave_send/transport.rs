@@ -266,7 +266,7 @@ struct SendBuffer {
 impl Default for SendBuffer {
     fn default() -> Self {
         Self {
-            size: network_pacing::SEND_BUFFER_FLOOR,
+            size: butterpollo_win_io::net::SEND_BUFFER_DEFAULT,
             logged: false,
             refused: false,
         }
@@ -275,8 +275,11 @@ impl Default for SendBuffer {
 
 impl SendBuffer {
     /// The size the socket needs at `bps`, if it differs from the last one.
+    /// Never shrinks the process-wide shared video socket below `SEND_BUFFER_DEFAULT`
+    /// (4 MiB), so subsequent stock Moonlight sessions keep full burst headroom.
     fn wanted(&self, bps: u64) -> Option<usize> {
-        let size = network_pacing::paced_send_buffer(bps);
+        let size = network_pacing::paced_send_buffer(bps)
+            .max(butterpollo_win_io::net::SEND_BUFFER_DEFAULT);
         (size != self.size).then_some(size)
     }
 
@@ -448,23 +451,28 @@ mod tests {
         assert!(check.due(now + Duration::from_millis(20) + ROUTE_INTERVAL, new));
     }
 
-    /// The video socket's buffer follows the pace in whole MiB steps, and is
-    /// set only when the step changes; a socket keeps a size it was given.
+    /// The video socket's buffer follows the pace in whole MiB steps above the
+    /// shared video socket's 4 MiB default, and never shrinks below that default.
     #[test]
     fn the_send_buffer_follows_the_pace_and_is_set_only_on_a_change() {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let mut buffer = SendBuffer::default();
         assert_eq!(buffer.wanted(400_000_000), None, "H.26x rates: the floor");
-        assert_eq!(buffer.wanted(1_750_000_000), Some(3 << 20));
-        buffer.fit(&socket, 1_750_000_000);
-        assert_eq!(buffer.size, 3 << 20);
+        assert_eq!(
+            buffer.wanted(1_750_000_000),
+            None,
+            "rates at or below 4 MiB span keep the shared 4 MiB floor"
+        );
+        assert_eq!(buffer.wanted(3_600_000_000), Some(5 << 20));
+        buffer.fit(&socket, 3_600_000_000);
+        assert_eq!(buffer.size, 5 << 20);
         let kernel = socket2::SockRef::from(&socket).send_buffer_size().unwrap();
-        assert!(kernel >= 3 << 20, "{kernel}");
-        assert_eq!(buffer.wanted(1_800_000_000), None, "the same step");
-        assert_eq!(buffer.wanted(2_600_000_000), Some(4 << 20));
-        // The pace falls back (a send loss): the buffer does too.
+        assert!(kernel >= 5 << 20, "{kernel}");
+        assert_eq!(buffer.wanted(3_800_000_000), None, "the same step");
+        assert_eq!(buffer.wanted(4_500_000_000), Some(6 << 20));
+        // The pace falls back (a send loss): returns to the 4 MiB shared default, never 1 MiB.
         buffer.fit(&socket, 500_000_000);
-        assert_eq!(buffer.size, network_pacing::SEND_BUFFER_FLOOR);
+        assert_eq!(buffer.size, butterpollo_win_io::net::SEND_BUFFER_DEFAULT);
     }
 
     /// A client's link and pace hints pace a PyroWave stream until the client roams:

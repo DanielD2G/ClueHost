@@ -81,6 +81,8 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) monitor_switch: butterpollo_input_policy::monitor_switch::Matcher,
     /// Cached Couch Party Audio (`0x554C`) opt-in/registration state for the 1000 Hz fast path.
     pub(in crate::stream) party_audio: super::super::party_audio::PeerPartyAudio,
+    /// Non-blocking Windows qWAVE voice QoS tag (DSCP 56 / WMM VO) for control/input ACKs.
+    pub(super) qos: super::super::qos::Tagged,
 }
 
 impl Drop for ControlPeer {
@@ -148,6 +150,7 @@ impl ControlPeer {
             pre_active_packets: std::collections::VecDeque::new(),
             monitor_switch: Default::default(),
             party_audio: super::super::party_audio::PeerPartyAudio::from_launch(launch),
+            qos: Default::default(),
         }
     }
 

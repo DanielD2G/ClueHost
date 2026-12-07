@@ -189,12 +189,10 @@ impl Media {
             for commit in host.socket_mut().roaming.take_commits() {
                 follow_roam(&h, &m, &mut host, &peers, &socket, commit);
             }
-            // Release held ENet ACKs right after input injection when no peer still waits
-            // on lazy injector creation inside `poll_peer`, so ACKs do not sit behind QoS,
-            // clipboard, extension, or feedback work.
-            if !peers.values().any(|p| !p.inputs.is_empty()) {
-                host.socket_mut().release()?;
-            }
+            // Release held ENet ACKs and timestamped PINGs right after input injection
+            // so ACKs never sit behind lazy injector creation, QoS, clipboard, or feedback
+            // work inside `poll_peer`.
+            host.socket_mut().release()?;
             let now = Instant::now();
             let poll_feedback = now >= feedback_at;
             if poll_feedback {
@@ -205,6 +203,7 @@ impl Media {
                 let already_injected = injected_peers.contains(peer_id);
                 if !poll_peer(
                     &h,
+                    &socket,
                     &control_wake,
                     &commands,
                     &monitor_switches,
@@ -480,6 +479,11 @@ fn handle_connect(
         // metadata) goes out with the client's first datagram rather than
         // up to an outage later (client/protocol/vendor/rusty_enet).
         peer.set_resend_after_silence(true);
+        // 8 Hz ENet pings (125 ms instead of ENet's 500 ms default) cut the
+        // alpha=1/8 smoothed-RTT reaction lag from ~4 s to ~1 s so stock
+        // Moonlight clients without Nightjar's periodic timing probes still
+        // get timely Wi-Fi/WAN queue detection.
+        peer.set_ping_interval(125);
         // The session can finish before the first
         // control sweep. Retain it while the active
         // map is locked so its termination reason
@@ -608,6 +612,7 @@ fn handle_receive(
 #[allow(clippy::too_many_arguments)]
 fn poll_peer(
     h: &Shared,
+    socket: &Arc<ReplySocket>,
     control_wake: &Arc<UdpSocket>,
     commands: &std::sync::mpsc::SyncSender<(Arc<Session>, crate::process::MenuRun)>,
     monitor_switches: &std::sync::mpsc::SyncSender<(Arc<Session>, u8)>,
@@ -674,6 +679,13 @@ fn poll_peer(
         }
         tell_client_stopping(h, host, peer_id, p, &s);
         return false;
+    }
+    // Tag control UDP traffic for voice priority (DSCP 56 / WMM VO) when the client
+    // requested QoS, matching audio so input ACKs and pings stay ahead of video bursts.
+    if (s.config.audio_qos || s.config.video_qos)
+        && let Some(address) = host.peer(peer_id).address()
+    {
+        p.qos.follow(socket, address, true);
     }
     // A session takes roaming probes once its stream and ENet peer are up,
     // and only if its DESCRIBE offered roaming.

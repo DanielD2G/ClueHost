@@ -135,8 +135,12 @@ impl<P, A> Session<P, A> {
             wake();
         }
     }
+    pub fn set_remote_unknown_link(&self, remote: bool) {
+        self.remote_unknown_link.store(remote, Ordering::Release);
+    }
     pub(super) fn wireless_unknown_link(&self) -> bool {
-        self.config.client_wireless && self.client_link_mbps() == 0
+        (self.config.client_wireless || self.remote_unknown_link.load(Ordering::Acquire))
+            && self.client_link_mbps() == 0
     }
 
     pub fn configure_automatic_pacing(&self, enabled: bool) {

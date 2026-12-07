@@ -468,7 +468,44 @@ pub fn routed_link(peer: SocketAddr) -> Link {
         let interface = row.InterfaceLuid.Value;
         if row.Type != IF_TYPE_ETHERNET_CSMACD || row.InterfaceAndOperStatusFlags._bitfield & 1 != 0
         {
-            return interface_link(&row);
+            let link = interface_link(&row);
+            // Tunnel/VPN virtual adapters (WireGuard, Tailscale, Wintun) have no NDIS
+            // Ethernet stack and report `bps: 0, wireless: false` even when the host PC is
+            // on Wi-Fi, which would falsely trigger 800 Mbps wired pacing. Check the host's
+            // default physical uplink and preserve its wireless classification.
+            if link.bps == 0
+                && !link.wireless
+                && matches!(row.Type, IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL)
+            {
+                let probe = if peer.is_ipv6() {
+                    SocketAddr::from(([0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111], 80))
+                } else {
+                    SocketAddr::from(([1, 1, 1, 1], 80))
+                };
+                let probe_addr = socket2::SockAddr::from(probe);
+                let mut uplink_index = 0;
+                if GetBestInterfaceEx(probe_addr.as_ptr().cast(), &mut uplink_index) == 0
+                    && uplink_index != index
+                {
+                    let mut uplink = MIB_IF_ROW2 {
+                        InterfaceIndex: uplink_index,
+                        ..Default::default()
+                    };
+                    if GetIfEntry2Ex(MibIfEntryNormalWithoutStatistics, &mut uplink).0 == 0
+                        && uplink.OperStatus == IfOperStatusUp
+                    {
+                        let uplink_link = interface_link(&uplink);
+                        if uplink_link.wireless {
+                            return Link {
+                                interface,
+                                bps: 0,
+                                wireless: true,
+                            };
+                        }
+                    }
+                }
+            }
+            return link;
         }
         let mut table = std::ptr::null_mut();
         if GetIfStackTable(&mut table).0 != 0 {

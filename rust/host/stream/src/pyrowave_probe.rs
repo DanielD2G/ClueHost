@@ -114,10 +114,11 @@ pub fn send(socket: &ReplySocket, peer: SocketAddr, request: &Request) -> Result
     let start = Instant::now();
     let mut pacer = butterpollo_media_policy::network_pacing::Pacer::new(start);
     let pace_bps = u64::from(request.burst.map_or(request.kbps, |burst| burst.pace_kbps)) * 1000;
-    // The stream sizes its socket to its pace; use the same buffer here, so a
-    // probe at 800 Mbps is not measured with 4 MiB the stream never has.
+    // The stream sizes its socket to its pace, never shrinking the shared
+    // video socket below its 4 MiB default.
     let _ = socket2::SockRef::from(&**socket).set_send_buffer_size(
-        butterpollo_media_policy::network_pacing::paced_send_buffer(pace_bps),
+        butterpollo_media_policy::network_pacing::paced_send_buffer(pace_bps)
+            .max(butterpollo_win_io::net::SEND_BUFFER_DEFAULT),
     );
     let batch_limit =
         butterpollo_media_policy::network_pacing::pyrowave_batch_limit(pace_bps, packet_len, ipv6);

@@ -226,7 +226,14 @@ pub(crate) fn configure(session: &Session, config: &Config) -> bool {
         gfni = butterpollo_media_policy::packet::gfni_active(),
         "FEC parity path"
     );
-    let (codec, wireless) = (session.config.codec, session.config.client_wireless);
+    let (codec, client_wireless) = (session.config.codec, session.config.client_wireless);
+    // A stock Moonlight client on a WAN/remote path sends no `clientWireless` or link
+    // speed hint; treat unmeasured WAN links as unknown-link adaptive paths under `auto`
+    // pacing so they do not burst unpaced at 800 Mbps inline until frames drop.
+    let remote_unknown =
+        !crate::network::local_network(session.launch.peer) && session.client_link_mbps() == 0;
+    session.set_remote_unknown_link(remote_unknown);
+    let wireless = client_wireless || remote_unknown;
     session.configure_automatic_pacing(config.adaptive_packet_pacing(codec, wireless));
     session.configure_adaptive_pacing_on_loss(config.adaptive_pacing_after_loss(codec, wireless));
     config.keyframe_loss_pacing(codec, wireless)
@@ -390,7 +397,8 @@ pub(crate) fn apply_recovery_pace(
             bps,
             safe,
             configured_kbps,
-            network_pacing::route_is_wireless(route.wireless, session.config.client_wireless),
+            network_pacing::route_is_wireless(route.wireless, session.config.client_wireless)
+                || session.automatic_pacing_enabled(),
         )
     } else {
         bps

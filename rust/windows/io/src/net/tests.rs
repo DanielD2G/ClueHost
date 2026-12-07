@@ -679,17 +679,19 @@ fn datagram_pass_reset_clears_deadlines_and_preserves_backoff_timer() -> Result<
 
 #[test]
 fn classify_segmented_error_falls_back_on_enobufs_without_disabling_offload() {
-    assert_eq!(
-        classify_segmented_error(WSAENOBUFS),
-        SegmentedFailure::FallbackDatagrams
-    );
+    for fallback_err in [WSAENOBUFS, WSAEWOULDBLOCK] {
+        assert_eq!(
+            classify_segmented_error(fallback_err),
+            SegmentedFailure::FallbackDatagrams
+        );
+    }
     for offload_err in [WSAEINVAL, WSAENOPROTOOPT, WSAEOPNOTSUPP, WSAEMSGSIZE] {
         assert_eq!(
             classify_segmented_error(offload_err),
             SegmentedFailure::DisableOffload
         );
     }
-    for drop_err in [WSAEWOULDBLOCK, WSAECONNRESET, WSAENETDOWN] {
+    for drop_err in [WSAECONNRESET, WSAENETDOWN] {
         assert_eq!(
             classify_segmented_error(drop_err),
             SegmentedFailure::DropBatch

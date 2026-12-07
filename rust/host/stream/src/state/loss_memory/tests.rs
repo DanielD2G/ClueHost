@@ -609,7 +609,7 @@ fn wired_fec_status_client_remembers_sustained_loss_and_probes_up_from_frame_one
     let c = f.client(0x071f1f00);
     let wired = |codec: u8, features: u32| {
         let mut launch = f.launch(c.clone(), Role::Stream);
-        launch.peer = "192.0.2.1".parse().unwrap();
+        launch.peer = "192.168.1.2".parse().unwrap();
         Session::new(
             launch,
             Negotiated {
@@ -631,7 +631,7 @@ fn wired_fec_status_client_remembers_sustained_loss_and_probes_up_from_frame_one
         key: Some([0; 16]),
     };
     let period = Duration::from_secs_f64(1. / 60.);
-    let peer: std::net::SocketAddr = "192.0.2.1:12345".parse().unwrap();
+    let peer: std::net::SocketAddr = "192.168.1.2:12345".parse().unwrap();
     let route = Link {
         bps: 1_000_000_000,
         wireless: false,
@@ -719,4 +719,28 @@ fn wired_fec_status_client_remembers_sustained_loss_and_probes_up_from_frame_one
         crate::video_send::recovery::pace(&probe, &config, &packetizer, period, peer, route).bps,
         800_000_000
     );
+}
+
+#[test]
+fn unmeasured_wan_stock_moonlight_starts_with_adaptive_pacing_from_frame_one() {
+    use butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE;
+
+    let f = Fixture::new();
+    let mut launch = f.launch(f.client(0x071f1f00), Role::Stream);
+    launch.peer = "198.51.100.25".parse().unwrap();
+    let wan_stock = Session::new(
+        launch,
+        Negotiated {
+            codec: 1,
+            bitrate_kbps: 40_000,
+            client_wireless: false,
+            moonlight_features: FEC_STATUS_FEATURE,
+            ..Default::default()
+        },
+    );
+    let config = Config::default();
+    let keyframe_loss = crate::video_send::recovery::configure(&wan_stock, &config);
+    assert!(!keyframe_loss);
+    assert!(wan_stock.automatic_pacing_enabled());
+    assert!(wan_stock.wireless_unknown_link());
 }

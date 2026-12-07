@@ -118,7 +118,10 @@ pub(super) enum SegmentedFailure {
 pub(super) fn classify_segmented_error(error: WSA_ERROR) -> SegmentedFailure {
     if [WSAEINVAL, WSAENOPROTOOPT, WSAEOPNOTSUPP, WSAEMSGSIZE].contains(&error) {
         SegmentedFailure::DisableOffload
-    } else if error == WSAENOBUFS {
+    } else if matches!(error, WSAENOBUFS | WSAEWOULDBLOCK) {
+        // When the kernel send buffer can accept individual 1-1.4 KB datagrams but not an
+        // entire 64 KiB GSO segment (45-63 packets), fall back per datagram so at most a
+        // handful of packets drop (repaired by 20% FEC) instead of discarding the whole batch.
         SegmentedFailure::FallbackDatagrams
     } else if transient(error) {
         SegmentedFailure::DropBatch
