@@ -525,17 +525,18 @@ fn swap(new: &Path, bundle: &Path, old: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     match atomic_swap_paths(new, bundle) {
         Ok(()) => {
-            return std::fs::rename(new, old).map_err(|e| {
-                // Undo the swap so `bundle` stays where Nightjar is running from.
-                if let Err(back) = atomic_swap_paths(new, bundle) {
-                    eprintln!(
-                        "nightjar: update: {} could not be restored from {}: {back}",
-                        bundle.display(),
-                        new.display()
-                    );
-                }
-                failed(e)
-            });
+            if let Err(e) = std::fs::rename(new, old) {
+                // `bundle` already holds the verified new app atomically; leave `work/new`
+                // untouched so the running old binary keeps its resources until relaunch and
+                // `remove_stale` cleans `work` on the next launch.
+                eprintln!(
+                    "nightjar: update: swapped {}, could not rename {} to {}: {e}",
+                    bundle.display(),
+                    new.display(),
+                    old.display()
+                );
+            }
+            return Ok(());
         }
         Err(e) if e.raw_os_error() == Some(libc::ENOTSUP) => {
             // Filesystem lacks RENAME_SWAP; fall back to two renames below.

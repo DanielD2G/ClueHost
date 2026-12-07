@@ -382,8 +382,9 @@ final class StreamSettingsChrome {
                 .remove(PreferenceConfiguration.SEND_CONTROLLERS_PREF_STRING)
                 .remove(PreferenceConfiguration.MULTI_CONTROLLER_PREF_STRING)
                 .remove(com.limelight.console.HomeSettings.PREF_KEY)
-                // Stored by the Lower refresh rate picker beside its row's key.
+                // Stored by the Lower refresh rate and HEVC low-latency pickers beside their row keys.
                 .remove(PreferenceConfiguration.CONTENT_RATE_FRAME_RATE_PREF_STRING)
+                .remove(PreferenceConfiguration.DISABLE_HEVC_LOW_LATENCY_PREF_STRING)
                 .commit();
         PreferenceMigrations.retireUnusedPrefs(prefs);
         PreferenceManager.setDefaultValues(context, R.xml.preferences, true);

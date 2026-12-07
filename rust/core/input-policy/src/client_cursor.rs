@@ -24,7 +24,7 @@
 //! apart because it holds no network delay: its short memory of injected positions is enough,
 //! as in the reference host (Nonary/vibeshine#367).
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -178,9 +178,12 @@ pub struct ClientCursor {
     dirty: AtomicBool,
     /// Whether a cursor position update (0x5542) waits to be sent, read without the lock.
     pos_dirty: AtomicBool,
-    /// Whether an enable/disable transition still needs one video-loop pass so static desktops
-    /// immediately remove or restore the OS pointer and emit the initial cursor shape/position.
-    needs_frame: AtomicBool,
+    /// Monotonic generation incremented on every enable/disable/`end` transition so static
+    /// desktops immediately run one video-loop pass without a TOCTOU race wiping a concurrent
+    /// toggle.
+    toggle_gen: AtomicU64,
+    /// Latest [`Self::toggle_gen`] observed by the video loop via [`Self::observe_frame`].
+    observed_gen: AtomicU64,
     state: Mutex<State>,
 }
 
@@ -360,13 +363,13 @@ impl ClientCursor {
         if request.enabled {
             state.session = Some(Session::new(owner, &request));
             self.pos_dirty.store(false, Ordering::Release);
-            self.needs_frame.store(true, Ordering::Release);
+            self.toggle_gen.fetch_add(1, Ordering::Release);
         } else if state.session.as_ref().is_some_and(|s| s.owner == owner) {
             state.session = None;
             self.dirty.store(false, Ordering::Release);
             self.pos_dirty.store(false, Ordering::Release);
             if was_active {
-                self.needs_frame.store(true, Ordering::Release);
+                self.toggle_gen.fetch_add(1, Ordering::Release);
             }
         }
         self.active
@@ -388,7 +391,7 @@ impl ClientCursor {
             self.state_session.store(false, Ordering::Release);
             self.dirty.store(false, Ordering::Release);
             self.pos_dirty.store(false, Ordering::Release);
-            self.needs_frame.store(true, Ordering::Release);
+            self.toggle_gen.fetch_add(1, Ordering::Release);
         }
     }
 
@@ -397,14 +400,21 @@ impl ClientCursor {
         self.active.load(Ordering::Acquire)
     }
 
-    /// Whether a cursor session toggle still needs one video-loop pass on a static desktop.
-    pub fn needs_frame(&self) -> bool {
-        self.needs_frame.load(Ordering::Acquire)
+    /// Snapshot of the monotonic cursor-session toggle generation, taken by the video loop
+    /// before reading [`Self::active`] and passed to [`Self::observe_frame`] afterward.
+    pub fn toggle_gen(&self) -> u64 {
+        self.toggle_gen.load(Ordering::Acquire)
     }
 
-    /// Marks the pending toggle pass observed by the video loop.
-    pub fn clear_needs_frame(&self) {
-        self.needs_frame.store(false, Ordering::Release);
+    /// Whether a cursor session toggle still needs one video-loop pass on a static desktop.
+    pub fn needs_frame(&self) -> bool {
+        self.toggle_gen.load(Ordering::Acquire) != self.observed_gen.load(Ordering::Acquire)
+    }
+
+    /// Marks cursor transitions up to `generation` observed by the video loop without wiping a
+    /// newer transition that landed concurrently.
+    pub fn observe_frame(&self, generation: u64) {
+        self.observed_gen.fetch_max(generation, Ordering::Release);
     }
 
     /// Whether the session asked for cursor state: the control loop then reads Windows' cursor
@@ -449,7 +459,6 @@ impl ClientCursor {
         captured_at: Option<Instant>,
     ) -> bool {
         let mut state = self.state.lock().unwrap();
-        self.needs_frame.store(false, Ordering::Release);
         let Some(session) = state.session.as_mut() else {
             return false;
         };
@@ -549,7 +558,6 @@ impl ClientCursor {
     /// session's next state goes out both ways, with its clip mapped onto the new display.
     pub fn follow_output(&self, output: &str) -> bool {
         let mut state = self.state.lock().unwrap();
-        self.needs_frame.store(false, Ordering::Release);
         let Some(session) = state.session.as_mut() else {
             return false;
         };

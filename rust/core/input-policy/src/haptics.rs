@@ -86,13 +86,22 @@ impl Packetizer {
         Some(tail)
     }
     /// Flushes a partial remainder once at least `idle` has elapsed since the
-    /// last pushed samples.
-    pub fn flush_if_idle(&mut self, now: Instant, idle: Duration) -> Option<Vec<u8>> {
+    /// last pushed samples, or drops it if it aged past `max_age` during a stall.
+    pub fn flush_if_idle(
+        &mut self,
+        now: Instant,
+        idle: Duration,
+        max_age: Duration,
+    ) -> Option<Vec<u8>> {
         if self.pending.is_empty() {
             return None;
         }
         let last = self.last?;
-        if now.saturating_duration_since(last) >= idle {
+        let elapsed = now.saturating_duration_since(last);
+        if elapsed > max_age {
+            self.clear();
+            None
+        } else if elapsed >= idle {
             self.flush_tail()
         } else {
             None
@@ -190,16 +199,39 @@ mod tests {
         let sample_frame = [12000i16.to_le_bytes(), (-12000i16).to_le_bytes()].concat();
         let input = sample_frame.repeat(96);
         assert!(p.push(&input, now).is_empty());
+        let max_age = Duration::from_millis(56);
         assert!(
-            p.flush_if_idle(now + Duration::from_millis(10), Duration::from_millis(16))
-                .is_none()
+            p.flush_if_idle(
+                now + Duration::from_millis(10),
+                Duration::from_millis(16),
+                max_age
+            )
+            .is_none()
         );
 
         let tail = p
-            .flush_if_idle(now + Duration::from_millis(16), Duration::from_millis(16))
+            .flush_if_idle(
+                now + Duration::from_millis(16),
+                Duration::from_millis(16),
+                max_age,
+            )
             .expect("partial remainder must flush once idle");
         assert_eq!(tail.len(), FRAMES * 4);
         assert!(p.flush_tail().is_none(), "second flush must be empty");
+
+        // Post-stall remainder older than `max_age` is dropped instead of re-stamped fresh.
+        let mut stale = Packetizer::default();
+        assert!(stale.push(&input, now).is_empty());
+        assert!(
+            stale
+                .flush_if_idle(
+                    now + Duration::from_millis(100),
+                    Duration::from_millis(16),
+                    max_age
+                )
+                .is_none()
+        );
+        assert!(stale.flush_tail().is_none());
 
         let frames: Vec<[i16; 2]> = tail
             .as_chunks::<4>()

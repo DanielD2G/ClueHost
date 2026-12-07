@@ -428,11 +428,13 @@ public class SettingsMigrationsAndChoicesTest {
         }
         for (String choice : FramePacingChoice.VALUES) FramePacingChoice.save(editor, choice);
         for (int i = 0; i < 3; i++) MouseModeChoice.save(editor, i);
+        PreferenceConfiguration.writeHevcLowLatencyMode(editor, PreferenceConfiguration.HEVC_LOW_LATENCY_OFF);
         editor.commit();
         Set<String> pickerOnly = new HashSet<>(prefs().getAll().keySet());
         pickerOnly.removeAll(keysInXml().keySet());
         assertTrue(pickerOnly.contains(PreferenceConfiguration.CONTENT_RATE_FRAME_RATE_PREF_STRING));
         assertTrue(pickerOnly.contains(MouseModeChoice.PREF));
+        assertTrue(pickerOnly.contains(PreferenceConfiguration.DISABLE_HEVC_LOW_LATENCY_PREF_STRING));
 
         StreamSettings.resetAllSettings(RuntimeEnvironment.getApplication());
 
@@ -440,6 +442,8 @@ public class SettingsMigrationsAndChoicesTest {
             assertEquals("Reset all settings keeps " + key, untouched.get(key), prefs().getAll().get(key));
         }
         assertEquals(PreferenceConfiguration.DEFAULT_FRAME_PACING, FramePacingChoice.read(prefs()));
+        assertEquals(PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO,
+                PreferenceConfiguration.readHevcLowLatencyMode(prefs()));
     }
 
     @Test

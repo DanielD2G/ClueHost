@@ -949,7 +949,10 @@ impl App {
         let pads_view = self.pads.view();
         let updates = &mut self.updates;
         self.gui.set_readable(true);
-        self.gui.set_over_video(kms_cal_renderer.is_some());
+        self.gui.set_over_video(false);
+        if kms_cal_renderer.is_some() {
+            self.gui.set_over_video(true);
+        }
         // The stream menu's demo pages stand in for a stream.
         #[cfg(feature = "demo-library")]
         if launcher.demo_menu.is_some() {

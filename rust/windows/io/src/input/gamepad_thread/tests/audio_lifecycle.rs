@@ -714,8 +714,9 @@ fn idle_reports_fast_path_skips_mutexes_and_audio_input_wakes_outside_poll_inter
 
 #[test]
 fn dualsense_audio_out_wakes_worker_outside_poll_interval() {
+    type WakeSlot = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
     struct AudioOutPad {
-        wake: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
+        wake: WakeSlot,
         ready: Arc<AtomicBool>,
         speaker: Arc<Mutex<Vec<haptics::Frame>>>,
         plugged: bool,

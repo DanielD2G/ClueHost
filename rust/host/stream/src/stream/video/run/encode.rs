@@ -177,6 +177,9 @@ pub(super) fn encode_frame(
     // The device draws the pointer: Desktop Duplication and cursor-separated `idd-push`
     // supply the pointer apart from the desktop; otherwise DWM already composited the OS
     // pointer into the video, so the pointer stays in the video and the device hides its own.
+    // Snapshot `toggle_gen` before reading `active()` so any concurrent enable/disable
+    // landing mid-pass stays pending for the next tick.
+    let cursor_gen = s.client_cursor.toggle_gen();
     let leave_pointer_out = s.client_cursor.active()
         && {
             let separated = can_leave_pointer_out(backend, image.cursor_separated());
@@ -236,7 +239,7 @@ pub(super) fn encode_frame(
         };
     let pointer_toggled = leave_pointer_out != *pointer_left_out;
     *pointer_left_out = leave_pointer_out;
-    s.client_cursor.clear_needs_frame();
+    s.client_cursor.observe_frame(cursor_gen);
     sync_cursor_policy(latest, capture_wake, s, runtime_config, last_cursor_policy);
     if should_skip_cursor_only_encode(
         fresh,

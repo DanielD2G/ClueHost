@@ -152,10 +152,6 @@ impl Block {
         &self.data[..self.data_len]
     }
 
-    fn active_parity(&self) -> &[u8] {
-        &self.parity_data[..self.parity_len]
-    }
-
     /// Places a shard; a duplicate is dropped, and one of another shape refused.
     fn add(&mut self, header: &BlockHeader, payload: &[u8]) -> Result<(), FecError> {
         if usize::from(header.data_shards) != self.data_shards
@@ -193,7 +189,7 @@ impl Block {
             return Ok(0);
         }
         let shard_bytes = self.shard_bytes;
-        let parity = self.active_parity();
+        let parity = &self.parity_data[..self.parity_len];
         let recovery: Vec<(usize, &[u8])> = self
             .parity_have
             .iter()

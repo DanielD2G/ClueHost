@@ -500,7 +500,7 @@ mod tests {
         let mut out = [0i16; 480 * 4];
         q.render(&mut out, 2, now);
         // Channels 0/1 stay silent; actuator channels 2/3 reach full scale after fade-in.
-        assert!(out.chunks_exact(4).all(|f| f[0] == 0 && f[1] == 0));
+        assert!(out.as_chunks::<4>().0.iter().all(|f| f[0] == 0 && f[1] == 0));
         assert_eq!(&out[FADE_FRAMES * 4..(FADE_FRAMES + 1) * 4], &[0, 0, 32767, -32768]);
         assert_eq!(&out[479 * 4..480 * 4], &[0, 0, 32767, -32768]);
         // Wait for stale expiration (80 ms): queued packet is dropped instead of replayed.
@@ -580,7 +580,7 @@ mod tests {
         let max_step = 20_000 / FADE_FRAMES as i32 + 2;
         let mut prev_l = 0i32;
         let mut prev_r = 0i32;
-        for (i, frame) in flushed.chunks_exact(4).enumerate() {
+        for (i, frame) in flushed.as_chunks::<4>().0.iter().enumerate() {
             let (l, r) = (i32::from(frame[0]), i32::from(frame[1]));
             assert!((l - prev_l).abs() <= max_step, "L step at {i}: {prev_l} -> {l}");
             assert!((r - prev_r).abs() <= max_step, "R step at {i}: {prev_r} -> {r}");

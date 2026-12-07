@@ -217,7 +217,7 @@ pub struct Injector {
     /// Keyboard input arrived since the last relative mouse move (or stream start), so Windows'
     /// "hide pointer while typing" (`SPI_GETMOUSEVANISH`) may have hidden the OS cursor and the
     /// next absolute mouse move should issue a one-shot zero-drift wake if the cursor is hidden.
-    vanish_wake_pending: std::cell::Cell<bool>,
+    vanish_wake_pending: std::cell::Cell<virtual_hid::VanishWake>,
     /// This stream holds a share of the virtual touchpad (`native_touchpad`).
     touchpad: bool,
     /// The touchpad's plugging was reported.
@@ -362,7 +362,7 @@ impl Injector {
             vhf_touchpad: false,
             virtual_mouse_routed: std::sync::atomic::AtomicBool::new(false),
             cursor_wake: false,
-            vanish_wake_pending: std::cell::Cell::new(true),
+            vanish_wake_pending: std::cell::Cell::new(virtual_hid::VanishWake::Armed),
             touchpad: false,
             touchpad_reported: false,
             touchpad_warned: None,

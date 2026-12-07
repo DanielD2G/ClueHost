@@ -22,6 +22,9 @@ pub const REPORT_PERIOD: Duration = Duration::from_millis(4);
 /// Idle gap without ISO OUT packets after which a partial `< 240`-frame audio
 /// tail is flushed with fade-out instead of stranding or expiring.
 pub const TAIL_IDLE: Duration = Duration::from_millis(16);
+/// Upper age bound for flushing an idle tail: past this (e.g. after a driver stall or resume),
+/// discard the orphaned fragment instead of re-stamping it as fresh audio.
+pub const TAIL_MAX_AGE: Duration = Duration::from_millis(56);
 /// `dualsense_haptics_gain`: how strongly a game's own waveform haptics drive
 /// the composite DualSense's two actuators, as a multiple of what the game
 /// sent (0 to 4, 1 by default). Ordinary rumble and adaptive triggers are
@@ -257,7 +260,9 @@ impl DualSense {
     /// Queued speaker PCM fresh at `now`, flushing a partial tail once idle for [`TAIL_IDLE`].
     pub fn take_speaker_at(&mut self, now: Instant) -> Vec<haptics::Frame> {
         if self.audio_flags & controller_audio::PLAYBACK != 0
-            && let Some(samples) = self.speaker_packetizer.flush_if_idle(now, TAIL_IDLE)
+            && let Some(samples) =
+                self.speaker_packetizer
+                    .flush_if_idle(now, TAIL_IDLE, TAIL_MAX_AGE)
         {
             self.push_speaker_samples(samples, now);
         }
@@ -284,7 +289,7 @@ impl DualSense {
     /// flushing a partial tail once idle for [`TAIL_IDLE`].
     pub fn take_pcm_at(&mut self, now: Instant) -> Vec<haptics::Frame> {
         if self.waveform
-            && let Some(samples) = self.packetizer.flush_if_idle(now, TAIL_IDLE)
+            && let Some(samples) = self.packetizer.flush_if_idle(now, TAIL_IDLE, TAIL_MAX_AGE)
         {
             self.push_pcm_samples(samples, now);
         }

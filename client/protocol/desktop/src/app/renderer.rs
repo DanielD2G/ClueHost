@@ -471,6 +471,35 @@ impl App {
         }
         let calibrating = self.launcher.screen == Screen::HdrCalibration;
         let is_gpu = sdl::renderer_name(self.renderer) == "gpu";
+        // Under Linux tty/KMS with Renderer::Auto, an earlier SDR stream that promoted the
+        // launcher to Vulkan `"gpu"` leaves `is_gpu == true`; return to OpenGL before opening
+        // direct DRM/KMS HDR calibration planes.
+        #[cfg(target_os = "linux")]
+        if kms::active()
+            && calibrating
+            && is_gpu
+            && self.renderer_state.choice == config::Renderer::Auto
+            && !self.kms_hdr_cal_attempted
+        {
+            if self.teardowns_busy() && !self.join_teardowns(stream::LEAVE_WAIT) {
+                return false;
+            }
+            match self.rebuild_renderer(false, false, false, false, "HDR calibration") {
+                Ok(()) => {
+                    self.gui.ctx.request_repaint();
+                    return true;
+                }
+                Err(Rebuild::Busy(_)) => return false,
+                Err(error @ Rebuild::Failed(_)) => {
+                    self.kms_hdr_cal_attempted = true;
+                    eprintln!(
+                        "nightjar: kms: could not return to OpenGL for HDR calibration: {}",
+                        error.text()
+                    );
+                    return false;
+                }
+            }
+        }
         // Under Linux tty/KMS on the OpenGL launcher, drive 10-bit PQ DRM planes directly instead
         // of rebuilding OpenGL into Vulkan `"gpu"` (nightjar#313).
         #[cfg(target_os = "linux")]

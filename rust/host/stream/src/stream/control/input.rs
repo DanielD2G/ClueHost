@@ -192,6 +192,9 @@ pub(super) fn ensure_input_ready(
                 );
                 s.launch.warnings.clear("input_initialization");
                 i.set_stream_size(s.config.width, s.config.height);
+                if s.client_cursor.active() {
+                    i.note_client_cursor_enabled();
+                }
                 p.injector = Some(i);
                 p.pads_wait.note_output_revision(output_rev);
                 p.keyboard_layout.refresh();

@@ -1547,22 +1547,29 @@ fn cursor_session_toggle_requests_immediate_frame_pass() {
     assert_eq!(cursor.on_request(&request(false, 96), true, 1), Some(false));
     assert!(!cursor.needs_frame());
 
-    // Enabling marks `needs_frame`, cleared once the video loop notes a frame.
+    // Enabling bumps toggle_gen so needs_frame stays true until observed.
     assert_eq!(cursor.on_request(&request(true, 96), true, 1), Some(true));
     assert!(cursor.needs_frame());
+    let g1 = cursor.toggle_gen();
     let arrow = solid(4, 4, [10, 20, 30, 255]);
     assert!(cursor.note(Some(pointer(&arrow, 4, 4)), "D1"));
+    // A concurrent disable landing after the video loop snapshotted `g1` must not be wiped
+    // when that pass finishes and calls `observe_frame(g1)`.
+    assert_eq!(cursor.on_request(&request(false, 96), true, 1), Some(false));
+    cursor.observe_frame(g1);
+    assert!(cursor.needs_frame());
+    let g2 = cursor.toggle_gen();
+    cursor.observe_frame(g2);
     assert!(!cursor.needs_frame());
 
-    // Disabling an active session also marks `needs_frame` so the OS cursor returns to video.
-    assert_eq!(cursor.on_request(&request(false, 96), true, 1), Some(false));
+    // Output switches must not clear a pending toggle frame pass.
+    assert_eq!(cursor.on_request(&request(true, 96), true, 7), Some(true));
+    let _ = cursor.follow_output("D2");
     assert!(cursor.needs_frame());
-    cursor.clear_needs_frame();
+    cursor.observe_frame(cursor.toggle_gen());
     assert!(!cursor.needs_frame());
 
     // Ending an active owner's session marks `needs_frame` too.
-    assert_eq!(cursor.on_request(&request(true, 96), true, 7), Some(true));
-    cursor.clear_needs_frame();
     cursor.end(7);
     assert!(cursor.needs_frame());
 }

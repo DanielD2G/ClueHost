@@ -734,6 +734,7 @@ where
     }
     let race_cancel = Arc::new(Cancel::default());
     let (tx, rx) = std::sync::mpsc::channel::<std::io::Result<S>>();
+    let mut tx = Some(tx);
     let mut next_idx = 0usize;
     let mut in_flight = 0usize;
     let mut next_launch = Some(std::time::Instant::now());
@@ -769,7 +770,13 @@ where
             let addr = ordered[next_idx];
             next_idx += 1;
             next_launch = (next_idx < ordered.len()).then(|| now + stagger);
-            let tx_worker = tx.clone();
+            let tx_worker = if next_idx >= ordered.len() {
+                tx.take().expect("last worker takes final sender")
+            } else {
+                tx.as_ref()
+                    .expect("sender alive while addresses remain")
+                    .clone()
+            };
             let attempt_worker = attempt.clone();
             let worker_cancel = Arc::clone(&race_cancel);
             match std::thread::Builder::new()

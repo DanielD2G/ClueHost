@@ -189,7 +189,7 @@ public final class TrackpadPointer {
         setCursorShown(cursorShown);
     }
 
-    /** Android's own system cursor or an overlay keyboard is visible: avoid showing two cursors. */
+    /** Android's own system cursor is visible: avoid showing two cursors. */
     public void setSystemCursorVisible(boolean visible) {
         systemCursorVisible = visible;
         setCursorShown(cursorShown);

@@ -463,10 +463,23 @@ pub fn single_display() -> bool {
 }
 
 const CURSOR_WAKE_INTERVAL_MS: u64 = 250;
+const VANISH_KEY_GRACE: Duration = Duration::from_millis(50);
 static WAKE_EPOCH: OnceLock<Instant> = OnceLock::new();
 static LAST_CURSOR_WAKE_MS: AtomicU64 = AtomicU64::new(0);
 static CURSOR_WAKE_USERS: AtomicUsize = AtomicUsize::new(0);
 static SAVED_MOUSE_KEYS: Mutex<Option<MOUSEKEYS>> = Mutex::new(None);
+
+/// Pending state for waking a cursor hidden by Windows' "hide pointer while typing"
+/// (`SPI_GETMOUSEVANISH`) on absolute-only pointer streams.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VanishWake {
+    Idle,
+    /// Armed at stream start or when `Local cursor` turns on (no post-key-down grace needed).
+    Armed,
+    /// Armed by a key-down at `Instant`; keeps watching across [`VANISH_KEY_GRACE`] in case
+    /// async `VHF_KEYBOARD` delivery reaches `win32k` after an immediate absolute move.
+    AfterKeyDown(Instant),
+}
 
 /// Pure decision helper for whether Windows may be suppressing the OS cursor after a
 /// `SendInput` mouse move (`CURSOR_SUPPRESSED` or no physical/virtual mouse present).
@@ -477,15 +490,43 @@ pub(super) const fn should_wake_suppressed_cursor(cursor_flags: u32, mouse_prese
 /// Pure decision helper for whether an absolute pointer move (e.g. Android `Local cursor`
 /// sending only `Input::Absolute`) should wake Windows' cursor: covers both `CURSOR_SUPPRESSED`
 /// / mouseless desktops and a one-shot wake after typing when Windows' "hide pointer while
-/// typing" (`SPI_GETMOUSEVANISH`) hid the cursor (`CURSOR_SHOWING == 0`).
+/// typing" (`SPI_GETMOUSEVANISH`) hid the cursor (`CURSOR_SHOWING == 0` from a valid
+/// `GetCursorInfo` reading).
 pub(super) const fn should_wake_cursor(
-    cursor_flags: u32,
+    cursor_flags: Option<u32>,
     mouse_present: bool,
     vanish_wake_pending: bool,
     mouse_vanish_enabled: bool,
 ) -> bool {
-    should_wake_suppressed_cursor(cursor_flags, mouse_present)
-        || (vanish_wake_pending && mouse_vanish_enabled && (cursor_flags & CURSOR_SHOWING.0) == 0)
+    let flags = match cursor_flags {
+        Some(f) => f,
+        None => 0,
+    };
+    should_wake_suppressed_cursor(flags, mouse_present)
+        || (vanish_wake_pending
+            && mouse_vanish_enabled
+            && matches!(cursor_flags, Some(f) if (f & CURSOR_SHOWING.0) == 0))
+}
+
+/// Resolves whether to evaluate a vanish wake now and the next [`VanishWake`] state.
+pub(super) fn resolve_vanish_wake(
+    state: VanishWake,
+    cursor_flags: Option<u32>,
+    now: Instant,
+) -> (bool, VanishWake) {
+    match state {
+        VanishWake::Idle => (false, VanishWake::Idle),
+        VanishWake::Armed => (true, VanishWake::Idle),
+        VanishWake::AfterKeyDown(at) => {
+            if cursor_flags.is_some_and(|f| (f & CURSOR_SHOWING.0) != 0)
+                && now.saturating_duration_since(at) < VANISH_KEY_GRACE
+            {
+                (false, VanishWake::AfterKeyDown(at))
+            } else {
+                (true, VanishWake::Idle)
+            }
+        }
+    }
 }
 
 /// Whether `inputs` contains at least one mouse move (`MOUSEEVENTF_MOVE`).
@@ -525,23 +566,27 @@ pub(super) fn has_absolute_mouse_move(inputs: &[INPUT]) -> bool {
 
 /// Tracks whether keyboard input may have triggered Windows' `SPI_GETMOUSEVANISH` cursor hide
 /// since the last relative mouse move (which clears vanish natively).
-pub(super) fn update_vanish_wake_pending(mut pending: bool, inputs: &[INPUT]) -> bool {
+pub(super) fn update_vanish_wake_pending(
+    mut state: VanishWake,
+    inputs: &[INPUT],
+    now: Instant,
+) -> VanishWake {
     for input in inputs {
         if input.r#type == INPUT_KEYBOARD {
             // SAFETY: `input.Anonymous.ki` is valid when `input.r#type == INPUT_KEYBOARD`.
             let flags = unsafe { input.Anonymous.ki.dwFlags };
             if !flags.contains(KEYEVENTF_KEYUP) {
-                pending = true;
+                state = VanishWake::AfterKeyDown(now);
             }
         } else if input.r#type == INPUT_MOUSE {
             // SAFETY: `input.Anonymous.mi` is valid when `input.r#type == INPUT_MOUSE`.
             let flags = unsafe { input.Anonymous.mi.dwFlags };
             if flags.contains(MOUSEEVENTF_MOVE) && !flags.contains(MOUSEEVENTF_ABSOLUTE) {
-                pending = false;
+                state = VanishWake::Idle;
             }
         }
     }
-    pending
+    state
 }
 
 pub(super) fn acquire_cursor_wake() {
@@ -699,12 +744,12 @@ fn send_zero_drift_relative_wake() {
 /// via VHF/USB-IP or `SendInput(MOUSEEVENTF_ABSOLUTE)`). Relative mouse moves clear both
 /// `CURSOR_SUPPRESSED` and `SPI_GETMOUSEVANISH` natively, whereas absolute pointer reports do
 /// not, leaving client-drawn cursors (`Local cursor`) hidden after typing or display changes.
-pub(super) fn wake_suppressed_cursor_for_absolute(vanish_pending: &std::cell::Cell<bool>) {
+pub(super) fn wake_suppressed_cursor_for_absolute(vanish_pending: &std::cell::Cell<VanishWake>) {
     if cfg!(test) {
         return;
     }
-    let vanish_now = vanish_pending.replace(false);
-    if !vanish_now {
+    let state = vanish_pending.get();
+    if state == VanishWake::Idle {
         let now_ms = WAKE_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1;
         let prev = LAST_CURSOR_WAKE_MS.load(Ordering::Relaxed);
         if now_ms.saturating_sub(prev) < CURSOR_WAKE_INTERVAL_MS
@@ -720,16 +765,17 @@ pub(super) fn wake_suppressed_cursor_for_absolute(vanish_pending: &std::cell::Ce
         ..Default::default()
     };
     // SAFETY: `ci` is a live `CURSORINFO` buffer with `cbSize` initialized.
-    let cursor_flags = if unsafe { GetCursorInfo(&mut ci) }.is_ok() {
-        ci.flags.0
-    } else {
-        0
-    };
+    let cursor_flags = unsafe { GetCursorInfo(&mut ci) }
+        .is_ok()
+        .then_some(ci.flags.0);
+    let (vanish_now, next_state) = resolve_vanish_wake(state, cursor_flags, Instant::now());
+    vanish_pending.set(next_state);
     // SAFETY: GetSystemMetrics takes a metric constant and borrows nothing.
     let mouse_present = unsafe { GetSystemMetrics(SM_MOUSEPRESENT) != 0 };
-    let suppressed = should_wake_suppressed_cursor(cursor_flags, mouse_present);
-    let vanish_enabled =
-        vanish_now && (cursor_flags & CURSOR_SHOWING.0) == 0 && query_mouse_vanish_enabled();
+    let suppressed = should_wake_suppressed_cursor(cursor_flags.unwrap_or(0), mouse_present);
+    let vanish_enabled = vanish_now
+        && cursor_flags.is_some_and(|f| (f & CURSOR_SHOWING.0) == 0)
+        && query_mouse_vanish_enabled();
     if !should_wake_cursor(cursor_flags, mouse_present, vanish_now, vanish_enabled) {
         if !suppressed {
             restore_mouse_keys_if_saved();
@@ -741,7 +787,8 @@ pub(super) fn wake_suppressed_cursor_for_absolute(vanish_pending: &std::cell::Ce
     {
         if suppressed {
             enable_mouse_keys_fallback();
-        } else {
+        }
+        if vanish_enabled || cursor_flags.is_some_and(|f| (f & CURSOR_SUPPRESSED.0) != 0) {
             send_zero_drift_relative_wake();
         }
     }
@@ -1100,19 +1147,76 @@ mod tests {
         assert!(has_absolute_mouse_move(&abs_move));
         assert!(!has_relative_mouse_move(&abs_move));
 
-        // Vanish wake only fires when a cursor is hidden (`CURSOR_SHOWING == 0`), vanish is
-        // pending after typing, and Windows' SPI_GETMOUSEVANISH is enabled.
-        assert!(!should_wake_cursor(CURSOR_SHOWING.0, true, true, true));
-        assert!(!should_wake_cursor(0, true, false, true));
-        assert!(!should_wake_cursor(0, true, true, false));
-        assert!(should_wake_cursor(0, true, true, true));
-        assert!(should_wake_cursor(CURSOR_SUPPRESSED.0, true, false, false));
+        // Vanish wake only fires when `GetCursorInfo` succeeds and reports `CURSOR_SHOWING == 0`,
+        // vanish is pending after typing, and Windows' SPI_GETMOUSEVANISH is enabled.
+        assert!(!should_wake_cursor(
+            Some(CURSOR_SHOWING.0),
+            true,
+            true,
+            true
+        ));
+        assert!(!should_wake_cursor(Some(0), true, false, true));
+        assert!(!should_wake_cursor(Some(0), true, true, false));
+        assert!(!should_wake_cursor(None, true, true, true));
+        assert!(should_wake_cursor(None, false, false, false));
+        assert!(should_wake_cursor(Some(0), true, true, true));
+        assert!(should_wake_cursor(
+            Some(CURSOR_SUPPRESSED.0),
+            true,
+            false,
+            false
+        ));
 
-        // Key-down arms vanish wake; key-up and absolute moves preserve it; relative moves clear it.
-        assert!(update_vanish_wake_pending(false, &key_down));
-        assert!(!update_vanish_wake_pending(false, &key_up));
-        assert!(update_vanish_wake_pending(true, &abs_move));
-        assert!(!update_vanish_wake_pending(true, &move_only));
+        // Key-down arms vanish wake with timestamp; key-up and absolute moves preserve it;
+        // relative moves clear it.
+        let t0 = Instant::now();
+        assert_eq!(
+            update_vanish_wake_pending(VanishWake::Idle, &key_down, t0),
+            VanishWake::AfterKeyDown(t0)
+        );
+        assert_eq!(
+            update_vanish_wake_pending(VanishWake::Idle, &key_up, t0),
+            VanishWake::Idle
+        );
+        assert_eq!(
+            update_vanish_wake_pending(VanishWake::AfterKeyDown(t0), &abs_move, t0),
+            VanishWake::AfterKeyDown(t0)
+        );
+        assert_eq!(
+            update_vanish_wake_pending(VanishWake::AfterKeyDown(t0), &move_only, t0),
+            VanishWake::Idle
+        );
+
+        // Immediately after a key-down, if `GetCursorInfo` still sees `CURSOR_SHOWING`, stay
+        // armed across the async VHF grace window, then wake once hidden or disarm after grace.
+        assert_eq!(
+            resolve_vanish_wake(
+                VanishWake::AfterKeyDown(t0),
+                Some(CURSOR_SHOWING.0),
+                t0 + Duration::from_millis(5)
+            ),
+            (false, VanishWake::AfterKeyDown(t0))
+        );
+        assert_eq!(
+            resolve_vanish_wake(
+                VanishWake::AfterKeyDown(t0),
+                Some(0),
+                t0 + Duration::from_millis(10)
+            ),
+            (true, VanishWake::Idle)
+        );
+        assert_eq!(
+            resolve_vanish_wake(
+                VanishWake::AfterKeyDown(t0),
+                Some(CURSOR_SHOWING.0),
+                t0 + VANISH_KEY_GRACE
+            ),
+            (true, VanishWake::Idle)
+        );
+        assert_eq!(
+            resolve_vanish_wake(VanishWake::Armed, Some(CURSOR_SHOWING.0), t0),
+            (true, VanishWake::Idle)
+        );
     }
 
     #[test]

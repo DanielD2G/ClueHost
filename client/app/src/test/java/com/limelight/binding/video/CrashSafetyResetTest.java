@@ -155,6 +155,8 @@ public class CrashSafetyResetTest {
         assertFalse(prefs.contains("checkbox_arr_fixed_timing"));
         assertFalse(prefs.contains("checkbox_experimental_chipset_tuning"));
         assertFalse(prefs.contains("list_hevc_low_latency_mode"));
+        assertFalse(prefs.contains("checkbox_disable_hevc_low_latency"));
+        assertEquals(PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO, after.hevcLowLatency());
         assertFalse(prefs.contains("checkbox_covering_decoder_size"));
         assertFalse(prefs.contains("checkbox_codec_low_latency"));
         assertFalse(prefs.contains("checkbox_vendor_low_latency"));

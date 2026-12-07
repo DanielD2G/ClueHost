@@ -57,6 +57,8 @@ final class PreferenceMigrations {
                 .remove(FRAME_PACING_PREF_STRING)
                 .remove(FRACTIONAL_VSYNC_PREF_STRING)
                 .remove(REDUCE_REFRESH_RATE_PREF_STRING)
+                .remove(HEVC_LOW_LATENCY_MODE_PREF_STRING)
+                .remove(DISABLE_HEVC_LOW_LATENCY_PREF_STRING)
                 .putBoolean(PHONE_PERFORMANCE_HINTS_PREF_STRING, false)
                 .apply();
         retireUnusedPrefs(prefs);

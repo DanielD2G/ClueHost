@@ -238,11 +238,12 @@ async fn allow_lets_in_at_once_and_guest_input_follows_the_permission() {
     assert!(guests.full_access(&stream));
     assert!(guests.admits(&stream, mouse), "nobody used them yet");
     assert!(guests.admits(&owner, mouse), "the owner takes them back");
-    assert!(
+    assert_eq!(
         guests.take_release(&stream),
-        "the guest lets go of its keys"
+        Some(butterpollo_stream::multiclient::ReleaseKind::Mouse),
+        "the guest lets go of its pointer"
     );
-    assert!(!guests.take_release(&stream));
+    assert_eq!(guests.take_release(&stream), None);
     assert!(!guests.admits(&stream, mouse));
     assert!(guests.admits(&owner, mouse));
     // The owner hands them over.

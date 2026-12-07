@@ -103,7 +103,7 @@ impl Injector {
     /// wakes it if suppressed or vanished so `Local cursor` starts visible without waiting
     /// for relative motion.
     pub fn note_client_cursor_enabled(&self) {
-        self.vanish_wake_pending.set(true);
+        self.vanish_wake_pending.set(virtual_hid::VanishWake::Armed);
         virtual_hid::wake_suppressed_cursor_for_absolute(&self.vanish_wake_pending);
     }
 
@@ -157,6 +157,7 @@ impl Injector {
                     .set(virtual_hid::update_vanish_wake_pending(
                         self.vanish_wake_pending.get(),
                         &inputs[..sent],
+                        Instant::now(),
                     ));
                 if virtual_hid::has_absolute_mouse_move(&inputs[..sent])
                     && !virtual_hid::has_relative_mouse_move(&inputs[..sent])
@@ -210,6 +211,7 @@ impl Injector {
                 .set(virtual_hid::update_vanish_wake_pending(
                     self.vanish_wake_pending.get(),
                     &inputs[..sent],
+                    Instant::now(),
                 ));
             if virtual_hid::has_absolute_mouse_move(&inputs[..sent])
                 && !virtual_hid::has_relative_mouse_move(&inputs[..sent])

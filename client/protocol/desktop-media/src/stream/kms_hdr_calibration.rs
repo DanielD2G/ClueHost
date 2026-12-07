@@ -205,8 +205,8 @@ fn fill_u32_span(row: &mut [u8], x0: u32, x1: u32, bytes: [u8; 4]) {
     if start >= end {
         return;
     }
-    for px in row[start..end].chunks_exact_mut(4) {
-        px.copy_from_slice(&bytes);
+    for px in row[start..end].as_chunks_mut::<4>().0 {
+        *px = bytes;
     }
 }
 
@@ -219,8 +219,8 @@ fn fill_u16_span(row: &mut [u8], x0: u32, x1: u32, bytes: [u8; 2]) {
     if start >= end {
         return;
     }
-    for sample in row[start..end].chunks_exact_mut(2) {
-        sample.copy_from_slice(&bytes);
+    for sample in row[start..end].as_chunks_mut::<2>().0 {
+        *sample = bytes;
     }
 }
 
@@ -369,10 +369,13 @@ impl CalibrationCaps {
                 }
             }
             CalibrationFormat::P010 => {
-                if self.colorspace_bt2020_ycc {
-                    Some("BT2020_YCC")
-                } else if self.colorspace_bt2020_rgb {
+                // The CRTC converts the P010 plane to RGB via plane COLOR_ENCODING/COLOR_RANGE
+                // and blends the ARGB8888 overlay on top; prefer BT2020_RGB on the wire to match
+                // `kms::plan`, falling back to BT2020_YCC only if RGB is not advertised.
+                if self.colorspace_bt2020_rgb {
                     Some("BT2020_RGB")
+                } else if self.colorspace_bt2020_ycc {
+                    Some("BT2020_YCC")
                 } else {
                     None
                 }
@@ -497,10 +500,10 @@ pub unsafe fn apply_hud_pq_lut_rect(
         let row_slice = unsafe {
             std::slice::from_raw_parts_mut(pixels.add(row * pitch + x0 * 4), (x1 - x0) * 4)
         };
-        for px in row_slice.chunks_exact_mut(4) {
-            let raw = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
+        for px in row_slice.as_chunks_mut::<4>().0 {
+            let raw = u32::from_ne_bytes(*px);
             let mapped = encode_premultiplied_argb8888_pixel(raw, lut);
-            px.copy_from_slice(&mapped.to_ne_bytes());
+            *px = mapped.to_ne_bytes();
         }
     }
 }
@@ -701,6 +704,9 @@ mod live {
             .planes
             .iter()
             .any(|(p, _)| p.id == candidate.layout.video && p.color_props);
+        if candidate.format.is_ycbcr() && !color_props {
+            return Err("HDR calibration P010 plane lacks COLOR_ENCODING/COLOR_RANGE".to_owned());
+        }
         let mut hdr_blob = None;
         for set in calibration_properties(caps, candidate.format, candidate.layout.video, color_props)
         {
@@ -711,6 +717,17 @@ mod live {
                     .and_then(|p| p.enum_value(set.name, name))
                 {
                     Some(v) => v,
+                    None if candidate.format.is_ycbcr()
+                        && matches!(set.name, "COLOR_ENCODING" | "COLOR_RANGE") =>
+                    {
+                        if let Some(prev) = hdr_blob.take() {
+                            card.destroy_blob(prev);
+                        }
+                        return Err(format!(
+                            "HDR calibration P010 plane missing {} = {name}",
+                            set.name
+                        ));
+                    }
                     None => continue,
                 },
                 Value::HdrBlob(None) => 0,
@@ -1494,11 +1511,11 @@ mod tests {
         assert_eq!(expected_blob[4], 2, "EOTF = SMPTE ST 2084");
 
         let rgb_sets = calibration_properties(&caps, CalibrationFormat::Xrgb2101010, 10, false);
-        let find = |sets: &[Set], object: Object, name: &str| {
+        fn find<'a>(sets: &'a [Set], object: Object, name: &str) -> Option<&'a Value> {
             sets.iter()
                 .find(|s| s.object == object && s.name == name)
                 .map(|s| &s.value)
-        };
+        }
         assert_eq!(
             find(&rgb_sets, Object::Connector, "HDR_OUTPUT_METADATA"),
             Some(&Value::HdrBlob(Some(expected_blob)))
@@ -1520,7 +1537,7 @@ mod tests {
         let p010_sets = calibration_properties(&caps, CalibrationFormat::P010, 10, true);
         assert_eq!(
             find(&p010_sets, Object::Connector, "Colorspace"),
-            Some(&Value::Enum("BT2020_YCC"))
+            Some(&Value::Enum("BT2020_RGB"))
         );
         assert_eq!(
             find(&p010_sets, Object::Plane(10), "COLOR_ENCODING"),
@@ -1531,14 +1548,14 @@ mod tests {
             Some(&Value::Enum("YCbCr full range"))
         );
 
-        // P010 falls back to BT2020_RGB when connector lacks BT2020_YCC.
-        let rgb_only_caps = CalibrationCaps {
-            colorspace_bt2020_ycc: false,
+        // P010 falls back to BT2020_YCC only when connector lacks BT2020_RGB.
+        let ycc_only_caps = CalibrationCaps {
+            colorspace_bt2020_rgb: false,
             ..caps
         };
         assert_eq!(
-            rgb_only_caps.colorspace_for(CalibrationFormat::P010),
-            Some("BT2020_RGB")
+            ycc_only_caps.colorspace_for(CalibrationFormat::P010),
+            Some("BT2020_YCC")
         );
     }
 }
