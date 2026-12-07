@@ -3,8 +3,9 @@ use super::super::security::{
     ADMINISTRATORS_ONLY, CHILD_MOVE, USERS_READ, WRITE, dacl_allowed, open_file_allowed,
 };
 use super::super::session::{
-    UserLookup, disconnected_desktops, ensure_streaming_session_with, reattach_blocker,
-    same_disconnected_owner, user_lookup_change, validate_streaming_session,
+    UserLookup, disconnected_desktops, ensure_streaming_session_with,
+    is_console_session_for_virtual_hid_with, reattach_blocker, same_disconnected_owner,
+    should_use_virtual_hid_for_session, user_lookup_change, validate_streaming_session,
     verify_disconnected_console_owner,
 };
 use super::super::tokens::own_session_user;
@@ -533,7 +534,7 @@ fn user_programs_start_in_the_hosts_own_session_not_the_consoles() {
     assert!(error.to_string().contains("no session"));
 }
 
-fn warnings(check: impl FnOnce()) -> String {
+fn logs_at(level: tracing::Level, check: impl FnOnce()) -> String {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("session.log");
     let file = std::fs::File::create(&path).unwrap();
@@ -541,11 +542,15 @@ fn warnings(check: impl FnOnce()) -> String {
         .without_time()
         .with_ansi(false)
         .with_target(false)
-        .with_max_level(tracing::Level::WARN)
+        .with_max_level(level)
         .with_writer(move || file.try_clone().unwrap())
         .finish();
     tracing::subscriber::with_default(subscriber, check);
     std::fs::read_to_string(path).unwrap()
+}
+
+fn warnings(check: impl FnOnce()) -> String {
+    logs_at(tracing::Level::WARN, check)
 }
 
 #[test]
@@ -687,4 +692,91 @@ fn the_log_names_a_missing_signed_in_user_once_per_reason() {
         user_lookup_change(&mut last, Some(none.clone())),
         Some(UserLookup::Missing(none))
     );
+}
+
+#[test]
+fn virtual_hid_routing_targets_active_console_and_skips_rdp_or_non_console_sessions() {
+    // Active physical console session.
+    assert!(should_use_virtual_hid_for_session(Some(1), 1, Some(0)));
+    // RDP multiseat session.
+    assert!(!should_use_virtual_hid_for_session(Some(2), 1, Some(2)));
+    // Non-console session even if protocol query failed.
+    assert!(!should_use_virtual_hid_for_session(Some(2), 1, None));
+    // RDP session even while console is transitioning.
+    assert!(!should_use_virtual_hid_for_session(
+        Some(2),
+        u32::MAX,
+        Some(2)
+    ));
+    // Physical console transitioning.
+    assert!(should_use_virtual_hid_for_session(
+        Some(1),
+        u32::MAX,
+        Some(0)
+    ));
+    // Remote protocol is rejected even when console session matches.
+    assert!(!should_use_virtual_hid_for_session(Some(1), 1, Some(2)));
+    // Unqueryable session and unknown console keep virtual HID enabled.
+    assert!(should_use_virtual_hid_for_session(None, u32::MAX, None));
+}
+
+#[test]
+fn virtual_hid_session_check_logs_rdp_session_details_and_stays_quiet_on_console() {
+    let log = logs_at(tracing::Level::INFO, || {
+        let allowed = is_console_session_for_virtual_hid_with(
+            || Ok(1),
+            || 1,
+            |session| {
+                assert_eq!(session, 1);
+                Ok((WTSActive, 0))
+            },
+            true,
+        );
+        assert!(allowed);
+    });
+    assert!(log.is_empty(), "{log}");
+
+    let log = logs_at(tracing::Level::INFO, || {
+        let allowed = is_console_session_for_virtual_hid_with(
+            || Ok(2),
+            || 1,
+            |session| {
+                assert_eq!(session, 2);
+                Ok((WTSActive, 2))
+            },
+            true,
+        );
+        assert!(!allowed);
+    });
+    for field in ["INFO", "session_id=2", "console_session_id=1", "protocol=2"] {
+        assert!(log.contains(field), "missing {field} in {log}");
+    }
+
+    let log = logs_at(tracing::Level::INFO, || {
+        let allowed = is_console_session_for_virtual_hid_with(
+            || Ok(2),
+            || 1,
+            |_| anyhow::bail!("protocol unavailable"),
+            true,
+        );
+        assert!(!allowed);
+    });
+    for field in ["INFO", "session_id=2", "console_session_id=1"] {
+        assert!(log.contains(field), "missing {field} in {log}");
+    }
+
+    let log = logs_at(tracing::Level::INFO, || {
+        let allowed =
+            is_console_session_for_virtual_hid_with(|| Ok(2), || 1, |_| Ok((WTSActive, 2)), false);
+        assert!(!allowed);
+    });
+    assert!(log.is_empty(), "{log}");
+
+    let allowed = is_console_session_for_virtual_hid_with(
+        || anyhow::bail!("process session unavailable"),
+        || 1,
+        |_| panic!("do not query session connection without a session id"),
+        true,
+    );
+    assert!(allowed);
 }

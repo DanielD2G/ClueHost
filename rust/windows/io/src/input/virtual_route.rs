@@ -23,6 +23,18 @@ impl Injector {
         if cfg!(test) {
             return;
         }
+        let allow_virtual_hid = crate::process::is_console_session_for_virtual_hid();
+        self.start_virtual_devices_for_session(allow_virtual_hid);
+    }
+
+    fn start_virtual_devices_for_session(&mut self, allow_virtual_hid: bool) {
+        if !allow_virtual_hid {
+            tracing::info!(
+                mode = ?self.policy.mouse_mode,
+                "skipping virtual HID keyboard, mouse, and touchpad in a Remote Desktop or non-console session; input uses SendInput for this session"
+            );
+            return;
+        }
         if self.policy.keyboard && vhf_input::VHF_KEYBOARD.acquire() {
             self.vhf_keyboard = true;
         }
@@ -104,7 +116,9 @@ impl Injector {
     /// for relative motion.
     pub fn note_client_cursor_enabled(&self) {
         self.vanish_wake_pending.set(virtual_hid::VanishWake::Armed);
-        virtual_hid::wake_suppressed_cursor_for_absolute(&self.vanish_wake_pending);
+        if self.cursor_wake {
+            virtual_hid::wake_suppressed_cursor_for_absolute(&self.vanish_wake_pending);
+        }
     }
 
     /// Sends inputs as SendInput would, putting mouse input on the virtual mouse and physical
@@ -152,7 +166,7 @@ impl Injector {
             if self.vhf_keyboard && sent > 0 {
                 record_sendinput_keys(&inputs[..sent], &mut self.vhf_key_routes.borrow_mut());
             }
-            if sent > 0 {
+            if self.cursor_wake && sent > 0 {
                 self.vanish_wake_pending
                     .set(virtual_hid::update_vanish_wake_pending(
                         self.vanish_wake_pending.get(),
@@ -178,7 +192,7 @@ impl Injector {
         }
         let mut inject_with_wake = |slice: &[INPUT]| -> usize {
             let sent = (self.inject)(slice);
-            if sent > 0 && virtual_hid::has_relative_mouse_move(slice) {
+            if self.cursor_wake && sent > 0 && virtual_hid::has_relative_mouse_move(slice) {
                 virtual_hid::wake_suppressed_cursor_if_needed();
             }
             sent
@@ -206,7 +220,7 @@ impl Injector {
             apply_mouse,
             apply_key,
         );
-        if sent > 0 {
+        if self.cursor_wake && sent > 0 {
             self.vanish_wake_pending
                 .set(virtual_hid::update_vanish_wake_pending(
                     self.vanish_wake_pending.get(),
@@ -960,5 +974,39 @@ mod tests {
         assert_eq!(sent, 1);
         assert_eq!(injected_up, 1);
         assert!(key_routes.is_empty());
+    }
+
+    #[test]
+    fn non_console_session_skips_virtual_hid_without_warning() {
+        use butterpollo_config::config::Config;
+        use butterpollo_session::session::Warnings;
+        use std::sync::Arc;
+
+        fn count_inputs(inputs: &[INPUT]) -> usize {
+            inputs.len()
+        }
+
+        let display = r"\\.\DISPLAY99";
+        let config = Config::parse("mouse_mode = virtual_mouse\n").unwrap();
+        let warnings = Arc::new(Warnings::default());
+        let w = warnings.clone();
+        let mut injector = Injector::new_options_reported(display, "vhf", &config, w).unwrap();
+        injector.inject = count_inputs;
+        injector.start_virtual_devices_for_session(false);
+
+        assert!(!injector.vhf_keyboard);
+        assert!(!injector.cursor_wake);
+        assert!(!injector.virtual_mouse);
+        assert!(!injector.vhf_mouse);
+        assert!(!injector.touchpad);
+        assert!(!injector.vhf_touchpad);
+        assert!(!injector.virtual_mouse_ready());
+        assert!(!injector.virtual_keyboard_ready());
+        assert!(warnings.snapshot().is_empty());
+
+        let inputs = [mouse_input(MOUSEEVENTF_MOVE, 5, -3), key_input(0x41)];
+        assert_eq!(injector.deliver(&inputs), 2);
+        injector.note_client_cursor_enabled();
+        drop(injector);
     }
 }

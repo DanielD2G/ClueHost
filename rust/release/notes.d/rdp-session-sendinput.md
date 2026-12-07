@@ -1,0 +1,2 @@
+# Remote Desktop session input
+- **Keyboard and mouse input missing in Remote Desktop sessions (#244):** When Rubylight runs inside a Remote Desktop or non-console Windows session, it now skips hardware-level virtual keyboard, mouse, and touchpad devices (which Windows delivers to the physical console) and routes input directly to that session via Windows injection instead, without raising a missing-driver warning.

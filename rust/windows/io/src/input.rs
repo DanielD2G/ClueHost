@@ -104,11 +104,14 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
     if config.boolean("mouse", true)
         && config.boolean("native_touchpad", true)
         && (vhf_input::touchpad_available() || usbip_pad::usbip_available_cached())
+        && crate::process::is_console_session_for_virtual_hid_quiet()
     {
         // A tablet's physical touchpad, as Moonlight V+'s and Foundation Sunshine's packets
         // carry it: one contact (LI_FF_TOUCHPAD_EVENTS) or a whole frame
         // (LI_FF_TOUCHPAD_FRAME_EVENTS) each. Replays on the first-party VHF Precision
-        // Touchpad (or usbip-win2 fallback); without either, the client keeps its touchpad a mouse.
+        // Touchpad (or usbip-win2 fallback); without either, or in a Remote Desktop /
+        // non-console session where virtual HID targets the console, the client keeps its
+        // touchpad a mouse.
         flags |= 0x10 | 0x20;
     }
     flags

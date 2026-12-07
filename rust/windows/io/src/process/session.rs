@@ -174,6 +174,65 @@ pub(super) fn validate_streaming_session(
     )
 }
 
+/// Whether hardware-origin virtual HID input devices (first-party VHF or `usbip-win2`)
+/// target this host's Windows session.
+///
+/// Windows delivers hardware-origin HID input exclusively to the active physical console
+/// session (`WTSGetActiveConsoleSessionId`). Inside a Remote Desktop or non-console
+/// session, virtual HID devices send input to the physical console instead of this session,
+/// so callers must fall back to `SendInput`.
+pub(crate) fn should_use_virtual_hid_for_session(
+    current: Option<u32>,
+    console: u32,
+    protocol: Option<u16>,
+) -> bool {
+    protocol.is_none_or(|p| p == 0)
+        && current.is_none_or(|cur| console == u32::MAX || cur == console)
+}
+
+pub(super) fn is_console_session_for_virtual_hid_with(
+    current: impl FnOnce() -> Result<u32>,
+    console: impl FnOnce() -> u32,
+    connection: impl FnOnce(u32) -> Result<(WTS_CONNECTSTATE_CLASS, u16)>,
+    log: bool,
+) -> bool {
+    let session = current().ok();
+    let console = console();
+    let protocol = session.and_then(|id| connection(id).ok().map(|(_, protocol)| protocol));
+    let allowed = should_use_virtual_hid_for_session(session, console, protocol);
+    if !allowed && log {
+        tracing::info!(
+            session_id = session,
+            console_session_id = console,
+            protocol,
+            "host is running in a Remote Desktop or non-console session; virtual HID devices target the physical console"
+        );
+    }
+    allowed
+}
+
+/// Whether this process runs in the active physical console session so hardware-origin
+/// virtual HID devices (first-party VHF and `usbip-win2`) deliver input to this session.
+/// Logs the session details when returning `false`.
+pub(crate) fn is_console_session_for_virtual_hid() -> bool {
+    is_console_session_for_virtual_hid_with(
+        current_session,
+        console_session,
+        session_connection,
+        true,
+    )
+}
+
+/// Quiet variant of [`is_console_session_for_virtual_hid`] for capability queries.
+pub(crate) fn is_console_session_for_virtual_hid_quiet() -> bool {
+    is_console_session_for_virtual_hid_with(
+        current_session,
+        console_session,
+        session_connection,
+        false,
+    )
+}
+
 #[derive(serde::Serialize)]
 pub struct ConsoleRecovery {
     pub session_id: u32,
