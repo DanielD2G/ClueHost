@@ -37,6 +37,7 @@ pub enum AudioMode {
     Opus { channels: u8 },
 }
 
+#[cfg(test)]
 impl AudioMode {
     pub fn channels(self) -> u8 {
         match self {
