@@ -78,6 +78,12 @@ impl UiFeedbackPlayer {
         }
     }
 
+    /// Clears any transient audio-open retry cooldown after a stream ends or the app returns
+    /// to the foreground so launcher feedback can reopen immediately on the next UI action.
+    pub(crate) fn resume_after_stream(&mut self) {
+        self.audio_retry_after = None;
+    }
+
     /// Plays a frame's drained feedback batch. Strictly no-op and releases audio when
     /// `stream_active`; also releases the audio stream immediately when `!sounds_enabled`.
     pub(crate) fn play_batch(
@@ -416,5 +422,15 @@ mod tests {
         player.note_open_failed(t0);
         assert!(player.should_skip_open(t0 + Duration::from_secs(1)));
         assert!(!player.should_skip_open(t0 + AUDIO_RETRY_COOLDOWN + Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn resume_after_stream_clears_retry_cooldown() {
+        let mut player = UiFeedbackPlayer::new();
+        let t0 = Instant::now();
+        player.note_open_failed(t0);
+        assert!(player.should_skip_open(t0 + Duration::from_secs(1)));
+        player.resume_after_stream();
+        assert!(!player.should_skip_open(t0 + Duration::from_secs(1)));
     }
 }

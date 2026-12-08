@@ -597,6 +597,7 @@ impl App {
         }
         self.overlay.pc_keyboard.visible = false;
         let (stop, teardown) = streaming.finish(self.window, &mut self.pads);
+        self.ui_feedback.resume_after_stream();
         #[cfg(target_os = "ios")]
         {
             let ui_win = ios_bridge::uikit_window(self.window);

@@ -50,6 +50,16 @@ pub struct Gui {
     on_screen: Option<u64>,
     /// The stream overlay's last pass (see [`Self::overlay_paint`]).
     overlay: OverlayShown,
+    /// SDL touch finger IDs currently pressed on the touchscreen.
+    active_fingers: Vec<u64>,
+    /// Set when the last finger lifts so `PointerGone` is appended if no `SDL_TOUCH_MOUSEID`
+    /// button-up arrives in the same frame.
+    touch_release_pending: bool,
+    /// Touch-start events deferred by one pass after emitting `PointerGone` to clear a stale
+    /// prior pointer position before a touch press begins (nightjar#333).
+    deferred_events: Vec<Event>,
+    /// True while routing the current touch-down batch into `deferred_events`.
+    deferring_touch_frame: bool,
 }
 
 /// What a stream overlay pass drew: the digest of its inputs, and the shapes themselves.
@@ -315,6 +325,10 @@ impl Gui {
             window_state: std::ptr::null_mut(),
             on_screen: None,
             overlay: OverlayShown::default(),
+            active_fingers: Vec::new(),
+            touch_release_pending: false,
+            deferred_events: Vec::new(),
+            deferring_touch_frame: false,
         }
     }
 
@@ -398,6 +412,51 @@ impl Gui {
         self.events.push(event);
     }
 
+    fn push_event(&mut self, event: Event) {
+        if self.deferring_touch_frame {
+            self.deferred_events.push(event);
+        } else {
+            self.events.push(event);
+        }
+    }
+
+    /// Emits `PointerGone` on the current pass and routes the new touch press to the immediate
+    /// next pass whenever egui still holds a previous pointer position (e.g. from a mouse hover).
+    /// Prevents `PointerState::delta` from jumping from the old cursor to the new touch point and
+    /// snapping `ScrollArea` / `ComboBox` offsets on touch-down (nightjar#333).
+    fn begin_touch_clear_if_needed(&mut self) {
+        if !self.deferring_touch_frame
+            && self.ctx.input(|i| i.pointer.latest_pos()).is_some()
+            && !matches!(self.events.last(), Some(Event::PointerGone))
+        {
+            self.events.push(Event::PointerGone);
+            self.deferring_touch_frame = true;
+        }
+    }
+
+    /// Drains queued events for one egui pass, appending `PointerGone` if a touch ended without
+    /// a matching `SDL_TOUCH_MOUSEID` button release.
+    pub(crate) fn take_events(&mut self) -> Vec<Event> {
+        let mut events = std::mem::take(&mut self.events);
+        if self.touch_release_pending && !self.deferring_touch_frame {
+            events.push(Event::PointerGone);
+            self.touch_release_pending = false;
+        }
+        self.deferring_touch_frame = false;
+        events
+    }
+
+    /// Promotes any touch-press events deferred past a `PointerGone` clear into `self.events`
+    /// and schedules an immediate next pass.
+    pub(crate) fn promote_deferred_events(&mut self) -> bool {
+        if self.deferred_events.is_empty() {
+            return false;
+        }
+        self.events.append(&mut self.deferred_events);
+        self.repaint_delay = Duration::ZERO;
+        true
+    }
+
     /// Tells egui a touch screen is here before the first finger. A scroll area offers drag-to-scroll
     /// only once egui has seen a touch (`InputState::has_touch_screen`), and the area a first finger
     /// presses has to exist a frame before that press, so one touch that starts and ends at once is
@@ -437,7 +496,15 @@ impl Gui {
             match kind {
                 SDL_EVENT_MOUSE_MOTION => {
                     let m = event.motion;
-                    self.events.push(Event::PointerMoved(point(m.x, m.y)));
+                    if m.which == SDL_TOUCH_MOUSEID {
+                        if self.active_fingers.is_empty() {
+                            return false;
+                        }
+                    } else if !self.active_fingers.is_empty() {
+                        // Suppress stray OS/virtual mouse cursor jitter while a finger is down.
+                        return false;
+                    }
+                    self.push_event(Event::PointerMoved(point(m.x, m.y)));
                 }
                 SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP => {
                     let b = event.button;
@@ -447,12 +514,22 @@ impl Gui {
                         SDL_BUTTON_MIDDLE => PointerButton::Middle,
                         _ => return false,
                     };
-                    self.events.push(Event::PointerButton {
+                    if b.down && b.which == SDL_TOUCH_MOUSEID {
+                        self.begin_touch_clear_if_needed();
+                    }
+                    self.push_event(Event::PointerButton {
                         pos: point(b.x, b.y),
                         button,
                         pressed: b.down,
                         modifiers: self.modifiers,
                     });
+                    // Clear touch pointer presence AFTER the button release so egui computes click
+                    // and flick velocity first, then resets `latest_pos = None` before the next
+                    // touch begins elsewhere (prevents ScrollArea/ComboBox jumping, nightjar#333).
+                    if !b.down && b.which == SDL_TOUCH_MOUSEID {
+                        self.push_event(Event::PointerGone);
+                        self.touch_release_pending = false;
+                    }
                 }
                 SDL_EVENT_MOUSE_WHEEL => {
                     let w = event.wheel;
@@ -460,8 +537,8 @@ impl Gui {
                     // egui scrolls what is under the pointer it last heard of: a turn with no
                     // motion before it (the window just opened, a stream just ended, a touchpad's
                     // two fingers that move no pointer) scrolled nothing until the pointer moved.
-                    self.events.push(Event::PointerMoved(point(w.mouse_x, w.mouse_y)));
-                    self.events.push(Event::MouseWheel {
+                    self.push_event(Event::PointerMoved(point(w.mouse_x, w.mouse_y)));
+                    self.push_event(Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Line,
                         delta: Vec2::new(x, y),
                         phase: egui::TouchPhase::Move,
@@ -469,7 +546,7 @@ impl Gui {
                         modifiers: self.modifiers,
                     });
                 }
-                SDL_EVENT_WINDOW_MOUSE_LEAVE => self.events.push(Event::PointerGone),
+                SDL_EVENT_WINDOW_MOUSE_LEAVE => self.push_event(Event::PointerGone),
                 // SDL also sends the virtual mouse a touch makes (`SDL_TOUCH_MOUSEID`), and that
                 // is what egui's pointer sees, as a mouse's would: a tap clicks and a drag scrolls
                 // a scroll area, whose drag-to-scroll egui turns on once a touch has been seen.
@@ -477,22 +554,38 @@ impl Gui {
                 SDL_EVENT_FINGER_DOWN | SDL_EVENT_FINGER_MOTION | SDL_EVENT_FINGER_UP | SDL_EVENT_FINGER_CANCELED => {
                     let f = event.tfinger;
                     let phase = match kind {
-                        SDL_EVENT_FINGER_DOWN => egui::TouchPhase::Start,
+                        SDL_EVENT_FINGER_DOWN => {
+                            let id = f.fingerID.0;
+                            if !self.active_fingers.contains(&id) {
+                                self.active_fingers.push(id);
+                            }
+                            self.touch_release_pending = false;
+                            if self.active_fingers.len() == 1 {
+                                self.begin_touch_clear_if_needed();
+                            }
+                            egui::TouchPhase::Start
+                        }
                         SDL_EVENT_FINGER_UP => egui::TouchPhase::End,
                         SDL_EVENT_FINGER_CANCELED => egui::TouchPhase::Cancel,
                         _ => egui::TouchPhase::Move,
                     };
-                    self.events.push(Event::Touch {
+                    self.push_event(Event::Touch {
                         device_id: egui::TouchDeviceId(f.touchID.0),
                         id: egui::TouchId(f.fingerID.0),
                         phase,
                         pos: point(f.x * scale.size.x, f.y * scale.size.y),
                         force: Some(f.pressure.clamp(0.0, 1.0)),
                     });
-                    if cfg!(target_os = "ios")
-                        && matches!(kind, SDL_EVENT_FINGER_UP | SDL_EVENT_FINGER_CANCELED)
-                    {
-                        self.events.push(Event::PointerGone);
+                    if matches!(kind, SDL_EVENT_FINGER_UP | SDL_EVENT_FINGER_CANCELED) {
+                        self.active_fingers.retain(|&fid| fid != f.fingerID.0);
+                        if self.active_fingers.is_empty() {
+                            if kind == SDL_EVENT_FINGER_CANCELED {
+                                self.push_event(Event::PointerGone);
+                                self.touch_release_pending = false;
+                            } else {
+                                self.touch_release_pending = true;
+                            }
+                        }
                     }
                 }
                 SDL_EVENT_KEY_DOWN | SDL_EVENT_KEY_UP => {
@@ -548,6 +641,10 @@ impl Gui {
                 }
                 SDL_EVENT_WINDOW_FOCUS_LOST => {
                     self.focused = false;
+                    self.active_fingers.clear();
+                    self.touch_release_pending = false;
+                    self.deferred_events.clear();
+                    self.deferring_touch_frame = false;
                     if let Some(a11y) = &mut self.a11y { a11y.focus(false); }
                     self.sync_modifiers(Modifiers::NONE);
                     ime::clear_composition(&mut self.ime_composing, &mut self.events);
@@ -602,7 +699,7 @@ impl Gui {
                 Vec2::new(w as f32 / ppp, h as f32 / ppp),
             )),
             time: Some(self.start.elapsed().as_secs_f64()),
-            events: std::mem::take(&mut self.events),
+            events: self.take_events(),
             focused: self.focused,
             max_texture_side: Some(8192),
             ..Default::default()
@@ -631,6 +728,7 @@ impl Gui {
             }
         });
         self.note_repaint(&output);
+        self.promote_deferred_events();
         output
     }
 
@@ -729,7 +827,7 @@ impl Gui {
 
     /// Whether input reached egui since its last pass.
     pub fn input_pending(&self) -> bool {
-        !self.events.is_empty()
+        !self.events.is_empty() || !self.deferred_events.is_empty() || self.touch_release_pending
     }
 
     /// Whether egui asked for another pass after its last one (an animation, a settling layout).

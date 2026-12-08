@@ -529,63 +529,88 @@ async fn connection(
                         h.record_launch_failure(&launch.client.uuid, &detail);
                         note_codec_refusal(&launch.warnings, Some(detail));
                     } else {
+                        let mut packed_refusal: Option<String> = None;
                         if negotiated.chroma_packing != 0 {
                             let mode = rubylight_protocol::packed444::mode_bit(
                                 negotiated.codec,
                                 negotiated.ten_bit(),
                             );
-                            anyhow::ensure!(
-                                h.packed_modes.load(std::sync::atomic::Ordering::Acquire) & mode
-                                    != 0,
-                                "requested packed codec or bit depth failed the host hardware probe"
-                            );
-                            // Initialize the requested coded geometry and rate before accepting
-                            // PLAY, serialized against optional probes and active video streams.
-                            let probe_host = h.clone();
-                            let probe_config = config.clone();
-                            let probe_negotiated = negotiated.clone();
-                            tokio::task::spawn_blocking(move || {
-                                probe_host.probe_packed_for_announce(
-                                    &probe_config,
-                                    &probe_negotiated,
-                                    |cfg, neg, cancel| {
-                                        butterpollo_win_graphics::codec_probe::packed_with(
-                                            cfg,
-                                            neg,
-                                            cancel,
-                                            &crate::win_bridge::HostUserLauncher,
-                                        )
-                                    },
-                                )
-                            })
-                            .await
-                            .context("packed 4:4:4 probe did not finish")?
-                            .with_context(|| {
-                                format!(
-                                    "packed 4:4:4 probe failed for {}x{} at {} fps, {}-bit {}",
-                                    negotiated.width,
-                                    negotiated.height,
-                                    negotiated.fps,
-                                    if negotiated.ten_bit() { 10 } else { 8 },
-                                    if negotiated.codec == 2 { "AV1" } else { "HEVC" },
-                                )
-                            })?;
+                            if h.packed_modes.load(std::sync::atomic::Ordering::Acquire) & mode == 0
+                            {
+                                packed_refusal = Some(
+                                    "requested packed codec or bit depth failed the host hardware probe"
+                                        .to_owned(),
+                                );
+                            } else {
+                                // Initialize the requested coded geometry and rate before accepting
+                                // PLAY, serialized against optional probes and active video streams.
+                                let probe_host = h.clone();
+                                let probe_config = config.clone();
+                                let probe_negotiated = negotiated.clone();
+                                match tokio::task::spawn_blocking(move || {
+                                    probe_host.probe_packed_for_announce(
+                                        &probe_config,
+                                        &probe_negotiated,
+                                        |cfg, neg, cancel| {
+                                            butterpollo_win_graphics::codec_probe::packed_with(
+                                                cfg,
+                                                neg,
+                                                cancel,
+                                                &crate::win_bridge::HostUserLauncher,
+                                            )
+                                        },
+                                    )
+                                })
+                                .await
+                                {
+                                    Ok(Ok(())) => {}
+                                    Ok(Err(error)) => {
+                                        packed_refusal = Some(format!(
+                                            "packed 4:4:4 probe failed for {}x{} at {} fps, {}-bit {}: {error:#}",
+                                            negotiated.width,
+                                            negotiated.height,
+                                            negotiated.fps,
+                                            if negotiated.ten_bit() { 10 } else { 8 },
+                                            if negotiated.codec == 2 { "AV1" } else { "HEVC" },
+                                        ));
+                                    }
+                                    Err(error) => {
+                                        packed_refusal = Some(format!(
+                                            "packed 4:4:4 probe did not finish: {error}"
+                                        ));
+                                    }
+                                }
+                            }
                         }
-                        // A retry that asks for an available codec drops the
-                        // refusal the earlier attempt left on this launch.
-                        note_codec_refusal(&launch.warnings, None);
-                        note_pyrowave_minimum(&launch.warnings, &negotiated);
-                        h.clear_failure(&launch.client.uuid);
-                        mics.lock().unwrap().remove(&launch.id);
-                        headers.extend(
-                            butterpollo_media_policy::audio_passthrough::announce_response_headers(
-                                &negotiated,
-                            ),
-                        );
-                        configs
-                            .lock()
-                            .unwrap()
-                            .insert(launch.id.clone(), negotiated);
+                        if let Some(detail) = packed_refusal {
+                            // Keep "packed" in the RTSP status reason so clients recognize
+                            // RtspError::PackedRefused and fall back cleanly without 4:4:4 (nightjar#331).
+                            code = 400;
+                            reason = "Packed 4:4:4 unavailable";
+                            body = reason.as_bytes().to_vec();
+                            tracing::warn!(
+                                client = %launch.client.name,
+                                %detail,
+                                "refusing stream: packed 4:4:4 unavailable"
+                            );
+                            h.record_launch_failure(&launch.client.uuid, &detail);
+                        } else {
+                            // A retry that asks for an available codec drops the
+                            // refusal the earlier attempt left on this launch.
+                            note_codec_refusal(&launch.warnings, None);
+                            note_pyrowave_minimum(&launch.warnings, &negotiated);
+                            h.clear_failure(&launch.client.uuid);
+                            mics.lock().unwrap().remove(&launch.id);
+                            headers.extend(
+                                butterpollo_media_policy::audio_passthrough::announce_response_headers(
+                                    &negotiated,
+                                ),
+                            );
+                            configs
+                                .lock()
+                                .unwrap()
+                                .insert(launch.id.clone(), negotiated);
+                        }
                     }
                 }
                 // A client that plays each stream on its own plays the

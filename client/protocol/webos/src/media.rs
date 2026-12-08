@@ -395,19 +395,45 @@ impl NdlVideo {
     }
 }
 
+enum AudioPath {
+    /// Direct hardware Opus passthrough to NDL (standard 5.1 layout: 4 streams, 2 coupled).
+    OpusPassthrough,
+    /// Repacks a non-standard 5.1 Opus layout into NDL's standard 4/2 coupled layout.
+    OpusRepack(opus::Repacker),
+    /// Software libopus decode to interleaved s16le PCM (stereo, mono, or Opus fallback).
+    Pcm { decoder: opus::Decoder, target_channels: u8 },
+}
+
 struct NdlAudio {
     shared: Arc<MediaShared>,
-    decoder: Option<opus::Decoder>,
+    path: Option<AudioPath>,
     pcm: Vec<i16>,
+    stereo_mix: Vec<i16>,
+}
+
+/// Folds 6-channel `[FL, FR, C, LFE, RL, RR]` s16le PCM to 2-channel stereo when a firmware
+/// refuses both 5.1 Opus and 6-channel PCM.
+fn fold_51_to_stereo(src: &[i16], dst: &mut Vec<i16>) {
+    dst.clear();
+    let frames = src.len() / 6;
+    dst.reserve(frames * 2);
+    for frame in src.chunks_exact(6) {
+        let fl = i32::from(frame[0]);
+        let fr = i32::from(frame[1]);
+        let c = i32::from(frame[2]);
+        let rl = i32::from(frame[4]);
+        let rr = i32::from(frame[5]);
+        let l = (fl + ((c * 707) / 1000) + ((rl * 707) / 1000)).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        let r = (fr + ((c * 707) / 1000) + ((rr * 707) / 1000)).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        dst.push(l);
+        dst.push(r);
+    }
 }
 
 impl AudioRenderer for NdlAudio {
     fn init(&mut self, setup: &AudioSetup) -> Result<(), i32> {
-        let decoder = opus::Decoder::new(&setup.opus, setup.samples_per_frame as usize).map_err(|e| {
-            self.shared.fail(e);
-            -1
-        })?;
         let channels = setup.opus.channel_count;
+        let mut active_mode = ndl::AudioMode::Pcm { channels };
         if let Ok(ndl) = ndl::ndl() {
             let generation = self.shared.load_gen.load(Ordering::Acquire);
             match ndl.ensure_channels_then(generation, channels, || {
@@ -416,7 +442,7 @@ impl AudioRenderer for NdlAudio {
                 self.shared.need_idr.store(true, Ordering::Release);
             }) {
                 Ok(true) => {
-                    logf!("audio: reloaded for {channels} channels");
+                    logf!("audio: reloaded for {channels} channels ({:?})", ndl.audio_mode());
                     self.shared.reapply_pending_hdr(ndl, generation);
                 }
                 Ok(false) => {}
@@ -425,26 +451,101 @@ impl AudioRenderer for NdlAudio {
                     return Err(-1);
                 }
             }
+            active_mode = ndl.audio_mode();
         }
-        logf!(
-            "audio: opus {} channels, {} streams, {} samples per packet",
-            channels,
-            setup.opus.streams,
-            setup.samples_per_frame
-        );
-        self.decoder = Some(decoder);
+        let path = match active_mode {
+            ndl::AudioMode::Opus { channels: 6 } => {
+                if opus::is_ndl_51_passthrough(&setup.opus) {
+                    logf!(
+                        "audio: 5.1 NDL hardware Opus passthrough ({} streams, {} coupled, {} samples/packet)",
+                        setup.opus.streams,
+                        setup.opus.coupled_streams,
+                        setup.samples_per_frame
+                    );
+                    AudioPath::OpusPassthrough
+                } else {
+                    match opus::Repacker::new(&setup.opus, setup.samples_per_frame as usize) {
+                        Ok(repacker) => {
+                            logf!(
+                                "audio: 5.1 NDL hardware Opus via repacker (source {} streams/{} coupled -> 4/2)",
+                                setup.opus.streams,
+                                setup.opus.coupled_streams
+                            );
+                            AudioPath::OpusRepack(repacker)
+                        }
+                        Err(e) => {
+                            logf!("audio: 5.1 Opus repacker unavailable ({e}); switching NDL to PCM");
+                            let mut target_channels = 2;
+                            if let Ok(ndl) = ndl::ndl() {
+                                let generation = self.shared.load_gen.load(Ordering::Acquire);
+                                let pcm_ch = if ndl.supports_pcm_6ch() { channels } else { 2 };
+                                if let Ok(true) = ndl.ensure_audio_mode_then(
+                                    generation,
+                                    ndl::AudioMode::Pcm { channels: pcm_ch },
+                                    || self.shared.need_idr.store(true, Ordering::Release),
+                                ) {
+                                    self.shared.reapply_pending_hdr(ndl, generation);
+                                }
+                                target_channels = ndl.audio_mode().channels();
+                            }
+                            let decoder = opus::Decoder::new(&setup.opus, setup.samples_per_frame as usize)
+                                .map_err(|err| {
+                                    self.shared.fail(err);
+                                    -1
+                                })?;
+                            AudioPath::Pcm { decoder, target_channels }
+                        }
+                    }
+                }
+            }
+            ndl::AudioMode::Pcm { channels: target_channels }
+            | ndl::AudioMode::Opus { channels: target_channels } => {
+                let decoder = opus::Decoder::new(&setup.opus, setup.samples_per_frame as usize)
+                    .map_err(|e| {
+                        self.shared.fail(e);
+                        -1
+                    })?;
+                logf!(
+                    "audio: opus {} channels ({} streams, {} samples/packet) -> {}ch PCM",
+                    channels,
+                    setup.opus.streams,
+                    setup.samples_per_frame,
+                    target_channels
+                );
+                AudioPath::Pcm { decoder, target_channels }
+            }
+        };
+        self.path = Some(path);
         Ok(())
     }
 
     fn play(&mut self, packet: Option<&[u8]>) {
-        let Some(decoder) = self.decoder.as_mut() else {
+        let Some(path) = self.path.as_mut() else {
             return;
         };
-        decoder.decode(packet, &mut self.pcm);
         let Ok(ndl) = ndl::ndl() else {
             return;
         };
-        if let Err(e) = ndl.play_audio(&self.pcm)
+        let result = match path {
+            AudioPath::OpusPassthrough => {
+                let bytes = packet.filter(|p| !p.is_empty()).unwrap_or(&ndl::OPUS_EMPTY_642);
+                ndl.play_audio_bytes(bytes)
+            }
+            AudioPath::OpusRepack(repacker) => {
+                let bytes = repacker.repack(packet).unwrap_or(&ndl::OPUS_EMPTY_642);
+                ndl.play_audio_bytes(bytes)
+            }
+            AudioPath::Pcm { decoder, target_channels } => {
+                decoder.decode(packet, &mut self.pcm);
+                if decoder.channels == 6 && *target_channels == 2 {
+                    fold_51_to_stereo(&self.pcm, &mut self.stereo_mix);
+                    ndl.play_audio(&self.stereo_mix)
+                } else {
+                    ndl.play_audio(&self.pcm)
+                }
+            }
+        };
+        if let Err(e) = result
             && self.shared.audio_errors.fetch_add(1, Ordering::Relaxed) < 10
         {
             logf!("audio: NDL refused a packet: {e}");
@@ -452,7 +553,7 @@ impl AudioRenderer for NdlAudio {
     }
 
     fn cleanup(&mut self) {
-        self.decoder = None;
+        self.path = None;
     }
 }
 
@@ -463,8 +564,9 @@ pub fn video_decoder(shared: Arc<MediaShared>) -> Box<dyn VideoDecoder> {
 pub fn audio_renderer(shared: Arc<MediaShared>) -> Box<dyn AudioRenderer> {
     Box::new(NdlAudio {
         shared,
-        decoder: None,
+        path: None,
         pcm: Vec::new(),
+        stereo_mix: Vec::new(),
     })
 }
 
@@ -557,5 +659,18 @@ mod tests {
         let summary = timing.summary().expect("non-empty timing");
         assert!((summary.submit_avg_ms - 15.0).abs() < 0.01);
         assert!((summary.handoff.0 - 15.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn fold_51_to_stereo_mixes_center_and_surrounds_with_clamping() {
+        let mut out = Vec::new();
+        // Frame 0: pure FL/FR; Frame 1: loud C + surrounds that must clamp cleanly.
+        let src: [i16; 12] = [1000, -1000, 0, 500, 0, 0, 25_000, -25_000, 20_000, 0, 10_000, -10_000];
+        fold_51_to_stereo(&src, &mut out);
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[0], 1000);
+        assert_eq!(out[1], -1000);
+        assert_eq!(out[2], i16::MAX);
+        assert!(out[3] < 0);
     }
 }

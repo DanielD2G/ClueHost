@@ -56,12 +56,17 @@ pub enum DeviceBackend {
     },
 }
 
+/// PCI vendor ID for AMD adapters.
+const VENDOR_AMD: u32 = 0x1002;
+
 pub struct Direct3DDevice {
     _dxgi_factory: IDXGIFactory5,
     _adapter: IDXGIAdapter1,
     pub backend: DeviceBackend,
     /// The adapter this device was created on.
     pub luid: LUID,
+    /// PCI vendor ID of the render adapter (`0x1002` = AMD, `0x10de` = NVIDIA).
+    vendor_id: u32,
     /// Minted per successful `init`, so a TDR recreate on the same LUID is a new epoch.
     epoch: u32,
     /// Set once any worker saw this device removed; the pool then recreates.
@@ -71,6 +76,14 @@ pub struct Direct3DDevice {
 impl Direct3DDevice {
     pub fn epoch(&self) -> u32 {
         self.epoch
+    }
+
+    pub fn is_amd(&self) -> bool {
+        self.vendor_id == VENDOR_AMD
+    }
+
+    pub fn vendor_id(&self) -> u32 {
+        self.vendor_id
     }
 
     pub fn is_removed(&self) -> bool {
@@ -272,6 +285,10 @@ impl Direct3DDevice {
             unsafe { CreateDXGIFactory2::<IDXGIFactory5>(DXGI_CREATE_FACTORY_FLAGS(0))? };
         // SAFETY: `dxgi_factory` is the live factory; the LUID is passed by value.
         let adapter = unsafe { dxgi_factory.EnumAdapterByLuid::<IDXGIAdapter1>(adapter_luid)? };
+        // SAFETY: `adapter` is live; `GetDesc1` returns its owned descriptor.
+        let vendor_id = unsafe { adapter.GetDesc1() }
+            .map(|d| d.VendorId)
+            .unwrap_or(0);
         let backend = if crate::entry::d3d12_mode() {
             DeviceBackend::D3d12(Self::init_d3d12(&adapter)?)
         } else {
@@ -283,12 +300,13 @@ impl Direct3DDevice {
             DeviceBackend::D3d12(_) => "D3D12",
             DeviceBackend::D3d11 { .. } => "D3D11",
         };
-        dbglog!("[rlvd] Direct3DDevice::init OK ({kind}), epoch {epoch}");
+        dbglog!("[rlvd] Direct3DDevice::init OK ({kind}, vendor={vendor_id:#x}), epoch {epoch}");
         Ok(Self {
             _dxgi_factory: dxgi_factory,
             _adapter: adapter,
             backend,
             luid: adapter_luid,
+            vendor_id,
             epoch,
             removed: AtomicBool::new(false),
         })

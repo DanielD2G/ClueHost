@@ -602,7 +602,7 @@ impl Handoff {
     pub fn new(compute: Arc<Compute>, gpu: &crate::capture::Device) -> Result<Self> {
         compute.ensure_active()?;
         let device: ID3D11Device5 = gpu.device.cast()?;
-        let (queue, _) = compute_queue(&compute.device)?;
+        let (queue, _) = compute_queue(&compute.device, compute.vendor_id)?;
         Ok(Self {
             acquired: shared_fence(&compute, &device)?,
             copied: shared_fence(&compute, &device)?,

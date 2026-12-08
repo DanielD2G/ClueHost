@@ -59,6 +59,14 @@ fn hr_success(hr: NTSTATUS) -> bool {
     hr >= 0
 }
 
+/// Whether the swap-chain worker should request realtime GPU priority.
+/// Realtime GPU priority (`IddCxSetRealtimeGPUPriority` / D3D12 `GLOBAL_REALTIME` copy queue)
+/// is kept on AMD adapters and avoided on NVIDIA/other adapters where realtime preemption under
+/// Windows HAGS can starve 3D game rendering (#249).
+fn use_rt_gpu(rt_enabled: bool, is_amd: bool) -> bool {
+    rt_enabled && is_amd
+}
+
 /// Raise the swap chain's processing queue/device to realtime GPU priority (default on), so a
 /// GPU-saturating game does not starve the copy every frame depends on. `RLVD_NO_RT_GPU`
 /// (any value, then a device restart) turns it off.
@@ -216,7 +224,7 @@ impl SwapChainProcessor {
         target_id: u32,
     ) {
         let (wake, available_buffer_event) = events;
-        let mut copier = match Copier::new(d3d12, rt_gpu_enabled()) {
+        let mut copier = match Copier::new(d3d12, use_rt_gpu(rt_gpu_enabled(), device.is_amd())) {
             Ok(c) => c,
             Err(e) => {
                 dbglog!(
@@ -426,7 +434,7 @@ impl SwapChainProcessor {
             );
             return;
         }
-        if rt_gpu_enabled() {
+        if use_rt_gpu(rt_gpu_enabled(), device.is_amd()) {
             let rt = IDARG_IN_SETREALTIMEGPUPRIORITY {
                 pDevice: dxgi_device.as_raw().cast(),
             };
@@ -434,6 +442,11 @@ impl SwapChainProcessor {
             let hr = unsafe { wdk_iddcx::IddCxSetRealtimeGPUPriority(swap_chain, &rt) };
             dbglog!(
                 "[rlvd] swap-chain (D3D11): realtime GPU priority -> {hr:#x} (target={target_id}; RLVD_NO_RT_GPU disables)"
+            );
+        } else if rt_gpu_enabled() {
+            dbglog!(
+                "[rlvd] swap-chain (D3D11): skipping realtime GPU priority on non-AMD adapter {:#x} (target={target_id})",
+                device.vendor_id()
             );
         }
         drop(dxgi_device);
@@ -1362,7 +1375,7 @@ impl RingState11 {
 
 #[cfg(test)]
 mod tests {
-    use super::burst_pace_from_knobs;
+    use super::{burst_pace_from_knobs, use_rt_gpu};
 
     #[test]
     fn burst_pace_is_quarantined_off_by_default_and_requires_explicit_opt_in() {
@@ -1374,5 +1387,13 @@ mod tests {
         assert!(burst_pace_from_knobs(Some("1"), None));
         assert!(burst_pace_from_knobs(Some("true"), None));
         assert!(!burst_pace_from_knobs(Some("1"), Some("1")));
+    }
+
+    #[test]
+    fn realtime_gpu_priority_is_amd_only() {
+        assert!(use_rt_gpu(true, true));
+        assert!(!use_rt_gpu(false, true));
+        assert!(!use_rt_gpu(true, false));
+        assert!(!use_rt_gpu(false, false));
     }
 }

@@ -30,10 +30,13 @@ const REALTIME: i32 = 5;
 /// `KMTQAITYPE_WDDM_2_7_CAPS`, whose bit 1 says hardware-accelerated GPU
 /// scheduling is on.
 const WDDM_2_7_CAPS: u32 = 70;
-/// The process's GPU scheduling class. Both AMD and NVIDIA adapters request
-/// realtime (class 5) so capture, compute conversion, and hardware encoding
-/// stay ahead of a GPU-saturating game (unless `nvenc_realtime_hags` is off
-/// under HAGS on NVIDIA). Unelevated processes fall back cleanly to high (4).
+/// The process's GPU scheduling class. AMD adapters always request realtime
+/// (class 5) so capture, compute conversion, and hardware encoding stay ahead
+/// of a GPU-saturating game. NVIDIA adapters request realtime only when HAGS is
+/// off; under Windows Hardware-Accelerated GPU Scheduling (HAGS), WDDM realtime
+/// scheduling class can preempt/starve 3D game contexts on NVIDIA GPUs (#249),
+/// so NVIDIA+HAGS runs at high (class 4) by default unless `realtime_hags` is
+/// explicitly requested. Unelevated processes fall back cleanly to high (4).
 fn priority(vendor: u32, hags: bool, realtime_hags: bool) -> i32 {
     if butterpollo_media_policy::encoder_gpu::is_amd(vendor)
         || (butterpollo_media_policy::encoder_gpu::is_nvidia(vendor) && (!hags || realtime_hags))
@@ -42,6 +45,11 @@ fn priority(vendor: u32, hags: bool, realtime_hags: bool) -> i32 {
     } else {
         HIGH
     }
+}
+
+/// Default process GPU scheduling class for `vendor` and HAGS state.
+fn default_priority(vendor: u32, hags: bool) -> i32 {
+    priority(vendor, hags, false)
 }
 /// Whether hardware-accelerated GPU scheduling is on for the adapter `luid`.
 ///
@@ -211,7 +219,7 @@ pub fn configure(
         {
             let _ = get(GetCurrentProcess().0, &mut original);
         }
-        let wanted = priority(gpu.vendor, hags, true);
+        let wanted = default_priority(gpu.vendor, hags);
         let priority = apply_priority(
             |class| set(GetCurrentProcess().0, class),
             wanted,
@@ -250,8 +258,12 @@ mod tests {
         }
     }
     #[test]
-    fn nvidia_runs_realtime_unless_turned_off_under_hags() {
+    fn nvidia_stays_high_under_hags_by_default_and_realtime_without_hags() {
         assert_eq!(REALTIME, 5);
+        assert_eq!(default_priority(0x10de, false), REALTIME);
+        assert_eq!(default_priority(0x10de, true), HIGH);
+        assert_eq!(default_priority(0x1002, true), REALTIME);
+        assert_eq!(default_priority(0x1002, false), REALTIME);
         assert_eq!(priority(0x10de, false, true), REALTIME);
         assert_eq!(priority(0x10de, false, false), REALTIME);
         assert_eq!(priority(0x10de, true, true), REALTIME);

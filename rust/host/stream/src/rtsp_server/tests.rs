@@ -175,3 +175,82 @@ fn link_notice_control_message_is_offered_only_when_host_bitrate_adaptation_is_e
         assert!(sdp.contains("0x5537"), "{text:?}: {sdp}");
     }
 }
+
+#[tokio::test]
+async fn packed_444_announce_refusal_uses_packed_status_reason_for_client_fallback() {
+    let f = crate::state::test_support::Fixture::new();
+    let h = f.host.clone();
+    // Host advertises HEVC 10-bit (0x200) and NO packed modes (0), simulating an unavailable
+    // packed mode or failed packed ANNOUNCE check (nightjar#331).
+    h.codecs.store(0x200, std::sync::atomic::Ordering::Release);
+    h.packed_modes
+        .store(0, std::sync::atomic::Ordering::Release);
+    let base_port = (25000u16..55000)
+        .step_by(20)
+        .find(|&base| std::net::UdpSocket::bind(("127.0.0.1", base)).is_ok())
+        .unwrap();
+    *h.config.write().unwrap() =
+        butterpollo_config::config::Config::parse(&format!("port = {base_port}\n")).unwrap();
+    let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
+    launch.peer = "127.0.0.1".parse().unwrap();
+    launch.rtsp_encrypted = false;
+    let launch_id = launch.id.clone();
+    let client_uuid = launch.client.uuid.clone();
+    h.sessions.lock().unwrap().queue(launch).unwrap();
+
+    let media = crate::stream::Media::new(h.clone(), "127.0.0.1".parse().unwrap()).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (socket, peer) = tokio::join!(tokio::net::TcpStream::connect(addr), async {
+        listener.accept().await.unwrap()
+    });
+    let mut client = socket.unwrap();
+    let (server_sock, peer) = peer;
+    let configs = Arc::new(Mutex::new(HashMap::new()));
+    let mics = Arc::new(Mutex::new(HashSet::new()));
+
+    let server_task = tokio::spawn(connection(
+        server_sock,
+        peer,
+        tokio::time::Instant::now(),
+        h.clone(),
+        media,
+        configs,
+        mics,
+    ));
+
+    let sdp = format!(
+        "a=x-nv-video[0].clientViewportWd:2560\r\n\
+         a=x-nv-video[0].clientViewportHt:1440\r\n\
+         a=x-nv-video[0].maxFPS:240\r\n\
+         a=x-nv-vqos[0].bitStreamFormat:1\r\n\
+         a=x-nv-video[0].dynamicRangeMode:1\r\n\
+         a={}:1\r\n",
+        rubylight_protocol::packed444::REQUEST_ATTRIBUTE
+    );
+    let req = format!(
+        "ANNOUNCE rtsp://127.0.0.1:{}/streamid=control/13/0 RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
+        addr.port(),
+        sdp.len(),
+        sdp
+    );
+    client.write_all(req.as_bytes()).await.unwrap();
+
+    let mut reply = vec![0u8; 1024];
+    let n = client.read(&mut reply).await.unwrap();
+    let text = String::from_utf8_lossy(&reply[..n]);
+    assert!(
+        text.starts_with("RTSP/1.0 400 Packed 4:4:4 unavailable\r\n"),
+        "ANNOUNCE refusal must carry 'packed' in the RTSP status reason so clients auto-fallback: {text}"
+    );
+    assert!(
+        h.last_failure(&client_uuid)
+            .as_deref()
+            .is_some_and(|detail| detail.contains("packed")),
+        "launch failure must preserve detailed packed refusal"
+    );
+
+    drop(client);
+    let _ = server_task.await;
+    let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);
+}
