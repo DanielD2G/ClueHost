@@ -181,7 +181,20 @@ impl Encoder {
         // encode on its D3D12 device (Rubylight #150); 10-bit 4:4:4 stays on
         // D3D11 + CUDA because NVENC's D3D12 interface refuses YUV444_10BIT.
         let compute = compute.filter(|_| supports_compute(&coded));
+        // When AV1 10-bit SDR runs on API 12.2+, feed 8-bit NV12 so NVENC's
+        // hardware performs 8->10-bit upconversion (`nvEncodeAPI.h:2116-2119`),
+        // halving compute output and NVENC input VRAM bandwidth.
+        let planned_av1_8_to_10 = butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
+            coded.codec,
+            runtime.maximum,
+            coded.sdr_10bit,
+            coded.hdr,
+            coded.yuv444,
+            coded.chroma_packing,
+        );
+        let converter_ten_bit = config.ten_bit() && !planned_av1_8_to_10;
         let converter = compute
+            .clone()
             .map(|compute| -> Result<_> {
                 let mut converter = if coded.yuv444 {
                     crate::compute::Converter::new_ayuv(compute, coded.width, coded.height)?
@@ -190,7 +203,7 @@ impl Encoder {
                         compute,
                         coded.width,
                         coded.height,
-                        config.ten_bit(),
+                        converter_ten_bit,
                     )?
                 };
                 if config.chroma_packing != 0 {
@@ -239,7 +252,40 @@ impl Encoder {
         };
         // A stream turns the delta map on with focus (`enable_qp_map`).
         tuning.qp_map = false;
-        let session = Session::open(runtime, device, kind, cuda, fence, &coded, &tuning)?;
+        let mut session = Session::open(runtime, device, kind, cuda, fence, &coded, &tuning)?;
+        // If `Session::open` negotiated an API below 12.2 after we built an 8-bit
+        // NV12 compute converter for AV1 10-bit SDR, rebuild it as 10-bit P010.
+        let actual_av1_8_to_10 = butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
+            coded.codec,
+            session.api,
+            coded.sdr_10bit,
+            coded.hdr,
+            coded.yuv444,
+            coded.chroma_packing,
+        );
+        let converter = if planned_av1_8_to_10 != actual_av1_8_to_10
+            && let Some(compute) = compute
+        {
+            let mut rebuilt = crate::compute::Converter::new(
+                compute,
+                coded.width,
+                coded.height,
+                config.ten_bit() && !actual_av1_8_to_10,
+            )?;
+            if config.chroma_packing != 0 {
+                rebuilt.pack_chroma()?;
+            }
+            rebuilt.prepare_yuv()?;
+            Some(Box::new(rebuilt))
+        } else {
+            converter
+        };
+        if let Err(error) = session.start_output_thread() {
+            tracing::warn!(
+                %error,
+                "NVENC output thread unavailable; collecting async bitstreams on the stream thread"
+            );
+        }
         let api_warning = (!session.api_fallbacks.is_empty())
             .then(|| api_fallback_warning(&session.api_fallbacks, session.api, &coded, &tuning));
         let metadata = gpu.hdr_metadata();
@@ -588,7 +634,9 @@ impl Encoder {
                 "NVENC input texture is no longer shareable with D3D12 compute; recreate the encoder"
             );
         }
-        self.session.collect()?;
+        if !self.session.pending.is_empty() {
+            self.session.collect()?;
+        }
         match self.session.apply_bitrate(bitrate, true)? {
             Ok(()) => {
                 if !self.session.cap_refused && std::mem::take(&mut self.cap_warned) {
@@ -721,9 +769,20 @@ impl Encoder {
         }
         if format_changed || self.source != Some(source) {
             self.session.clear_inputs()?;
+            let mut converter_config = self.config.clone();
+            if butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
+                self.session.stream.codec,
+                self.session.api,
+                self.session.stream.sdr_10bit,
+                self.session.stream.hdr,
+                self.session.stream.yuv444,
+                self.config.chroma_packing,
+            ) {
+                converter_config.sdr_10bit = false;
+            }
             self.converter = Some(crate::gpu_color::Converter::new(
                 &self.gpu,
-                &self.config,
+                &converter_config,
                 source,
             )?);
             self.source = Some(source);

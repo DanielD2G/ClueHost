@@ -176,7 +176,20 @@ impl Session {
 
     pub(super) fn close_with_wait(&mut self, wait: Duration) -> bool {
         if self.raw.is_null() {
+            if let Some(mut worker) = self.output_thread.take() {
+                worker.stop();
+            }
             return true;
+        }
+        // Drain pending frames through the output worker if present, then stop
+        // and join it before EOS or any resource teardown touches `self.raw`.
+        if self.output_thread.is_some() {
+            if !self.pending.is_empty() {
+                let _ = self.drain();
+            }
+            if let Some(mut worker) = self.output_thread.take() {
+                worker.stop();
+            }
         }
         let _guard = match self.guard() {
             Ok(guard) => guard,

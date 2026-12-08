@@ -273,6 +273,40 @@ impl RateControl {
     }
 }
 
+/// Whether NVENC AV1 can accept 8-bit `NV12` input and perform hardware 8->10-bit
+/// upconversion internally (`nvEncodeAPI.h:2116-2119`: "HW will do the bitdepth
+/// conversion internally from inputBitDepth -> outputBitDepth if bit depths differ.
+/// Support for 8 bit input to 10 bit encode conversion only").
+///
+/// Eligible only for AV1 10-bit SDR (`sdr_10bit && !hdr && !yuv444 && chroma_packing == 0`)
+/// on API 12.2+ (`modern_depth`). Never applied to HEVC (`nvEncodeAPI.h:2007` documents
+/// software conversion for HEVC), HDR (which needs full 10-bit PQ/HLG input precision),
+/// native 4:4:4, or packed 4:4:4.
+pub const fn av1_hw_8_to_10_input(
+    codec: u8,
+    api: ApiVersion,
+    sdr_10bit: bool,
+    hdr: bool,
+    yuv444: bool,
+    chroma_packing: u8,
+) -> bool {
+    codec == 2 && api.modern_depth() && sdr_10bit && !hdr && !yuv444 && chroma_packing == 0
+}
+
+/// Pixel-rate threshold (500 Mpix/s) above which multi-engine `auto` split-frame
+/// encoding engages even below NVIDIA's implicit 2112/2048-row height floor
+/// (e.g. 1440p144 = 530.8 Mpix/s, 1440p240 = 884.7 Mpix/s, 4K120 = 995.3 Mpix/s,
+/// while 4K60 = 497.7 Mpix/s stays on implicit/driver-decides).
+pub const SPLIT_PIXEL_RATE_THRESHOLD: u64 = 500_000_000;
+
+/// Whether `(width, height, fps_millihz)` meets [`SPLIT_PIXEL_RATE_THRESHOLD`].
+pub const fn split_pixel_rate_exceeded(width: u32, height: u32, fps_millihz: u32) -> bool {
+    (width as u64)
+        .saturating_mul(height as u64)
+        .saturating_mul(fps_millihz as u64)
+        >= SPLIT_PIXEL_RATE_THRESHOLD * 1000
+}
+
 /// `splitEncodeMode` for split-frame encoding switched off.
 pub const SPLIT_DISABLED: u32 = 15;
 
@@ -378,13 +412,17 @@ impl Tuning {
         let split = if lowest_latency { 1 } else { 0 };
         Ok(Self {
             preset: config.integer("nvenc_preset", 1).clamp(1, 7) as usize,
-            multipass: 1,
+            // Lowest latency disables two-pass and CUDA/SM spatial AQ to avoid
+            // second-pass encode overhead and SM contention with 99%-loaded games.
+            // Balanced and Reference keep quarter-res two-pass and spatial AQ.
+            multipass: if lowest_latency {
+                MULTI_PASS_DISABLED
+            } else {
+                MULTI_PASS_QUARTER_RES
+            },
             vbv_increase,
             weighted_prediction: false,
-            // Spatial AQ costs no latency and gives flat areas the bits they
-            // show; NVIDIA's game-streaming note and Foundation Sunshine
-            // turn it on.
-            spatial_aq: true,
+            spatial_aq: !lowest_latency,
             temporal_aq: false,
             min_qp: None,
             cavlc: false,
@@ -436,8 +474,21 @@ const ENCODE_MS_PER_MPIX: [f64; 8] = [0., 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.4];
 /// The share of a frame interval encoding may take; capture, the game and
 /// the network need the rest.
 const BUDGET_SHARE: f64 = 0.65;
-/// Throughput when split encoding can spread a frame over several engines.
-const MULTI_ENGINE_SPEEDUP: f64 = 1.75;
+/// Throughput multiplier when split encoding spreads a frame over two NVENC engines (Ada).
+const MULTI_ENGINE_SPEEDUP_2: f64 = 1.75;
+/// Throughput multiplier when split encoding spreads a frame over three or more NVENC engines (Blackwell).
+const MULTI_ENGINE_SPEEDUP_3: f64 = 2.45;
+
+/// Effective split-encode throughput multiplier for `engines` NVENC engines.
+pub const fn multi_engine_speedup(engines: u32) -> f64 {
+    if engines >= 3 {
+        MULTI_ENGINE_SPEEDUP_3
+    } else if engines == 2 {
+        MULTI_ENGINE_SPEEDUP_2
+    } else {
+        1.0
+    }
+}
 
 /// What the frame budget guard decided for a session.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -488,7 +539,7 @@ pub fn frame_budget(
     budget.budget_ms = 1000. / fps * BUDGET_SHARE;
     let estimate = |preset: usize| {
         let speedup = if split_at(preset) && engines > 1 {
-            MULTI_ENGINE_SPEEDUP
+            multi_engine_speedup(engines)
         } else {
             1.
         };

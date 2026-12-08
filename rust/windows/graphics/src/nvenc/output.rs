@@ -6,10 +6,14 @@ use windows::Win32::Foundation::{WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::WaitForSingleObject;
 
 impl Session {
-    /// Oldest pending slot's completion event for an async D3D11/CUDA session.
+    /// Oldest pending slot's completion event (or the `nvenc-output` worker's
+    /// ready signal) for an async D3D11/CUDA session.
     pub(super) fn async_output_event(&self) -> Option<&crate::timing::Signal> {
         if self.d3d12.is_some() || !self.ready.is_empty() {
             return None;
+        }
+        if let Some(worker) = &self.output_thread {
+            return (!self.pending.is_empty()).then_some(worker.ready_signal());
         }
         let slot = &self.slots[self.pending.front()?.slot];
         (!slot.signaled).then_some(slot.event.as_ref()).flatten()
@@ -50,7 +54,13 @@ impl Session {
         Ok(true)
     }
     pub(super) fn collect(&mut self) -> Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
         let _guard = self.guard()?;
+        if self.output_thread.is_some() {
+            return self.collect_from_output_thread();
+        }
         while let Some(pending) = self.pending.front() {
             let index = pending.slot;
             // A D3D12 frame is written once its output fence is signalled.
@@ -380,6 +390,111 @@ impl Session {
         }
         Ok(())
     }
+    /// Harvest bitstreams already locked, copied into `frame_pool`, and unlocked
+    /// on the `nvenc-output` worker thread, keeping `nvEncUnmapInputResource`,
+    /// DPB tracking, and scene-cut re-encode strictly on the session thread.
+    fn collect_from_output_thread(&mut self) -> Result<()> {
+        while let Some(front) = self.pending.front() {
+            let extracted = match self
+                .output_thread
+                .as_ref()
+                .and_then(output_thread::OutputThread::try_pop)
+            {
+                Some(Ok(extracted)) => extracted,
+                Some(Err(error)) => return Err(error),
+                None => {
+                    if front.submitted.elapsed() > COMPLETION_TIMEOUT {
+                        bail!("NVENC completion timed out");
+                    }
+                    break;
+                }
+            };
+            let index = front.slot;
+            if extracted.slot != index || extracted.frame != front.frame {
+                bail!("NVENC output thread returned out-of-order bitstream");
+            }
+            self.slots[index].signaled = true;
+            let mut encoded = Encoded {
+                framing: None,
+                bytes: extracted.bytes,
+                unit: crate::encoder::Unit::Whole,
+                idr: extracted.idr,
+                after_invalidation: front.after_invalidation && !extracted.idr,
+                ltr_marked: false,
+                frame_cap_bytes: front.frame_cap_bytes,
+                reencoded: front.reencoded,
+                frame_cap_target: front.frame_cap_target,
+                latency: Some(front.started.elapsed()),
+                presentation: Some(front.presentation),
+            };
+            encoder::ensure_static_hdr_frame(&self.stream, &front.hdr_metadata, &mut encoded);
+            self.check(
+                // SAFETY: `mapped` is the input mapped for this frame in `submit`, and the
+                // worker thread has already finished `nvEncUnlockBitstream`.
+                unsafe {
+                    (self.functions.nvEncUnmapInputResource.unwrap())(
+                        self.raw,
+                        self.slots[index].mapped,
+                    )
+                },
+                "release completed input",
+            )?;
+            self.slots[index].mapped = ptr::null_mut();
+            let pending = self.pending.pop_front().unwrap();
+            let idr = extracted.idr;
+            let size = extracted.size;
+            if self.reencodes(&pending, &encoded) {
+                match self.reencode(&pending) {
+                    Ok(()) => continue,
+                    Err(error) => {
+                        let error = format!("{error:#}");
+                        tracing::error!(%error, frame = pending.frame, bytes = encoded.bytes.len(), "NVENC could not encode an oversize scene cut again as a keyframe; sending the inter frame, which loses its FEC. Report this with the host log.");
+                        self.reencode_failure = Some(error);
+                    }
+                }
+            }
+            if idr && crate::amf::over_cap_target(size as u64, pending.frame_cap_target) {
+                self.keyframes_over_cap += 1;
+            }
+            if idr
+                && pending.scales_keyframe_cap
+                && !self.cap_refused
+                && let (Some(target), Some(written)) = (pending.frame_cap_target, pending.vbv_bytes)
+                && let Some((lowered, now)) =
+                    self.keyframe_cap.observe(size as u64, target, written)
+            {
+                tracing::warn!(
+                    codec = self.stream.codec,
+                    lowered_overshoot = (lowered * 100.).round() / 100.,
+                    overshoot = (now * 100.).round() / 100.,
+                    keyframe_bytes = size,
+                    vbv_bytes = written,
+                    target_bytes = target,
+                    "NVENC keyframes did not shrink under a lower VBV; the driver ignores it for keyframes, so the VBV cap returns to its target for this encoder"
+                );
+            }
+            if let Some(cap) = pending.frame_cap_bytes
+                && size as u64 > cap.saturating_mul(2)
+                && self
+                    .oversize_warned
+                    .is_none_or(|at| at.elapsed() >= OVERSIZE_WARNING_INTERVAL)
+            {
+                self.oversize_warned = Some(Instant::now());
+                tracing::warn!(
+                    bytes = size,
+                    cap,
+                    picture = if idr { "keyframe" } else { "inter" },
+                    "NVENC wrote a frame over twice its frame cap; the one-frame VBV targets the cap but the driver does not guarantee it"
+                );
+            }
+            if idr {
+                self.last_idr = pending.frame;
+            }
+            self.references.completed(pending.frame, idr);
+            self.ready.push_back(encoded);
+        }
+        Ok(())
+    }
     pub(super) fn drain(&mut self) -> Result<()> {
         let mut waiter = SessionDrain {
             session: self,
@@ -428,6 +543,17 @@ impl Session {
             // SAFETY: `event` is a live event owned by this session.
             if unsafe { WaitForSingleObject(event.raw(), millis) } == WAIT_FAILED {
                 bail!("NVENC drain wait failed");
+            }
+            return Ok(drain::DrainWait::Waited);
+        }
+        if let Some(worker) = &self.output_thread {
+            let ready = worker.ready_signal();
+            if ready.is_set() {
+                return Ok(drain::DrainWait::Ready);
+            }
+            // SAFETY: `ready` is owned by `output_thread`, which stays alive for this wait.
+            if unsafe { WaitForSingleObject(ready.raw(), millis) } == WAIT_FAILED {
+                bail!("NVENC output thread drain wait failed");
             }
             return Ok(drain::DrainWait::Waited);
         }

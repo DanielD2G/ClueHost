@@ -59,7 +59,9 @@ impl Session {
         let status = unsafe { (self.functions.nvEncMapInputResource.unwrap())(self.raw, &mut map) };
         self.slots[slot].mapped = map.mappedResource;
         self.check(status, "map encoder input")?;
-        if map.mappedResource.is_null() || map.mappedBufferFmt != buffer_format(&self.stream) {
+        if map.mappedResource.is_null()
+            || map.mappedBufferFmt != input_buffer_format(&self.stream, self.api)
+        {
             if !self.slots[slot].mapped.is_null() {
                 // SAFETY: `mapped` was just mapped above and no picture consumed it.
                 let _ = unsafe {
@@ -246,7 +248,7 @@ impl Session {
         });
         let scales_keyframe_cap =
             again.map_or_else(|| self.can_scale_keyframe_cap(), |a| a.scales_keyframe_cap);
-        self.pending.push_back(Pending {
+        let pending_entry = Pending {
             slot,
             frame,
             started,
@@ -266,7 +268,18 @@ impl Session {
             measured,
             hdr_metadata: self.hdr_metadata,
             _converted: texture,
-        });
+        };
+        if let Some(worker) = &self.output_thread {
+            worker.push_job(output_thread::OutputJob {
+                slot,
+                frame,
+                output: output as usize,
+                event: event as isize,
+                submitted,
+                headroom: self.dynamic_headroom,
+            });
+        }
+        self.pending.push_back(pending_entry);
         if again.is_none() {
             self.next = self
                 .next

@@ -101,6 +101,7 @@ impl Session {
             api,
             api_fallbacks: Vec::new(),
             _runtime: runtime,
+            output_thread: None,
             cuda,
             surfaces_444: format_444_rtx::Surface444Pool::default(),
             d3d12: fence.map(|fence| D3d12 {
@@ -279,6 +280,32 @@ impl Session {
             );
         }
         Ok(())
+    }
+    /// Whether this session supports a dedicated `nvenc-output` worker thread
+    /// (`nvEncodeAPI.h:3623-3716`: D3D11 async mode without CUDA/D3D12/subframe/stats).
+    pub(super) fn supports_output_thread(&self) -> bool {
+        self.initialized
+            && self.initialize.enableEncodeAsync != 0
+            && self.cuda.is_none()
+            && self.d3d12.is_none()
+            && !self.subframe
+            && !self.block_stats
+    }
+    /// Start the dedicated `nvenc-output` worker thread if eligible and not already running.
+    pub(super) fn start_output_thread(&mut self) -> Result<bool> {
+        if self.output_thread.is_some() {
+            return Ok(true);
+        }
+        if !self.supports_output_thread() {
+            return Ok(false);
+        }
+        // SAFETY: `self.raw` is an initialized D3D11 async session and
+        // `Session::close_with_wait` stops and joins the worker before EOS or
+        // resource teardown.
+        let worker =
+            unsafe { output_thread::OutputThread::start(self.raw, self.functions, self.api)? };
+        self.output_thread = Some(worker);
+        Ok(true)
     }
     /// Static HDR10 metadata for the next picture's bitstream (HEVC and AV1;
     /// emitted natively by NVENC on API >= 13.0 or spliced onto PQ IDRs below 13.0).

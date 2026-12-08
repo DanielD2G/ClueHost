@@ -110,10 +110,14 @@ fn defaults_stay_latency_first_with_spatial_aq_and_the_budget_guard_on() {
 fn presets_and_nvenc_preset_clamp_cleanly() {
     let latency = tuning("stream_preset = lowest_latency\n", 1);
     assert_eq!(latency.split, 1);
+    assert_eq!(latency.multipass, MULTI_PASS_DISABLED);
+    assert!(!latency.spatial_aq);
     assert_eq!(latency.vbv_increase, 0);
     assert!(latency.lowest_latency);
     let reference = tuning("stream_preset = reference\n", 1);
     assert_eq!(reference.split, 0);
+    assert_eq!(reference.multipass, MULTI_PASS_QUARTER_RES);
+    assert!(reference.spatial_aq);
     assert_eq!(reference.vbv_increase, 400);
     assert!(!reference.lowest_latency);
     assert_eq!(tuning("nvenc_preset = 9\n", 1).preset, 7);
@@ -292,6 +296,86 @@ fn the_frame_budget_guard_lowers_slow_presets_only_when_they_miss_the_budget() {
     assert!(!split.over_at_floor);
     assert!(split.split && split.engines == 2);
     assert!(split.estimated_ms <= split.budget_ms);
+    // Three Blackwell NVENC engines scale further (2.45x), letting P7 fit at 4K120.
+    let triple = frame_budget(7, (3840, 2160), 120., |_| true, 3, true);
+    assert_eq!(triple.effective, 7);
+    assert!(!triple.over_at_floor);
+    assert!(triple.split && triple.engines == 3);
+    assert!(triple.estimated_ms < split.estimated_ms);
+    assert_eq!(multi_engine_speedup(1), 1.0);
+    assert_eq!(multi_engine_speedup(2), 1.75);
+    assert_eq!(multi_engine_speedup(3), 2.45);
+    // Pixel-rate split threshold: 1440p144+ and 4K120+ exceed 500 Mpix/s; 4K60 and 1440p120 do not.
+    assert!(!split_pixel_rate_exceeded(2560, 1440, 120_000));
+    assert!(!split_pixel_rate_exceeded(3840, 2160, 60_000));
+    assert!(split_pixel_rate_exceeded(2560, 1440, 144_000));
+    assert!(split_pixel_rate_exceeded(2560, 1440, 240_000));
+    assert!(split_pixel_rate_exceeded(3840, 2160, 120_000));
+    // AV1 hardware 8->10-bit upconversion applies only to AV1 10-bit SDR on API 12.2+.
+    assert!(av1_hw_8_to_10_input(
+        2,
+        ApiVersion(13, 0),
+        true,
+        false,
+        false,
+        0
+    ));
+    assert!(av1_hw_8_to_10_input(
+        2,
+        ApiVersion(12, 2),
+        true,
+        false,
+        false,
+        0
+    ));
+    assert!(!av1_hw_8_to_10_input(
+        2,
+        ApiVersion(12, 1),
+        true,
+        false,
+        false,
+        0
+    ));
+    assert!(!av1_hw_8_to_10_input(
+        2,
+        ApiVersion(13, 0),
+        false,
+        false,
+        false,
+        0
+    ));
+    assert!(!av1_hw_8_to_10_input(
+        2,
+        ApiVersion(13, 0),
+        true,
+        true,
+        false,
+        0
+    ));
+    assert!(!av1_hw_8_to_10_input(
+        2,
+        ApiVersion(13, 0),
+        true,
+        false,
+        true,
+        0
+    ));
+    assert!(!av1_hw_8_to_10_input(
+        2,
+        ApiVersion(13, 0),
+        true,
+        false,
+        false,
+        1
+    ));
+    assert!(!av1_hw_8_to_10_input(
+        1,
+        ApiVersion(13, 0),
+        true,
+        false,
+        false,
+        0
+    ));
     // Implicit split at 4K applies only at P1-P4, so a driver-decides P5
     // keeps P4 with the driver's split, not falling to P1 on one engine.
     let implicit = frame_budget(

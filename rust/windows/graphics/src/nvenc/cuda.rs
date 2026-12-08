@@ -13,6 +13,9 @@ use windows::{
 type Init = unsafe extern "C" fn(u32) -> CUresult;
 type DeviceFn = unsafe extern "C" fn(*mut CUdevice, *mut c_void) -> CUresult;
 type Create = unsafe extern "C" fn(*mut CUcontext, u32, CUdevice) -> CUresult;
+type PrimaryCtxRetain = unsafe extern "C" fn(*mut CUcontext, CUdevice) -> CUresult;
+type PrimaryCtxRelease = unsafe extern "C" fn(CUdevice) -> CUresult;
+type PrimaryCtxSetFlags = unsafe extern "C" fn(CUdevice, u32) -> CUresult;
 type ContextFn = unsafe extern "C" fn(CUcontext) -> CUresult;
 type Pop = unsafe extern "C" fn(*mut CUcontext) -> CUresult;
 type CreateStream = unsafe extern "C" fn(*mut CUstream, u32) -> CUresult;
@@ -31,6 +34,7 @@ struct Api {
     push: ContextFn,
     pop: Pop,
     destroy: ContextFn,
+    primary_ctx_release: Option<PrimaryCtxRelease>,
     create_stream: Option<CreateStream>,
     destroy_stream: Option<DestroyStream>,
     register: Register,
@@ -52,6 +56,10 @@ fn check(status: CUresult, operation: &str) -> Result<()> {
 pub(crate) struct Context {
     api: Arc<Api>,
     raw: CUcontext,
+    /// When `Some(dev)`, `raw` came from `cuDevicePrimaryCtxRetain` and Drop
+    /// releases it via `cuDevicePrimaryCtxRelease_v2(dev)` instead of destroying
+    /// a private context on every session rebuild (`dynlink_cuda.h:483-485`).
+    primary_device: Option<CUdevice>,
     /// Non-blocking CUDA stream created alongside `raw` when `cuStreamCreate`,
     /// `cuStreamDestroy_v2` and `cuMemcpy2DAsync_v2` are available. Kept inside
     /// `Rc<Context>` so `&self.stream` keeps a stable `NV_ENC_CUSTREAM_PTR`
@@ -94,6 +102,20 @@ impl Context {
                 "resolve D3D11 adapter",
             )?;
             let create: Create = *library.get(b"cuCtxCreate_v2\0")?;
+            let primary_retain = library
+                .get::<PrimaryCtxRetain>(b"cuDevicePrimaryCtxRetain\0")
+                .ok()
+                .map(|s| *s);
+            let primary_release = library
+                .get::<PrimaryCtxRelease>(b"cuDevicePrimaryCtxRelease_v2\0")
+                .or_else(|_| library.get::<PrimaryCtxRelease>(b"cuDevicePrimaryCtxRelease\0"))
+                .ok()
+                .map(|s| *s);
+            let primary_set_flags = library
+                .get::<PrimaryCtxSetFlags>(b"cuDevicePrimaryCtxSetFlags_v2\0")
+                .or_else(|_| library.get::<PrimaryCtxSetFlags>(b"cuDevicePrimaryCtxSetFlags\0"))
+                .ok()
+                .map(|s| *s);
             let create_stream = library
                 .get::<CreateStream>(b"cuStreamCreate\0")
                 .ok()
@@ -110,6 +132,7 @@ impl Context {
                 push: *library.get(b"cuCtxPushCurrent_v2\0")?,
                 pop: *library.get(b"cuCtxPopCurrent_v2\0")?,
                 destroy: *library.get(b"cuCtxDestroy_v2\0")?,
+                primary_ctx_release: primary_release,
                 create_stream,
                 destroy_stream,
                 register: *library.get(b"cuGraphicsD3D11RegisterResource\0")?,
@@ -124,17 +147,45 @@ impl Context {
                 _library: Some(library),
             });
             let mut raw = ptr::null_mut();
-            let status = create(&mut raw, CU_CTX_SCHED_BLOCKING_SYNC, cu_device);
-            if status != 0 {
-                if !raw.is_null() {
-                    let _ = (api.destroy)(raw);
+            let mut primary_device = None;
+            let mut pushed = false;
+            if let (Some(retain), Some(_)) = (primary_retain, primary_release) {
+                if let Some(set_flags) = primary_set_flags {
+                    // Best-effort: returns CUDA_ERROR_PRIMARY_CONTEXT_ACTIVE (708) if
+                    // the device's primary context is already active with existing flags.
+                    let _ = set_flags(cu_device, CU_CTX_SCHED_BLOCKING_SYNC);
                 }
-                check(status, "create context")?;
+                if retain(&mut raw, cu_device) == 0 && !raw.is_null() {
+                    primary_device = Some(cu_device);
+                } else {
+                    raw = ptr::null_mut();
+                }
             }
-            if raw.is_null() {
-                bail!("CUDA returned no context");
+            if primary_device.is_none() {
+                let status = create(&mut raw, CU_CTX_SCHED_BLOCKING_SYNC, cu_device);
+                if status != 0 {
+                    if !raw.is_null() {
+                        let _ = (api.destroy)(raw);
+                    }
+                    check(status, "create context")?;
+                }
+                if raw.is_null() {
+                    bail!("CUDA returned no context");
+                }
+                pushed = true;
             }
-            // cuCtxCreate pushes its context; create the non-blocking stream while it is current.
+            // Ensure `raw` is current while creating the non-blocking stream.
+            // `cuCtxCreate_v2` pushes its context automatically; `cuDevicePrimaryCtxRetain`
+            // does not.
+            if !pushed {
+                if let Err(error) = check((api.push)(raw), "push retained primary context") {
+                    if let (Some(dev), Some(release)) = (primary_device, api.primary_ctx_release) {
+                        let _ = release(dev);
+                    }
+                    return Err(error);
+                }
+                pushed = true;
+            }
             let mut stream = ptr::null_mut();
             if let (Some(create_stream), Some(_), Some(_)) =
                 (api.create_stream, api.destroy_stream, api.copy_async)
@@ -151,16 +202,19 @@ impl Context {
             let context = Rc::new(Self {
                 api,
                 raw,
+                primary_device,
                 stream,
                 stream_bound: Cell::new(false),
             });
-            let mut popped = ptr::null_mut();
-            check(
-                (context.api.pop)(&mut popped),
-                "restore context after creation",
-            )?;
-            if popped != raw {
-                bail!("CUDA context stack changed during creation");
+            if pushed {
+                let mut popped = ptr::null_mut();
+                check(
+                    (context.api.pop)(&mut popped),
+                    "restore context after creation",
+                )?;
+                if popped != raw {
+                    bail!("CUDA context stack changed during creation");
+                }
             }
             Ok(context)
         }
@@ -213,9 +267,15 @@ impl Drop for Context {
                 }
             }
         }
-        // SAFETY: `self.raw` was created in `new`; every Guard and Input holds an Rc, so none can
-        // still use it.
-        let _ = check(unsafe { (self.api.destroy)(self.raw) }, "destroy context");
+        if let (Some(dev), Some(release)) = (self.primary_device, self.api.primary_ctx_release) {
+            // SAFETY: `self.raw` was retained via `cuDevicePrimaryCtxRetain(dev)`;
+            // every Guard, Input and NVENC session has already dropped.
+            let _ = check(unsafe { release(dev) }, "release primary context");
+        } else {
+            // SAFETY: `self.raw` was created in `new`; every Guard and Input holds an Rc, so none can
+            // still use it.
+            let _ = check(unsafe { (self.api.destroy)(self.raw) }, "destroy context");
+        }
     }
 }
 
@@ -506,6 +566,7 @@ pub(super) mod tests {
             push,
             pop,
             destroy,
+            primary_ctx_release: None,
             create_stream: with_async_stream.then_some(create_stream as CreateStream),
             destroy_stream: with_async_stream.then_some(destroy_stream as DestroyStream),
             register,
@@ -521,6 +582,7 @@ pub(super) mod tests {
         Rc::new(Context {
             api,
             raw: FAKE_CTX as CUcontext,
+            primary_device: None,
             stream,
             stream_bound: Cell::new(false),
         })
@@ -588,6 +650,69 @@ pub(super) mod tests {
                 "stream destroyed before context"
             );
             assert_eq!(f.pushes, f.pops, "every push matched by pop");
+        });
+        Ok(())
+    }
+
+    #[test]
+    fn primary_cuda_context_releases_device_instead_of_destroying_context() -> Result<()> {
+        unsafe extern "C" fn primary_release(dev: CUdevice) -> CUresult {
+            assert_eq!(dev, 7);
+            with_fake(|f| f.events.push("release_primary_ctx"));
+            0
+        }
+        reset();
+        let mut stream = ptr::null_mut();
+        // SAFETY: `create_stream` is our fake above and `stream` is a live local.
+        unsafe {
+            let _ = create_stream(&mut stream, CU_STREAM_NON_BLOCKING);
+        }
+        let api = Arc::new(Api {
+            _library: None,
+            push,
+            pop,
+            destroy,
+            primary_ctx_release: Some(primary_release),
+            create_stream: Some(create_stream),
+            destroy_stream: Some(destroy_stream),
+            register,
+            unregister,
+            map,
+            unmap,
+            array,
+            allocate,
+            free,
+            copy: copy_sync,
+            copy_async: Some(copy_async),
+        });
+        let ctx = Rc::new(Context {
+            api,
+            raw: FAKE_CTX as CUcontext,
+            primary_device: Some(7),
+            stream,
+            stream_bound: Cell::new(false),
+        });
+        drop(ctx);
+        with_fake(|f| {
+            assert!(
+                f.events.contains(&"release_primary_ctx"),
+                "primary context must call cuDevicePrimaryCtxRelease"
+            );
+            assert!(
+                !f.events.contains(&"destroy_ctx"),
+                "primary context must not call cuCtxDestroy_v2"
+            );
+            let stream_idx = f
+                .events
+                .iter()
+                .position(|e| *e == "destroy_stream")
+                .unwrap();
+            let release_idx = f
+                .events
+                .iter()
+                .position(|e| *e == "release_primary_ctx")
+                .unwrap();
+            assert!(stream_idx < release_idx);
         });
         Ok(())
     }

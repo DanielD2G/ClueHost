@@ -416,3 +416,41 @@ fn warmup_outcome_quarantines_unconfirmed_gpu_work_but_not_d3d_device_loss() {
         Some(loss)
     );
 }
+
+#[test]
+fn pipeline_depth_scales_only_for_high_throughput_or_high_refresh_streams() {
+    let base = Negotiated {
+        codec: 3,
+        width: 2560,
+        height: 1440,
+        fps: 120,
+        bitrate_kbps: 950_000,
+        ..Negotiated::default()
+    };
+    assert_eq!(pipeline_depth(&base, false, true), 1);
+    assert_eq!(pipeline_depth(&base, false, false), 1);
+
+    let two_gig = Negotiated {
+        bitrate_kbps: 2_000_000,
+        ..base.clone()
+    };
+    assert_eq!(pipeline_depth(&two_gig, false, true), MAX_DEPTH);
+    assert_eq!(pipeline_depth(&two_gig, true, true), 1);
+    assert_eq!(pipeline_depth(&two_gig, false, false), 1);
+
+    let high_hz = Negotiated {
+        fps: 240,
+        ..base.clone()
+    };
+    assert_eq!(pipeline_depth(&high_hz, false, true), MAX_DEPTH);
+    assert_eq!(pipeline_depth(&high_hz, true, true), 1);
+
+    let uhd120 = Negotiated {
+        width: 3840,
+        height: 2160,
+        fps: 120,
+        ..base
+    };
+    assert_eq!(pipeline_depth(&uhd120, false, true), MAX_DEPTH);
+    assert_eq!(pipeline_depth(&uhd120, true, true), 1);
+}

@@ -541,3 +541,162 @@ fn async_teardown_skips_eos_wait_when_driver_rejects_eos() -> Result<()> {
     assert_clean();
     Ok(())
 }
+
+#[test]
+fn lowest_latency_disables_multipass_and_spatial_aq_while_balanced_keeps_them() -> Result<()> {
+    reset();
+    let stream = Negotiated {
+        codec: 1,
+        ..Default::default()
+    };
+    let lowest = session_with(
+        &stream,
+        ApiVersion(13, 0),
+        "stream_preset = lowest_latency\n",
+    )?;
+    let (_, cfg) = initialized();
+    assert_eq!(
+        cfg.rcParams.multiPass,
+        butterpollo_media_policy::nvenc::MULTI_PASS_DISABLED
+    );
+    assert_eq!(cfg.rcParams.enableAQ(), 0);
+    assert_eq!(cfg.rcParams.aqStrength(), 0);
+    drop(lowest);
+    assert_clean();
+
+    reset();
+    let balanced = session_with(&stream, ApiVersion(13, 0), "stream_preset = balanced\n")?;
+    let (_, cfg) = initialized();
+    assert_eq!(
+        cfg.rcParams.multiPass,
+        butterpollo_media_policy::nvenc::MULTI_PASS_QUARTER_RES
+    );
+    assert_eq!(cfg.rcParams.enableAQ(), 1);
+    drop(balanced);
+    assert_clean();
+    Ok(())
+}
+
+#[test]
+fn auto_split_forces_multi_engine_above_500_mpix_per_sec_even_at_1440p_p1() -> Result<()> {
+    // 1440p240 at P1 fits one engine's frame budget (2.58 ms <= 2.71 ms) and is below
+    // NVIDIA's 2112-row implicit height, so pixel_rate (884.7 Mpix/s >= 500 Mpix/s)
+    // must force splitEncodeMode = 1 on multi-engine GPUs.
+    reset();
+    state(|d| d.engines = 2);
+    let qhd240 = Negotiated {
+        codec: 1,
+        width: 2560,
+        height: 1440,
+        fps: 240,
+        ..Default::default()
+    };
+    let encoder = session_with(&qhd240, ApiVersion(13, 0), "nvenc_preset = 1\n")?;
+    assert_eq!(initialized().0.splitEncodeMode(), 1);
+    assert!(encoder.budget.unwrap().split);
+    drop(encoder);
+    assert_clean();
+
+    // 1440p120 (442.4 Mpix/s < 500 Mpix/s) stays implicit (0).
+    reset();
+    state(|d| d.engines = 2);
+    let qhd120 = Negotiated { fps: 120, ..qhd240 };
+    let encoder = session_with(&qhd120, ApiVersion(13, 0), "nvenc_preset = 1\n")?;
+    assert_eq!(initialized().0.splitEncodeMode(), 0);
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}
+
+#[test]
+fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Result<()> {
+    reset();
+    let av1_sdr10 = Negotiated {
+        codec: 2,
+        sdr_10bit: true,
+        hdr: false,
+        yuv444: false,
+        ..Default::default()
+    };
+    let mut encoder = session(&av1_sdr10, ApiVersion(13, 0))?;
+    let (_, cfg) = initialized();
+    // SAFETY: AV1 was configured.
+    let av1 = unsafe { cfg.encodeCodecConfig.av1Config };
+    assert_eq!(av1.inputBitDepth, 8);
+    assert_eq!(av1.outputBitDepth, 10);
+    let slot = input(&mut encoder, 401)?;
+    encoder.submit(slot, None, true, Instant::now())?;
+    assert_eq!(encoder.poll()?.len(), 1);
+    drop(encoder);
+    assert_clean();
+
+    // HDR AV1 must keep 10-bit P010 input precision (never 8-bit NV12).
+    reset();
+    let av1_hdr = Negotiated {
+        hdr: true,
+        sdr_10bit: false,
+        ..av1_sdr10.clone()
+    };
+    let encoder = session(&av1_hdr, ApiVersion(13, 0))?;
+    // SAFETY: AV1 was configured.
+    let av1 = unsafe { initialized().1.encodeCodecConfig.av1Config };
+    assert_eq!(av1.inputBitDepth, 10);
+    assert_eq!(av1.outputBitDepth, 10);
+    drop(encoder);
+    assert_clean();
+
+    // HEVC 10-bit SDR must keep 10-bit input (nvEncodeAPI.h:2007 uses SW conversion).
+    reset();
+    let hevc_sdr10 = Negotiated {
+        codec: 1,
+        ..av1_sdr10
+    };
+    let encoder = session(&hevc_sdr10, ApiVersion(13, 0))?;
+    // SAFETY: HEVC was configured.
+    let hevc = unsafe { initialized().1.encodeCodecConfig.hevcConfig };
+    assert_eq!(hevc.inputBitDepth, 10);
+    assert_eq!(hevc.outputBitDepth, 10);
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}
+
+#[test]
+fn dedicated_nvenc_output_thread_harvests_async_frames_and_stops_cleanly() -> Result<()> {
+    reset();
+    state(|d| {
+        d.asynchronous = true;
+        d.lock_busy = 1;
+    });
+    let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
+    assert!(encoder.start_output_thread()?);
+
+    let slot0 = input(&mut encoder, 501)?;
+    let slot1 = input(&mut encoder, 502)?;
+    encoder.submit(slot0, None, true, Instant::now())?;
+    encoder.submit(slot1, None, false, Instant::now())?;
+
+    // Output event points at the worker's ready signal while pending frames exist.
+    assert!(encoder.async_output_event().is_some());
+    encoder.drain()?;
+    let frames = encoder.poll()?;
+    assert_eq!(frames.len(), 2);
+    assert!(frames[0].idr);
+    assert!(!frames[1].idr);
+    assert!(encoder.async_output_event().is_none());
+
+    // Scene-cut reencode through the output thread completes cleanly on the same slot.
+    encoder.cut_limit = Some(100);
+    state(|d| d.picture = 500);
+    encoder.submit(slot0, None, false, Instant::now())?;
+    encoder.drain()?;
+    let out = encoder.poll()?;
+    assert_eq!(out.len(), 1);
+    assert!(out[0].reencoded);
+    assert_eq!(encoder.reencoded_cuts, 1);
+
+    assert!(encoder.close_with_wait(Duration::from_secs(2)));
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}

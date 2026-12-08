@@ -90,6 +90,13 @@ pub(super) fn resolve_split_and_subframe(session: &Session, tuning: &Tuning) -> 
         if one_engine.configured_ms > one_engine.budget_ms {
             split = 1;
             split_reason = "budget";
+        } else if butterpollo_media_policy::nvenc::split_pixel_rate_exceeded(
+            session.stream.width,
+            session.stream.height,
+            session.stream.fps_millihz(),
+        ) {
+            split = 1;
+            split_reason = "pixel_rate";
         }
     } else if split == 0 && session.stream.slices > 1 {
         split_reason = "client_slices";

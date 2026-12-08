@@ -520,7 +520,8 @@ impl Encoder {
             }
             bytes.truncate(size);
             if frame.seq_offset != 0 {
-                repeat::shift_sequence(&mut bytes, frame.seq_offset)?;
+                self.repeat_cache
+                    .shift_sequence(&mut bytes, frame.seq_offset)?;
             }
             let scheme = self.config.fec_scheme();
             // Whole-frame GF(2^16) FEC protects every shard uniformly, so without beam-raced

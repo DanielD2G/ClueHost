@@ -19,6 +19,7 @@ mod encoder;
 mod focus;
 mod format_444_rtx;
 mod output;
+mod output_thread;
 mod params;
 mod rate_control;
 mod reconfigure;
@@ -349,6 +350,11 @@ struct Session {
     cuda: Option<Rc<cuda::Context>>,
     /// Pooled/pre-registered 4:4:4 AYUV and CUDA planar surface tracker.
     surfaces_444: format_444_rtx::Surface444Pool,
+    /// Dedicated `nvenc-output` worker thread for D3D11 async sessions
+    /// (`enableEncodeAsync == 1`, `nvEncodeAPI.h:3623-3716`). Declared before
+    /// `slots` and `_runtime` and explicitly joined in `Session::close_with_wait`
+    /// before EOS or resource destruction.
+    output_thread: Option<output_thread::OutputThread>,
     /// Declared last so `nvEncodeAPI64.dll` stays loaded until every session
     /// resource has dropped.
     _runtime: Arc<Runtime>,

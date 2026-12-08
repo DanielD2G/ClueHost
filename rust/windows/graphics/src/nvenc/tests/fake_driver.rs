@@ -42,7 +42,11 @@ unsafe extern "C" fn open(
     assert_eq!(p.version, api.structure(1, false));
     // SAFETY: `raw` points at the session's `raw` field, writable for this call.
     unsafe {
-        *raw = Box::into_raw(Box::new(api)).cast();
+        *raw = Box::into_raw(Box::new(FakeHandle {
+            api,
+            driver: current_driver(),
+        }))
+        .cast();
     }
     state(|d| {
         d.opened.push(api);
@@ -83,7 +87,7 @@ unsafe extern "C" fn destroy(raw: *mut c_void) -> NVENCSTATUS {
         d.destroy_status.unwrap_or(SUCCESS)
     });
     // SAFETY: `raw` came from Box::into_raw in `open`, and each session is destroyed once.
-    drop(unsafe { Box::from_raw(raw.cast::<ApiVersion>()) });
+    drop(unsafe { Box::from_raw(raw.cast::<FakeHandle>()) });
     status
 }
 unsafe extern "C" fn caps(
@@ -527,7 +531,11 @@ unsafe extern "C" fn lock(raw: *mut c_void, parameters: *mut NV_ENC_LOCK_BITSTRE
     let p = unsafe { &mut *parameters };
     // SAFETY: `raw` is a live handle that `open` boxed and `destroy` has not freed.
     assert_eq!(p.version, unsafe { handle(raw) }.lock());
-    state(|d| {
+    // SAFETY: `raw` is a live handle shared between the session and its output thread.
+    let driver = unsafe { driver_for(raw) };
+    let mut d = driver.lock().unwrap();
+    let d = &mut *d;
+    {
         d.lock_do_not_wait.push(p.doNotWait());
         if d.lock_busy > 0 {
             d.lock_busy -= 1;
@@ -606,19 +614,20 @@ unsafe extern "C" fn lock(raw: *mut c_void, parameters: *mut NV_ENC_LOCK_BITSTRE
         };
         d.calls.push("lock output");
         SUCCESS
-    })
+    }
 }
-unsafe extern "C" fn unlock(_: *mut c_void, output: NV_ENC_OUTPUT_PTR) -> NVENCSTATUS {
-    state(|d| {
-        let buffer = d.outputs.get_mut(&(output as usize)).unwrap();
-        assert!(buffer.locked);
-        buffer.locked = false;
-        if d.d3d12 {
-            // The READBACK buffer holds one picture at a time.
-            d.outputs.remove(&(output as usize));
-        }
-        d.calls.push("unlock output");
-    });
+unsafe extern "C" fn unlock(raw: *mut c_void, output: NV_ENC_OUTPUT_PTR) -> NVENCSTATUS {
+    // SAFETY: `raw` is a live handle shared between the session and its output thread.
+    let driver = unsafe { driver_for(raw) };
+    let mut d = driver.lock().unwrap();
+    let buffer = d.outputs.get_mut(&(output as usize)).unwrap();
+    assert!(buffer.locked);
+    buffer.locked = false;
+    if d.d3d12 {
+        // The READBACK buffer holds one picture at a time.
+        d.outputs.remove(&(output as usize));
+    }
+    d.calls.push("unlock output");
     SUCCESS
 }
 unsafe extern "C" fn reconfigure(

@@ -239,7 +239,15 @@ impl Session {
                 codec.maxNumRefFramesInDPB = self.retained;
                 codec.numRefL0 = 1;
                 if self.api.modern_depth() {
-                    codec.inputBitDepth = depth;
+                    let av1_8_to_10 = butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
+                        self.stream.codec,
+                        self.api,
+                        self.stream.sdr_10bit,
+                        self.stream.hdr,
+                        self.stream.yuv444,
+                        self.stream.chroma_packing,
+                    );
+                    codec.inputBitDepth = if av1_8_to_10 { 8 } else { depth };
                     codec.outputBitDepth = depth;
                 } else if ten {
                     codec.set_reserved3(2);
@@ -263,7 +271,15 @@ impl Session {
                 codec.maxNumRefFramesInDPB = self.retained;
                 codec.numFwdRefs = 1;
                 if self.api.modern_depth() {
-                    codec.inputBitDepth = depth;
+                    let av1_8_to_10 = butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
+                        self.stream.codec,
+                        self.api,
+                        self.stream.sdr_10bit,
+                        self.stream.hdr,
+                        self.stream.yuv444,
+                        self.stream.chroma_packing,
+                    );
+                    codec.inputBitDepth = if av1_8_to_10 { 8 } else { depth };
                     codec.outputBitDepth = depth;
                 } else if ten {
                     codec.set_enableTemporalSVC(1);
@@ -317,7 +333,7 @@ impl Session {
         }
         if self.d3d12.is_some() {
             // Read only by the D3D12 interface.
-            self.initialize.bufferFormat = buffer_format(&self.stream);
+            self.initialize.bufferFormat = input_buffer_format(&self.stream, self.api);
         }
         recovery_tuning::apply_split_and_subframe(
             self.api,

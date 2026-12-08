@@ -83,9 +83,14 @@ pub(super) fn scan_sequence_offsets(bytes: &[u8]) -> Result<(u8, Vec<usize>)> {
 
 /// Shifts the 3-bit sequence counter in the header and every non-padding record
 /// of `bytes` by `+delta` modulo 8 in place, skipping `0xFFFF_FFFF` padding.
-/// Validates the bitstream before mutating any byte so errors leave `bytes`
-/// untouched.
-pub(super) fn shift_sequence(bytes: &mut [u8], delta: u8) -> Result<()> {
+/// Validates the bitstream in a single pass while recording byte-3 offsets into
+/// `scratch` so errors leave `bytes` untouched and valid frames avoid a second
+/// full-buffer record walk.
+pub(super) fn shift_sequence_with_scratch(
+    bytes: &mut [u8],
+    delta: u8,
+    scratch: &mut Vec<usize>,
+) -> Result<()> {
     let delta = delta & 7;
     if delta == 0 {
         return Ok(());
@@ -101,6 +106,11 @@ pub(super) fn shift_sequence(bytes: &mut [u8], delta: u8) -> Result<()> {
     }
     let old_seq = ((word(bytes, 0) >> 28) & 7) as u8;
     let expected_records = (word(bytes, 4) & 0x00ff_ffff) as usize;
+    scratch.clear();
+    let reserve = expected_records.min(65_536);
+    if scratch.capacity() < reserve {
+        scratch.reserve(reserve - scratch.len());
+    }
     let mut offset = 8;
     let mut records = 0usize;
     while offset < len {
@@ -126,6 +136,7 @@ pub(super) fn shift_sequence(bytes: &mut [u8], delta: u8) -> Result<()> {
         {
             bail!("invalid PyroWave block record");
         }
+        scratch.push(offset + 3);
         records += 1;
         offset += size;
     }
@@ -134,18 +145,20 @@ pub(super) fn shift_sequence(bytes: &mut [u8], delta: u8) -> Result<()> {
     }
     let new_seq = (old_seq + delta) & 7;
     bytes[3] = patch_byte(bytes[3], new_seq);
-    let mut offset = 8;
-    while offset < len {
-        let header = word(bytes, offset);
-        if header == PADDING {
-            offset += 8 + (word(bytes, offset + 4) as usize) * 4;
-            continue;
-        }
-        let size = (((header >> 16) & 0xfff) as usize) * 4;
-        bytes[offset + 3] = patch_byte(bytes[offset + 3], new_seq);
-        offset += size;
+    for &byte_offset in scratch.iter() {
+        bytes[byte_offset] = patch_byte(bytes[byte_offset], new_seq);
     }
     Ok(())
+}
+
+/// Shifts the 3-bit sequence counter in the header and every non-padding record
+/// of `bytes` by `+delta` modulo 8 in place, skipping `0xFFFF_FFFF` padding.
+/// Validates the bitstream before mutating any byte so errors leave `bytes`
+/// untouched.
+#[cfg(test)]
+pub(super) fn shift_sequence(bytes: &mut [u8], delta: u8) -> Result<()> {
+    let mut scratch = Vec::new();
+    shift_sequence_with_scratch(bytes, delta, &mut scratch)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,6 +292,8 @@ pub(super) struct RepeatCacheCore<K = RepeatKey> {
     /// Reusable payload buffer preserved across `clear()` and `store()` so
     /// repeat-frame caching avoids allocating a fresh `Vec<u8>` every frame.
     spare_bytes: Vec<u8>,
+    /// Reusable record-offset scratch buffer for [`shift_sequence_with_scratch`].
+    shift_scratch: Vec<usize>,
     seq_offset: u8,
 }
 
@@ -287,6 +302,7 @@ impl<K> Default for RepeatCacheCore<K> {
         Self {
             cached: None,
             spare_bytes: Vec::new(),
+            shift_scratch: Vec::new(),
             seq_offset: 0,
         }
     }
@@ -307,6 +323,10 @@ impl<K> RepeatCacheCore<K> {
 
     pub(super) fn seq_offset(&self) -> u8 {
         self.seq_offset
+    }
+
+    pub(super) fn shift_sequence(&mut self, bytes: &mut [u8], delta: u8) -> Result<()> {
+        shift_sequence_with_scratch(bytes, delta, &mut self.shift_scratch)
     }
 
     /// Store the flat wire bytes emitted for a repeat frame whose raw SDK

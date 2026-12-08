@@ -45,6 +45,33 @@ mod runtime;
 pub use runtime::available;
 use runtime::*;
 
+/// Choose PyroWave GPU pipeline depth (`1` or `2`): high-throughput or
+/// high-refresh streams (`>= 180 fps`, `>= 4K100` pixel rate, or `>= 1.5 Gbps`)
+/// overlap D3D12 compute conversion of frame N+1 with Vulkan wavelet encoding of
+/// frame N when the SDK exports `pyrowave_encoder_set_frame_context`, unless
+/// `lowest_latency` requests strictly single-frame depth.
+pub(crate) fn pipeline_depth(
+    config: &Negotiated,
+    lowest_latency: bool,
+    has_frame_contexts: bool,
+) -> usize {
+    if !has_frame_contexts || lowest_latency {
+        return 1;
+    }
+    let pixel_rate = u64::from(config.width)
+        .saturating_mul(u64::from(config.height))
+        .saturating_mul(u64::from(config.fps_millihz()));
+    const PIXEL_RATE_FLOOR: u64 = 3840 * 2160 * 100 * 1000;
+    if config.fps_millihz() >= 180_000
+        || pixel_rate >= PIXEL_RATE_FLOOR
+        || config.bitrate_kbps >= 1_500_000
+    {
+        MAX_DEPTH
+    } else {
+        1
+    }
+}
+
 pub struct Encoder {
     warnings: Arc<dyn WarningSink>,
     api: Arc<Api>,
@@ -155,7 +182,9 @@ impl Encoder {
         quarantined_adapters().check(luid.luid)?;
         let critical_fec_percentage = tuning.pyrowave_fec_percentage().clamp(0, 255) as u32;
         let critical_fec = config.pyrowave_records && critical_fec_percentage > 0;
-        let depth = 1;
+        let lowest_latency =
+            butterpollo_media_policy::stream_preset::selected(tuning).id == "lowest_latency";
+        let depth = pipeline_depth(config, lowest_latency, api.set_frame_context.is_some());
         let compute = if allow_compute {
             match crate::compute::Compute::for_device(&d3d.device).and_then(|compute| {
                 crate::compute::Converter::new_planar(
@@ -213,13 +242,14 @@ impl Encoder {
         // SAFETY: `luid` and `info` are live locals, and `s` owns the device and encoder, which
         // Drop destroys.
         unsafe {
-            // The encode queue runs ahead of the game's work, as the D3D12 copy and
-            // conversion queue does: high priority, never real-time. A driver
-            // that refuses the priority gets the default one.
-            let wanted = p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH;
+            // Prefer global real-time Vulkan compute priority so wavelet encoding
+            // preempts 99% 3D game shaders (matching D3D12 compute GLOBAL_REALTIME),
+            // falling back cleanly to high and then medium when a driver refuses it.
+            let wanted = p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_REALTIME;
             let mut result = p::pyrowave_result_PYROWAVE_ERROR_GENERIC;
             for priority in [
                 wanted,
+                p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
                 p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
             ] {
                 result = (s.api.create_device_by_compat)(
@@ -329,6 +359,10 @@ impl Encoder {
             )?;
         }
         Ok(())
+    }
+    /// Maximum frames in flight this PyroWave encoder pipelines (`1` or `2`).
+    pub fn backlog_limit(&self) -> usize {
+        self.depth
     }
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
         self.matches_capture_device(image)

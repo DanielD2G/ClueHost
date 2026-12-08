@@ -5,6 +5,7 @@ use super::*;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    sync::Mutex,
 };
 use tuning_tests::native_444;
 use windows::Win32::Foundation::HANDLE;
@@ -134,20 +135,41 @@ impl Fence for FakeFence {
         Ok(())
     }
 }
-thread_local! { static DRIVER: RefCell<Driver> = RefCell::default(); }
+// SAFETY: `Driver` is synchronized by a `Mutex` when shared between a test
+// thread and its `nvenc-output` worker thread; raw HDR metadata pointers live
+// inside the owning `Session`'s pending slots until after `nvEncUnlockBitstream`.
+unsafe impl Send for Driver {}
+
+struct FakeHandle {
+    api: ApiVersion,
+    driver: Arc<Mutex<Driver>>,
+}
+
+thread_local! {
+    static DRIVER: RefCell<Arc<Mutex<Driver>>> = RefCell::new(Arc::new(Mutex::new(Driver::default())));
+}
+fn current_driver() -> Arc<Mutex<Driver>> {
+    DRIVER.with(|d| d.borrow().clone())
+}
 fn state<T>(call: impl FnOnce(&mut Driver) -> T) -> T {
-    DRIVER.with(|d| call(&mut d.borrow_mut()))
+    let driver = current_driver();
+    let mut guard = driver.lock().unwrap();
+    call(&mut guard)
+}
+unsafe fn driver_for(raw: *mut c_void) -> Arc<Mutex<Driver>> {
+    // SAFETY: Callers pass a session handle boxed by `open` and not yet freed by `destroy`.
+    unsafe { (*raw.cast::<FakeHandle>()).driver.clone() }
 }
 fn reset() {
-    state(|d| *d = Driver::default());
+    DRIVER.with(|d| *d.borrow_mut() = Arc::new(Mutex::new(Driver::default())));
 }
 fn version(value: u32) -> ApiVersion {
     ApiVersion((value & 0xff) as u8, (value >> 24 & 0xf) as u8)
 }
 unsafe fn handle(raw: *mut c_void) -> ApiVersion {
-    // SAFETY: Callers pass a session handle that `open` boxed from an ApiVersion and `destroy` has
+    // SAFETY: Callers pass a session handle that `open` boxed from a FakeHandle and `destroy` has
     // not freed.
-    unsafe { *raw.cast::<ApiVersion>() }
+    unsafe { (*raw.cast::<FakeHandle>()).api }
 }
 
 use fake_driver::create;

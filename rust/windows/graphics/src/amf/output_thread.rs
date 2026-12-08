@@ -120,9 +120,10 @@ unsafe fn extract_and_release(
             (v.Release.unwrap())(buffer);
             return Err(AMF_RESULT_AMF_INVALID_POINTER);
         }
-        // Reserve 128 bytes of headroom so dynamic HDR metadata splicing or
-        // HEVC header rewriting avoids reallocating on the session thread.
-        let mut bytes = crate::frame_pool::take(size.saturating_add(128));
+        // Reserve 768 bytes of headroom so dynamic HDR metadata splicing (T.35 +
+        // Dolby Vision Profile 8.4 RPU up to ~512 B) or HEVC header rewriting
+        // never reallocates on the session thread.
+        let mut bytes = crate::frame_pool::take(size.saturating_add(768));
         bytes.extend_from_slice(std::slice::from_raw_parts(raw, size));
         (v.Release.unwrap())(buffer);
         Ok(ExtractedOutput {
