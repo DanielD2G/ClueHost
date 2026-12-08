@@ -417,7 +417,7 @@ fn fold_51_to_stereo(src: &[i16], dst: &mut Vec<i16>) {
     dst.clear();
     let frames = src.len() / 6;
     dst.reserve(frames * 2);
-    for frame in src.chunks_exact(6) {
+    for frame in src.as_chunks::<6>().0 {
         let fl = i32::from(frame[0]);
         let fr = i32::from(frame[1]);
         let c = i32::from(frame[2]);
