@@ -110,6 +110,45 @@ impl SendLedger {
         }
     }
 
+    /// [`Self::record_mask`] over a contiguous packet slab of `count` equal-sized (`stride`)
+    /// datagrams, avoiding `&[Vec<u8>]` indirection on the zero-copy GSO fast path.
+    pub fn record_slab_mask(
+        &self,
+        slab: &[u8],
+        stride: usize,
+        count: usize,
+        sent_mask: u64,
+        overhead: usize,
+        at: Instant,
+    ) {
+        if sent_mask == 0 || stride == 0 || !self.live.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(slots) = self.slots.get() else {
+            return;
+        };
+        let encrypted = self.encrypted.load(Ordering::Relaxed);
+        let stamp = (self.micros(at) as u32).wrapping_add(1).max(1);
+        let bytes = (stride + overhead).min(u32::MAX as usize) as u64;
+        let mut mask = sent_mask;
+        while mask != 0 {
+            let index = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if index >= count {
+                break;
+            }
+            let start = index * stride;
+            let Some(packet) = slab.get(start..start + stride) else {
+                break;
+            };
+            let Some(id) = rubylight_protocol::transport_feedback::packet_id(packet, encrypted)
+            else {
+                continue;
+            };
+            slots[usize::from(id)].store(u64::from(stamp) << 32 | bytes, Ordering::Relaxed);
+        }
+    }
+
     /// The send time (µs since started) and wire bytes of packet `id`, read at `now_us`; `None`
     /// when none was recorded or the record is older than [`STALE_US`] (an id from a wrap ago).
     pub fn lookup(&self, id: u16, now_us: u64) -> Option<(u64, u32)> {

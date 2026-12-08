@@ -457,11 +457,11 @@ fn following_the_client_link_lifts_the_wired_ceiling_to_the_slower_link() {
 }
 
 #[test]
-fn pyrowave_defaults_to_following_confirmed_multi_gigabit_wired_links() {
+fn wired_streams_default_to_following_confirmed_multi_gigabit_client_links() {
     const M: u64 = 1_000_000;
     assert!(follow_client_link_default(true));
-    assert!(!follow_client_link_default(false));
-    // PyroWave (default true) unlocks >1 GbE pacing when both wired endpoints confirm >1 GbE.
+    assert!(follow_client_link_default(false));
+    // Both PyroWave and conventional codecs unlock >1 GbE pacing when both wired endpoints confirm >1 GbE.
     assert_eq!(
         rate_bps_following_client(
             0,
@@ -474,7 +474,6 @@ fn pyrowave_defaults_to_following_confirmed_multi_gigabit_wired_links() {
         ),
         2_000 * M
     );
-    // Conventional codecs (default false) stay held to 800 Mbps unless opted in.
     assert_eq!(
         rate_bps_following_client(
             0,
@@ -485,8 +484,45 @@ fn pyrowave_defaults_to_following_confirmed_multi_gigabit_wired_links() {
             2_500 * M,
             follow_client_link_default(false),
         ),
+        2_000 * M
+    );
+    // Unhinted (stock Moonlight) and 1 GbE clients remain safely capped at 800 Mbps.
+    assert_eq!(
+        rate_bps_following_client(
+            0,
+            150_000,
+            10_000 * M,
+            false,
+            180 * M,
+            0,
+            follow_client_link_default(false),
+        ),
         800 * M
     );
+    assert_eq!(
+        rate_bps_following_client(
+            0,
+            150_000,
+            10_000 * M,
+            false,
+            180 * M,
+            1_000 * M,
+            follow_client_link_default(false),
+        ),
+        800 * M
+    );
+}
+
+#[test]
+fn line_rate_bypass_engages_only_at_or_above_90_percent_of_wired_host_link() {
+    const M: u64 = 1_000_000;
+    assert!(is_line_rate(2_375 * M, 2_500 * M, false, 0));
+    assert!(is_line_rate(9_500 * M, 10_000 * M, false, 0));
+    // Never bypass on slower client link, loopback (route_bps=0), Wi-Fi, or manual cap.
+    assert!(!is_line_rate(950 * M, 2_500 * M, false, 0));
+    assert!(!is_line_rate(2_375 * M, 0, false, 0));
+    assert!(!is_line_rate(2_375 * M, 2_500 * M, true, 0));
+    assert!(!is_line_rate(2_375 * M, 2_500 * M, false, 2_400_000));
 }
 
 /// The skip-ab legs of 2026-11-10 (PyroWave 1.4 Gbps, paced at 1.75 Gbps):
@@ -507,8 +543,8 @@ fn the_paced_send_buffer_holds_ten_milliseconds_at_the_pace() {
         let held = paced_send_buffer(bps) as f64 * 8. / bps as f64;
         assert!(held >= SEND_BUFFER_SPAN.as_secs_f64(), "{bps}: {held} s");
     }
-    // A 10 GbE pace stops at the ceiling.
-    assert_eq!(paced_send_buffer(9_500_000_000), SEND_BUFFER_CEILING);
+    // 10 GbE (9.5 Gbps) gets its full 10 ms buffer (12 MiB); extreme rates stop at the 32 MiB ceiling.
+    assert_eq!(paced_send_buffer(9_500_000_000), 12 * MIB);
     assert_eq!(paced_send_buffer(u64::MAX), SEND_BUFFER_CEILING);
     for bps in (0..40).map(|i| i * 250_000_000) {
         assert_eq!(paced_send_buffer(bps) % MIB, 0, "{bps}");

@@ -52,11 +52,12 @@ pub fn rate_bps_for_client(
     )
 }
 
-/// Default for `pacing_follow_client_link`: PyroWave follows confirmed >1 GbE
-/// wired client links up to 95% of the slower link by default, while
-/// conventional codecs stay at 800 Mbps unless explicitly opted in.
-pub fn follow_client_link_default(pyrowave: bool) -> bool {
-    pyrowave
+/// Default for `pacing_follow_client_link`: both PyroWave and conventional codecs
+/// follow confirmed >1 GbE wired client links by default (4/5 for conventional,
+/// 95% for PyroWave), while stock Moonlight (no client link hint), 1 GbE links,
+/// and Wi-Fi retain their conservative 800 Mbps / Wi-Fi ceilings.
+pub fn follow_client_link_default(_pyrowave: bool) -> bool {
+    true
 }
 
 /// [`rate_bps_for_client`], and with `follow_client_link`
@@ -609,9 +610,9 @@ pub fn two_frames(bitrate_kbps: u32, period: Duration) -> u64 {
 /// The send buffer every video socket starts with (Vibepollo's 1 MiB), and
 /// the least [`paced_send_buffer`] gives.
 pub const SEND_BUFFER_FLOOR: usize = 1 << 20;
-/// The most [`paced_send_buffer`] gives: a stalled adapter holds at most this
-/// much stale video in the socket.
-pub const SEND_BUFFER_CEILING: usize = 8 << 20;
+/// The most [`paced_send_buffer`] gives: 32 MiB covers 8–10 Gbps with full
+/// 10 ms+ kernel burst headroom while still bounding stale queued data.
+pub const SEND_BUFFER_CEILING: usize = 32 << 20;
 /// Wire time at the pace that the paced sender's socket buffer holds.
 pub const SEND_BUFFER_SPAN: Duration = Duration::from_millis(10);
 
@@ -666,6 +667,15 @@ pub fn enobufs_frame_wait(frame: u32) -> Duration {
     } else {
         SEND_FRAME_WAIT
     }
+}
+
+/// Whether the software pacer can defer to the host NIC's hardware TX line-rate
+/// clock without introducing 500 µs Windows timer overshoot jitter: only on a
+/// confirmed wired route with no manual cap when the active pace is already at
+/// least 90% of the host NIC's physical link speed (never on loopback, Wi-Fi, or
+/// when a slower client link or congestion latch caps below host line rate).
+pub fn is_line_rate(bps: u64, route_bps: u64, wireless: bool, configured_kbps: i64) -> bool {
+    !wireless && configured_kbps <= 0 && route_bps > 0 && bps >= route_bps.saturating_mul(9) / 10
 }
 
 pub struct Pacer {

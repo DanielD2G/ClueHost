@@ -155,15 +155,32 @@ fn the_plan_splits_past_255_shards_and_four_blocks() {
         percentage: 20,
         minimum: 2,
     };
+    // Up to TARGET_BLOCK_DATA_SHARDS (512) stays in one block (>255 shards proves GF(2^16)).
     assert_eq!(
-        plan(600, fec).unwrap(),
+        plan(400, fec).unwrap(),
         [Gf16Block {
-            data: 600,
-            parity: 120
+            data: 400,
+            parity: 80
         }]
     );
+    // Past TARGET_BLOCK_DATA_SHARDS, frames pipeline into balanced ~512-shard blocks for
+    // low-latency early-block send and L2 cache locality (600 -> 2 x 300, both > 255).
+    assert_eq!(
+        plan(600, fec).unwrap(),
+        [
+            Gf16Block {
+                data: 300,
+                parity: 60
+            },
+            Gf16Block {
+                data: 300,
+                parity: 60
+            },
+        ]
+    );
+    // Huge frames past TARGET_BLOCK_DATA_SHARDS * MAX_BLOCKS scale up to MAX_BLOCK_DATA_SHARDS.
     let five = plan(4 * MAX_BLOCK_DATA_SHARDS + 1, fec).unwrap();
-    assert_eq!(five.len(), 5);
+    assert_eq!(five.len(), MAX_BLOCKS);
     assert_eq!(
         five.iter().map(|b| b.data).sum::<usize>(),
         4 * MAX_BLOCK_DATA_SHARDS + 1
@@ -214,18 +231,18 @@ fn the_plan_splits_past_255_shards_and_four_blocks() {
 fn a_block_of_more_than_255_shards_recovers_its_lost_data() {
     for key in [None, Some([9; 16])] {
         let mut p = packetizer(1392, key);
-        // 600 data shards of 1368 bytes, one block, 120 parity.
-        let payload = picture(600 * 1368 - 8);
+        // 400 data shards of 1368 bytes, one block (>255 shards), 80 parity.
+        let payload = picture(400 * 1368 - 8);
         let packets = plain(
             p.encode_scheme(FecScheme::Gf16, &payload, true, false, 9000, 500)
                 .unwrap(),
             key,
         );
-        assert_eq!(packets.len(), 720);
+        assert_eq!(packets.len(), 480);
         assert_eq!(p.frame, 42);
-        assert_eq!(p.sequence, 0xFF_FFF0u32.wrapping_add(720));
+        assert_eq!(p.sequence, 0xFF_FFF0u32.wrapping_add(480));
         if key.is_some() {
-            assert_eq!(p.iv_counter, 7 + 720);
+            assert_eq!(p.iv_counter, 7 + 480);
         }
         for (i, packet) in packets.iter().enumerate() {
             let (header, body) = rubylight_protocol::fec_gf16::parse_packet(packet).unwrap();
@@ -233,8 +250,8 @@ fn a_block_of_more_than_255_shards_recovers_its_lost_data() {
                 header,
                 BlockHeader {
                     shard_index: i as u16,
-                    data_shards: 600,
-                    parity_shards: 120,
+                    data_shards: 400,
+                    parity_shards: 80,
                     block_index: 0,
                     block_count: 1,
                 }
@@ -250,8 +267,8 @@ fn a_block_of_more_than_255_shards_recovers_its_lost_data() {
             let flags = packet[24];
             match i {
                 0 => assert_eq!(flags, 5),
-                599 => assert_eq!(flags, 3),
-                600.. => assert_eq!(flags, 0),
+                399 => assert_eq!(flags, 3),
+                400.. => assert_eq!(flags, 0),
                 _ => assert_eq!(flags, 1),
             }
         }
@@ -261,8 +278,8 @@ fn a_block_of_more_than_255_shards_recovers_its_lost_data() {
             &[1, 5, 0, 2, 0x58, 5, 0, 0]
         );
         assert_eq!(reassemble(&packets, &|_| false).unwrap(), payload);
-        // 120 lost, 100 of them data: exactly the parity.
-        let lost = |n: usize| (n < 600 && n % 6 == 1) || (600..620).contains(&n);
+        // 80 lost, 67 of them data: exactly the parity.
+        let lost = |n: usize| (n < 400 && n % 6 == 1) || (400..413).contains(&n);
         assert_eq!(reassemble(&packets, &lost).unwrap(), payload);
         // One more and the block is gone.
         let too_many = |n: usize| lost(n) || n == 2;
@@ -291,8 +308,12 @@ fn a_frame_past_four_blocks_round_trips() {
         })
         .filter(|header| header.shard_index == 0)
         .collect();
-    assert_eq!(blocks.len(), 5);
-    assert!(blocks.iter().all(|b| b.block_count == 5));
+    assert_eq!(blocks.len(), MAX_BLOCKS);
+    assert!(
+        blocks
+            .iter()
+            .all(|b| usize::from(b.block_count) == MAX_BLOCKS)
+    );
     assert_eq!(
         blocks
             .iter()
@@ -430,7 +451,10 @@ fn an_8_gbps_frame_fits_gf16_and_not_moonlight_framing() {
         )
         .unwrap();
         assert!(blocks.len() <= MAX_BLOCKS, "{packet_size}");
-        assert_eq!(blocks.len() > 1, packet_size == 1392);
+        assert!(
+            blocks.len() > 1,
+            "8 Gbps frames pipeline across multiple GF(2^16) blocks ({packet_size})"
+        );
         assert!(blocks.iter().all(|b| b.data + b.parity > 255));
     }
     // The pyrowave module's limit follows the scheme.

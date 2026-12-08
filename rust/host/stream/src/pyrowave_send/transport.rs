@@ -81,47 +81,64 @@ pub(super) fn run(
             .stats
             .video_frame
             .store(u64::from(frame.wire_frame) + 1, Ordering::Release);
+        let line_rate = network_pacing::is_line_rate(
+            bps,
+            route.bps,
+            network_pacing::route_is_wireless(
+                route.wireless,
+                current.client_wireless_sets_route_pacing(),
+            ),
+            pacing_config.manual_pacing_kbps,
+        );
         let mut handed = std::mem::take(&mut frame.blocks).into_iter();
         let mut stalled = false;
         while let Some(block) = handed
             .next()
             .or_else(|| frame.streamed.then(|| next_block(shared)).flatten())
         {
-            let mut remaining = &block.packets[..block.count];
-            while !remaining.is_empty() {
+            let stride = block.slab.stride();
+            let total_in_block = block.slab.len();
+            let mut offset = 0;
+            let limit = batch_limit(bps, stride, ipv6);
+            while offset < total_in_block {
                 if shared.stop.load(Ordering::Acquire)
                     || current.stopping()
                     || host.stop.load(Ordering::Acquire)
                 {
                     return Ok(());
                 }
-                if pacer.due() > Instant::now() {
+                let mut send_at = Instant::now();
+                if !line_rate && pacer.due() > send_at {
                     timer.until_paced_or_signal(pacer.due(), &shared.stop_signal)?;
+                    if shared.stop.load(Ordering::Acquire)
+                        || current.stopping()
+                        || host.stop.load(Ordering::Acquire)
+                    {
+                        return Ok(());
+                    }
+                    send_at = Instant::now();
                 }
-                if shared.stop.load(Ordering::Acquire)
-                    || current.stopping()
-                    || host.stop.load(Ordering::Acquire)
-                {
-                    return Ok(());
-                }
-                let count = Batch::count(remaining, batch_limit(bps, remaining[0].len(), ipv6));
+                let count = Batch::slab_count(total_in_block - offset, stride, limit);
+                let chunk = block.slab.range_bytes(offset, count);
                 let batch_before = batch.drops();
-                let send_at = Instant::now();
-                let bytes = batch.send(&socket, &remaining[..count], frame.peer)?;
+                let bytes = batch.send_slab(&socket, chunk, stride, count, frame.peer)?;
                 let left = batch.sent_packets();
                 let sent_mask = batch.last_sent_mask();
                 if sent_mask != 0 {
-                    current.transport_sent.record_mask(
-                        &remaining[..count],
+                    current.transport_sent.record_slab_mask(
+                        chunk,
+                        stride,
+                        count,
                         sent_mask,
                         network_pacing::overhead(ipv6),
                         send_at,
                     );
                 }
-                first_sent.get_or_insert_with(Instant::now);
+                let finished = Instant::now();
+                first_sent.get_or_insert(finished);
                 sent += bytes;
                 sent_packets += left;
-                pacer.sent(Instant::now(), bytes, left, ipv6, bps);
+                pacer.sent(finished, bytes, left, ipv6, bps);
                 current
                     .stats
                     .packets
@@ -130,7 +147,7 @@ pub(super) fn run(
                     .stats
                     .bytes
                     .fetch_add(bytes as u64, Ordering::Relaxed);
-                remaining = &remaining[count..];
+                offset += count;
                 // Stop sending the rest of this picture if the route is down or
                 // the socket stayed full for this whole frame's wait.
                 let batch_drops = batch.drops_since(batch_before);
@@ -141,7 +158,7 @@ pub(super) fn run(
                     break;
                 }
             }
-            shared.pool.give(block.packets);
+            shared.pool.give(block.slab);
             if stalled {
                 break;
             }
@@ -243,11 +260,11 @@ pub(super) fn next_block(shared: &Slot) -> Option<SentBlock> {
 /// leaves block by block, and they never return to the pool.
 pub(super) fn discard_rest(shared: &Slot, handed: impl Iterator<Item = SentBlock>, streamed: bool) {
     for block in handed {
-        shared.pool.give(block.packets);
+        shared.pool.give(block.slab);
     }
     if streamed {
         while let Some(block) = next_block(shared) {
-            shared.pool.give(block.packets);
+            shared.pool.give(block.slab);
         }
     }
 }
@@ -255,7 +272,7 @@ pub(super) fn discard_rest(shared: &Slot, handed: impl Iterator<Item = SentBlock
 /// The video socket's send buffer, sized to the pace
 /// ([`network_pacing::paced_send_buffer`]). Set again only when the size
 /// changes, which the whole-MiB steps keep rare.
-struct SendBuffer {
+pub(crate) struct SendBuffer {
     /// The size last asked for; the socket starts at the floor.
     size: usize,
     /// The first resize is logged at info, a refused size once at warn.
@@ -283,7 +300,7 @@ impl SendBuffer {
         (size != self.size).then_some(size)
     }
 
-    fn fit(&mut self, socket: &std::net::UdpSocket, bps: u64) {
+    pub(crate) fn fit(&mut self, socket: &std::net::UdpSocket, bps: u64) {
         let Some(size) = self.wanted(bps) else {
             return;
         };

@@ -299,3 +299,178 @@ fn audio_passthrough_into_helpers_reuse_buffers() {
         "chunks_into keeps surplus chunk Vecs pooled for subsequent larger frames"
     );
 }
+
+#[test]
+fn cauchy_simd_parallel_and_slab_match_scalar_even_with_dirty_parity_buffers() {
+    for (data, parity, len) in [
+        (1, 1, 7),
+        (5, 3, 63),
+        (17, 9, 137),
+        (192, 39, 1408), // triggers parallel parity-row striping
+        (200, 41, 1440), // triggers parallel striping + 8-row/4-row + remainder
+    ] {
+        let mut expected: Vec<Vec<u8>> = (0..data)
+            .map(|c| {
+                (0..len)
+                    .map(|b| ((c * 37 + b * 13 + (b >> 3)) & 0xFF) as u8)
+                    .collect()
+            })
+            .collect();
+        for _ in 0..parity {
+            expected.push(vec![0u8; len]);
+        }
+        // Scalar reference.
+        for r in 0..parity {
+            let (src_rows, dst_rows) = expected.split_at_mut(data);
+            let dst = &mut dst_rows[r];
+            for (c, src) in src_rows.iter().enumerate() {
+                let coeff = INVERSES[(parity + c) ^ r];
+                for (out, &v) in dst.iter_mut().zip(src.iter()) {
+                    *out ^= gf_mul(coeff, v);
+                }
+            }
+        }
+        // Dirty destination parity buffers (0xEE) verify direct column-0 store leaves no stale bytes.
+        for gfni in [false, true] {
+            let mut got = expected[..data].to_vec();
+            for _ in 0..parity {
+                got.push(vec![0xEE; len]);
+            }
+            cauchy_encode_with::<0>(&mut got, data, parity, gfni).unwrap();
+            assert_eq!(
+                got, expected,
+                "gfni={gfni} data={data} parity={parity} len={len}"
+            );
+        }
+        // Contiguous slab parity with dirty 0xDD parity rows.
+        let mut slab = vec![0xDDu8; (data + parity) * len];
+        for c in 0..data {
+            slab[c * len..(c + 1) * len].copy_from_slice(&expected[c]);
+        }
+        cauchy_encode_slab::<0>(&mut slab, len, data, parity).unwrap();
+        for i in 0..data + parity {
+            assert_eq!(
+                &slab[i * len..(i + 1) * len],
+                expected[i].as_slice(),
+                "slab shard {i} data={data} parity={parity} len={len}"
+            );
+        }
+    }
+}
+
+#[test]
+fn packet_slab_matches_packet_block_byte_for_byte_for_gf8_and_gf16_with_parallel_aead() {
+    let payload: Vec<u8> = (0..220_000)
+        .map(|i| ((i * 53 + (i >> 5)) & 0xFF) as u8)
+        .collect();
+    let pool = SlabPool::default();
+    let chacha = [0x77u8; 32];
+    for (key, chacha_key) in [
+        (None, None),
+        (Some([0x11u8; 16]), None),
+        (Some([0x11u8; 16]), Some(chacha)),
+    ] {
+        let opts = FrameOptions {
+            extra_flags: 0x01,
+            chacha_key,
+            capture_start_us: Some(987_654_321),
+        };
+        // GF(2^8) PyroWave path (>= 192 shards -> triggers parallel Cauchy + parallel AEAD).
+        let fec8 = PyrowaveFec {
+            records: false,
+            critical_percentage: 20,
+            detail_percentage: 0,
+            wire_budget: usize::MAX,
+            ipv6: false,
+        };
+        let mut ref_p = VideoPacketizer {
+            sequence: 100,
+            iv_counter: 50,
+            frame: 7,
+            packet_size: 1392,
+            fec_percent: 20,
+            min_fec: 2,
+            key,
+        };
+        let mut slab_p = ref_p.clone();
+        let (_, _, ref_iter) = ref_p
+            .pyrowave_blocks_pooled_with_options(payload.as_slice(), 9000, 300, fec8, None, opts)
+            .unwrap();
+        let ref_packets: Vec<Vec<u8>> = ref_iter
+            .flat_map(|b| {
+                let (mut v, n) = b.unwrap();
+                v.truncate(n);
+                v
+            })
+            .collect();
+        let (_, _, slab_iter) = slab_p
+            .pyrowave_blocks_slab_pooled_with_options(
+                payload.as_slice(),
+                9000,
+                300,
+                PyrowaveFec {
+                    records: false,
+                    critical_percentage: 20,
+                    detail_percentage: 0,
+                    wire_budget: usize::MAX,
+                    ipv6: false,
+                },
+                Some(&pool),
+                opts,
+            )
+            .unwrap();
+        let mut slab_packets = Vec::new();
+        for item in slab_iter {
+            let slab = item.unwrap();
+            slab_packets.extend(slab.to_vec_packets());
+            pool.give(slab);
+        }
+        assert_eq!(
+            slab_packets,
+            ref_packets,
+            "GF8 slab mismatch key={:?}",
+            key.is_some()
+        );
+        assert_eq!(
+            (slab_p.sequence, slab_p.iv_counter, slab_p.frame),
+            (ref_p.sequence, ref_p.iv_counter, ref_p.frame)
+        );
+
+        // GF(2^16) path with >150 shards -> triggers parallel AEAD on GF16 too.
+        let fec16 = crate::fec_gf16::Gf16Fec {
+            percentage: 20,
+            minimum: 2,
+        };
+        let ref16 = ref_p
+            .encode_gf16_with_options(payload.as_slice(), true, false, 9000, 300, fec16, opts)
+            .unwrap();
+        let (_, slab16_iter) = slab_p
+            .gf16_blocks_slab_pooled_with_options(
+                payload.as_slice(),
+                true,
+                false,
+                9000,
+                300,
+                fec16,
+                Some(&pool),
+                opts,
+            )
+            .unwrap();
+        let mut slab16_packets = Vec::new();
+        for item in slab16_iter {
+            let slab = item.unwrap();
+            slab16_packets.extend(slab.to_vec_packets());
+            pool.give(slab);
+        }
+        assert_eq!(
+            slab16_packets,
+            ref16,
+            "GF16 slab mismatch key={:?}",
+            key.is_some()
+        );
+        assert_eq!(
+            (slab_p.sequence, slab_p.iv_counter, slab_p.frame),
+            (ref_p.sequence, ref_p.iv_counter, ref_p.frame)
+        );
+    }
+}

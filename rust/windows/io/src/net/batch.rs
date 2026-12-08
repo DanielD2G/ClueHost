@@ -193,6 +193,188 @@ impl Batch {
         }
         count.max(1)
     }
+    /// How many leading equal-sized (`stride`) datagrams in a contiguous slab one
+    /// segmented UDP GSO send carries: at most 64 packets and `limit.min(65507)` bytes.
+    pub fn slab_count(remaining_packets: usize, stride: usize, limit: usize) -> usize {
+        if remaining_packets == 0 {
+            return 0;
+        }
+        if stride == 0 {
+            return 1;
+        }
+        let limit = limit.min(65507);
+        (limit / stride).clamp(1, 64).min(remaining_packets)
+    }
+
+    /// Zero-copy single-`WSABUF` GSO send of `count` contiguous `stride`-byte datagrams
+    /// (`slab.len() == count * stride`). Passing one contiguous `WSABUF` to `WSASendMsg`
+    /// avoids up to 64 scattered user-buffer probes and MDL entries inside Windows `afd.sys`.
+    pub fn send_slab(
+        &mut self,
+        socket: &ReplySocket,
+        slab: &[u8],
+        stride: usize,
+        count: usize,
+        peer: SocketAddr,
+    ) -> Result<usize> {
+        self.last_sent = 0;
+        self.last_sent_mask = 0;
+        if count == 0 || stride == 0 {
+            return Ok(0);
+        }
+        debug_assert_eq!(slab.len(), count * stride);
+        let mut source = socket.source(peer);
+        let mut backoff_timer = self.backoff_timer.take();
+        let mut budget = WaitBudget::for_frame_with_enobufs(
+            self.frame.map(|frame| frame.until),
+            self.frame.and_then(|frame| frame.deadline),
+            self.frame.and_then(|frame| frame.enobufs_until),
+            self.frame.and_then(|frame| frame.enobufs_deadline),
+            Some(&mut backoff_timer),
+        );
+        let dropped = self.dropped;
+        let result =
+            self.send_slab_within(socket, slab, stride, count, peer, &mut source, &mut budget);
+        let budget_deadline = budget.deadline;
+        let budget_enobufs_deadline = budget.enobufs_deadline;
+        drop(budget);
+        self.backoff_timer = backoff_timer;
+        if let Some(frame) = self.frame.as_mut() {
+            frame.deadline = budget_deadline.filter(|_| self.dropped > dropped);
+            frame.enobufs_deadline = budget_enobufs_deadline.filter(|_| self.dropped > dropped);
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_slab_within(
+        &mut self,
+        socket: &ReplySocket,
+        slab: &[u8],
+        stride: usize,
+        count: usize,
+        peer: SocketAddr,
+        source: &mut Option<IpAddr>,
+        budget: &mut WaitBudget<'_>,
+    ) -> Result<usize> {
+        if self.offload && count > 1 && count <= 64 && slab.len() <= 65507 {
+            let result;
+            (result, *source) = socket.send_pinned(peer, *source, |source| {
+                self.send_segmented_contiguous(socket, slab, stride, peer, source, budget)
+            })?;
+            match result {
+                Ok(sent) => {
+                    self.last_sent = count;
+                    self.last_sent_mask = if count >= 64 {
+                        u64::MAX
+                    } else {
+                        (1u64 << count) - 1
+                    };
+                    return Ok(sent);
+                }
+                Err(error) => match classify_segmented_error(error) {
+                    SegmentedFailure::DisableOffload => {
+                        self.offload = false;
+                        tracing::warn!(
+                            code = error.0,
+                            "UDP segmentation unavailable or this batch could not be segmented; using individual datagrams with more CPU overhead. Update the network driver or lower bitrate if sending stalls"
+                        );
+                    }
+                    SegmentedFailure::FallbackDatagrams => {}
+                    SegmentedFailure::DropBatch => {
+                        self.dropped(count, error);
+                        return Ok(0);
+                    }
+                    SegmentedFailure::Fatal => {
+                        return Err(std::io::Error::from_raw_os_error(error.0).into());
+                    }
+                },
+            }
+        }
+        let mut sent = 0;
+        for index in 0..count {
+            let packet = &slab[index * stride..(index + 1) * stride];
+            let result;
+            (result, *source) = socket.send_pinned(peer, *source, |source| {
+                self.system_calls += 1;
+                send_one(socket, packet, peer, source, budget, self.waits.as_mut())
+            })?;
+            match result {
+                Ok(()) => {
+                    sent += stride;
+                    self.last_sent += 1;
+                    if index < 64 {
+                        self.last_sent_mask |= 1u64 << index;
+                    }
+                }
+                Err(error) if error == WSAEMSGSIZE => {
+                    self.too_large(1, error);
+                }
+                Err(error) if transient(error) => {
+                    self.dropped(count - index, error);
+                    break;
+                }
+                Err(error) => return Err(std::io::Error::from_raw_os_error(error.0).into()),
+            }
+        }
+        Ok(sent)
+    }
+
+    /// One single-`WSABUF` `WSASendMsg` with UDP segmentation over contiguous `slab` bytes.
+    fn send_segmented_contiguous(
+        &mut self,
+        socket: &UdpSocket,
+        slab: &[u8],
+        stride: usize,
+        peer: SocketAddr,
+        source: Option<IpAddr>,
+        budget: &mut WaitBudget<'_>,
+    ) -> Result<std::result::Result<usize, WSA_ERROR>> {
+        let size = u32::try_from(stride)?;
+        if self
+            .segmented
+            .as_ref()
+            .is_none_or(|s| s.peer != peer || s.size != size || s.source != source)
+        {
+            let mut control = Ancillary::default();
+            control.push(IPPROTO_UDP, UDP_SEND_MSG_SIZE, size);
+            if let Some(source) = source {
+                control.source(source);
+            }
+            self.segmented = Some(Segmented {
+                peer,
+                size,
+                source,
+                control,
+                address: socket2::SockAddr::from(peer),
+            });
+        }
+        let expected = slab.len();
+        let buffer = [WSABUF {
+            len: u32::try_from(expected)?,
+            buf: windows::core::PSTR(slab.as_ptr().cast_mut()),
+        }];
+        let segmented = self.segmented.as_ref().unwrap();
+        let system_calls = &mut self.system_calls;
+        let result = send_with_retry(
+            || {
+                *system_calls += 1;
+                send_message(socket, &buffer, &segmented.address, &segmented.control)
+            },
+            |error| {
+                segmented_retries_in_place(error)
+                    && buffer_available(socket, error, budget, self.waits.as_mut())
+            },
+        );
+        Ok(match result {
+            Ok(sent) => {
+                anyhow::ensure!(sent == expected, "Winsock returned an incomplete UDP batch");
+                Ok(sent)
+            }
+            Err(error) => Err(error),
+        })
+    }
+
     /// Snapshot cumulative drop counters so callers can separate socket congestion from
     /// route unavailability or MTU refusals.
     pub fn drops(&self) -> BatchDrops {

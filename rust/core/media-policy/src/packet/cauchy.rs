@@ -1,6 +1,13 @@
-//! Cauchy Reed-Solomon GF(2^8) parity encoding with AVX2, GFNI, and SSSE3 kernels.
+//! Cauchy Reed-Solomon GF(2^8) parity encoding with AVX-512+GFNI, AVX2+GFNI, AVX2, and SSSE3 kernels.
+//!
+//! All SIMD kernels overwrite destination parity rows directly on source column 0 (eliminating a
+//! separate zero-fill pass) and operate on raw pointer tables so both scattered `PacketBlock`s and
+//! contiguous [`super::PacketSlab`]s share the same vectorized inner loops. Large blocks stripe
+//! disjoint parity-row groups across the persistent packet worker pool.
 
 use anyhow::{Result, bail};
+
+use super::parallel;
 
 pub(super) const fn gf_mul(mut a: u8, mut b: u8) -> u8 {
     let mut p = 0;
@@ -100,6 +107,19 @@ pub fn gfni_active() -> bool {
     #[cfg(not(target_arch = "x86_64"))]
     false
 }
+/// FEC parity is computed with 512-bit AVX-512 + GFNI (`vgf2p8affineqb` on `zmm`).
+pub fn avx512_gfni_active() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        gfni_active()
+            && std::is_x86_feature_detected!("avx512f")
+            && std::is_x86_feature_detected!("avx512bw")
+            && std::is_x86_feature_detected!("avx512vl")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 pub(super) fn axpy(out: &mut [u8], input: &[u8], coefficient: u8) {
     #[cfg(target_arch = "x86_64")]
     if std::is_x86_feature_detected!("avx2") {
@@ -153,34 +173,27 @@ unsafe fn axpy_avx2(out: &mut [u8], input: &[u8], table: &[u8; 32]) {
     }
 }
 
-/// Accumulate `ROWS` parity rows from every source shard at once.
+/// Accumulate `ROWS` parity rows from every source shard at once using AVX2 nibble lookups.
 ///
-/// Reuses each input load and nibble split across the rows. A row is only
-/// 1–2 KiB for Moonlight, so the active parity set stays in L1 instead of
-/// rereading the whole input block for every row.
+/// Column 0 stores directly into destination rows without requiring a prior zero-fill pass.
 ///
 /// # Safety
-/// The CPU supports AVX2; `destination` holds `ROWS` disjoint buffers, and
-/// every source and destination buffer has the same length, at least `OFFSET`.
+/// The CPU supports AVX2; `src` points to `data >= 1` readable buffers of `size` bytes, and
+/// `dst` points to `ROWS` disjoint writable buffers of `size` bytes.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn parity_avx2<const ROWS: usize, const OFFSET: usize>(
-    source: &[Vec<u8>],
-    destination: &mut [Vec<u8>],
+unsafe fn parity_avx2_ptrs<const ROWS: usize>(
+    src: &[*const u8],
+    dst: &[*mut u8; ROWS],
+    size: usize,
     first: usize,
     parity: usize,
 ) {
     use std::arch::x86_64::*;
-    // SAFETY: every pointer offset stays below the common shard length the
-    // caller guarantees, and each destination row is written through its own
-    // pointer only.
+    // SAFETY: caller guarantees every pointer covers `size` valid bytes and `dst` rows are disjoint.
     unsafe {
-        let size = source[0].len() - OFFSET;
-        let pointers: [*mut u8; ROWS] =
-            std::array::from_fn(|i| destination[i].as_mut_ptr().add(OFFSET));
         let mask = _mm256_set1_epi8(15);
-        for (column, input) in source.iter().enumerate() {
-            let input = &input[OFFSET..];
+        for (column, &input_ptr) in src.iter().enumerate() {
             let coefficients: [u8; ROWS] =
                 std::array::from_fn(|row| INVERSES[(parity + column) ^ (first + row)]);
             let low: [__m256i; ROWS] = std::array::from_fn(|row| {
@@ -194,165 +207,467 @@ unsafe fn parity_avx2<const ROWS: usize, const OFFSET: usize>(
                 ))
             });
             let mut position = 0;
-            while position + 32 <= size {
-                let value = _mm256_loadu_si256(input.as_ptr().add(position).cast());
-                let lo = _mm256_and_si256(value, mask);
-                let hi = _mm256_and_si256(_mm256_srli_epi16::<4>(value), mask);
-                for row in 0..ROWS {
-                    let product = _mm256_xor_si256(
-                        _mm256_shuffle_epi8(low[row], lo),
-                        _mm256_shuffle_epi8(high[row], hi),
-                    );
-                    let output = _mm256_loadu_si256(pointers[row].add(position).cast());
-                    _mm256_storeu_si256(
-                        pointers[row].add(position).cast(),
-                        _mm256_xor_si256(output, product),
-                    );
+            if column == 0 {
+                while position + 32 <= size {
+                    let value = _mm256_loadu_si256(input_ptr.add(position).cast());
+                    let lo = _mm256_and_si256(value, mask);
+                    let hi = _mm256_and_si256(_mm256_srli_epi16::<4>(value), mask);
+                    for row in 0..ROWS {
+                        let product = _mm256_xor_si256(
+                            _mm256_shuffle_epi8(low[row], lo),
+                            _mm256_shuffle_epi8(high[row], hi),
+                        );
+                        _mm256_storeu_si256(dst[row].add(position).cast(), product);
+                    }
+                    position += 32;
                 }
-                position += 32;
-            }
-            // Leftover 16 and 8 bytes, with the 128-bit halves of the tables.
-            if position + 16 <= size {
-                let value = _mm_loadu_si128(input.as_ptr().add(position).cast());
-                let lo = _mm_and_si128(value, _mm256_castsi256_si128(mask));
-                let hi = _mm_and_si128(_mm_srli_epi16::<4>(value), _mm256_castsi256_si128(mask));
-                for row in 0..ROWS {
-                    let product = _mm_xor_si128(
-                        _mm_shuffle_epi8(_mm256_castsi256_si128(low[row]), lo),
-                        _mm_shuffle_epi8(_mm256_castsi256_si128(high[row]), hi),
-                    );
-                    let output = _mm_loadu_si128(pointers[row].add(position).cast());
-                    _mm_storeu_si128(
-                        pointers[row].add(position).cast(),
-                        _mm_xor_si128(output, product),
-                    );
+                if position + 16 <= size {
+                    let value = _mm_loadu_si128(input_ptr.add(position).cast());
+                    let m128 = _mm256_castsi256_si128(mask);
+                    let lo = _mm_and_si128(value, m128);
+                    let hi = _mm_and_si128(_mm_srli_epi16::<4>(value), m128);
+                    for row in 0..ROWS {
+                        let product = _mm_xor_si128(
+                            _mm_shuffle_epi8(_mm256_castsi256_si128(low[row]), lo),
+                            _mm_shuffle_epi8(_mm256_castsi256_si128(high[row]), hi),
+                        );
+                        _mm_storeu_si128(dst[row].add(position).cast(), product);
+                    }
+                    position += 16;
                 }
-                position += 16;
-            }
-            if position + 8 <= size {
-                let value = _mm_loadl_epi64(input.as_ptr().add(position).cast());
-                let lo = _mm_and_si128(value, _mm256_castsi256_si128(mask));
-                let hi = _mm_and_si128(_mm_srli_epi16::<4>(value), _mm256_castsi256_si128(mask));
-                for row in 0..ROWS {
-                    let product = _mm_xor_si128(
-                        _mm_shuffle_epi8(_mm256_castsi256_si128(low[row]), lo),
-                        _mm_shuffle_epi8(_mm256_castsi256_si128(high[row]), hi),
-                    );
-                    let output = _mm_loadl_epi64(pointers[row].add(position).cast());
-                    _mm_storel_epi64(
-                        pointers[row].add(position).cast(),
-                        _mm_xor_si128(output, product),
-                    );
+                if position + 8 <= size {
+                    let value = _mm_loadl_epi64(input_ptr.add(position).cast());
+                    let m128 = _mm256_castsi256_si128(mask);
+                    let lo = _mm_and_si128(value, m128);
+                    let hi = _mm_and_si128(_mm_srli_epi16::<4>(value), m128);
+                    for row in 0..ROWS {
+                        let product = _mm_xor_si128(
+                            _mm_shuffle_epi8(_mm256_castsi256_si128(low[row]), lo),
+                            _mm_shuffle_epi8(_mm256_castsi256_si128(high[row]), hi),
+                        );
+                        _mm_storel_epi64(dst[row].add(position).cast(), product);
+                    }
+                    position += 8;
                 }
-                position += 8;
-            }
-            for (position, value) in input.iter().enumerate().skip(position) {
-                for row in 0..ROWS {
-                    let table = &NIBBLES[coefficients[row] as usize];
-                    *pointers[row].add(position) ^=
-                        table[(value & 15) as usize] ^ table[16 + (value >> 4) as usize];
+                while position < size {
+                    let value = *input_ptr.add(position);
+                    for row in 0..ROWS {
+                        let table = &NIBBLES[coefficients[row] as usize];
+                        *dst[row].add(position) =
+                            table[(value & 15) as usize] ^ table[16 + (value >> 4) as usize];
+                    }
+                    position += 1;
+                }
+            } else {
+                while position + 32 <= size {
+                    let value = _mm256_loadu_si256(input_ptr.add(position).cast());
+                    let lo = _mm256_and_si256(value, mask);
+                    let hi = _mm256_and_si256(_mm256_srli_epi16::<4>(value), mask);
+                    for row in 0..ROWS {
+                        let product = _mm256_xor_si256(
+                            _mm256_shuffle_epi8(low[row], lo),
+                            _mm256_shuffle_epi8(high[row], hi),
+                        );
+                        let output = _mm256_loadu_si256(dst[row].add(position).cast());
+                        _mm256_storeu_si256(
+                            dst[row].add(position).cast(),
+                            _mm256_xor_si256(output, product),
+                        );
+                    }
+                    position += 32;
+                }
+                if position + 16 <= size {
+                    let value = _mm_loadu_si128(input_ptr.add(position).cast());
+                    let m128 = _mm256_castsi256_si128(mask);
+                    let lo = _mm_and_si128(value, m128);
+                    let hi = _mm_and_si128(_mm_srli_epi16::<4>(value), m128);
+                    for row in 0..ROWS {
+                        let product = _mm_xor_si128(
+                            _mm_shuffle_epi8(_mm256_castsi256_si128(low[row]), lo),
+                            _mm_shuffle_epi8(_mm256_castsi256_si128(high[row]), hi),
+                        );
+                        let output = _mm_loadu_si128(dst[row].add(position).cast());
+                        _mm_storeu_si128(
+                            dst[row].add(position).cast(),
+                            _mm_xor_si128(output, product),
+                        );
+                    }
+                    position += 16;
+                }
+                if position + 8 <= size {
+                    let value = _mm_loadl_epi64(input_ptr.add(position).cast());
+                    let m128 = _mm256_castsi256_si128(mask);
+                    let lo = _mm_and_si128(value, m128);
+                    let hi = _mm_and_si128(_mm_srli_epi16::<4>(value), m128);
+                    for row in 0..ROWS {
+                        let product = _mm_xor_si128(
+                            _mm_shuffle_epi8(_mm256_castsi256_si128(low[row]), lo),
+                            _mm_shuffle_epi8(_mm256_castsi256_si128(high[row]), hi),
+                        );
+                        let output = _mm_loadl_epi64(dst[row].add(position).cast());
+                        _mm_storel_epi64(
+                            dst[row].add(position).cast(),
+                            _mm_xor_si128(output, product),
+                        );
+                    }
+                    position += 8;
+                }
+                while position < size {
+                    let value = *input_ptr.add(position);
+                    for row in 0..ROWS {
+                        let table = &NIBBLES[coefficients[row] as usize];
+                        *dst[row].add(position) ^=
+                            table[(value & 15) as usize] ^ table[16 + (value >> 4) as usize];
+                    }
+                    position += 1;
                 }
             }
         }
     }
 }
-/// [`parity_avx2`] with one `gf2p8affineqb` per row in place of two nibble
-/// lookups and their masks: the same bytes.
+
+/// [`parity_avx2_ptrs`] using 256-bit `vgf2p8affineqb` (1 instruction per row; supports 8 rows/pass
+/// in 11 YMM registers without spills, halving input-shard loads).
 ///
 /// # Safety
-/// As for [`parity_avx2`], and the CPU supports GFNI.
+/// As for [`parity_avx2_ptrs`], and the CPU supports AVX2 and GFNI.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,gfni")]
-unsafe fn parity_gfni<const ROWS: usize, const OFFSET: usize>(
-    source: &[Vec<u8>],
-    destination: &mut [Vec<u8>],
+unsafe fn parity_gfni_ptrs<const ROWS: usize>(
+    src: &[*const u8],
+    dst: &[*mut u8; ROWS],
+    size: usize,
     first: usize,
     parity: usize,
 ) {
     use std::arch::x86_64::*;
-    // SAFETY: as in `parity_avx2`.
+    // SAFETY: as in `parity_avx2_ptrs`.
     unsafe {
-        let size = source[0].len() - OFFSET;
-        let pointers: [*mut u8; ROWS] =
-            std::array::from_fn(|i| destination[i].as_mut_ptr().add(OFFSET));
-        for (column, input) in source.iter().enumerate() {
-            let input = &input[OFFSET..];
+        for (column, &input_ptr) in src.iter().enumerate() {
             let coefficients: [u8; ROWS] =
                 std::array::from_fn(|row| INVERSES[(parity + column) ^ (first + row)]);
             let matrices: [__m256i; ROWS] = std::array::from_fn(|row| {
                 _mm256_set1_epi64x(AFFINE[coefficients[row] as usize] as i64)
             });
             let mut position = 0;
-            while position + 32 <= size {
-                let value = _mm256_loadu_si256(input.as_ptr().add(position).cast());
-                for row in 0..ROWS {
-                    let product = _mm256_gf2p8affine_epi64_epi8::<0>(value, matrices[row]);
-                    let output = _mm256_loadu_si256(pointers[row].add(position).cast());
-                    _mm256_storeu_si256(
-                        pointers[row].add(position).cast(),
-                        _mm256_xor_si256(output, product),
-                    );
+            if column == 0 {
+                while position + 32 <= size {
+                    let value = _mm256_loadu_si256(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let product = _mm256_gf2p8affine_epi64_epi8::<0>(value, matrices[row]);
+                        _mm256_storeu_si256(dst[row].add(position).cast(), product);
+                    }
+                    position += 32;
                 }
-                position += 32;
-            }
-            // Leftover 16 and 8 bytes, with the 128-bit half of each matrix.
-            if position + 16 <= size {
-                let value = _mm_loadu_si128(input.as_ptr().add(position).cast());
-                for row in 0..ROWS {
-                    let matrix = _mm256_castsi256_si128(matrices[row]);
-                    let product = _mm_gf2p8affine_epi64_epi8::<0>(value, matrix);
-                    let output = _mm_loadu_si128(pointers[row].add(position).cast());
-                    _mm_storeu_si128(
-                        pointers[row].add(position).cast(),
-                        _mm_xor_si128(output, product),
-                    );
+                if position + 16 <= size {
+                    let value = _mm_loadu_si128(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let matrix = _mm256_castsi256_si128(matrices[row]);
+                        let product = _mm_gf2p8affine_epi64_epi8::<0>(value, matrix);
+                        _mm_storeu_si128(dst[row].add(position).cast(), product);
+                    }
+                    position += 16;
                 }
-                position += 16;
-            }
-            if position + 8 <= size {
-                let value = _mm_loadl_epi64(input.as_ptr().add(position).cast());
-                for row in 0..ROWS {
-                    let matrix = _mm256_castsi256_si128(matrices[row]);
-                    let product = _mm_gf2p8affine_epi64_epi8::<0>(value, matrix);
-                    let output = _mm_loadl_epi64(pointers[row].add(position).cast());
-                    _mm_storel_epi64(
-                        pointers[row].add(position).cast(),
-                        _mm_xor_si128(output, product),
-                    );
+                if position + 8 <= size {
+                    let value = _mm_loadl_epi64(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let matrix = _mm256_castsi256_si128(matrices[row]);
+                        let product = _mm_gf2p8affine_epi64_epi8::<0>(value, matrix);
+                        _mm_storel_epi64(dst[row].add(position).cast(), product);
+                    }
+                    position += 8;
                 }
-                position += 8;
-            }
-            for (position, value) in input.iter().enumerate().skip(position) {
-                for row in 0..ROWS {
-                    let table = &NIBBLES[coefficients[row] as usize];
-                    *pointers[row].add(position) ^=
-                        table[(value & 15) as usize] ^ table[16 + (value >> 4) as usize];
+                while position < size {
+                    let value = *input_ptr.add(position);
+                    for row in 0..ROWS {
+                        let table = &NIBBLES[coefficients[row] as usize];
+                        *dst[row].add(position) =
+                            table[(value & 15) as usize] ^ table[16 + (value >> 4) as usize];
+                    }
+                    position += 1;
+                }
+            } else {
+                while position + 32 <= size {
+                    let value = _mm256_loadu_si256(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let product = _mm256_gf2p8affine_epi64_epi8::<0>(value, matrices[row]);
+                        let output = _mm256_loadu_si256(dst[row].add(position).cast());
+                        _mm256_storeu_si256(
+                            dst[row].add(position).cast(),
+                            _mm256_xor_si256(output, product),
+                        );
+                    }
+                    position += 32;
+                }
+                if position + 16 <= size {
+                    let value = _mm_loadu_si128(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let matrix = _mm256_castsi256_si128(matrices[row]);
+                        let product = _mm_gf2p8affine_epi64_epi8::<0>(value, matrix);
+                        let output = _mm_loadu_si128(dst[row].add(position).cast());
+                        _mm_storeu_si128(
+                            dst[row].add(position).cast(),
+                            _mm_xor_si128(output, product),
+                        );
+                    }
+                    position += 16;
+                }
+                if position + 8 <= size {
+                    let value = _mm_loadl_epi64(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let matrix = _mm256_castsi256_si128(matrices[row]);
+                        let product = _mm_gf2p8affine_epi64_epi8::<0>(value, matrix);
+                        let output = _mm_loadl_epi64(dst[row].add(position).cast());
+                        _mm_storel_epi64(
+                            dst[row].add(position).cast(),
+                            _mm_xor_si128(output, product),
+                        );
+                    }
+                    position += 8;
+                }
+                while position < size {
+                    let value = *input_ptr.add(position);
+                    for row in 0..ROWS {
+                        let table = &NIBBLES[coefficients[row] as usize];
+                        *dst[row].add(position) ^=
+                            table[(value & 15) as usize] ^ table[16 + (value >> 4) as usize];
+                    }
+                    position += 1;
                 }
             }
         }
     }
 }
-/// One group of `ROWS` parity rows, with GFNI or AVX2.
+
+/// 512-bit AVX-512 + GFNI parity kernel: 64 bytes per `vgf2p8affineqb` across `ROWS` (up to 8)
+/// parity rows in 11 of 32 ZMM registers with zero spills and direct column-0 stores.
 ///
 /// # Safety
-/// As for [`parity_avx2`], and with `gfni` the CPU supports GFNI.
+/// As for [`parity_avx2_ptrs`], and the CPU supports `avx512f`, `avx512bw`, `avx512vl`, and `gfni`.
 #[cfg(target_arch = "x86_64")]
-unsafe fn parity_rows<const ROWS: usize, const OFFSET: usize>(
-    gfni: bool,
-    source: &[Vec<u8>],
-    destination: &mut [Vec<u8>],
+#[target_feature(enable = "avx512f,avx512bw,avx512vl,gfni")]
+unsafe fn parity_avx512_gfni_ptrs<const ROWS: usize>(
+    src: &[*const u8],
+    dst: &[*mut u8; ROWS],
+    size: usize,
     first: usize,
     parity: usize,
 ) {
-    // SAFETY: the caller's guarantees.
+    use std::arch::x86_64::*;
+    // SAFETY: as in `parity_avx2_ptrs`.
     unsafe {
-        if gfni {
-            parity_gfni::<ROWS, OFFSET>(source, destination, first, parity);
-        } else {
-            parity_avx2::<ROWS, OFFSET>(source, destination, first, parity);
+        for (column, &input_ptr) in src.iter().enumerate() {
+            let coefficients: [u8; ROWS] =
+                std::array::from_fn(|row| INVERSES[(parity + column) ^ (first + row)]);
+            let matrices: [__m512i; ROWS] = std::array::from_fn(|row| {
+                _mm512_set1_epi64(AFFINE[coefficients[row] as usize] as i64)
+            });
+            let mut position = 0;
+            if column == 0 {
+                while position + 64 <= size {
+                    let value = _mm512_loadu_si512(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let product = _mm512_gf2p8affine_epi64_epi8::<0>(value, matrices[row]);
+                        _mm512_storeu_si512(dst[row].add(position).cast(), product);
+                    }
+                    position += 64;
+                }
+                if position + 32 <= size {
+                    let value = _mm256_loadu_si256(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let m = _mm512_castsi512_si256(matrices[row]);
+                        let product = _mm256_gf2p8affine_epi64_epi8::<0>(value, m);
+                        _mm256_storeu_si256(dst[row].add(position).cast(), product);
+                    }
+                    position += 32;
+                }
+                if position + 16 <= size {
+                    let value = _mm_loadu_si128(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let m = _mm512_castsi512_si128(matrices[row]);
+                        let product = _mm_gf2p8affine_epi64_epi8::<0>(value, m);
+                        _mm_storeu_si128(dst[row].add(position).cast(), product);
+                    }
+                    position += 16;
+                }
+                if position + 8 <= size {
+                    let value = _mm_loadl_epi64(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let m = _mm512_castsi512_si128(matrices[row]);
+                        let product = _mm_gf2p8affine_epi64_epi8::<0>(value, m);
+                        _mm_storel_epi64(dst[row].add(position).cast(), product);
+                    }
+                    position += 8;
+                }
+                while position < size {
+                    let value = *input_ptr.add(position);
+                    for row in 0..ROWS {
+                        let table = &NIBBLES[coefficients[row] as usize];
+                        *dst[row].add(position) =
+                            table[(value & 15) as usize] ^ table[16 + (value >> 4) as usize];
+                    }
+                    position += 1;
+                }
+            } else {
+                while position + 64 <= size {
+                    let value = _mm512_loadu_si512(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let product = _mm512_gf2p8affine_epi64_epi8::<0>(value, matrices[row]);
+                        let output = _mm512_loadu_si512(dst[row].add(position).cast());
+                        _mm512_storeu_si512(
+                            dst[row].add(position).cast(),
+                            _mm512_xor_si512(output, product),
+                        );
+                    }
+                    position += 64;
+                }
+                if position + 32 <= size {
+                    let value = _mm256_loadu_si256(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let m = _mm512_castsi512_si256(matrices[row]);
+                        let product = _mm256_gf2p8affine_epi64_epi8::<0>(value, m);
+                        let output = _mm256_loadu_si256(dst[row].add(position).cast());
+                        _mm256_storeu_si256(
+                            dst[row].add(position).cast(),
+                            _mm256_xor_si256(output, product),
+                        );
+                    }
+                    position += 32;
+                }
+                if position + 16 <= size {
+                    let value = _mm_loadu_si128(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let m = _mm512_castsi512_si128(matrices[row]);
+                        let product = _mm_gf2p8affine_epi64_epi8::<0>(value, m);
+                        let output = _mm_loadu_si128(dst[row].add(position).cast());
+                        _mm_storeu_si128(
+                            dst[row].add(position).cast(),
+                            _mm_xor_si128(output, product),
+                        );
+                    }
+                    position += 16;
+                }
+                if position + 8 <= size {
+                    let value = _mm_loadl_epi64(input_ptr.add(position).cast());
+                    for row in 0..ROWS {
+                        let m = _mm512_castsi512_si128(matrices[row]);
+                        let product = _mm_gf2p8affine_epi64_epi8::<0>(value, m);
+                        let output = _mm_loadl_epi64(dst[row].add(position).cast());
+                        _mm_storel_epi64(
+                            dst[row].add(position).cast(),
+                            _mm_xor_si128(output, product),
+                        );
+                    }
+                    position += 8;
+                }
+                while position < size {
+                    let value = *input_ptr.add(position);
+                    for row in 0..ROWS {
+                        let table = &NIBBLES[coefficients[row] as usize];
+                        *dst[row].add(position) ^=
+                            table[(value & 15) as usize] ^ table[16 + (value >> 4) as usize];
+                    }
+                    position += 1;
+                }
+            }
         }
     }
 }
+
+#[cfg(target_arch = "x86_64")]
+#[derive(Clone, Copy)]
+enum SimdTier {
+    Avx512Gfni,
+    Avx2Gfni,
+    Avx2,
+}
+
+#[cfg(target_arch = "x86_64")]
+unsafe fn parity_rows_dispatch<const ROWS: usize>(
+    tier: SimdTier,
+    src: &[*const u8],
+    dst: &[*mut u8],
+    size: usize,
+    first: usize,
+    parity: usize,
+) {
+    let dst_arr: [*mut u8; ROWS] = std::array::from_fn(|i| dst[i]);
+    // SAFETY: caller validates CPU tier and buffer invariants.
+    unsafe {
+        match tier {
+            SimdTier::Avx512Gfni => {
+                parity_avx512_gfni_ptrs::<ROWS>(src, &dst_arr, size, first, parity)
+            }
+            SimdTier::Avx2Gfni => parity_gfni_ptrs::<ROWS>(src, &dst_arr, size, first, parity),
+            SimdTier::Avx2 => parity_avx2_ptrs::<ROWS>(src, &dst_arr, size, first, parity),
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+unsafe fn encode_simd_range(
+    tier: SimdTier,
+    src: &[*const u8],
+    dst: &[*mut u8],
+    size: usize,
+    first_row: usize,
+    parity: usize,
+) {
+    // SAFETY: caller guarantees CPU features, `size` bounds, and disjoint `dst` pointers.
+    unsafe {
+        match tier {
+            SimdTier::Avx512Gfni | SimdTier::Avx2Gfni => {
+                let mut idx = 0;
+                while idx + 8 <= dst.len() {
+                    parity_rows_dispatch::<8>(
+                        tier,
+                        src,
+                        &dst[idx..idx + 8],
+                        size,
+                        first_row + idx,
+                        parity,
+                    );
+                    idx += 8;
+                }
+                let rem = &dst[idx..];
+                let first = first_row + idx;
+                match rem.len() {
+                    1 => parity_rows_dispatch::<1>(tier, src, rem, size, first, parity),
+                    2 => parity_rows_dispatch::<2>(tier, src, rem, size, first, parity),
+                    3 => parity_rows_dispatch::<3>(tier, src, rem, size, first, parity),
+                    4 => parity_rows_dispatch::<4>(tier, src, rem, size, first, parity),
+                    5 => parity_rows_dispatch::<5>(tier, src, rem, size, first, parity),
+                    6 => parity_rows_dispatch::<6>(tier, src, rem, size, first, parity),
+                    7 => parity_rows_dispatch::<7>(tier, src, rem, size, first, parity),
+                    _ => (),
+                }
+            }
+            SimdTier::Avx2 => {
+                let mut idx = 0;
+                while idx + 4 <= dst.len() {
+                    parity_rows_dispatch::<4>(
+                        tier,
+                        src,
+                        &dst[idx..idx + 4],
+                        size,
+                        first_row + idx,
+                        parity,
+                    );
+                    idx += 4;
+                }
+                let rem = &dst[idx..];
+                let first = first_row + idx;
+                match rem.len() {
+                    1 => parity_rows_dispatch::<1>(tier, src, rem, size, first, parity),
+                    2 => parity_rows_dispatch::<2>(tier, src, rem, size, first, parity),
+                    3 => parity_rows_dispatch::<3>(tier, src, rem, size, first, parity),
+                    _ => (),
+                }
+            }
+        }
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "ssse3")]
 /// `out ^= coefficient * input` in GF(2^8), 16 bytes at a time.
@@ -384,6 +699,101 @@ unsafe fn axpy_ssse3(out: &mut [u8], input: &[u8], table: &[u8; 32]) {
     }
 }
 
+/// Send/Sync wrapper for raw pointer arrays strictly scoped inside [`encode_ptrs`].
+struct PtrTables {
+    src: [*const u8; 255],
+    dst: [*mut u8; 255],
+    data: usize,
+    parity: usize,
+    size: usize,
+}
+// SAFETY: `PtrTables` is only shared across threads inside `parallel::for_each`, where every
+// worker reads immutable `src[..data]` and writes a disjoint sub-slice of `dst[..parity]`.
+unsafe impl Sync for PtrTables {}
+
+fn encode_ptrs(tables: &PtrTables, gfni: bool) {
+    let data = tables.data;
+    let parity = tables.parity;
+    let size = tables.size;
+    if parity == 0 || size == 0 {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        let use_gfni = gfni && std::is_x86_feature_detected!("gfni");
+        let tier = if use_gfni
+            && std::is_x86_feature_detected!("avx512f")
+            && std::is_x86_feature_detected!("avx512bw")
+            && std::is_x86_feature_detected!("avx512vl")
+        {
+            SimdTier::Avx512Gfni
+        } else if use_gfni {
+            SimdTier::Avx2Gfni
+        } else {
+            SimdTier::Avx2
+        };
+        let row_group = match tier {
+            SimdTier::Avx512Gfni | SimdTier::Avx2Gfni => 8,
+            SimdTier::Avx2 => 4,
+        };
+        // Parallelize across parity-row stripes when work exceeds the ~5 µs pool wake cost.
+        let chunks = if data * parity >= 2048 && parity >= row_group * 2 {
+            let max_chunks = (parity / row_group).min(parallel::concurrency());
+            max_chunks.max(1)
+        } else {
+            1
+        };
+        if chunks > 1 {
+            let groups = parity.div_ceil(row_group);
+            let groups_per_chunk = groups.div_ceil(chunks);
+            let actual_chunks = groups.div_ceil(groups_per_chunk);
+            parallel::for_each(actual_chunks, |c| {
+                let start_row = c * groups_per_chunk * row_group;
+                let end_row = (start_row + groups_per_chunk * row_group).min(parity);
+                if start_row < end_row {
+                    // SAFETY: Disjoint parity row range `start_row..end_row`, valid pointers.
+                    unsafe {
+                        encode_simd_range(
+                            tier,
+                            &tables.src[..data],
+                            &tables.dst[start_row..end_row],
+                            size,
+                            start_row,
+                            parity,
+                        );
+                    }
+                }
+            });
+            return;
+        }
+        // SAFETY: Valid pointers and detected AVX2/GFNI/AVX-512 tier.
+        unsafe {
+            encode_simd_range(
+                tier,
+                &tables.src[..data],
+                &tables.dst[..parity],
+                size,
+                0,
+                parity,
+            );
+        }
+        return;
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = gfni;
+    for row in 0..parity {
+        // SAFETY: Each `dst[row]` is disjoint and `src[i]` is readable for `size` bytes.
+        let out = unsafe { std::slice::from_raw_parts_mut(tables.dst[row], size) };
+        out.fill(0);
+        for i in 0..data {
+            // SAFETY: `tables.src[i]` is valid for `size` readable bytes and disjoint from `out`.
+            let input = unsafe { std::slice::from_raw_parts(tables.src[i], size) };
+            let base = (parity + i) as u8 ^ row as u8;
+            axpy(out, input, INVERSES[base as usize]);
+        }
+    }
+}
+
 /// nanors uses a Cauchy matrix; the Vandermonde matrix used by many RS crates is not wire compatible.
 pub fn cauchy_encode(shards: &mut [Vec<u8>], data: usize, parity: usize) -> Result<()> {
     cauchy_encode_offset::<0>(shards, data, parity)
@@ -405,50 +815,66 @@ pub(super) fn cauchy_encode_with<const OFFSET: usize>(
     if data == 0 || data + parity != shards.len() || data + parity > 255 {
         bail!("invalid Cauchy shard count");
     }
-    let size = shards[0].len();
-    if size < OFFSET || shards.iter().any(|s| s.len() != size) {
+    let full_size = shards[0].len();
+    if full_size < OFFSET || shards.iter().any(|s| s.len() != full_size) {
         bail!("unequal shard sizes");
     }
-    let (source, dest) = shards.split_at_mut(data);
-    for out in dest.iter_mut() {
-        out[OFFSET..].fill(0);
-    }
-    #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("avx2") {
-        let gfni = gfni && std::is_x86_feature_detected!("gfni");
-        let (rows, remainder) = dest.as_chunks_mut::<4>();
-        for (batch, out) in rows.iter_mut().enumerate() {
-            // SAFETY: AVX2 is available; validation above guarantees disjoint,
-            // equally sized buffers and at most 255 rows and columns, with
-            // OFFSET within each allocation. Each group writes only its own rows.
-            // GFNI, when used, is available too.
-            unsafe {
-                parity_rows::<4, OFFSET>(gfni, source, out, batch * 4, parity);
-            }
-        }
-        let first = parity - remainder.len();
-        // SAFETY: as for the full groups above.
-        unsafe {
-            match remainder.len() {
-                1 => parity_rows::<1, OFFSET>(gfni, source, remainder, first, parity),
-                2 => parity_rows::<2, OFFSET>(gfni, source, remainder, first, parity),
-                3 => parity_rows::<3, OFFSET>(gfni, source, remainder, first, parity),
-                _ => (),
-            }
-        }
+    let size = full_size - OFFSET;
+    if parity == 0 || size == 0 {
         return Ok(());
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = gfni;
-    for (row, out) in dest.iter_mut().enumerate() {
-        for (i, input) in source.iter().enumerate() {
-            let base = (parity + i) as u8 ^ row as u8;
-            axpy(
-                &mut out[OFFSET..],
-                &input[OFFSET..],
-                INVERSES[base as usize],
-            );
-        }
+    let (source, dest) = shards.split_at_mut(data);
+    let mut tables = PtrTables {
+        src: [std::ptr::null(); 255],
+        dst: [std::ptr::null_mut(); 255],
+        data,
+        parity,
+        size,
+    };
+    for (i, s) in source.iter().enumerate() {
+        // SAFETY: `OFFSET <= full_size`.
+        tables.src[i] = unsafe { s.as_ptr().add(OFFSET) };
     }
+    for (i, d) in dest.iter_mut().enumerate() {
+        // SAFETY: `OFFSET <= full_size` and `dest` rows are disjoint.
+        tables.dst[i] = unsafe { d.as_mut_ptr().add(OFFSET) };
+    }
+    encode_ptrs(&tables, gfni);
+    Ok(())
+}
+
+/// Cauchy Reed-Solomon parity over a contiguous [`super::PacketSlab`] backing slice of
+/// `(data + parity) * stride` bytes, coding `OFFSET..stride` of every shard.
+pub(crate) fn cauchy_encode_slab<const OFFSET: usize>(
+    slab: &mut [u8],
+    stride: usize,
+    data: usize,
+    parity: usize,
+) -> Result<()> {
+    if data == 0 || data + parity > 255 || stride < OFFSET || slab.len() < (data + parity) * stride
+    {
+        bail!("invalid Cauchy slab parameters");
+    }
+    let size = stride - OFFSET;
+    if parity == 0 || size == 0 {
+        return Ok(());
+    }
+    let mut tables = PtrTables {
+        src: [std::ptr::null(); 255],
+        dst: [std::ptr::null_mut(); 255],
+        data,
+        parity,
+        size,
+    };
+    let base = slab.as_mut_ptr();
+    for i in 0..data {
+        // SAFETY: `i * stride + OFFSET + size <= slab.len()`.
+        tables.src[i] = unsafe { base.add(i * stride + OFFSET) };
+    }
+    for i in 0..parity {
+        // SAFETY: `(data + i) * stride + OFFSET + size <= slab.len()`, disjoint from `src` and other `dst`.
+        tables.dst[i] = unsafe { base.add((data + i) * stride + OFFSET) };
+    }
+    encode_ptrs(&tables, gfni_active());
     Ok(())
 }

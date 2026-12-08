@@ -301,8 +301,8 @@ fn prepared_intra_frames_freeze_timing_and_keep_only_the_newest_waiter() {
                     f.processing,
                     f.latency,
                     f.kbps,
-                    f.blocks[0].packets[0].clone(),
-                    f.blocks.iter().map(|b| b.count).sum::<usize>(),
+                    f.blocks[0].slab.packet(0).unwrap().to_vec(),
+                    f.blocks.iter().map(|b| b.slab.len()).sum::<usize>(),
                 )
             });
             drop(ready);
@@ -459,7 +459,7 @@ fn an_idle_sender_gets_each_block_as_it_is_built() {
                 .blocks
                 .iter()
                 .chain(&ready.blocks)
-                .map(|block| block.count)
+                .map(|block| block.slab.len())
                 .sum::<usize>();
             (
                 frame.streamed,

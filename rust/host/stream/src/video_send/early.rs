@@ -75,6 +75,69 @@ pub(super) fn send(
     Ok(None)
 }
 
+/// [`send`] for GF(2^16) framed video: packetizes and enqueues each GF(2^16) block
+/// as soon as it is built so block 0 hits the wire while later blocks still encode.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn send_gf16(
+    shared: &Slot,
+    packetizer: &mut VideoPacketizer,
+    frame: &Encoded,
+    timestamp: u32,
+    processing: u64,
+    fec: butterpollo_media_policy::fec_gf16::Gf16Fec,
+    options: butterpollo_media_policy::packet::FrameOptions,
+    peer: SocketAddr,
+    part: impl Fn(
+        InlineBlocks<PacketBlock>,
+        InlineBlocks<usize>,
+        (usize, usize),
+        Part,
+        Option<usize>,
+    ) -> Prepared,
+) -> Result<Option<anyhow::Error>> {
+    let wire_per_packet =
+        datagram(packetizer) + network_pacing::overhead(peer.ip().to_canonical().is_ipv6());
+    let (packets, gf_blocks, mut next) = match packetizer.gf16_blocks_with_options(
+        &frame.bytes,
+        frame.idr,
+        frame.after_invalidation,
+        timestamp,
+        processing,
+        fec,
+        options,
+    ) {
+        Ok(plan) => plan,
+        Err(error) => return Ok(Some(error)),
+    };
+    let frame_wire = packets * wire_per_packet;
+    for (index, block) in gf_blocks.iter().enumerate() {
+        let mut parts = InlineBlocks::one(shared.state.lock().unwrap().take_block());
+        let expected = block.data + block.parity;
+        let count = match next(&mut parts[0]) {
+            Ok(count) if count == expected => count,
+            built => {
+                let mut spill = Vec::new();
+                shared.state.lock().unwrap().recycle(parts, &mut spill);
+                return Ok(Some(built.err().unwrap_or_else(|| {
+                    anyhow::anyhow!("GF(2^16) block {index} packet count mismatch")
+                })));
+            }
+        };
+        let place = Part {
+            first: index == 0,
+            last: index + 1 == gf_blocks.len(),
+        };
+        shared.enqueue(part(
+            parts,
+            InlineBlocks::one(count),
+            (block.data, block.parity),
+            place,
+            place.first.then_some(frame_wire),
+        ))?;
+    }
+    Ok(None)
+}
+
 /// The size of every datagram of a conventional frame: its FEC block and
 /// any encryption envelope.
 pub(super) fn datagram(packetizer: &VideoPacketizer) -> usize {

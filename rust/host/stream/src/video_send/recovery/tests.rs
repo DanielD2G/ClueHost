@@ -185,7 +185,8 @@ fn link_stream(fixture: &crate::state::test_support::Fixture) -> std::sync::Arc<
 }
 
 /// `pacing_follow_client_link`: a 10 GbE host and a 2.5 GbE client that
-/// says so are paced at 2 Gbps instead of 800 Mbps, only when it is on.
+/// advertises its wired link are paced at 2 Gbps by default and drop back
+/// to 800 Mbps when explicitly opted out.
 #[test]
 fn following_the_client_link_lifts_the_wired_ceiling() {
     let fixture = crate::state::test_support::Fixture::new();
@@ -208,19 +209,19 @@ fn following_the_client_link_lifts_the_wired_ceiling() {
     let mut config = Config::default();
     assert_eq!(
         pace(&session, &config, &packetizer, period, peer, route).bps,
-        800_000_000
+        2_000_000_000
     );
     config
         .values
-        .insert("pacing_follow_client_link".into(), "true".into());
+        .insert("pacing_follow_client_link".into(), "false".into());
     assert_eq!(
         pace(&session, &config, &packetizer, period, peer, route).bps,
-        2_000_000_000
+        800_000_000
     );
 }
 
 #[test]
-fn pyrowave_follows_confirmed_multi_gigabit_link_by_default_and_respects_explicit_false() {
+fn conventional_codecs_follow_confirmed_multi_gigabit_link_by_default_and_respect_explicit_false() {
     let fixture = crate::state::test_support::Fixture::new();
     let packetizer = VideoPacketizer {
         sequence: 0,
@@ -237,8 +238,9 @@ fn pyrowave_follows_confirmed_multi_gigabit_link_by_default_and_respects_explici
         bps: 10_000_000_000,
         ..Default::default()
     };
-    // Conventional codecs (H.264/HEVC/AV1) stay at 800 Mbps unless opted in;
-    // PyroWave uses `pyrowave_send::transport::pace` (tested there).
+    // Conventional codecs (H.264/HEVC/AV1) follow confirmed >1 GbE wired
+    // client links by default so 250-500+ Mbps IDR/P-frames drain quickly,
+    // and respect explicit opt-out back to the 800 Mbps wired cap.
     for codec in [0u8, 1, 2] {
         let conventional = Session::new(
             fixture.launch(fixture.client(0), Role::Stream),
@@ -255,16 +257,16 @@ fn pyrowave_follows_confirmed_multi_gigabit_link_by_default_and_respects_explici
         let mut config = Config::default();
         assert_eq!(
             pace(&conventional, &config, &packetizer, period, peer, route).bps,
-            800_000_000,
-            "codec {codec}"
+            2_000_000_000,
+            "codec {codec} default"
         );
         config
             .values
-            .insert("pacing_follow_client_link".into(), "true".into());
+            .insert("pacing_follow_client_link".into(), "false".into());
         assert_eq!(
             pace(&conventional, &config, &packetizer, period, peer, route).bps,
-            2_000_000_000,
-            "codec {codec} opted in"
+            800_000_000,
+            "codec {codec} opted out"
         );
     }
 }

@@ -75,11 +75,20 @@ fn a_failed_block_abandons_a_frame_handed_over_block_by_block() {
         // the one queued behind the frame in hand. Pooled buffers are
         // refilled whole, so their order does not matter.
         if taken {
-            assert_eq!(slot.pool.take(), block(2).packets);
+            assert_eq!(slot.pool.take(), block(2).slab);
         } else {
-            let mut pooled = [slot.pool.take(), slot.pool.take()];
+            let mut pooled = [
+                slot.pool.take().to_vec_packets(),
+                slot.pool.take().to_vec_packets(),
+            ];
             pooled.sort();
-            assert_eq!(pooled, [block(1).packets, block(2).packets]);
+            assert_eq!(
+                pooled,
+                [
+                    block(1).slab.to_vec_packets(),
+                    block(2).slab.to_vec_packets()
+                ]
+            );
         }
         assert!(slot.pool.take().is_empty());
     }
@@ -139,11 +148,16 @@ fn a_stalled_frame_returns_its_blocks_and_leaves_the_sender_idle() {
         }
         let mut pooled: Vec<_> = std::iter::from_fn(|| Some(slot.pool.take()))
             .take_while(|block| !block.is_empty())
+            .map(|slab| slab.to_vec_packets())
             .collect();
         pooled.sort();
-        let mut expected = vec![block(2).packets, block(3).packets, block(4).packets];
+        let mut expected = vec![
+            block(2).slab.to_vec_packets(),
+            block(3).slab.to_vec_packets(),
+            block(4).slab.to_vec_packets(),
+        ];
         if building {
-            expected.push(block(5).packets);
+            expected.push(block(5).slab.to_vec_packets());
         }
         assert_eq!(pooled, expected, "building {building}");
     }

@@ -180,6 +180,7 @@ struct Transport<'a> {
     send_loss: SendLossRecovery,
     batch_kb: usize,
     pacing_config: recovery::PacingConfig,
+    send_buffer: crate::pyrowave_send::transport::SendBuffer,
 }
 
 impl Transport<'_> {
@@ -228,6 +229,7 @@ impl Transport<'_> {
             configured_kbps,
             frame.idr || frame.after_invalidation,
         );
+        self.send_buffer.fit(&self.socket, bps);
         s.stats
             .video_frame
             .store(u64::from(frame.wire_frame) + 1, Ordering::Release);
@@ -424,6 +426,17 @@ impl Transport<'_> {
                 "test adapter stall started"
             );
         }
+        let line_rate = self.link.is_some_and(|route| {
+            network_pacing::is_line_rate(
+                bps,
+                route.bps,
+                network_pacing::route_is_wireless(
+                    route.wireless,
+                    s.client_wireless_sets_route_pacing(),
+                ),
+                self.pacing_config.manual_pacing_kbps,
+            )
+        });
         'blocks: for (block, count) in frame.blocks.iter().zip(&frame.counts) {
             let mut remaining = &block[..*count];
             while !remaining.is_empty() && !cur.given_up {
@@ -434,10 +447,12 @@ impl Transport<'_> {
                     self.shared.stop();
                     return Ok(true);
                 }
-                let now = Instant::now();
-                if self.pacer.due() > now {
+                let mut send_started = Instant::now();
+                if !line_rate && self.pacer.due() > send_started {
                     self.timer.until_paced(self.pacer.due());
-                    cur.pacing_wait += now.elapsed();
+                    let after_wait = Instant::now();
+                    cur.pacing_wait += after_wait.saturating_duration_since(send_started);
+                    send_started = after_wait;
                 }
                 let count = Batch::count(remaining, budget);
                 let batch_wire_bytes = if frame.idr {
@@ -446,7 +461,6 @@ impl Transport<'_> {
                 } else {
                     0
                 };
-                let send_started = Instant::now();
                 let batch_before = self.batch.drops();
                 let full_until = self.stall.as_mut().and_then(|stall| {
                     stall.full_until(remaining[..count].iter().map(Vec::len).sum(), send_started)
@@ -792,6 +806,7 @@ pub(super) fn run_with(
         send_loss,
         batch_kb,
         pacing_config,
+        send_buffer: crate::pyrowave_send::transport::SendBuffer::default(),
     };
     let mut sending = None;
     shared.transmit(|frame| match frame {

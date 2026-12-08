@@ -1,10 +1,10 @@
 //! Separate packetization and paced sending, retaining the newest intra frame.
-mod transport;
+pub(crate) mod transport;
 use crate::state::{Session, Shared};
 use anyhow::{Result, bail};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
-    packet::{BlockPool, PacketBlock, PyrowaveFec, VideoPacketizer},
+    packet::{PacketSlab, PyrowaveFec, SlabPool, VideoPacketizer},
     performance::{Claim, Claims},
     pyrowave::DetailFec,
 };
@@ -41,19 +41,25 @@ struct Frame {
     /// A new picture's claim, for the stage timings.
     claim: Option<Claim>,
 }
-/// One filled PyroWave FEC block from the packetizer's pool: `packets[..count]`
-/// holds this block's datagrams while any trailing shard buffers stay allocated
-/// so alternating critical and detail block sizes never reallocate them.
+/// One filled PyroWave FEC block from the packetizer's contiguous [`SlabPool`]:
+/// all datagrams sit back-to-back with uniform stride for zero-copy single-`WSABUF` GSO.
 #[derive(Debug, PartialEq, Eq)]
 struct SentBlock {
-    packets: PacketBlock,
-    count: usize,
+    slab: PacketSlab,
 }
 impl SentBlock {
     #[cfg(test)]
-    fn from_packets(packets: PacketBlock) -> Self {
-        let count = packets.len();
-        Self { packets, count }
+    fn from_packets(packets: Vec<Vec<u8>>) -> Self {
+        let mut slab = PacketSlab::new();
+        if let Some(first) = packets.first() {
+            let stride = first.len();
+            slab.prepare(packets.len(), stride);
+            let dst = slab.as_bytes_mut();
+            for (i, p) in packets.iter().enumerate() {
+                dst[i * stride..(i + 1) * stride].copy_from_slice(p);
+            }
+        }
+        Self { slab }
     }
 }
 struct Prepared {
@@ -101,17 +107,17 @@ impl Ready {
     /// Queue a whole frame, in place of any the sender has not taken: the
     /// newest intra frame wins. A streamed frame not taken yet is replaced
     /// with its later blocks. Returns whether a frame was replaced.
-    fn replace(&mut self, frame: Prepared, pool: &BlockPool) -> bool {
+    fn replace(&mut self, frame: Prepared, pool: &SlabPool) -> bool {
         let Some(old) = self.frame.replace(frame) else {
             return false;
         };
         if old.streamed {
             for block in self.blocks.drain(..) {
-                pool.give(block.packets);
+                pool.give(block.slab);
             }
         }
         for block in old.blocks {
-            pool.give(block.packets);
+            pool.give(block.slab);
         }
         true
     }
@@ -169,8 +175,8 @@ struct Slot {
     changed: Condvar,
     ready: Mutex<Ready>,
     ready_changed: Condvar,
-    /// Sent blocks, for the packetizer to fill again.
-    pool: BlockPool,
+    /// Sent slabs, for the packetizer to fill again without per-packet allocation.
+    pool: SlabPool,
     error: Mutex<Option<String>>,
     stop: AtomicBool,
     stop_signal: Signal,
@@ -194,14 +200,14 @@ impl Slot {
                 None => {
                     ready.open = false;
                     for block in ready.blocks.drain(..) {
-                        self.pool.give(block.packets);
+                        self.pool.give(block.slab);
                     }
                     // The packetizer only streams to an idle sender: a streamed
                     // frame still queued is this one.
                     match ready.frame.take_if(|frame| frame.streamed) {
                         Some(frame) => {
                             for block in frame.blocks {
-                                self.pool.give(block.packets);
+                                self.pool.give(block.slab);
                             }
                         }
                         None => ready.abandoned = ready.sending,
@@ -277,7 +283,7 @@ impl Sender {
             changed: Condvar::new(),
             ready: Mutex::new(Ready::default()),
             ready_changed: Condvar::new(),
-            pool: BlockPool::default(),
+            pool: SlabPool::default(),
             error: Mutex::new(None),
             stop: AtomicBool::new(false),
             stop_signal: Signal::new()?,
@@ -365,7 +371,7 @@ impl Sender {
                         minimum: current.config.min_fec,
                     };
                     let prepared = match frame.payload() {
-                        Ok(payload) => packetizer.gf16_blocks_pooled_with_options(
+                        Ok(payload) => packetizer.gf16_blocks_slab_pooled_with_options(
                             payload,
                             true,
                             false,
@@ -378,7 +384,7 @@ impl Sender {
                         Err(error) => Err(error),
                     };
                     let Some((packets, blocks)) = dropped.prepared(prepared, wire_len, now, &current.launch.warnings) else { continue };
-                    let blocks = blocks.map(|item| item.map(|(packets, count)| SentBlock { packets, count }));
+                    let blocks = blocks.map(|item| item.map(|slab| SentBlock { slab }));
                     let demand = demand_bps(packets, current.config.packet_size, current.config.encryption & 2 != 0, peer.ip().to_canonical().is_ipv6(), current.config.fps_millihz());
                     let details = |blocks, streamed| Prepared { blocks, peer, claimed, processing, latency: micros(latency),
                         age: micros(claimed.saturating_duration_since(captured)), wire_frame, demand, kbps,
@@ -391,7 +397,7 @@ impl Sender {
                     let mut ready: Vec<SentBlock> = Vec::new();
                     for block in blocks {
                         let Some(block) = dropped.prepared(block, wire_len, Instant::now(), &current.launch.warnings) else {
-                            for block in ready { shared.pool.give(block.packets); }
+                            for block in ready { shared.pool.give(block.slab); }
                             continue 'frames;
                         };
                         ready.push(block);
@@ -402,16 +408,16 @@ impl Sender {
                     shared.ready_changed.notify_one();
                     continue;
                 }
-                // The framed picture is copied from the codec's output straight into the packets.
+                // The framed picture is copied from the codec's output straight into contiguous slabs.
                 let prepared = match frame.payload() {
-                    Ok(payload) => packetizer.pyrowave_blocks_pooled_with_options(payload, timestamp, processing, PyrowaveFec {
+                    Ok(payload) => packetizer.pyrowave_blocks_slab_pooled_with_options(payload, timestamp, processing, PyrowaveFec {
                         records: current.config.pyrowave_records, critical_percentage, detail_percentage,
                         wire_budget, ipv6: peer.ip().to_canonical().is_ipv6(),
                     }, Some(&shared.pool), options),
                     Err(error) => Err(error),
                 };
                 let Some((packets, limited, blocks)) = dropped.prepared(prepared, wire_len, now, &current.launch.warnings) else { continue };
-                let blocks = blocks.map(|item| item.map(|(packets, count)| SentBlock { packets, count }));
+                let blocks = blocks.map(|item| item.map(|slab| SentBlock { slab }));
                 if limited && fec_reported.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
                     fec_reported = Some(Instant::now());
                     current.launch.warnings.event("pyrowave_fec_frame", "PyroWave error correction was reduced or omitted because the frame and its parity cannot fit the supported wire blocks. Recovery protection is reduced; lower bitrate/resolution or use HEVC/AV1 on a lossy link.", butterpollo_session::session::EVENT_PERIOD);
@@ -431,7 +437,7 @@ impl Sender {
                 let mut ready: Vec<SentBlock> = Vec::new();
                 for block in blocks {
                     let Some(block) = dropped.prepared(block, wire_len, Instant::now(), &current.launch.warnings) else {
-                        for block in ready { shared.pool.give(block.packets); }
+                        for block in ready { shared.pool.give(block.slab); }
                         continue 'frames
                     };
                     ready.push(block);

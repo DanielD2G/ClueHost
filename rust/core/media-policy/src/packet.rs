@@ -17,11 +17,15 @@ pub use rubylight_wire::crypto::CbcKey;
 pub use rubylight_wire::mic::open_into as mic_open_into;
 pub use rubylight_wire::mic::open_single_into as mic_open_single_into;
 mod cauchy;
+mod parallel;
+pub mod slab;
 mod streamed;
 #[cfg(test)]
 use cauchy::{AFFINE, INVERSES, cauchy_encode_with, gf_mul, inverse};
-use cauchy::{axpy, cauchy_encode_offset};
-pub use cauchy::{cauchy_encode, gfni_active, use_gfni};
+pub use cauchy::{avx512_gfni_active, cauchy_encode, gfni_active, use_gfni};
+use cauchy::{axpy, cauchy_encode_offset, cauchy_encode_slab};
+pub(crate) use parallel::{concurrency as parallel_concurrency, for_each as parallel_for_each};
+pub use slab::{PacketSlab, RECYCLED_SLAB_MAX_BYTES, RECYCLED_SLAB_POOL_MAX_BYTES, SlabPool};
 pub use streamed::{SliceOverflow, StreamedBlock, StreamedFrame};
 
 thread_local! {
@@ -543,6 +547,48 @@ impl VideoPacketizer {
         });
         Ok((count, limited, blocks))
     }
+    /// [`Self::pyrowave_blocks_pooled_with_options`] writing each block into a contiguous
+    /// [`PacketSlab`] from `pool` for zero per-packet heap allocations and single-`WSABUF` GSO.
+    pub fn pyrowave_blocks_slab_pooled_with_options<'a>(
+        &'a mut self,
+        payload: impl Into<Payload<'a>>,
+        timestamp: u32,
+        latency_us: u64,
+        fec: PyrowaveFec,
+        pool: Option<&'a SlabPool>,
+        options: FrameOptions,
+    ) -> Result<(usize, bool, impl Iterator<Item = Result<PacketSlab>> + 'a)> {
+        let (count, limited, mut next) = self.frame_slab_blocks_with_options(
+            payload.into(),
+            true,
+            false,
+            timestamp,
+            latency_us,
+            Some(fec),
+            None,
+            options,
+        )?;
+        let blocks = std::iter::from_fn(move || {
+            let mut slab = pool.map(SlabPool::take).unwrap_or_default();
+            match next(&mut slab) {
+                Ok(0) => {
+                    if let Some(pool) = pool {
+                        pool.unused(slab);
+                    }
+                    None
+                }
+                Ok(_) => Some(Ok(slab)),
+                Err(error) => {
+                    if let Some(pool) = pool {
+                        pool.give(slab);
+                    }
+                    Some(Err(error))
+                }
+            }
+        });
+        Ok((count, limited, blocks))
+    }
+
     /// [`Self::pyrowave_blocks_in`] returning `(PacketBlock, valid_count)`
     /// without truncating `packets`, so pooled shard buffers are preserved
     /// across alternating critical and detail block sizes.
@@ -926,6 +972,325 @@ impl VideoPacketizer {
         };
         Ok((packet_count, fec_limited, next))
     }
+
+    /// [`Self::frame_blocks_with_options`] filling contiguous [`PacketSlab`]s instead of `Vec<Vec<u8>>`.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn frame_slab_blocks_with_options<'a>(
+        &'a mut self,
+        payload: Payload<'a>,
+        idr: bool,
+        after_invalidation: bool,
+        timestamp: u32,
+        latency_us: u64,
+        pyrowave: Option<PyrowaveFec>,
+        conventional: Option<&ConventionalPlan>,
+        options: FrameOptions,
+    ) -> Result<(
+        usize,
+        bool,
+        impl FnMut(&mut PacketSlab) -> Result<usize> + 'a,
+    )> {
+        if !(256..=usize::from(rubylight_protocol::video_packet::MAX_VIDEO_PACKET))
+            .contains(&self.packet_size)
+            || self.fec_percent > 100
+        {
+            bail!("invalid packetizer parameters");
+        }
+        let header_len = crate::pyrowave::frame_header_bytes(options.capture_start_us.is_some());
+        let block_size = self.packet_size + 16;
+        let slice = block_size - 32;
+        let payload_len = payload.len();
+        if payload_len == 0 {
+            bail!("encoded frame is empty");
+        }
+        if payload_len > slice * 4092 - header_len {
+            self.frame = self.frame.wrapping_add(1);
+            bail!("encoded frame exceeds Moonlight packet limit");
+        }
+        let total = payload_len + header_len;
+        let total_shards = total.div_ceil(slice);
+        let aligned = crate::pyrowave::aligned_payload_for_header(self.packet_size, header_len);
+        let layout: Option<Cow<'a, crate::pyrowave::Layout>> =
+            match payload.stored_layout_for_header(aligned, header_len) {
+                Some(stored) if pyrowave.as_ref().is_some_and(|p| p.records) => {
+                    Some(Cow::Borrowed(stored))
+                }
+                _ => pyrowave
+                    .as_ref()
+                    .filter(|p| p.records)
+                    .map(|_| {
+                        crate::pyrowave::layout_with_header(payload, aligned, header_len)
+                            .map(Cow::Owned)
+                    })
+                    .transpose()?,
+            };
+        let critical = layout.as_ref().map_or(0, |l| l.critical_shards);
+        let minimum = if pyrowave.is_some() {
+            self.min_fec.max(2)
+        } else {
+            self.min_fec
+        };
+        let mut header = [0u8; 16];
+        header[0] = 1;
+        header[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
+        header[3] = if idr {
+            2
+        } else if after_invalidation {
+            5
+        } else {
+            1
+        };
+        let last = total % slice;
+        header[4..6]
+            .copy_from_slice(&((if last == 0 { slice } else { last }) as u16).to_le_bytes());
+        header[6..8].copy_from_slice(&(critical as u16).to_le_bytes());
+        if let Some(ts) = options.capture_start_us {
+            header[8..16].copy_from_slice(&ts.to_le_bytes());
+        }
+        if pyrowave.as_ref().is_some_and(|pyro| {
+            total_shards > 4000 || pyro.critical_percentage > 255 || minimum > 255
+        }) {
+            bail!("invalid PyroWave FEC plan");
+        }
+        let plan: InlineBlocks<crate::pyrowave::FecBlock> = if let Some(pyro) = pyrowave
+            .as_ref()
+            .filter(|pyro| pyro.records || pyro.critical_percentage == 0)
+        {
+            let baseline = crate::pyrowave::plan_inline(
+                total_shards,
+                critical,
+                pyro.critical_percentage,
+                minimum,
+                0,
+                0,
+            )?;
+            let baseline_packets = total_shards
+                + baseline
+                    .iter()
+                    .map(|b| crate::pyrowave::parity(b.data, b.percentage, minimum))
+                    .sum::<usize>();
+            let wire_bytes = block_size
+                + 38
+                + if pyro.ipv6 { 40 } else { 20 }
+                + 8
+                + if self.key.is_some() { 32 } else { 0 };
+            let extra = (pyro.wire_budget / wire_bytes).saturating_sub(baseline_packets);
+            crate::pyrowave::plan_inline(
+                total_shards,
+                critical,
+                pyro.critical_percentage,
+                minimum,
+                pyro.detail_percentage,
+                extra,
+            )?
+        } else if let Some(plan) = conventional {
+            plan.layout
+                .iter()
+                .map(|&(data, _)| crate::pyrowave::FecBlock {
+                    data,
+                    percentage: plan.percentage,
+                })
+                .collect()
+        } else {
+            let requested = pyrowave
+                .as_ref()
+                .map_or(self.fec_percent, |pyro| pyro.critical_percentage);
+            let (blocks, percentage) = conventional_fec(total_shards, requested, minimum);
+            let aligned = total_shards.div_ceil(blocks);
+            (0..blocks)
+                .map(|block| crate::pyrowave::FecBlock {
+                    data: total_shards.saturating_sub(block * aligned).min(aligned),
+                    percentage,
+                })
+                .collect()
+        };
+        let fec_limited = pyrowave.as_ref().is_some_and(|p| {
+            p.critical_percentage > 0
+                && if p.records {
+                    plan.iter().all(|block| block.percentage == 0)
+                } else {
+                    plan.iter()
+                        .any(|block| block.percentage < p.critical_percentage)
+                }
+        });
+        let blocks = plan.len();
+        let sealer = self.video_sealer(options.chacha_key.as_ref());
+        let extra_flags = options.extra_flags;
+        let packet_count = plan
+            .iter()
+            .map(|b| b.data + crate::pyrowave::parity(b.data, b.percentage, minimum))
+            .sum();
+        let mut first_shard = 0;
+        let frame = self.frame;
+        let mut plan = plan.into_iter().enumerate();
+        let mut cursor = payload.cursor();
+        let next = move |slab: &mut PacketSlab| {
+            let Some((block, planned)) = plan.next() else {
+                return Ok(0);
+            };
+            if first_shard >= total_shards {
+                bail!("invalid FEC block split");
+            }
+            let count = planned.data.min(total_shards - first_shard);
+            let filled = self.fill_block_slab(
+                &BlockFill {
+                    block,
+                    blocks,
+                    first_shard,
+                    count,
+                    percentage: planned.percentage,
+                    minimum,
+                    header: &header[..header_len],
+                    layout: layout.as_deref(),
+                    sealer: sealer.as_ref(),
+                    extra_flags,
+                    timestamp,
+                    frame,
+                },
+                &mut cursor,
+                slab,
+            )?;
+            first_shard += count;
+            Ok(filled)
+        };
+        Ok((packet_count, fec_limited, next))
+    }
+
+    /// Build one FEC block into a contiguous [`PacketSlab`], mirroring [`Self::fill_block`].
+    fn fill_block_slab(
+        &mut self,
+        spec: &BlockFill,
+        cursor: &mut PayloadCursor<'_>,
+        slab: &mut PacketSlab,
+    ) -> Result<usize> {
+        let BlockFill {
+            block,
+            blocks,
+            first_shard,
+            count,
+            percentage,
+            minimum,
+            header,
+            layout,
+            sealer,
+            extra_flags,
+            timestamp,
+            frame,
+        } = *spec;
+        let block_size = self.packet_size + 16;
+        let slice = block_size - 32;
+        let payload_len = cursor.len();
+        let envelope = if sealer.is_some() { 32 } else { 0 };
+        if count >= 1024 {
+            bail!("FEC shard index overflow");
+        }
+        let (fec, effective) = block_parity(count, percentage, minimum);
+        if count + fec > 255 && percentage > 0 {
+            bail!("FEC parity count exceeds protocol limit");
+        }
+        let total_packets = count + fec;
+        let stride = envelope + block_size;
+        slab.prepare(total_packets, stride);
+        let raw = slab.as_bytes_mut();
+        for i in 0..count {
+            let shard = &mut raw[i * stride..(i + 1) * stride];
+            let s = &mut shard[envelope..];
+            s[1] = 0;
+            s[8..16].fill(0);
+            s[25] = extra_flags;
+            let offset = (first_shard + i) * slice;
+            let h = header.len().saturating_sub(offset).min(slice);
+            if h > 0 {
+                s[32..32 + h].copy_from_slice(&header[offset..offset + h]);
+            }
+            let begin = offset.saturating_sub(header.len());
+            let n = (slice - h).min(payload_len - begin);
+            cursor.copy_to(begin, &mut s[32 + h..32 + h + n]);
+            s[32 + h + n..].fill(0);
+            s[16..20].copy_from_slice(&(self.sequence.wrapping_add(i as u32) << 8).to_le_bytes());
+            s[24] = 1 | if i == 0 { 4 } else { 0 } | if i == count - 1 { 2 } else { 0 };
+            s[26] = 0x10;
+            if layout.is_some_and(|l| l.starts.get(first_shard + i) == Some(&true)) {
+                s[26] |= 0x80;
+            }
+        }
+        if fec > 0 {
+            if envelope == 0 {
+                cauchy_encode_slab::<0>(raw, stride, count, fec)?;
+            } else {
+                cauchy_encode_slab::<32>(raw, stride, count, fec)?;
+            }
+        }
+        let base_seq = self.sequence;
+        let base_iv = self.iv_counter;
+        if sealer.is_some() {
+            self.iv_counter = self
+                .iv_counter
+                .checked_add(total_packets as u64)
+                .context("video nonce exhausted")?;
+        }
+        let block_byte = ((block as u8) << 4) | (((blocks - 1) as u8) << 6);
+        let ts_bytes = timestamp.to_be_bytes();
+        let frame_bytes = frame.to_le_bytes();
+        let finalize_one = |i: usize, shard: &mut [u8]| -> Result<()> {
+            let s = &mut shard[envelope..];
+            let seq = base_seq.wrapping_add(i as u32) as u16;
+            s[0] = 0x90;
+            s[2..4].copy_from_slice(&seq.to_be_bytes());
+            s[4..8].copy_from_slice(&ts_bytes);
+            s[20..24].copy_from_slice(&frame_bytes);
+            s[27] = block_byte;
+            let info = ((i as u32) << 12) | ((count as u32) << 22) | ((effective as u32) << 4);
+            s[28..32].copy_from_slice(&info.to_le_bytes());
+            if let Some(sealer) = sealer {
+                let mut iv = [0; 12];
+                iv[..8].copy_from_slice(&(base_iv + i as u64).to_le_bytes());
+                iv[11] = b'V';
+                let tag = sealer.seal(&iv, s)?;
+                shard[..12].copy_from_slice(&iv);
+                shard[12..16].copy_from_slice(&frame_bytes);
+                shard[16..32].copy_from_slice(&tag);
+            }
+            Ok(())
+        };
+        if sealer.is_some() && total_packets >= 96 {
+            let chunks = (total_packets / 64)
+                .clamp(2, parallel::concurrency())
+                .min(total_packets);
+            let per_chunk = total_packets.div_ceil(chunks);
+            let actual = total_packets.div_ceil(per_chunk);
+            let failed = std::sync::atomic::AtomicBool::new(false);
+            let base_ptr = raw.as_mut_ptr() as usize;
+            parallel::for_each(actual, |c| {
+                let start_i = c * per_chunk;
+                let end_i = (start_i + per_chunk).min(total_packets);
+                for i in start_i..end_i {
+                    // SAFETY: Disjoint `i * stride..(i + 1) * stride` range within `raw`.
+                    let shard = unsafe {
+                        std::slice::from_raw_parts_mut(
+                            (base_ptr as *mut u8).add(i * stride),
+                            stride,
+                        )
+                    };
+                    if finalize_one(i, shard).is_err() {
+                        failed.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                }
+            });
+            if failed.load(std::sync::atomic::Ordering::Acquire) {
+                bail!("video packet sealing failed");
+            }
+        } else {
+            for i in 0..total_packets {
+                finalize_one(i, &mut raw[i * stride..(i + 1) * stride])?;
+            }
+        }
+        self.sequence = self.sequence.wrapping_add(total_packets as u32);
+        if block == 0 {
+            self.frame = self.frame.wrapping_add(1);
+        }
+        Ok(total_packets)
+    }
     /// Build one FEC block, the shards `first_shard..first_shard + count` of
     /// the frame's byte stream (`header`, then `cursor`), with its parity,
     /// and advance the packet and nonce counters. Returns the packets in
@@ -1004,38 +1369,74 @@ impl VideoPacketizer {
                 cauchy_encode_offset::<32>(shards, count, fec)?;
             }
         }
-        for (i, shard) in shards.iter_mut().enumerate() {
+        let total_packets = count + fec;
+        let base_seq = self.sequence;
+        let base_iv = self.iv_counter;
+        if sealer.is_some() {
+            self.iv_counter = self
+                .iv_counter
+                .checked_add(total_packets as u64)
+                .context("video nonce exhausted")?;
+        }
+        let block_byte = ((block as u8) << 4) | (((blocks - 1) as u8) << 6);
+        let ts_bytes = timestamp.to_be_bytes();
+        let frame_bytes = frame.to_le_bytes();
+        let finalize_one = |i: usize, shard: &mut Vec<u8>| -> Result<()> {
             let s = &mut shard[envelope..];
-            let seq = self.sequence.wrapping_add(i as u32) as u16;
+            let seq = base_seq.wrapping_add(i as u32) as u16;
             s[0] = 0x90;
             s[2..4].copy_from_slice(&seq.to_be_bytes());
-            s[4..8].copy_from_slice(&timestamp.to_be_bytes());
-            s[20..24].copy_from_slice(&frame.to_le_bytes());
-            s[27] = ((block as u8) << 4) | (((blocks - 1) as u8) << 6);
+            s[4..8].copy_from_slice(&ts_bytes);
+            s[20..24].copy_from_slice(&frame_bytes);
+            s[27] = block_byte;
             let info = ((i as u32) << 12) | ((count as u32) << 22) | ((effective as u32) << 4);
             s[28..32].copy_from_slice(&info.to_le_bytes());
             if let Some(sealer) = sealer {
                 let mut iv = [0; 12];
-                iv[..8].copy_from_slice(&self.iv_counter.to_le_bytes());
+                iv[..8].copy_from_slice(&(base_iv + i as u64).to_le_bytes());
                 iv[11] = b'V';
-                self.iv_counter = self
-                    .iv_counter
-                    .checked_add(1)
-                    .context("video nonce exhausted")?;
                 // FEC excludes the reserved envelope. Its owned payload is
                 // now encrypted in place with no extra allocation or move.
                 let tag = sealer.seal(&iv, s)?;
                 shard[..12].copy_from_slice(&iv);
-                shard[12..16].copy_from_slice(&frame.to_le_bytes());
+                shard[12..16].copy_from_slice(&frame_bytes);
                 shard[16..32].copy_from_slice(&tag);
             }
+            Ok(())
+        };
+        if sealer.is_some() && total_packets >= 96 {
+            let chunks = (total_packets / 64)
+                .clamp(2, parallel::concurrency())
+                .min(total_packets);
+            let per_chunk = total_packets.div_ceil(chunks);
+            let actual = total_packets.div_ceil(per_chunk);
+            let failed = std::sync::atomic::AtomicBool::new(false);
+            let shards_ptr = shards.as_mut_ptr() as usize;
+            parallel::for_each(actual, |c| {
+                let start_i = c * per_chunk;
+                let end_i = (start_i + per_chunk).min(total_packets);
+                for i in start_i..end_i {
+                    // SAFETY: Disjoint `shards[i]` element inside `shards[..total_packets]`.
+                    let shard = unsafe { &mut *(shards_ptr as *mut Vec<u8>).add(i) };
+                    if finalize_one(i, shard).is_err() {
+                        failed.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                }
+            });
+            if failed.load(std::sync::atomic::Ordering::Acquire) {
+                bail!("video packet sealing failed");
+            }
+        } else {
+            for (i, shard) in shards.iter_mut().enumerate() {
+                finalize_one(i, shard)?;
+            }
         }
-        self.sequence = self.sequence.wrapping_add((count + fec) as u32);
+        self.sequence = self.sequence.wrapping_add(total_packets as u32);
         // Packets can escape now, even if the sender abandons later blocks.
         if block == 0 {
             self.frame = self.frame.wrapping_add(1);
         }
-        Ok(count + fec)
+        Ok(total_packets)
     }
 }
 /// One FEC block of a frame: where it sits and what it is built from.

@@ -226,6 +226,39 @@ impl Sender {
                     .with_capture_start(capture_start_us);
                 if s.config.fec_gf16 {
                     let fec = butterpollo_media_policy::fec_gf16::Gf16Fec::of(&packetizer);
+                    let gf16_details = |blocks, counts, layout, stream, frame_wire_bytes| Prepared {
+                        blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr: frame.idr,
+                        after_invalidation: frame.after_invalidation, frame_cap_bytes: frame.frame_cap_bytes,
+                        cap_target_bytes: frame.frame_cap_target, reencoded: frame.reencoded,
+                        fec_limited: false, payload_bytes: frame.bytes.len(), peer, claimed, polled,
+                        last_polled: polled, early_blocks: 0, packetized,
+                        prepared: Instant::now(), latency: micros(encode), processing,
+                        age: micros(claimed.saturating_duration_since(captured)), claim, timestamp,
+                        stream, whole: true, frame_wire_bytes,
+                    };
+                    let early = early_blocks && {
+                        let mut state = shared.state.lock().unwrap();
+                        state.whole_open = state.ready.is_none() && !state.transmitting;
+                        state.whole_open
+                    };
+                    if early {
+                        let dropped = early::send_gf16(
+                            shared, &mut packetizer, &frame, timestamp, processing, fec, options, peer,
+                            |blocks, counts, block, part, frame_wire_bytes| {
+                                gf16_details(blocks, counts, InlineBlocks::one(block), Some(part), frame_wire_bytes)
+                            },
+                        );
+                        if let Some(error) = dropped? {
+                            shared.abandon_whole();
+                            s.launch.warnings.event("network_frame", format!("Encoded video frame dropped ({error:#}); requesting a recovery frame. Lower bitrate or resolution to stay within the packet limit."), butterpollo_session::session::EVENT_PERIOD);
+                            s.request_host_keyframe();
+                            return Ok(packetizer.frame);
+                        }
+                        tracing::trace!(target: "pacing", stream_id = %s.launch.id,
+                            frame = wire_frame, presentation = ?frame.presentation,
+                            "packetized picture with GF(2^16) FEC block by block");
+                        return Ok(packetizer.frame);
+                    }
                     let mut blocks: InlineBlocks<PacketBlock> = InlineBlocks::new();
                     let mut counts: InlineBlocks<usize> = InlineBlocks::new();
                     let mut layout: InlineBlocks<(usize, usize)> = InlineBlocks::new();
@@ -292,16 +325,7 @@ impl Sender {
                     tracing::trace!(target: "pacing", stream_id = %s.launch.id,
                         frame = wire_frame, presentation = ?frame.presentation,
                         "packetized picture with GF(2^16) FEC");
-                    shared.enqueue(Prepared {
-                        blocks, counts, layout, packetizer: wire, wire_frame, idr: frame.idr,
-                        after_invalidation: frame.after_invalidation, frame_cap_bytes: frame.frame_cap_bytes,
-                        cap_target_bytes: frame.frame_cap_target, reencoded: frame.reencoded,
-                        fec_limited: false, payload_bytes: frame.bytes.len(), peer, claimed, polled,
-                        last_polled: polled, early_blocks: 0, packetized,
-                        prepared: Instant::now(), latency: micros(encode), processing,
-                        age: micros(claimed.saturating_duration_since(captured)), claim, timestamp,
-                        stream: None, whole: true, frame_wire_bytes: None,
-                    })?;
+                    shared.enqueue(gf16_details(blocks, counts, layout, None, None))?;
                     return Ok(packetizer.frame);
                 }
                 let plan = packetizer.conventional_plan_for_header(frame.bytes.len(), header_bytes);
