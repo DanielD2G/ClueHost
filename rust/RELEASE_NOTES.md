@@ -8,10 +8,24 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 7.7.1
 
-- **Direct-UDP continuous input fast path (`a=x-rl-direct-input:1`):** Multiplexes AES-128-GCM authenticated continuous input (mouse motion, analog stick/trigger updates, active gyro/accelerometer, and touchpad moves) directly onto the existing control UDP socket outside ENet with zero new ports or firewall prompts, while keeping button presses, keyboard, neutral-stick returns, and gyro park on reliable ENet.
-- **WGC virtual display transition recovery (#247):** WGC capture now briefly retries transient `E_INVALIDARG` errors during virtual display transitions instead of falling back to Desktop Duplication for the session.
+Rubylight 7.7.1 adds the host side of the direct-UDP continuous input fast path for Nightjar 7.7.1+ and fixes Windows Graphics Capture falling back to Desktop Duplication during virtual display mode switches.
 
-**Tested.** `cargo test -p rubylight-protocol direct_input`, `cargo test -p butterpollo-session direct_input`, `cargo test -p butterpollo-media-policy rtsp`, `cargo clippy -p butterpollo-session -p butterpollo-stream --tests -- -D warnings`, `cargo check -p butterpollo-win-graphics --tests`, `cargo fmt -- --check`, `tools/arch_check.py`, `tools/code_map.py check`, `tools/i18n.py check`, and Nightjar unit/loopback suites (`nightjar-core`, `nightjar-policy`, `nightjar-desktop-media`, `nightjar-desktop-ui`, `nightjar-webos`, and Android unit tests).
+#### What's new
+
+- **Direct-UDP continuous input fast path:** Accepts AES-128-GCM authenticated mouse motion, analog stick/trigger updates, active gyro/accelerometer, and touchpad moves directly on the existing control UDP port outside ENet with zero extra ports or firewall rules. Button presses, keyboard input, neutral-stick returns, and stock Moonlight clients continue to use reliable ENet automatically.
+
+#### Fixes
+
+- **WGC virtual display transition recovery (#247):** Windows Graphics Capture now briefly retries transient `E_INVALIDARG` errors while a virtual display is switching modes instead of falling back to Desktop Duplication for the rest of the session.
+
+<details>
+<summary>Under the hood</summary>
+
+- **Direct-UDP receiver (`RLIN` v1, `a=x-rl-direct-input:1`):** Intercepts `0x0FFE` pre-ENet datagrams in `ControlSocket::receive`, resolves roamed peers via `Roaming::peer_of`, authenticates and decrypts using a cached `PacketSealer` key derived from `rikey` with a 64-packet replay window and strict monotonicity for superseding state, and drains decrypted payloads ahead of each ENet event so input arrival order is preserved within every control-loop pass.
+
+</details>
+
+**Tested.** Automated checks passed on this release's code: `Rubylight Windows` CI (all 7,553 host, driver, and Nightjar interop tests), `clippy -D warnings`, `cargo fmt`, `arch_check`, `code_map`, and `i18n` checks.
 
 ## New in 7.7.0
 
