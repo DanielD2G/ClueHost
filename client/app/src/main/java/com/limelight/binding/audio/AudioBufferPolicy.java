@@ -286,8 +286,20 @@ final class AudioBufferPolicy {
     }
 
     static boolean useAAudio(int sdk, int channels, boolean effects, int sampleRate, int nativeRate) {
+        return useAAudio(sdk, channels, effects, sampleRate, nativeRate, null);
+    }
+
+    static boolean useAAudio(int sdk, int channels, boolean effects, int sampleRate, int nativeRate, String hardware) {
+        // Amlogic HDMI HALs (e.g. Chromecast with Google TV 4K) silently desync into choppy/robotic
+        // output after 10-15 minutes in AAudio low-latency/exclusive mode without reporting XRuns
+        // or disconnecting (Rubylight #246). Fall back to AudioTrack on Amlogic hardware.
+        if (isAmlogicHardware(hardware)) return false;
         // Android 8.0's first AAudio implementation, surround before Android 12L (no positional
         // channel mask), and effects retain AudioTrack.
         return sdk >= (channels == 2 ? 27 : 32) && channels >= 2 && !effects && sampleRate == nativeRate;
+    }
+
+    static boolean isAmlogicHardware(String hardware) {
+        return hardware != null && hardware.toLowerCase(java.util.Locale.ROOT).startsWith("amlogic");
     }
 }

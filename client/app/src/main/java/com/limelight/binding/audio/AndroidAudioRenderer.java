@@ -165,7 +165,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
     // AAudio at the stream's rate where useAAudio allows it, with fresh buffer policies; false leaves none open.
     private boolean openAAudio() {
-        if (!AudioBufferPolicy.useAAudio(Build.VERSION.SDK_INT, channels, enableAudioFx, sampleRate, nativeRate)) {
+        if (!AudioBufferPolicy.useAAudio(Build.VERSION.SDK_INT, channels, enableAudioFx, sampleRate, nativeRate, Build.HARDWARE)) {
             return false;
         }
         // AAudio takes the native positional mask: AudioFormat's, shifted down two bits.

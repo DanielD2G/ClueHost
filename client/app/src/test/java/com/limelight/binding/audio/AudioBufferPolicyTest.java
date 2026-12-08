@@ -173,6 +173,10 @@ public class AudioBufferPolicyTest {
         assertFalse(AudioBufferPolicy.useAAudio(36, 6, true, 48000, 48000));
         assertFalse(AudioBufferPolicy.useAAudio(36, 2, false, 48000, 44100));
         assertFalse(AudioBufferPolicy.useAAudio(36, 6, false, 48000, 44100));
+        // Amlogic HDMI HALs silently desync in AAudio low-latency mode (Rubylight #246).
+        assertFalse(AudioBufferPolicy.useAAudio(34, 2, false, 48000, 48000, "amlogic"));
+        assertFalse(AudioBufferPolicy.useAAudio(34, 6, false, 48000, 48000, "Amlogic"));
+        assertTrue(AudioBufferPolicy.useAAudio(34, 2, false, 48000, 48000, "qcom"));
     }
 
     @Test public void repeatedStarvationAtTheLimitRequestsFallback() {
