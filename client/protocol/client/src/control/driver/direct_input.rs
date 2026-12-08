@@ -2,10 +2,11 @@
 //! input payloads with AES-128-GCM and transmits them directly over a cloned control UDP socket
 //! from the caller's thread, bypassing `InputQueue` wakeups and ENet framing/ACKs.
 
+use std::collections::VecDeque;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use aes_gcm::aead::generic_array::GenericArray;
 use aes_gcm::aead::{AeadInPlace, KeyInit};
@@ -20,11 +21,30 @@ use rubylight_protocol::direct_input::{
 use super::socket::datagram_lost;
 use crate::crypto::Key;
 
+/// Recent launch keys whose direct-input sequence counters are kept so reconnects under the
+/// same `rikey` never reuse an AES-128-GCM nonce.
+const LAUNCH_SEQS: usize = 8;
+
+fn launch_seq(session_tag: [u8; SESSION_TAG_BYTES]) -> Arc<AtomicU32> {
+    static SEQS: Mutex<VecDeque<([u8; SESSION_TAG_BYTES], Arc<AtomicU32>)>> =
+        Mutex::new(VecDeque::new());
+    let mut seqs = SEQS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let seq = match seqs.iter().position(|(known, _)| *known == session_tag) {
+        Some(index) => seqs.remove(index).expect("found").1,
+        None => Arc::new(AtomicU32::new(1)),
+    };
+    seqs.truncate(LAUNCH_SEQS - 1);
+    seqs.push_front((session_tag, seq.clone()));
+    seq
+}
+
 /// Thread-safe direct-UDP input sender shared between `InputQueue` and `ControlClient`.
 pub(crate) struct DirectInputSender {
     cipher: Aes128Gcm,
     session_tag: [u8; SESSION_TAG_BYTES],
-    seq: AtomicU32,
+    seq: Arc<AtomicU32>,
     target: RwLock<Option<(UdpSocket, SocketAddr)>>,
     contact_lost: Arc<AtomicBool>,
 }
@@ -45,10 +65,11 @@ impl DirectInputSender {
         ecb.encrypt_block(&mut tag_block);
         let mut session_tag = [0u8; SESSION_TAG_BYTES];
         session_tag.copy_from_slice(&tag_block[..SESSION_TAG_BYTES]);
+        let seq = launch_seq(session_tag);
         Self {
             cipher: Aes128Gcm::new(&key_block),
             session_tag,
-            seq: AtomicU32::new(1),
+            seq,
             target: RwLock::new(Some((socket, remote))),
             contact_lost,
         }
@@ -218,7 +239,15 @@ mod tests {
         assert_eq!(hdr.flags, 0);
         assert_eq!(hdr.seq, 2);
 
-        // 4. Stick return to all-neutral -> reliable ENet (never lost!).
+        // 4a. Releasing ONE axis (left_stick -> (0,0)) while still holding left_trigger
+        //     must stay on reliable ENet so that axis never sticks on packet loss.
+        q.send_controller(0, 1, 0, 128, 0, (0, 0), (0, 0)).unwrap();
+        assert!(!q.is_empty());
+        enet.clear();
+        q.drain(std::time::Instant::now(), false, &mut enet);
+        assert_eq!(enet.len(), 1);
+
+        // 4b. Releasing remaining left_trigger -> reliable ENet too.
         q.send_controller(0, 1, 0, 0, 0, (0, 0), (0, 0)).unwrap();
         assert!(!q.is_empty());
         enet.clear();
@@ -266,5 +295,19 @@ mod tests {
         q.drain(std::time::Instant::now(), false, &mut enet);
         q.send_mouse_move(5, 5).unwrap();
         assert!(!q.is_empty());
+
+        // 9. Reconnecting under the same rikey continues seq strictly above previous sends.
+        let sender_sock2 = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let sender2 = DirectInputSender::new(
+            key,
+            sender_sock2,
+            remote,
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(sender2.try_send(b"reconnect", FLAG_ADDITIVE));
+        let (n, _) = receiver.recv_from(&mut buf).unwrap();
+        let (hdr, plain) = open_wire(&key, &buf[..n]);
+        assert_eq!(hdr.seq, 5);
+        assert_eq!(plain, b"reconnect");
     }
 }

@@ -655,15 +655,18 @@ impl ControlClient {
             && let Some(socket) = lock(&self.shared.next_socket).take()
         {
             self.host.socket_mut().replace(socket);
-            if let Some(direct) = &self.direct_input
-                && let Ok(cloned) = self.host.socket().socket.try_clone()
-            {
-                let remote = self
-                    .host
-                    .peer(self.peer)
-                    .address()
-                    .unwrap_or(self.config.remote);
-                direct.update_socket(cloned, remote);
+            if let Some(direct) = &self.direct_input {
+                match self.host.socket().socket.try_clone() {
+                    Ok(cloned) => {
+                        let remote = self
+                            .host
+                            .peer(self.peer)
+                            .address()
+                            .unwrap_or(self.config.remote);
+                        direct.update_socket(cloned, remote);
+                    }
+                    Err(_) => direct.clear(),
+                }
             }
         }
     }

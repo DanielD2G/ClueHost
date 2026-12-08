@@ -101,6 +101,7 @@ impl Media {
             [u8; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES],
             usize,
         )> = Vec::new();
+        let mut enet_packet: Vec<u8> = Vec::new();
         while !h.stop.load(Ordering::Acquire) {
             while control_wake_receiver.recv(&mut [0]).is_ok() {}
             let Some(m) = media.upgrade() else {
@@ -167,40 +168,40 @@ impl Media {
                         }
                     }
                     Event::Receive { peer, packet, .. } => {
+                        // Copy the ENet payload out so we can drop the mutable borrow on `host`
+                        // and drain any earlier direct-UDP datagrams intercepted during
+                        // `host.service()` before dispatching this ENet packet.
+                        let peer_id = peer.id();
+                        enet_packet.clear();
+                        enet_packet.extend_from_slice(packet.data());
+                        drain_direct_inputs(
+                            &h,
+                            &mut host,
+                            &mut peers,
+                            &mut direct_inputs,
+                            &mut scratch.2,
+                        );
                         handle_receive(
                             &h,
                             &control_wake,
                             &commands,
                             &mut peers,
-                            peer,
-                            packet.data(),
+                            host.peer_mut(peer_id),
+                            &enet_packet,
                             &mut scratch,
                         );
                     }
                 }
             }
-            // Drain authenticated direct-UDP continuous input payloads intercepted before ENet
-            // and feed them through the exact same permission/Frame-Warp/DSU/queue pipeline.
-            direct_inputs.clear();
-            std::mem::swap(&mut host.socket_mut().direct_inputs, &mut direct_inputs);
-            for &(peer_id, ref payload, len) in &direct_inputs {
-                if let Some(p) = peers.get_mut(&peer_id)
-                    && let Some(s) = p.session.clone()
-                    && !s.stopping()
-                {
-                    p.seen = Instant::now();
-                    p.input_released = false;
-                    handle_input_packet(
-                        &h,
-                        host.peer(peer_id),
-                        p,
-                        &s,
-                        &payload[..len],
-                        true,
-                        &mut scratch.2,
-                    );
-                }
-            }
+            // Drain any remaining direct-UDP continuous input payloads intercepted after the
+            // last ENet event (or when no ENet event arrived in this pass).
+            drain_direct_inputs(
+                &h,
+                &mut host,
+                &mut peers,
+                &mut direct_inputs,
+                &mut scratch.2,
+            );
             // Input first, for every peer: none waits for periodic feedback, QoS, clipboard,
             // extension, or sweep work below.
             let received = host.socket().first_received;
@@ -894,6 +895,44 @@ fn handle_control_packet(
                 return;
             }
             handle_extension_packet(h, control_wake, commands, p, s, kind, payload, encrypted);
+        }
+    }
+}
+
+/// Drains authenticated direct-UDP continuous input payloads intercepted before ENet and
+/// feeds them through the standard permission, Frame-Warp, DSU, and input-queue pipeline.
+fn drain_direct_inputs(
+    h: &Shared,
+    host: &mut Host<ControlSocket>,
+    peers: &mut HashMap<PeerID, ControlPeer>,
+    direct_inputs: &mut Vec<(
+        PeerID,
+        [u8; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES],
+        usize,
+    )>,
+    legacy_buf: &mut Vec<u8>,
+) {
+    if host.socket().direct_inputs.is_empty() {
+        return;
+    }
+    direct_inputs.clear();
+    std::mem::swap(&mut host.socket_mut().direct_inputs, direct_inputs);
+    for &(peer_id, ref payload, len) in direct_inputs.iter() {
+        if let Some(p) = peers.get_mut(&peer_id)
+            && let Some(s) = p.session.clone()
+            && !s.stopping()
+        {
+            p.seen = Instant::now();
+            p.input_released = false;
+            handle_input_packet(
+                h,
+                host.peer(peer_id),
+                p,
+                &s,
+                &payload[..len],
+                true,
+                legacy_buf,
+            );
         }
     }
 }

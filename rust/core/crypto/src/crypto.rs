@@ -126,6 +126,18 @@ impl PacketSealer {
             .map(|tag| tag.as_ref().try_into().unwrap())
             .map_err(|_| anyhow::anyhow!("AES-GCM encryption failed"))
     }
+    #[inline]
+    pub fn open_aad(&self, nonce: &[u8; 12], aad: &[u8], tag: &[u8; 16], bytes: &mut [u8]) -> bool {
+        self.0
+            .open_in_place_separate_tag(
+                ring::aead::Nonce::assume_unique_for_key(*nonce),
+                ring::aead::Aad::from(aad),
+                ring::aead::Tag::from(*tag),
+                bytes,
+                0..,
+            )
+            .is_ok()
+    }
 }
 /// Hardware-accelerated (AVX2/AVX-512 BoringSSL ASM via `ring`) ChaCha20-Poly1305
 /// video packet sealer for clients negotiating `x-rl-cipher.choice:2`.

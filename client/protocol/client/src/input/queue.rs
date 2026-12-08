@@ -233,9 +233,10 @@ pub struct InputQueue {
     direct_input: Option<std::sync::Arc<crate::control::driver::direct_input::DirectInputSender>>,
     /// Reusable buffer for encoding direct-UDP input payloads without heap allocation.
     direct_scratch: Vec<u8>,
-    /// Last `(active_mask, buttons, analog_nonzero)` sent per controller slot, so pure analog
-    /// updates bypass ENet while button/mask transitions and neutral-stick returns stay reliable.
-    controller_direct_state: [Option<(u16, u32, bool)>; MAX_CONTROLLERS as usize],
+    /// Last `(active_mask, buttons, axes_nonzero_mask)` sent per controller slot, so pure
+    /// analog updates bypass ENet while button/mask transitions and any single stick or trigger
+    /// returning to neutral stay on reliable ENet.
+    controller_direct_state: [Option<(u16, u32, u8)>; MAX_CONTROLLERS as usize],
 }
 
 impl InputQueue {

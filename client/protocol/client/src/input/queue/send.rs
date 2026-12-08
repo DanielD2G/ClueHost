@@ -219,26 +219,26 @@ impl InputQueue {
             right_stick,
         };
         let slot = usize::from(number);
-        let analog_nonzero = left_trigger != 0
-            || right_trigger != 0
-            || left_stick != (0, 0)
-            || right_stick != (0, 0);
+        let axes_mask = u8::from(left_trigger != 0)
+            | (u8::from(right_trigger != 0) << 1)
+            | (u8::from(left_stick != (0, 0)) << 2)
+            | (u8::from(right_stick != (0, 0)) << 3);
         // Pure analog stick/trigger updates bypass ENet when buttons and active_mask are
-        // unchanged and no prior controller event is queued for this slot. A transition back
-        // to all-neutral stays on reliable ENet so a released stick or trigger never sticks.
+        // unchanged and no prior controller event is queued for this slot. Any individual
+        // stick or trigger returning to neutral (`(prev_axes & !axes_mask) != 0`) stays on
+        // reliable ENet so a released control never sticks if a UDP datagram is dropped.
         if self.direct_input.is_some()
             && !self.holding
             && self.controller_batch[slot].is_none()
-            && let Some((prev_mask, prev_buttons, prev_nonzero)) = self.controller_direct_state[slot]
+            && let Some((prev_mask, prev_buttons, prev_axes)) = self.controller_direct_state[slot]
             && prev_mask == active_mask
             && prev_buttons == buttons
-            && (analog_nonzero || !prev_nonzero)
+            && (prev_axes & !axes_mask) == 0
             && self.try_send_direct(&event, 0)
         {
-            self.controller_direct_state[slot] = Some((active_mask, buttons, analog_nonzero));
+            self.controller_direct_state[slot] = Some((active_mask, buttons, axes_mask));
             return Ok(());
         }
-        self.controller_direct_state[slot] = Some((active_mask, buttons, analog_nonzero));
         let sunshine = self.sunshine;
         let same_buttons = |queued: &InputEvent| match queued {
             InputEvent::Controller {
@@ -252,7 +252,7 @@ impl InputQueue {
             }
             _ => false,
         };
-        if let Some(id) = self.controller_batch[usize::from(number)]
+        if let Some(id) = self.controller_batch[slot]
             && let Some(Entry::Controller { state, .. }) = self
                 .entries
                 .iter_mut()
@@ -261,6 +261,7 @@ impl InputQueue {
             && same_buttons(&state.event)
         {
             state.event = event;
+            self.controller_direct_state[slot] = Some((active_mask, buttons, axes_mask));
             return Ok(());
         }
         let id = self.next_id;
@@ -269,7 +270,8 @@ impl InputQueue {
             id,
             state: Pending::new(event),
         })?;
-        self.controller_batch[usize::from(number)] = Some(id);
+        self.controller_batch[slot] = Some(id);
+        self.controller_direct_state[slot] = Some((active_mask, buttons, axes_mask));
         Ok(())
     }
 
@@ -410,7 +412,10 @@ impl InputQueue {
             y,
             pressure,
         };
-        if event == touch_event::MOVE && self.try_send_direct(&touch, 0) {
+        if event == touch_event::MOVE
+            && self.entries.is_empty()
+            && self.try_send_direct(&touch, 0)
+        {
             return Ok(());
         }
         self.offer_event(touch)

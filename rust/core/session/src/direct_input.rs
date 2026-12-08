@@ -7,7 +7,7 @@
 //! decrypts it in-place, and hands the plaintext `NV_INPUT_*` payload straight to the
 //! control loop's input handler without touching ENet.
 
-use butterpollo_crypto::crypto::{ecb_block, gcm_open_aad, gcm_seal_aad};
+use butterpollo_crypto::crypto::{PacketSealer, ecb_block, gcm_seal_aad};
 use rubylight_protocol::direct_input::{
     DatagramRef, Header, KEY_BLOCK, MAX_DATAGRAM_BYTES, MAX_PAYLOAD_BYTES, ReplayGuard,
     SESSION_TAG_BYTES, TAG_BLOCK, write_datagram,
@@ -71,6 +71,7 @@ struct Entry<P> {
     peer_id: P,
     peer_addr: SocketAddr,
     keys: DirectInputKeys,
+    sealer: PacketSealer,
     replay: ReplayGuard,
 }
 
@@ -82,14 +83,17 @@ impl<P: Copy + Eq> DirectInputTable<P> {
             existing.peer_addr = peer_addr;
             if existing.keys != keys {
                 existing.keys = keys;
+                existing.sealer = PacketSealer::new(&keys.key);
                 existing.replay = ReplayGuard::default();
             }
             return;
         }
+        let sealer = PacketSealer::new(&keys.key);
         self.entries.push(Entry {
             peer_id,
             peer_addr,
             keys,
+            sealer,
             replay: ReplayGuard::default(),
         });
     }
@@ -126,8 +130,7 @@ impl<P: Copy + Eq> DirectInputTable<P> {
         }
         let len = parsed.ciphertext.len();
         out[..len].copy_from_slice(parsed.ciphertext);
-        if !gcm_open_aad(
-            &entry.keys.key,
+        if !entry.sealer.open_aad(
             &parsed.header.nonce(),
             &parsed.header.aad(),
             &parsed.gcm_tag,
