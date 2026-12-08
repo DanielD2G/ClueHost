@@ -147,6 +147,7 @@ impl Media {
                 serviced += 1;
                 match event {
                     Event::Connect { peer, data } => {
+                        let peer_id = peer.id();
                         if handle_connect(
                             &h,
                             &socket,
@@ -158,14 +159,23 @@ impl Media {
                         ) {
                             peers_came = true;
                         }
+                        // Defensively evict any stale direct-UDP entry or queued datagrams
+                        // if rusty_enet reused `peer_id` within the same service pass.
+                        let sock = host.socket_mut();
+                        sock.direct_input.remove(peer_id);
+                        sock.direct_inputs.retain(|(id, _, _)| *id != peer_id);
                     }
                     Event::Disconnect { peer, .. } => {
+                        let peer_id = peer.id();
                         peers_went = true;
                         if let Some(p) =
                             handle_disconnect(&h, &socket, ping_timeout, &mut peers, peer)
                         {
                             disconnected.push(p);
                         }
+                        let sock = host.socket_mut();
+                        sock.direct_input.remove(peer_id);
+                        sock.direct_inputs.retain(|(id, _, _)| *id != peer_id);
                     }
                     Event::Receive { peer, packet, .. } => {
                         // Copy the ENet payload out so we can drop the mutable borrow on `host`
@@ -186,7 +196,8 @@ impl Media {
                             &control_wake,
                             &commands,
                             &mut peers,
-                            host.peer_mut(peer_id),
+                            &mut host,
+                            peer_id,
                             &enet_packet,
                             &mut scratch,
                         );
@@ -260,6 +271,9 @@ impl Media {
                 if let Some(p) = peers.remove(&peer) {
                     crate::dsu::forget(&p.id);
                 }
+                let sock = host.socket_mut();
+                sock.direct_input.remove(peer);
+                sock.direct_inputs.retain(|(id, _, _)| *id != peer);
             }
             // Haptics from game audio, for the waveform controllers the game
             // leaves without haptics or rumble: after the input was applied
@@ -604,11 +618,12 @@ fn handle_receive(
     control_wake: &Arc<UdpSocket>,
     commands: &std::sync::mpsc::SyncSender<(Arc<Session>, crate::process::MenuRun)>,
     peers: &mut HashMap<PeerID, ControlPeer>,
-    peer: &mut rusty_enet::Peer<ControlSocket>,
+    host: &mut Host<ControlSocket>,
+    peer_id: PeerID,
     data: &[u8],
     scratch: &mut ReceiveScratch,
 ) {
-    let Some(p) = peers.get_mut(&peer.id()) else {
+    let Some(p) = peers.get_mut(&peer_id) else {
         return;
     };
     let s = match &p.session {
@@ -634,10 +649,10 @@ fn handle_receive(
             p.pre_active_packets.clear();
             break;
         }
-        handle_control_packet(h, control_wake, commands, peer, p, &s, &buffered, scratch);
+        handle_control_packet(h, control_wake, commands, host, peer_id, p, &s, &buffered, scratch);
     }
     if !s.stopping() {
-        handle_control_packet(h, control_wake, commands, peer, p, &s, data, scratch);
+        handle_control_packet(h, control_wake, commands, host, peer_id, p, &s, data, scratch);
     }
 }
 
@@ -696,7 +711,8 @@ fn poll_peer(
                 h,
                 control_wake,
                 commands,
-                host.peer_mut(peer_id),
+                host,
+                peer_id,
                 p,
                 &s,
                 &buffered,
@@ -834,7 +850,8 @@ fn handle_control_packet(
     h: &Shared,
     control_wake: &Arc<UdpSocket>,
     commands: &std::sync::mpsc::SyncSender<(Arc<Session>, crate::process::MenuRun)>,
-    peer: &mut rusty_enet::Peer<ControlSocket>,
+    host: &mut Host<ControlSocket>,
+    peer_id: PeerID,
     p: &mut ControlPeer,
     s: &Arc<Session>,
     b: &[u8],
@@ -868,13 +885,15 @@ fn handle_control_packet(
             return;
         }
     };
-    p.seen = Instant::now();
+    let now = Instant::now();
+    p.seen = now;
     p.input_released = false;
+    let peer_channels = host.peer(peer_id).channel_count();
     match kind {
         controller_audio::CONTROL | controller_audio::MICROPHONE
-            if encrypted && haptics_negotiated(&s.config, peer.channel_count()) =>
+            if encrypted && haptics_negotiated(&s.config, peer_channels) =>
         {
-            handle_controller_audio(h, peer, p, s, kind, payload);
+            handle_controller_audio(h, host.peer_mut(peer_id), p, s, kind, payload);
         }
         0x0109 => {
             if encrypted {
@@ -882,10 +901,16 @@ fn handle_control_packet(
             }
         }
         0x0206 => {
-            handle_input_packet(h, peer, p, s, payload, encrypted, &mut scratch.2);
+            if let Some(notice) =
+                handle_input_packet(h, peer_channels, p, s, payload, encrypted, &mut scratch.2)
+            {
+                host.socket_mut()
+                    .direct_input
+                    .note_reliable_input(peer_id, notice, now);
+            }
         }
         _ => {
-            if handle_qos_packet(peer, p, s, kind, payload, &mut scratch.0) {
+            if handle_qos_packet(host.peer_mut(peer_id), p, s, kind, payload, &mut scratch.0) {
                 return;
             }
             if handle_clipboard_and_focus_packet(h, control_wake, p, s, kind, payload, encrypted) {
@@ -924,9 +949,9 @@ fn drain_direct_inputs(
         {
             p.seen = Instant::now();
             p.input_released = false;
-            handle_input_packet(
+            let _ = handle_input_packet(
                 h,
-                host.peer(peer_id),
+                host.peer(peer_id).channel_count(),
                 p,
                 &s,
                 &payload[..len],

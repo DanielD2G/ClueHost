@@ -4,20 +4,74 @@
 use super::super::*;
 use super::haptics::haptics_negotiated;
 use super::peer::ControlPeer;
-use super::socket::ControlSocket;
+use butterpollo_session::direct_input::{ReliableInput, StreamKey};
 
-/// Decodes and queues an incoming `0x0206` input packet from `peer`.
+/// Extracts cross-channel fence metadata from a decoded reliable ENet input event so delayed
+/// direct-UDP datagrams cannot overwrite discrete releases, neutral returns, or gyro parks.
+fn reliable_direct_input_notice(event: &input::Input) -> Option<ReliableInput> {
+    match event {
+        input::Input::Controller {
+            id,
+            active,
+            buttons,
+            left_trigger,
+            right_trigger,
+            sticks,
+        } if *id < 16 => {
+            let zero_axes = u8::from(*left_trigger == 0)
+                | (u8::from(*right_trigger == 0) << 1)
+                | (u8::from(sticks[0] == 0 && sticks[1] == 0) << 2)
+                | (u8::from(sticks[2] == 0 && sticks[3] == 0) << 3);
+            Some(ReliableInput::Controller {
+                controller: *id as u8,
+                active_mask: *active,
+                buttons: *buttons,
+                zero_axes,
+            })
+        }
+        input::Input::Arrival { id, .. } if *id < 16 => {
+            Some(ReliableInput::ControllerArrival { controller: *id })
+        }
+        input::Input::Motion { id, kind: 2, xyz }
+            if *id < 16 && xyz[0] == 0.0 && xyz[1] == 0.0 && xyz[2] == 0.0 =>
+        {
+            Some(ReliableInput::GyroPark { controller: *id })
+        }
+        input::Input::ControllerTouch {
+            id,
+            event,
+            touchpad,
+            pointer,
+            ..
+        } if *id < 16 => match *event {
+            1 => Some(ReliableInput::ControllerTouchDown {
+                controller: *id,
+                bucket: StreamKey::touch_bucket(*touchpad, *pointer),
+            }),
+            2 | 4 | 6 => Some(ReliableInput::ControllerTouchEnd {
+                controller: *id,
+                bucket: StreamKey::touch_bucket(*touchpad, *pointer),
+            }),
+            7 => Some(ReliableInput::ControllerTouchCancelAll { controller: *id }),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Decodes and queues an incoming `0x0206` input packet. Returns cross-channel fence metadata
+/// for reliable ENet callers to record in [`butterpollo_session::direct_input::DirectInputTable`].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn handle_input_packet(
     h: &Shared,
-    peer: &rusty_enet::Peer<ControlSocket>,
+    peer_channels: usize,
     p: &mut ControlPeer,
     s: &Arc<Session>,
     payload: &[u8],
     encrypted: bool,
     legacy_buf: &mut Vec<u8>,
-) {
-    let speaker = super::ps_speaker::negotiated(s, peer.channel_count());
+) -> Option<ReliableInput> {
+    let speaker = super::ps_speaker::negotiated(s, peer_channels);
     // A 20-byte speaker binding shares the touchpad packet's magic; its length alone routes it.
     if encrypted
         && super::ps_speaker::take_binding(
@@ -27,7 +81,7 @@ pub(super) fn handle_input_packet(
             speaker && s.launch.client.allows(1 << 8) && h.device_guests.admits(s, 1 << 8),
         )
     {
-        return;
+        return None;
     }
     let event = if encrypted {
         input::decode(payload)
@@ -47,16 +101,16 @@ pub(super) fn handle_input_packet(
                 let (code, message) = input::denied_warning(&event, &s.launch.client.name);
                 s.launch.warnings.set(&code, message);
             }
+            None
         }
         // A guest's input needs its guest permission, and keys and
         // the mouse go only to their one holder (`multiclient`).
-        Ok(event) if !h.device_guests.admits(s, required_permission(&event)) => {}
+        Ok(event) if !h.device_guests.admits(s, required_permission(&event)) => None,
         Ok(mut event) => {
+            let notice = reliable_direct_input_notice(&event);
             super::ps_speaker::input(p, &mut event, speaker);
-            p.audio_haptics.input(
-                &mut event,
-                haptics_negotiated(&s.config, peer.channel_count()),
-            );
+            p.audio_haptics
+                .input(&mut event, haptics_negotiated(&s.config, peer_channels));
             if let input::Input::Arrival { capabilities, .. } = &event
                 && let Some(hint) = butterpollo_input_policy::input_policy::steam_input_hint(
                     &s.launch.client.name,
@@ -109,6 +163,7 @@ pub(super) fn handle_input_packet(
                 s.launch.warnings.set("input_overflow", INPUT_OVERFLOW);
                 s.stop();
             }
+            notice
         }
         Err(e) => {
             if let Some(error) = first_steam_attributes_refusal(&mut p.steam_attributes_refused, &e)
@@ -117,6 +172,7 @@ pub(super) fn handle_input_packet(
             } else {
                 tracing::debug!(error=%e,"invalid input packet");
             }
+            None
         }
     }
 }
