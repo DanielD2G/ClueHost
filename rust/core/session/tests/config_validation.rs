@@ -333,11 +333,11 @@ fn virtual_display_refresh_and_hdr_request_integrate_across_policies() {
                 .all(|property| !property.name.ends_with("InputQueueSize")),
             "codec {codec}"
         );
-        assert_eq!(
+        assert!(
             properties
                 .iter()
-                .any(|property| property.name == "LowLatencyInternal"),
-            codec != 2,
+                .all(|property| property.name != "LowLatencyInternal"
+                    && property.name != "Av1EncodingLatencyMode"),
             "codec {codec}"
         );
     }

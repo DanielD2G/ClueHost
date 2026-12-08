@@ -179,13 +179,18 @@ impl<P, A> Session<P, A> {
         // client switches modes (0x5532). The rate is the one encoded, which
         // `limit_framerate` takes from the launch request; the stream
         // request's own rate is `requested_fps`.
-        let mode = self.stream_mode();
+        // Read both applied and requested modes together from `reconfigure` so
+        // console snapshots stay consistent even if `reconfigure` is updated
+        // directly (and avoid an extra lock on this cold path).
+        let (mode, requested) = {
+            let reconfigure = self.reconfigure.lock().unwrap();
+            (reconfigure.applied(), reconfigure.current())
+        };
         let fps = mode.fps_millihz.saturating_add(500) / 1000;
         let (width, height) = (mode.width, mode.height);
         // The size the display keeps: the client's request, which a host
         // `max_stream_resolution` cap leaves alone while it shrinks `width` and
         // `height`.
-        let requested = self.requested_mode();
         let requested_fps =
             if mode == butterpollo_media_policy::reconfigure::Mode::applied(&self.config) {
                 self.config.fps
