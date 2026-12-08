@@ -23,6 +23,7 @@ async fn describe_for_a_default_config_is_byte_identical() -> Result<()> {
              a=x-ss-general.encryptionRequested:9\r\n\
              a=x-rl-control:0x5530,0x5531,0x5532,0x5533,0x5534,0x5535,0x5536,0x5537,0x5538\r\n\
              a=x-rl-roaming:1\r\n\
+             a=x-rl-direct-input:1\r\n\
              a=fmtp:97 surround-params=21101\r\n\
              a=fmtp:97 surround-params=642014235\r\n\
              a=fmtp:97 surround-params=85301623457\r\n\
@@ -104,6 +105,7 @@ async fn describe_with_packed_444_and_the_microphone_is_byte_identical() -> Resu
              a=x-ss-general.encryptionRequested:9\r\n\
              a=x-rl-control:0x5530,0x5531,0x5532,0x5533,0x5534,0x5535,0x5536,0x5537,0x5538\r\n\
              a=x-rl-roaming:1\r\n\
+             a=x-rl-direct-input:1\r\n\
              a=fmtp:97 surround-params=21101\r\n\
              a=fmtp:97 surround-params=642014235\r\n\
              a=fmtp:97 surround-params=85301623457\r\n\
