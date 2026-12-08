@@ -4135,7 +4135,10 @@ mod tests {
 
         let state = Arc::new(Mutex::new(MockState {
             devices: vec![
-                // Lizard keyboard/mouse collection on Windows/macOS must be ignored.
+                // Lizard keyboard/mouse collection on Windows must be ignored; on macOS,
+                // BLE 28de:1303 exposes a single IOHIDUserDevice with primary usage page
+                // 0x0001 (nightjar#324, covered by `macos_ble_hid_enumeration_accepts_primary_usage_page_0x0001`).
+                #[cfg(not(target_os = "macos"))]
                 HidDeviceInfo {
                     path: "ble://kbd".into(),
                     vid: VALVE_VENDOR_ID,
