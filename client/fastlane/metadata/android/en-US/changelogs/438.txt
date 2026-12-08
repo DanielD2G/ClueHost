@@ -1,0 +1,5 @@
+• Added an Enthusiast preset for ultra-low-latency streaming on Desktop and Android.
+• Faster high-bitrate GF(2^16) receive with 64-datagram batches and zero-copy handoff.
+• Improved 240-1000 Hz pacing on 60 Hz TVs, ADPF async callback boost, and lower GC churn at 150-500 Mbps.
+• Skipped redundant per-frame HDR10+ Binder updates once in-band HDR10+ is confirmed.
+• Fixed GameSir G8+ MFi USB disconnect loop in Controller test.
