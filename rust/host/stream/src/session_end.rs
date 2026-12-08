@@ -2,10 +2,13 @@
 //!
 //! When Windows shuts down it ends the console session's processes, the host among them,
 //! before the service hears of the shutdown. Without this the host died mid-stream: clients
-//! waited out their connection timeout and saw forwarded USB devices fail instead of detach.
-//! The session-end window (butterpollo_win_io::session_end) asks the host's normal shutdown
-//! to run and holds Windows' reply until that shutdown has told the clients, for at most
-//! [`WAIT`]. The service's stop takes the same path, and whichever comes first runs it, once.
+//! waited out their connection timeout, forwarded USB devices failed instead of detaching,
+//! and an active Exclusive virtual display left physical monitors un-restored until the next
+//! boot while Explorer saved shrunk icon positions. The session-end window
+//! (butterpollo_win_io::session_end) asks the host's normal shutdown to run and holds Windows'
+//! reply until that shutdown has told the clients, stopped active sessions, and released
+//! active displays, for at most [`WAIT`]. The service's stop takes the same path, and
+//! whichever comes first runs it, once.
 use std::{
     sync::{
         Condvar, Mutex,
@@ -15,10 +18,16 @@ use std::{
 };
 use tokio::sync::Notify;
 
-/// How long the session-end window waits for the clients to be told before it lets Windows
-/// go on. Windows lists a program as preventing the shutdown after about five seconds; telling
-/// the clients takes at most one (`clients_told_of_shutdown`).
-pub const WAIT: Duration = Duration::from_secs(3);
+/// How long the session-end window waits for clients to be told and active displays to
+/// restore before letting Windows proceed. Windows lists a program as preventing shutdown
+/// after about five seconds; each bounded step below sums to at most `WAIT`.
+pub const WAIT: Duration = Duration::from_secs(4);
+/// Maximum time spent notifying connected clients during shutdown.
+pub const CLIENTS_WAIT: Duration = Duration::from_secs(1);
+/// Maximum time spent waiting for active session threads to exit during `WM_ENDSESSION`.
+pub const SESSION_WAIT: Duration = Duration::from_secs(1);
+/// Maximum time spent restoring retained stream and remote-monitor displays during `WM_ENDSESSION`.
+pub const DISPLAY_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub struct SessionEnd {
@@ -49,8 +58,9 @@ impl SessionEnd {
             self.wake.notified().await;
         }
     }
-    /// The shutdown has told the clients and detached forwarded USB devices.
-    pub fn clients_told(&self) {
+    /// The shutdown has told the clients, stopped active sessions, and released active displays
+    /// (or reached their bounded session-end waits).
+    pub fn ready(&self) {
         *self.told.lock().unwrap() = true;
         self.told_changed.notify_all();
     }
@@ -105,13 +115,13 @@ mod tests {
     }
 
     #[test]
-    fn the_window_waits_for_the_clients_to_be_told() {
+    fn the_window_waits_for_shutdown_preparation_to_finish() {
         let end = Arc::new(SessionEnd::default());
         let shutdown = {
             let end = end.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(50));
-                end.clients_told();
+                end.ready();
             })
         };
         let started = Instant::now();
@@ -121,15 +131,15 @@ mod tests {
     }
 
     #[test]
-    fn a_shutdown_already_past_its_clients_lets_the_window_go_at_once() {
-        // The service's stop came first: its shutdown told the clients before the session ended.
+    fn a_shutdown_already_ready_lets_the_window_go_at_once() {
+        // The service's stop came first: its shutdown finished notifying clients and releasing displays before the session ended.
         let end = SessionEnd::default();
-        end.clients_told();
+        end.ready();
         let started = Instant::now();
         assert!(end.ended(Duration::from_secs(5)));
         assert!(started.elapsed() < Duration::from_secs(1));
         // A second end, or a second mark, changes nothing.
-        end.clients_told();
+        end.ready();
         assert!(end.ended(Duration::from_secs(5)));
     }
 
@@ -140,6 +150,7 @@ mod tests {
         assert!(!end.ended(Duration::from_millis(50)));
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(WAIT < Duration::from_secs(5));
+        assert!(CLIENTS_WAIT + SESSION_WAIT + DISPLAY_WAIT <= WAIT);
     }
 
     #[test]

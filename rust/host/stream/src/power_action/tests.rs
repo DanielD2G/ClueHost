@@ -776,3 +776,26 @@ async fn nucleus_session_in_reconnect_grace_refuses_sleep() {
     wait_for_gate(&f);
     assert_eq!(fake.suspends.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn settling_displays_keep_power_actions_busy() {
+    struct ResetSettling;
+    impl Drop for ResetSettling {
+        fn drop(&mut self) {
+            crate::display_session::DISPLAYS_SETTLING.with(|s| s.set(false));
+        }
+    }
+    let f = Fixture::new();
+    assert!(idle_or_busy(&f.host).is_ok());
+    assert_eq!(busy_beside_gate(&f.host), None);
+
+    let _reset = ResetSettling;
+    crate::display_session::DISPLAYS_SETTLING.with(|s| s.set(true));
+    assert_eq!(busy_beside_gate(&f.host), Some(Busy::Ending));
+    assert!(matches!(idle_or_busy(&f.host), Err(Busy::Ending)));
+    assert!(idle(&f.host).is_none());
+
+    drop(_reset);
+    assert_eq!(busy_beside_gate(&f.host), None);
+    assert!(idle_or_busy(&f.host).is_ok());
+}

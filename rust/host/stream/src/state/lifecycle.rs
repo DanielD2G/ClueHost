@@ -181,6 +181,35 @@ impl Host {
         drop(audio);
     }
 
+    /// Whether any retained stream display or remote monitor still needs teardown.
+    pub fn has_displays_to_release(&self) -> bool {
+        !self
+            .app_display
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+            || !self
+                .monitors
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+            || !self.monitors_creating.is_empty()
+    }
+
+    /// Releases retained stream displays and remote monitors outside locks so
+    /// physical monitors restore and virtual displays unplug before Windows
+    /// tears down the desktop session.
+    pub fn release_displays_for_shutdown(self: &Arc<Self>) {
+        let displays = std::mem::take(
+            &mut *self
+                .app_display
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        drop(displays);
+        crate::remote_display::disconnect(self, None);
+    }
+
     /// Stops `app`, taken out of `current_app`: logs why, waits for it to
     /// exit and raises app.stopped. Never under the `current_app` lock.
     pub fn end_app(&self, mut app: Option<crate::process::RunningApp>, why: AppStop<'_>) {
@@ -844,5 +873,22 @@ mod drop_outside_lock_tests {
         *f.host.current_app.lock().unwrap() = None;
         f.host.reap_paused_display();
         assert!(f.host.app_audio.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn release_displays_for_shutdown_clears_retained_displays() {
+        let f = crate::state::test_support::Fixture::new();
+        assert!(!f.host.has_displays_to_release());
+        let config = f.host.config_snapshot();
+        let display = crate::display_session::test_support::retained_display(&f.host, &config);
+        f.host
+            .app_display
+            .lock()
+            .unwrap()
+            .insert("client-1".into(), (display, None));
+        assert!(f.host.has_displays_to_release());
+        f.host.release_displays_for_shutdown();
+        assert!(!f.host.has_displays_to_release());
+        assert!(f.host.app_display.lock().unwrap().is_empty());
     }
 }

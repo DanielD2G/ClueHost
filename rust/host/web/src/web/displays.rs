@@ -140,17 +140,19 @@ fn reset_persistence(
     h: &Shared,
     reset: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<Value> {
-    let Some(_gate) = butterpollo_stream::power_action::idle(h) else {
-        anyhow::bail!(
+    let _gate = match butterpollo_stream::power_action::idle_or_busy(h) {
+        Ok(gate) => gate,
+        Err(butterpollo_session::power_action::Busy::Ending)
+            if butterpollo_stream::display_session::displays_settling() =>
+        {
+            anyhow::bail!(
+                "the last stream's display layout is still going back; try again in a few seconds"
+            );
+        }
+        Err(_) => anyhow::bail!(
             "end every stream and quit the running app before resetting display persistence; a launch, teardown or controller session may still be in progress"
-        );
+        ),
     };
-    // With the launch gate held, so no stream can begin and end a new one meanwhile.
-    if butterpollo_stream::display_session::displays_settling() {
-        anyhow::bail!(
-            "the last stream's display layout is still going back; try again in a few seconds"
-        );
-    }
     reset()?;
     Ok(json!({"status":true}))
 }

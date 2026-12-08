@@ -502,7 +502,9 @@ async fn run_logged(
                 "Windows is ending the session; the host shuts down and tells its clients"
             );
             if !session_end.ended(session_end::WAIT) {
-                tracing::warn!("the clients had not been told when the session's end went on");
+                tracing::warn!(
+                    "the clients had not been told or displays restored when the session's end went on"
+                );
             }
         })
     };
@@ -565,7 +567,7 @@ async fn run_logged(
     // Clients hear the host stop before its sockets close: the control worker sends the USB
     // detaches and the 0x0109 termination through the path a normal stop uses, within what is
     // left of a second. What it could not tell then ends with the process, as before.
-    match media.clients_told_of_shutdown(left(Duration::from_secs(1))) {
+    match media.clients_told_of_shutdown(left(session_end::CLIENTS_WAIT)) {
         Some((clients, elapsed_ms)) => {
             tracing::info!(clients, elapsed_ms, "shutdown: clients told")
         }
@@ -587,8 +589,6 @@ async fn run_logged(
     butterpollo_win_display::display_arrangement::close_wake_watch();
     let canceled = h.sessions.lock().unwrap().request_stop(None);
     drop(canceled);
-    // The clients know, and the session's end, if it waits, may go on.
-    session_end.clients_told();
     // The Radeon settings and game file keys the sessions changed go back from now on, on
     // their own threads, while the streams and the game close: neither needs the game gone
     // (End session puts them back under a running game too).
@@ -600,10 +600,39 @@ async fn run_logged(
     {
         tracing::error!(%error, "the game file restore could not start early; it runs below");
     }
-    let deadline = Instant::now() + left(Duration::from_secs(5));
+    // Wait for session threads to drop capture, encoder and display leases, then release
+    // retained stream and remote-monitor displays before letting WM_ENDSESSION proceed,
+    // so shutting down Windows mid-stream restores physical monitors and unplugs virtual
+    // displays before Explorer and DWM tear down.
+    let session_wait = if session_ended {
+        left(session_end::SESSION_WAIT)
+    } else {
+        left(Duration::from_secs(5))
+    };
+    let deadline = Instant::now() + session_wait;
     while !h.sessions.lock().unwrap().idle() && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    if h.has_displays_to_release() {
+        let display_wait = if session_ended {
+            left(session_end::DISPLAY_WAIT)
+        } else {
+            left(Duration::from_secs(5))
+        };
+        let releasing = h.clone();
+        if !within(display_wait, "display restore at shutdown", move || {
+            releasing.release_displays_for_shutdown();
+        })
+        .await
+        {
+            tracing::warn!(
+                "the displays had not finished restoring when the host's shutdown wait ran out"
+            );
+        }
+    }
+    // Clients have been told and active displays released (or their bounded wait ran out),
+    // so the session's end, if it waits, may go on.
+    session_end.ready();
     drop(webrtc);
     guest_listener.abort();
     tasks.abort_all();
@@ -762,6 +791,26 @@ mod shutdown_tests {
         assert!(on_disk.contains("message=\"boom\""), "{on_disk}");
         drop(shared);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_end_waits_for_sessions_and_display_release_before_unblocking_windows() {
+        let server = include_str!("server.rs").replace("\r\n", "\n");
+        let shutdown = &server
+            [server.find("close_wake_watch();").unwrap()..server.find("drop(webrtc);").unwrap()];
+        let sessions_idle = shutdown
+            .find("while !h.sessions.lock().unwrap().idle()")
+            .expect("shutdown must wait for active sessions to become idle");
+        let display_release = shutdown
+            .find("releasing.release_displays_for_shutdown()")
+            .expect("shutdown must release retained and remote displays");
+        let unblock_windows = shutdown
+            .find("session_end.ready()")
+            .expect("shutdown must release the WM_ENDSESSION wait");
+        assert!(
+            sessions_idle < display_release && display_release < unblock_windows,
+            "WM_ENDSESSION must wait until sessions stop and displays release"
+        );
     }
 
     #[test]

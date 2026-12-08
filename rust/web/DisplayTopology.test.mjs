@@ -183,6 +183,9 @@ test('DisplaysPanel and DeviceDisplayOverrides wire interactive arrangement and 
   assert.match(panel, /<DisplayTopologyCanvas \{displays\} error=\{displaysError\} onretry=\{loadDisplays\} editable onapply=\{applyArrangement\} \/>/);
   // Restoring and resetting still ask first, as before.
   assert.match(panel, /title: 'Reset display settings memory\?'/);
+  // Saved layout is manual-only since dd_always_restore_from_golden was retired.
+  assert.doesNotMatch(panel, /After each stream, Rubylight restores the saved layout/);
+  assert.doesNotMatch(panel, /stops restoring a layout after streams/);
   const device = source('devices/DeviceDisplayOverrides.svelte');
   assert.match(device, /<DisplayTopologyCanvas[\s\S]*target=\{draft\.output_name_override\}[\s\S]*editable=\{Boolean\(onarrange\)\}[\s\S]*onapply=\{onarrange\}/);
 });

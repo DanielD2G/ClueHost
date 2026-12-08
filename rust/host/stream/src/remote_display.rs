@@ -119,6 +119,9 @@ impl Creating {
     fn locked(&self) -> MutexGuard<'_, BTreeMap<String, bool>> {
         self.clients.lock().unwrap_or_else(PoisonError::into_inner)
     }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.locked().is_empty()
+    }
     /// A disconnect of `client` (None: every client) while its monitor is being made: it is
     /// removed as soon as it is there. Called under the monitors lock.
     pub fn cancel(&self, client: Option<&str>) {

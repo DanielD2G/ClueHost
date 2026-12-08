@@ -237,7 +237,10 @@ pub fn busy_beside_gate(h: &Shared) -> Option<Busy> {
             .unwrap_or_else(|| "A co-op game".to_owned());
         return Some(Busy::App(name));
     }
-    if ending || !h.monitors.lock().unwrap().is_empty() {
+    if ending
+        || !h.monitors.lock().unwrap().is_empty()
+        || crate::display_session::displays_settling()
+    {
         return Some(Busy::Ending);
     }
     if !h.webrtc_links.is_empty() {

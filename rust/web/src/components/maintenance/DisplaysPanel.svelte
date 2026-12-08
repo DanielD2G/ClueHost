@@ -94,7 +94,7 @@
   async function remove() {
     const ok = await confirm({
       title: 'Delete the saved layout?',
-      message: 'Rubylight stops restoring a layout after streams until you save one again.',
+      message: 'Removes the saved layout so it can no longer be restored manually from here. Automatic display restore after streams is unchanged.',
       confirm: 'Delete',
       danger: true,
     });
@@ -118,7 +118,7 @@
   });
 </script>
 
-<Panel id="displays" title="Displays" level={3} description="After each stream, Rubylight restores the saved layout if all of its displays are connected.">
+<Panel id="displays" title="Displays" level={3} description="Save a known-good monitor layout so you can restore it manually if displays ever get stuck. Rubylight restores each stream's pre-stream layout automatically.">
   {#snippet actions()}
     {#if golden?.exists}
       {#if golden.comparison_available && golden.current_mismatch_reason}
