@@ -889,3 +889,141 @@ cases:
     pass: fDenyTSConnections 1; no DWMFRAMEINTERVAL or RemoteDesktop_SuppressWhenMinimized; no "Rubylight child session*" rule; no Remote Desktop rule on; nothing listens on 3389; no windows-settings\child_session_setup.json; no child-session-password.bin or .tmp under C:\Users\ramaz\AppData\Local\Rubylight; no config\child-session; the log has the restore line and no error; Maintenance shows no banner; a second service start logs nothing about child sessions
     output: the host log (C:\ProgramData\Butterpollo\config\logs\butterpollo.log), the reg and Get-NetFirewallRule output, one Maintenance screenshot
     status: pending
+
+  - id: perf-vdd-hevc-1440p120-load
+    device: desktop
+    title: 'Perf ABBA: HEVC 1440p120 150 Mbps over VDD idd-push under 99% GPU load (20 s)'
+    command: |
+      $w = "C:\tests\p$(Get-Random)"
+      $n = '1440-120-load'
+      $dst = '{{out}}\e2e-perf-vdd-hevc-1440p120-load'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 2560x1440x120 --bitrate 150000 --hw-decoder d3d11va --seconds 20 --name $n --gpu-load {{fixtures}}\gpu_load.exe --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=idd-push
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json', 'gpu-load.log') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+      }
+      Remove-Item -Recurse -Force $w -ErrorAction SilentlyContinue
+      exit $code
+    preconditions: [idle, isolated-ports, system, gpu-lock]
+    verdict: review
+    pass: exit 0 or review timing metrics under 99% GPU load; exit 3 is an encoder hang
+    output: '{{out}}\e2e-perf-vdd-hevc-1440p120-load\result.json'
+    status: pending
+
+  - id: perf-vdd-hevc-4k120-load
+    device: desktop
+    title: 'Perf ABBA: HEVC 4K120 200 Mbps over VDD idd-push under 99% GPU load (20 s)'
+    command: |
+      $w = "C:\tests\p$(Get-Random)"
+      $n = '4k-120-load'
+      $dst = '{{out}}\e2e-perf-vdd-hevc-4k120-load'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 3840x2160x120 --bitrate 200000 --hw-decoder d3d11va --seconds 20 --name $n --gpu-load {{fixtures}}\gpu_load.exe --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=idd-push
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json', 'gpu-load.log') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+      }
+      Remove-Item -Recurse -Force $w -ErrorAction SilentlyContinue
+      exit $code
+    preconditions: [idle, isolated-ports, system, gpu-lock]
+    verdict: review
+    pass: exit 0 or review timing metrics under 99% GPU load; exit 3 is an encoder hang
+    output: '{{out}}\e2e-perf-vdd-hevc-4k120-load\result.json'
+    status: pending
+
+  - id: perf-vdd-av1-1440p240-load
+    device: desktop
+    title: 'Perf ABBA: AV1 1440p240 200 Mbps over VDD idd-push under 99% GPU load (20 s)'
+    command: |
+      $w = "C:\tests\p$(Get-Random)"
+      $n = '1440-240-av1-load'
+      $dst = '{{out}}\e2e-perf-vdd-av1-1440p240-load'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec av1 --mode 2560x1440x240 --bitrate 200000 --hw-decoder d3d11va --seconds 20 --name $n --gpu-load {{fixtures}}\gpu_load.exe --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=idd-push
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json', 'gpu-load.log') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+      }
+      Remove-Item -Recurse -Force $w -ErrorAction SilentlyContinue
+      exit $code
+    preconditions: [idle, isolated-ports, system, gpu-lock]
+    verdict: review
+    pass: exit 0 or review timing metrics under 99% GPU load; exit 3 is an encoder hang
+    output: '{{out}}\e2e-perf-vdd-av1-1440p240-load\result.json'
+    status: pending
+
+  - id: perf-vdd-hevc-1440p240-idle
+    device: desktop
+    title: 'Perf ABBA: HEVC 1440p240 250 Mbps over VDD idd-push idle with noise (20 s)'
+    command: |
+      $w = "C:\tests\p$(Get-Random)"
+      $n = '1440-240-hevc'
+      $dst = '{{out}}\e2e-perf-vdd-hevc-1440p240-idle'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 2560x1440x240 --bitrate 250000 --noise-height 1440 --hw-decoder d3d11va --seconds 20 --name $n --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=idd-push
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+      }
+      Remove-Item -Recurse -Force $w -ErrorAction SilentlyContinue
+      exit $code
+    preconditions: [idle, isolated-ports, system, gpu-lock]
+    verdict: review
+    pass: exit 0 or review 240 Hz timing metrics; exit 3 is an encoder hang
+    output: '{{out}}\e2e-perf-vdd-hevc-1440p240-idle\result.json'
+    status: pending
+
+  - id: perf-pyrowave-1440p120-2g
+    device: desktop
+    title: 'Perf ABBA: PyroWave 1440p120 2000 Mbps with full-frame noise and timing record (20 s)'
+    command: '& {{python}} rust\release\e2e.py --package {{package}} --work {{out}} --client {{fixtures}}\moonlight-pyrowave-client.exe --codec pyrowave --mode 2560x1440x120 --bitrate 2000000 --noise-height 1440 --config pacing_max_bitrate_kbps=0 --seconds 20 --name perf-pyrowave-1440p120-2g --record'
+    preconditions: [idle, isolated-ports, gpu-lock]
+    verdict: review
+    pass: exit 0 or review 2 Gbps PyroWave timing metrics; exit 3 is an encoder hang
+    output: '{{out}}\e2e-perf-pyrowave-1440p120-2g\result.json'
+    status: pending

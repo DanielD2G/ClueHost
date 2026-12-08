@@ -202,6 +202,10 @@ parser.add_argument('--content-at', default='0,0', metavar='X,Y', help="the clip
 parser.add_argument('--ffplay', default='ffplay', help='the ffplay that plays --content')
 parser.add_argument('--quiet-wait', type=pathlib.Path, metavar='JSON',
                     help="machine_load.py's verdict before this stream (check.ps1), recorded as quiet_wait")
+parser.add_argument('--gpu-load', type=pathlib.Path, metavar='EXE',
+                    help='run gpu_load.exe beside the stream to measure performance under 99% 3D GPU load')
+parser.add_argument('--gpu-load-args', default='1000:0:200', metavar='ITERS:FPS:DRAWS',
+                    help='iterations:fps:draws arguments for --gpu-load (default 1000:0:200, uncapped 99% GPU)')
 args = parser.parse_args()
 # The host's stream start resets Windows' last-input time: that is this run's, not the user's.
 user_idle.mark_this_process()
@@ -351,7 +355,16 @@ try:
     if args.recovery:
         client_env.update(BUTTERPOLLO_TEST_IDR_PROBE=str(args.recovery),
                           BUTTERPOLLO_TEST_IDR_PROBE_INTERVAL_MS=str(RECOVERY_INTERVAL_MS))
+    if args.gpu_load:
+        # Local receiver decoding shares the GPU with gpu_load; record FPS without failing a strict floor.
+        client_env.pop('BUTTERPOLLO_TEST_MIN_FPS', None)
     (case / 'receiver').mkdir()
+    gpu_load_proc = None
+    if args.gpu_load:
+        gl_iters, gl_fps, gl_draws = args.gpu_load_args.split(':')
+        gpu_load_proc = spawn([str(args.gpu_load.resolve()), str(int(args.seconds) + 4), gl_iters, gl_fps, gl_draws], 'gpu-load.log', env=env)
+        time.sleep(.4)
+        assert gpu_load_proc.poll() is None, 'gpu_load fixture exited immediately'
     # Other work on the machine starves the fixtures: a timing failure under
     # load is told apart by the CPU the stream ran beside (its own included).
     load_start = snapshot()
@@ -376,6 +389,12 @@ try:
         time.sleep(.25)
     rc = receiver.returncode
     stream_load = load_since(load_start)
+    if gpu_load_proc is not None and gpu_load_proc.poll() is None:
+        try: gpu_load_proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            gpu_load_proc.terminate()
+            try: gpu_load_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired: gpu_load_proc.kill()
     if player:
         content = dict(clip=str(args.content), **player.verdict())
     if args.motion_script and motion is not None:
@@ -457,6 +476,15 @@ if args.record:
     except (ValueError, OSError) as error:
         result['failures'].append(f'timing: {error}')
         result.update(timing=dict(error=str(error)), passed=False)
+if args.gpu_load and (case / 'gpu-load.log').exists():
+    for line in reversed((case / 'gpu-load.log').read_text(errors='replace').splitlines()):
+        line = line.strip()
+        if line.startswith('{') and line.endswith('}'):
+            try:
+                result['gpu_load'] = json.loads(line)
+                break
+            except ValueError:
+                pass
 (case / 'result.json').write_text(json.dumps(result, indent=2))
 print(json.dumps(result))
 sys.exit(0 if result['passed'] else 1)
