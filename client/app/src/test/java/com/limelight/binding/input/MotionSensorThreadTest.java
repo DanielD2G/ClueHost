@@ -57,9 +57,19 @@ public class MotionSensorThreadTest {
     public static class RecordingSensors extends ShadowSensorManager {
         final Map<SensorEventListener, Handler> handlers = new HashMap<>();
         final Map<SensorEventListener, Integer> periodsUs = new HashMap<>();
+        final java.util.Set<Integer> hiddenSensorTypes = new java.util.HashSet<>();
         boolean rejectNextRegister;
         boolean rejectAllRegisters;
         SensorEventListener lastRejectedListener;
+
+        @Implementation
+        @Override
+        protected Sensor getDefaultSensor(int type) {
+            if (hiddenSensorTypes.contains(type)) {
+                return null;
+            }
+            return super.getDefaultSensor(type);
+        }
 
         @Implementation
         @Override
@@ -421,9 +431,13 @@ public class MotionSensorThreadTest {
         deviceShadow.addSensor(ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER));
 
         // Controller sensor manager has ONLY an accelerometer (no gyroscope), distinct from deviceSensors.
-        SensorManager padSensors = Shadow.newInstanceOf(SensorManager.class);
+        // Robolectric's ShadowSensorManager shares sensors statically across instances, so mask gyro on padShadow.
+        SensorManager padSensors =
+                (SensorManager) Shadow.newInstanceOf("android.hardware.SystemSensorManager");
         RecordingSensors padShadow = Shadow.extract(padSensors);
         padShadow.addSensor(ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER));
+        padShadow.hiddenSensorTypes.add(Sensor.TYPE_GYROSCOPE);
+        padShadow.hiddenSensorTypes.add(Sensor.TYPE_GYROSCOPE_UNCALIBRATED);
 
         PreferenceConfiguration prefs = new PreferenceConfiguration();
         prefs.gamepadMotionSensors = true;

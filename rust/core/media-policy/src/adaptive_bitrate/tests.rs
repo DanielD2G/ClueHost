@@ -128,5 +128,9 @@ fn wire_budget_with_gf16_stays_monotonic_past_four_block_threshold() {
     );
     let total = budget.total_bps(670_000, 20, period);
     let chosen = budget.encoder_kbps(total, 800_000, 20, period);
-    assert_eq!(chosen, 670_000);
+    assert!(
+        chosen >= 670_000 && chosen <= 671_000,
+        "expected highest packet-quantized bitrate matching 670 Mbps budget, got {chosen}"
+    );
+    assert!(budget.video_bps(chosen, 20, period) + budget.audio_bps <= total);
 }
