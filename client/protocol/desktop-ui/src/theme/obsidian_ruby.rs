@@ -163,16 +163,16 @@ pub const DAY_HOVER_LIFT: Color32 = rgba(0x11, 0x13, 0x18, 0x0F);
 pub const DAY_PRESS_LIFT: Color32 = rgba(0x11, 0x13, 0x18, 0x1A);
 pub const DAY_FOCUS_LIFT: Color32 = rgba(0x11, 0x13, 0x18, 0x0A);
 
-pub const NIGHT_TINT_GROUP_FILL: Color32 = rgba(0x11, 0x13, 0x19, 0xE6);
-pub const NIGHT_TINT_GROUP_ON_ART: Color32 = rgba(0x11, 0x13, 0x19, 0xEB);
-pub const NIGHT_TINT_GROUP_ON_SKY: Color32 = rgba(0x14, 0x17, 0x20, 0xEA);
-pub const NIGHT_TINT_CONTROL_FILL: Color32 = rgba(0x18, 0x1B, 0x24, 0xEB);
-pub const NIGHT_TINT_SEG_ON: Color32 = rgba(0x21, 0x25, 0x33, 0xF2);
-pub const NIGHT_TINT_RIM_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x2A);
-pub const NIGHT_TINT_RIM_MID: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x12);
-pub const NIGHT_TINT_RIM_BOTTOM: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x14);
-pub const NIGHT_SEPARATOR: Color32 = rgba(0x23, 0x28, 0x36, 0xE0);
-pub const NIGHT_TRACK_FILL: Color32 = rgba(0x28, 0x2E, 0x3F, 0xF2);
+pub const NIGHT_TINT_GROUP_FILL: Color32 = rgba(0x15, 0x18, 0x24, 0xD8);
+pub const NIGHT_TINT_GROUP_ON_ART: Color32 = rgba(0x15, 0x18, 0x24, 0xCE);
+pub const NIGHT_TINT_GROUP_ON_SKY: Color32 = rgba(0x16, 0x1A, 0x26, 0xD4);
+pub const NIGHT_TINT_CONTROL_FILL: Color32 = rgba(0x1D, 0x22, 0x32, 0xC8);
+pub const NIGHT_TINT_SEG_ON: Color32 = rgba(0x25, 0x2B, 0x3D, 0xEC);
+pub const NIGHT_TINT_RIM_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x44);
+pub const NIGHT_TINT_RIM_MID: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x16);
+pub const NIGHT_TINT_RIM_BOTTOM: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x20);
+pub const NIGHT_SEPARATOR: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x14);
+pub const NIGHT_TRACK_FILL: Color32 = rgba(0x2B, 0x32, 0x45, 0xEC);
 
 pub const DAY_TINT_GROUP_FILL: Color32 = rgba(0xFF, 0xFF, 0xFF, 0xF0);
 pub const DAY_TINT_GROUP_ON_ART: Color32 = rgba(0xFF, 0xFF, 0xFF, 0xF2);
@@ -209,13 +209,13 @@ pub const OLED_FADE: Color32 = rgb(0x000000);
 pub const NIGHT_PAGE_DIM: Color32 = rgba(0x05, 0x06, 0x08, 0xAD);
 pub const DAY_PAGE_DIM: Color32 = rgba(0x11, 0x13, 0x18, 0x66);
 
-pub const PLAY_RIM_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x2E);
-pub const NIGHT_PLAY_RIM_BOTTOM: Color32 = rgba(0x00, 0x00, 0x00, 0x38);
+pub const PLAY_RIM_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x58);
+pub const NIGHT_PLAY_RIM_BOTTOM: Color32 = rgba(0x00, 0x00, 0x00, 0x44);
 pub const DAY_PLAY_RIM_BOTTOM: Color32 = rgba(0x00, 0x00, 0x00, 0x26);
-pub const PLAY_GLOW_BLUR: f32 = 22.0;
+pub const PLAY_GLOW_BLUR: f32 = 26.0;
 
-pub const NIGHT_COVER_RIM_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x22);
-pub const NIGHT_COVER_RIM_BOTTOM: Color32 = rgba(0x36, 0x3E, 0x52, 0xA0);
+pub const NIGHT_COVER_RIM_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x3A);
+pub const NIGHT_COVER_RIM_BOTTOM: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x14);
 pub const DAY_COVER_RIM_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x66);
 pub const DAY_COVER_RIM_BOTTOM: Color32 = rgba(0x11, 0x13, 0x18, 0x26);
 pub const NIGHT_COVER_SHADOW: Color32 = rgba(0x00, 0x00, 0x00, 0x8C);
@@ -229,17 +229,17 @@ pub const OLED_COVER_PLACEHOLDER: Color32 = rgb(0x12141B);
 // (Luminous 1 px specular top catchlight + subtle top sheen on launcher glass;
 // strictly zero blur and zero sheen on stream-time menus)
 // ---------------------------------------------------------------------------
-pub const GLASS_NIGHT_CHROME_LIVE_FILL: Color32 = rgba(0x11, 0x13, 0x19, 0xCC);
-pub const GLASS_NIGHT_CHROME_BAKED_FILL: Color32 = rgba(0x11, 0x13, 0x19, 0xDC);
-pub const GLASS_NIGHT_PANEL_LIVE_FILL: Color32 = rgba(0x11, 0x13, 0x19, 0xE2);
-pub const GLASS_NIGHT_PANEL_BAKED_FILL: Color32 = rgba(0x11, 0x13, 0x19, 0xEC);
-pub const GLASS_NIGHT_MENU_FILL: Color32 = rgba(0x11, 0x13, 0x19, 0xF2);
-pub const GLASS_NIGHT_CHIP_FILL: Color32 = rgba(0x18, 0x1B, 0x24, 0xDC);
-pub const GLASS_NIGHT_SHEEN_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x0D);
-pub const GLASS_NIGHT_RIM_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x38);
+pub const GLASS_NIGHT_CHROME_LIVE_FILL: Color32 = rgba(0x16, 0x1A, 0x26, 0xA8);
+pub const GLASS_NIGHT_CHROME_BAKED_FILL: Color32 = rgba(0x16, 0x1A, 0x26, 0xBC);
+pub const GLASS_NIGHT_PANEL_LIVE_FILL: Color32 = rgba(0x14, 0x18, 0x24, 0xCE);
+pub const GLASS_NIGHT_PANEL_BAKED_FILL: Color32 = rgba(0x15, 0x19, 0x25, 0xDC);
+pub const GLASS_NIGHT_MENU_FILL: Color32 = rgba(0x11, 0x13, 0x19, 0xF4);
+pub const GLASS_NIGHT_CHIP_FILL: Color32 = rgba(0x1A, 0x20, 0x30, 0xB8);
+pub const GLASS_NIGHT_SHEEN_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x20);
+pub const GLASS_NIGHT_RIM_TOP: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x4E);
 pub const GLASS_NIGHT_RIM_BODY: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x16);
-pub const GLASS_NIGHT_RIM_BOTTOM: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x0C);
-pub const GLASS_NIGHT_SHADOW: Color32 = rgba(0x00, 0x00, 0x00, 0x8A);
+pub const GLASS_NIGHT_RIM_BOTTOM: Color32 = rgba(0xFF, 0xFF, 0xFF, 0x22);
+pub const GLASS_NIGHT_SHADOW: Color32 = rgba(0x00, 0x00, 0x00, 0xA8);
 
 pub const GLASS_DAY_CHROME_LIVE_FILL: Color32 = rgba(0xFF, 0xFF, 0xFF, 0xDE);
 pub const GLASS_DAY_CHROME_BAKED_FILL: Color32 = rgba(0xFF, 0xFF, 0xFF, 0xEB);

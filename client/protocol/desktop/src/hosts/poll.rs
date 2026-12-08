@@ -627,6 +627,7 @@ impl Hosts {
     pub fn renderer_changed(&mut self) {
         for host in &mut self.list {
             Arc::make_mut(&mut host.art).retain(|_, art| !matches!(art, Art::Ready(_)));
+            Arc::make_mut(&mut host.hero_art).retain(|_, art| !matches!(art, Art::Ready(_)));
             Arc::make_mut(&mut host.ambient).clear();
             Arc::make_mut(&mut host.art_sized).clear();
         }

@@ -1,11 +1,12 @@
 //! Reusable inverted crisp-white popover menu and dropdown trigger pill.
 //!
-//! Uses `POPOVER_*` design tokens (crisp white with deep ink on Night/OLED, deep obsidian with
-//! crisp white ink on Day, pure white/black in High Contrast) with full keyboard and gamepad
-//! Up/Down/Enter/Escape navigation.
+//! Matches high-contrast inverted popover craft: pure white card (`#FFFFFF`) with crisp dark
+//! charcoal selected pill (`#2B2F3A` + white ink, zero cramped checkmark), clean right-aligned
+//! tabular counts without parentheses, full-screen click-absorbing backdrop so outside clicks
+//! never pass through to cards underneath, and strict keyboard/gamepad focus trapping.
 
 use egui::{
-    Align, Align2, Color32, Context, CornerRadius, Id, Key, Order, Rect, Response, Sense, Shape,
+    Color32, Context, CornerRadius, Id, Key, Modifiers, Order, Rect, Response, Sense, Shape,
     Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
@@ -24,6 +25,7 @@ pub struct PopoverPalette {
     pub ink_secondary: Color32,
     pub selected_fill: Color32,
     pub selected_ink: Color32,
+    pub selected_count_ink: Color32,
     pub hover_fill: Color32,
     pub separator: Color32,
     pub shadow: Color32,
@@ -38,35 +40,38 @@ impl PopoverPalette {
                 ink_secondary: t::HC_POPOVER_INK_SECONDARY,
                 selected_fill: t::HC_POPOVER_SELECTED_FILL,
                 selected_ink: t::HC_POPOVER_SELECTED_INK,
+                selected_count_ink: t::HC_POPOVER_SELECTED_INK,
                 hover_fill: Color32::from_gray(232),
                 separator: Color32::BLACK,
                 shadow: Color32::TRANSPARENT,
             },
             Look::Day => Self {
-                fill: t::DAY_POPOVER_FILL,
-                ink: t::DAY_POPOVER_INK,
-                ink_secondary: t::DAY_POPOVER_INK_SECONDARY,
-                selected_fill: t::DAY_POPOVER_SELECTED_FILL,
-                selected_ink: t::DAY_POPOVER_SELECTED_INK,
-                hover_fill: Color32::from_rgb(28, 32, 43),
-                separator: t::DAY_POPOVER_SEPARATOR,
-                shadow: Color32::from_black_alpha(96),
+                fill: Color32::from_rgb(0x14, 0x17, 0x20),
+                ink: Color32::from_rgb(0xF5, 0xF7, 0xFA),
+                ink_secondary: Color32::from_rgb(0x9A, 0xA3, 0xB5),
+                selected_fill: Color32::WHITE,
+                selected_ink: Color32::from_rgb(0x0B, 0x0D, 0x12),
+                selected_count_ink: Color32::from_rgb(0x4B, 0x55, 0x63),
+                hover_fill: Color32::from_rgb(0x1F, 0x24, 0x33),
+                separator: Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                shadow: Color32::from_black_alpha(110),
             },
             Look::Night | Look::Oled => Self {
-                fill: t::POPOVER_FILL,
-                ink: t::POPOVER_INK,
-                ink_secondary: t::POPOVER_INK_SECONDARY,
-                selected_fill: t::POPOVER_SELECTED_FILL,
-                selected_ink: t::POPOVER_SELECTED_INK,
-                hover_fill: Color32::from_rgb(242, 244, 249),
-                separator: t::POPOVER_SEPARATOR,
-                shadow: t::POPOVER_SHADOW,
+                fill: Color32::WHITE,
+                ink: Color32::from_rgb(0x0B, 0x0D, 0x12),
+                ink_secondary: Color32::from_rgb(0x6B, 0x72, 0x80),
+                selected_fill: Color32::from_rgb(0x2B, 0x2F, 0x3A),
+                selected_ink: Color32::WHITE,
+                selected_count_ink: Color32::from_rgb(0xD5, 0xD9, 0xE2),
+                hover_fill: Color32::from_rgb(0xF1, 0xF3, 0xF7),
+                separator: Color32::from_rgba_unmultiplied(0, 0, 0, 22),
+                shadow: Color32::from_black_alpha(132),
             },
         }
     }
 }
 
-/// Optional leading graphic on a popover item.
+/// Optional leading graphic on a popover trigger or item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopoverLeading {
     None,
@@ -84,15 +89,29 @@ pub struct PopoverItem {
     pub leading: PopoverLeading,
 }
 
+/// Exact horizontal width of [`trigger`] for right-aligned header placement.
+pub fn trigger_width(ui: &Ui, leading: PopoverLeading, label: &str) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), semibold(14.0), *ON_SURFACE);
+    let leading_w = if leading == PopoverLeading::None {
+        0.0
+    } else {
+        22.0
+    };
+    (16.0 + leading_w + galley.size().x + 32.0).max(96.0)
+}
+
 /// Draws a filter/sort dropdown trigger pill.
 ///
-/// When `open` or `inverted` is true, renders as a crisp inverted pill (`POPOVER_FILL` +
-/// `POPOVER_INK`); otherwise renders as a frosted liquid-glass pill with a luminous rim.
+/// When `open` or `inverted` is true, renders as a crisp pure-white inverted pill (`#FFFFFF` +
+/// `#0B0D12` ink) with an up-chevron `^` when open; otherwise renders as a frosted liquid-glass
+/// pill with a specular top bevel and down-chevron.
 pub fn trigger(
     ui: &mut Ui,
     id: Id,
+    leading: PopoverLeading,
     label: &str,
-    count: Option<usize>,
     open: bool,
     inverted: bool,
 ) -> Response {
@@ -103,16 +122,19 @@ pub fn trigger(
     } else {
         *ON_SURFACE
     };
-    let font = semibold(14.0);
-    let text = match count {
-        Some(n) => format!("{label} ({n})"),
-        None => label.to_owned(),
-    };
-    let galley = ui.painter().layout_no_wrap(text, font, ink);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), semibold(14.0), ink);
     let height = 38.0;
-    let width = (galley.size().x + 48.0).max(110.0);
+    let leading_w = if leading == PopoverLeading::None {
+        0.0
+    } else {
+        22.0
+    };
+    let width = (16.0 + leading_w + galley.size().x + 32.0).max(96.0);
     let (slot, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let response = ui.interact(slot, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let feel = glass::feel(ui.ctx(), &response, t::FOCUS_SCALE_CONTROL, 1.0);
     let rect = glass::scaled_rect(slot, feel.scale);
     let r = rect.height() / 2.0;
@@ -123,10 +145,10 @@ pub fn trigger(
             glass::soft(
                 &mut shapes,
                 ui.ctx(),
-                rect.translate(vec2(0.0, 4.0)),
+                rect.translate(vec2(0.0, 5.0)),
                 r,
-                16.0,
-                palette.shadow.gamma_multiply(0.5),
+                18.0,
+                palette.shadow.gamma_multiply(0.55),
             );
         }
         glass::solid(&mut shapes, ui.ctx(), rect, r, palette.fill);
@@ -150,10 +172,31 @@ pub fn trigger(
         glass::focus(&mut shapes, ui.ctx(), rect, r, false);
     }
 
-    let text_pos = pos2(rect.left() + 16.0, rect.center().y - galley.size().y / 2.0);
+    let mut cursor_x = rect.left() + 15.0;
+    match leading {
+        PopoverLeading::None => {}
+        PopoverLeading::Icon(ic) => {
+            let icon_r = Rect::from_center_size(
+                pos2(cursor_x + 7.5, rect.center().y),
+                vec2(15.0, 15.0),
+            );
+            shapes.extend(icons::shapes(ic, icon_r, ink));
+            cursor_x += 22.0;
+        }
+        PopoverLeading::Store(kind) => {
+            let icon_r = Rect::from_center_size(
+                pos2(cursor_x + 7.5, rect.center().y),
+                vec2(15.0, 15.0),
+            );
+            shapes.extend(store_badges::glyph_shapes(icon_r, kind, ink));
+            cursor_x += 22.0;
+        }
+    }
+
+    let text_pos = pos2(cursor_x, rect.center().y - galley.size().y / 2.0);
     shapes.push(Shape::galley(text_pos, galley, ink));
     let chevron_rect =
-        Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(14.0, 14.0));
+        Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(13.0, 13.0));
     let chevron = if open { Icon::Up } else { Icon::Down };
     shapes.extend(icons::shapes(chevron, chevron_rect, ink));
 
@@ -173,8 +216,11 @@ pub fn trigger(
 
 /// Renders an open inverted popover menu anchored under `anchor`.
 ///
-/// Returns `Some(index)` when the user selects an item, and updates `*open` to `false` on select,
-/// Escape, or outside click. Supports keyboard and gamepad Up/Down/Enter/Escape navigation.
+/// - Renders a transparent full-screen `Order::Foreground` click-absorbing `Area` behind the
+///   popover card so outside clicks ONLY dismiss the popover and NEVER hit cards underneath.
+/// - Traps keyboard and gamepad focus (`Up`/`Down` navigate rows; `ArrowLeft`, `ArrowRight`,
+///   `Tab`, and `Shift+Tab` are consumed so focus never escapes).
+/// - Returns `Some(index)` when the user selects an item, updating `*open` to `false`.
 pub fn menu(
     ctx: &Context,
     id: Id,
@@ -187,11 +233,11 @@ pub fn menu(
     }
     let palette = PopoverPalette::current();
     let screen = ctx.content_rect();
-    let row_h = 40.0;
-    let row_gap = 2.0;
-    let pad_y = 8.0;
-    let pad_x = 8.0;
-    let width = anchor.width().max(236.0).min(screen.width() - 24.0);
+    let row_h = 44.0;
+    let row_gap = 3.0;
+    let pad_y = 10.0;
+    let pad_x = 10.0;
+    let width = anchor.width().max(264.0).min(screen.width() - 24.0);
     let max_h = (screen.height() - 48.0).max(row_h * 3.0);
     let content_h =
         items.len() as f32 * row_h + (items.len().saturating_sub(1) as f32) * row_gap + pad_y * 2.0;
@@ -223,7 +269,7 @@ pub fn menu(
     }
 
     // Escape dismisses cleanly and returns focus to trigger.
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         *open = false;
         ctx.data_mut(|d| d.remove::<bool>(init_id));
         ctx.memory_mut(|m| m.request_focus(id));
@@ -231,43 +277,79 @@ pub fn menu(
         return None;
     }
 
+    // Consume horizontal & Tab navigation so D-pad/keyboard focus stays strictly trapped inside.
+    let trapped_nav = ctx.input_mut(|i| {
+        let mut ate = false;
+        ate |= i.consume_key(Modifiers::NONE, Key::ArrowLeft);
+        ate |= i.consume_key(Modifiers::NONE, Key::ArrowRight);
+        ate |= i.consume_key(Modifiers::NONE, Key::Tab);
+        ate |= i.consume_key(Modifiers::SHIFT, Key::Tab);
+        ate
+    });
+
     // Intercept Up / Down inside the popover so keyboard & gamepad stay strictly within the menu.
     let focused_idx = ctx
         .memory(|m| m.focused())
         .and_then(|f| item_ids.iter().position(|candidate| *candidate == f));
-    if let Some(cur) = focused_idx {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) {
-            let next = (cur + 1) % item_ids.len();
-            ctx.memory_mut(|m| m.request_focus(item_ids[next]));
-            feedback_hook::report(ctx, nightjar_policy::ui_feedback_contract::Event::FocusTick);
-        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
-            let prev = if cur == 0 {
-                item_ids.len() - 1
-            } else {
-                cur - 1
-            };
-            ctx.memory_mut(|m| m.request_focus(item_ids[prev]));
-            feedback_hook::report(ctx, nightjar_policy::ui_feedback_contract::Event::FocusTick);
-        }
+    let cur_idx = focused_idx.unwrap_or_else(|| items.iter().position(|it| it.selected).unwrap_or(0));
+    if focused_idx.is_none() || trapped_nav {
+        ctx.memory_mut(|m| {
+            m.request_focus(item_ids[cur_idx]);
+            m.move_focus(egui::FocusDirection::None);
+        });
     }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown)) {
+        let next = (cur_idx + 1) % item_ids.len();
+        ctx.memory_mut(|m| m.request_focus(item_ids[next]));
+        feedback_hook::report(ctx, nightjar_policy::ui_feedback_contract::Event::FocusTick);
+    } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp)) {
+        let prev = if cur_idx == 0 {
+            item_ids.len() - 1
+        } else {
+            cur_idx - 1
+        };
+        ctx.memory_mut(|m| m.request_focus(item_ids[prev]));
+        feedback_hook::report(ctx, nightjar_policy::ui_feedback_contract::Event::FocusTick);
+    }
+
+    // Transparent full-screen foreground backdrop absorbs outside clicks so cards behind the
+    // popover NEVER receive click-through events.
+    let backdrop_resp = egui::Area::new(id.with("backdrop"))
+        .order(Order::Foreground)
+        .fixed_pos(screen.min)
+        .constrain(false)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let catch = ui.allocate_rect(screen, Sense::click());
+            catch.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    crate::strings::tr("Close menu"),
+                )
+            });
+            catch
+        })
+        .inner;
 
     let mut chosen = None;
     let area = egui::Area::new(id.with("area"))
         .order(Order::Foreground)
         .fixed_pos(popup_rect.min)
+        .constrain(false)
         .interactable(true)
         .show(ctx, |ui| {
             ui.set_min_size(popup_rect.size());
             ui.set_max_size(popup_rect.size());
-            let r = 18.0;
+            let r = 20.0;
             let mut bg = Vec::new();
             if !high_contrast() {
                 glass::soft(
                     &mut bg,
                     ui.ctx(),
-                    popup_rect.translate(vec2(0.0, 12.0)),
+                    popup_rect.translate(vec2(0.0, 14.0)),
                     r,
-                    32.0,
+                    38.0,
                     palette.shadow,
                 );
             }
@@ -284,13 +366,21 @@ pub fn menu(
                     .id_salt(id.with("scroll"))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().item_spacing.y = row_gap;
                         for (idx, item) in items.iter().enumerate() {
                             let row_w = ui.available_width();
                             let (row_rect, _) =
                                 ui.allocate_exact_size(vec2(row_w, row_h), Sense::hover());
                             let row_id = item_ids[idx];
                             let resp = ui.interact(row_rect, row_id, Sense::click());
+                            resp.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::Button,
+                                    true,
+                                    item.selected,
+                                    item.label.clone(),
+                                )
+                            });
                             let focused = resp.has_focus();
                             let hovered = resp.hovered();
 
@@ -305,15 +395,21 @@ pub fn menu(
                                 ui.painter()
                                     .rect_filled(row_rect, CornerRadius::same(12), bg_fill);
                             }
-                            if focused {
-                                let ring_color = palette.ink;
+                            if focused && !item.selected {
                                 ui.painter().rect_stroke(
                                     row_rect.shrink(1.0),
                                     CornerRadius::same(12),
                                     Stroke::new(
                                         if high_contrast() { 3.0 } else { 2.0 },
-                                        ring_color,
+                                        palette.selected_fill,
                                     ),
+                                    StrokeKind::Inside,
+                                );
+                            } else if focused && high_contrast() {
+                                ui.painter().rect_stroke(
+                                    row_rect.shrink(1.5),
+                                    CornerRadius::same(12),
+                                    Stroke::new(2.5, palette.selected_ink),
                                     StrokeKind::Inside,
                                 );
                             }
@@ -323,33 +419,39 @@ pub fn menu(
                             } else {
                                 palette.ink
                             };
-                            let mut cursor_x = row_rect.left() + 12.0;
+                            let count_ink = if item.selected {
+                                palette.selected_count_ink
+                            } else {
+                                palette.ink_secondary
+                            };
+                            let mut cursor_x = row_rect.left() + 14.0;
                             match item.leading {
                                 PopoverLeading::None => {}
                                 PopoverLeading::Icon(ic) => {
                                     let r = Rect::from_center_size(
-                                        pos2(cursor_x + 8.0, row_rect.center().y),
-                                        vec2(16.0, 16.0),
+                                        pos2(cursor_x + 8.5, row_rect.center().y),
+                                        vec2(17.0, 17.0),
                                     );
                                     icons::paint(ui.painter(), ic, r, ink);
-                                    cursor_x += 26.0;
+                                    cursor_x += 28.0;
                                 }
                                 PopoverLeading::Store(kind) => {
                                     let r = Rect::from_center_size(
-                                        pos2(cursor_x + 8.0, row_rect.center().y),
-                                        vec2(16.0, 16.0),
+                                        pos2(cursor_x + 8.5, row_rect.center().y),
+                                        vec2(17.0, 17.0),
                                     );
                                     store_badges::paint_glyph(ui.painter(), r, kind, ink);
-                                    cursor_x += 26.0;
+                                    cursor_x += 28.0;
                                 }
                             }
 
-                            let right_pad = if item.selected { 32.0 } else { 12.0 };
+                            // Right-aligned tabular count WITHOUT parentheses or cramped checkmark.
+                            let right_pad = 16.0;
                             let count_w = if let Some(n) = item.count {
                                 let g = ui.painter().layout_no_wrap(
                                     n.to_string(),
-                                    regular(13.0),
-                                    palette.ink_secondary,
+                                    regular(14.0),
+                                    count_ink,
                                 );
                                 let w = g.size().x;
                                 ui.painter().galley(
@@ -358,26 +460,14 @@ pub fn menu(
                                         row_rect.center().y - g.size().y / 2.0,
                                     ),
                                     g,
-                                    palette.ink_secondary,
+                                    count_ink,
                                 );
-                                w + 10.0
+                                w + 12.0
                             } else {
                                 0.0
                             };
 
-                            if item.selected {
-                                let check_rect = Rect::from_center_size(
-                                    pos2(row_rect.right() - 16.0, row_rect.center().y),
-                                    vec2(14.0, 14.0),
-                                );
-                                icons::paint(ui.painter(), Icon::Check, check_rect, ink);
-                            }
-
-                            let label_font = if item.selected {
-                                semibold(14.0)
-                            } else {
-                                regular(14.0)
-                            };
+                            let label_font = semibold(14.5);
                             let max_label_w =
                                 (row_rect.right() - right_pad - count_w - cursor_x).max(40.0);
                             let mut job = egui::text::LayoutJob::single_section(
@@ -400,8 +490,8 @@ pub fn menu(
                             let activated = resp.clicked()
                                 || (focused
                                     && ctx.input_mut(|i| {
-                                        i.consume_key(egui::Modifiers::NONE, Key::Enter)
-                                            || i.consume_key(egui::Modifiers::NONE, Key::Space)
+                                        i.consume_key(Modifiers::NONE, Key::Enter)
+                                            || i.consume_key(Modifiers::NONE, Key::Space)
                                     }));
                             if activated {
                                 chosen = Some(idx);
@@ -411,6 +501,9 @@ pub fn menu(
             });
         });
 
+    // Keep the popover card strictly above its transparent click-absorbing backdrop.
+    ctx.move_to_top(area.response.layer_id);
+
     if chosen.is_some() {
         *open = false;
         ctx.data_mut(|d| d.remove::<bool>(init_id));
@@ -419,19 +512,13 @@ pub fn menu(
         return chosen;
     }
 
-    // Click outside closes the popover cleanly.
-    let clicked_outside = ctx.input(|i| {
-        i.pointer.any_pressed()
-            && i.pointer
-                .interact_pos()
-                .is_some_and(|p| !area.response.rect.contains(p) && !anchor.contains(p))
-    });
-    if clicked_outside {
+    // Outside click caught by the foreground backdrop dismisses without passing through.
+    if backdrop_resp.clicked() || backdrop_resp.secondary_clicked() {
         *open = false;
         ctx.data_mut(|d| d.remove::<bool>(init_id));
+        ctx.memory_mut(|m| m.request_focus(id));
     }
 
-    let _ = (Align::Center, Align2::LEFT_CENTER);
     None
 }
 

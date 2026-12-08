@@ -29,7 +29,6 @@ const SEARCH_FOLDS_BELOW: f32 = 1120.0;
 const WORDMARK_GOES_BELOW: f32 = 900.0;
 const PC_NAME_MAX: f32 = 170.0;
 const TAB_FONT: f32 = 15.0;
-pub(super) const SEARCH_ID: &str = "top-search";
 
 const NAV_PAD: f32 = 4.0;
 const NAV_ICON: f32 = 22.0;
@@ -251,26 +250,30 @@ impl Launcher {
                     self.add_pc_capsule(ui, add, sense);
                     return brand;
                 }
-                // The right end: the PC capsule, then the search field left of it.
+                // The right end: the PC capsule, then the search pill left of it (hidden while
+                // the full-screen Search stage is open so there is never a duplicate search box).
+                let hide_top_search = self.search_open && self.screen == Screen::AllGames;
                 let pc_w = self.pc_capsule_width(ui, view);
-                let nav_ends_by = bar.right() - pc_w - BAR_H - 2.0 * CAPSULE_GAP;
+                let nav_ends_by = if hide_top_search {
+                    bar.right() - pc_w - CAPSULE_GAP
+                } else {
+                    bar.right() - pc_w - BAR_H - 2.0 * CAPSULE_GAP
+                };
                 if !use_bottom_tabs {
                     x = self.nav_capsule(ui, x, nav_ends_by, bar, sense, commands);
                 }
                 let pc =
                     Rect::from_min_max(pos2(bar.right() - pc_w, bar.top()), bar.right_bottom());
-                let folds = screen.width() < SEARCH_FOLDS_BELOW;
-                let room = (pc.left() - CAPSULE_GAP - x - CAPSULE_GAP).max(BAR_H);
-                let search_w = if folds && !self.search_open {
-                    BAR_H
-                } else {
-                    SEARCH_W.min(room)
-                };
-                let search = Rect::from_min_size(
-                    pos2(pc.left() - CAPSULE_GAP - search_w, bar.top()),
-                    vec2(search_w, BAR_H),
-                );
-                self.search_capsule(ui, search, folds, sense);
+                if !hide_top_search {
+                    let folds = screen.width() < SEARCH_FOLDS_BELOW;
+                    let room = (pc.left() - CAPSULE_GAP - x - CAPSULE_GAP).max(BAR_H);
+                    let search_w = if folds { BAR_H } else { SEARCH_W.min(room) };
+                    let search = Rect::from_min_size(
+                        pos2(pc.left() - CAPSULE_GAP - search_w, bar.top()),
+                        vec2(search_w, BAR_H),
+                    );
+                    self.search_capsule(ui, search, folds, sense);
+                }
                 self.pc_capsule(ui, pc, view, sense);
                 brand
             })
@@ -630,7 +633,7 @@ impl Launcher {
     }
 
     /// Enter on an empty field: as Escape, without leaving the page's filter or focus behind.
-    fn close_search(&mut self) {
+    pub(super) fn close_search(&mut self) {
         // The page stays, so it is no longer one a later Escape leaves.
         self.search_pushed = false;
         self.search_open = false;

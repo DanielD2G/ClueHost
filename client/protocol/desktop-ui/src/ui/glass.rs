@@ -94,13 +94,13 @@ fn night_recipe(material: Material, tier: Tier) -> Recipe {
         };
     }
     let (brightness, fill, sheen_top, shadow_y, shadow_blur) = match (material, tier) {
-        (Material::Chrome, Tier::Live) => (0.40, ob::GLASS_NIGHT_CHROME_LIVE_FILL, ob::GLASS_NIGHT_SHEEN_TOP, 8.0, 24.0),
-        (Material::Chrome, _) => (0.45, ob::GLASS_NIGHT_CHROME_BAKED_FILL, ob::GLASS_NIGHT_SHEEN_TOP, 8.0, 24.0),
-        (Material::Panel, Tier::Live) => (0.35, ob::GLASS_NIGHT_PANEL_LIVE_FILL, ob::GLASS_NIGHT_SHEEN_TOP, 14.0, 36.0),
-        (Material::Panel, _) => (0.40, ob::GLASS_NIGHT_PANEL_BAKED_FILL, ob::GLASS_NIGHT_SHEEN_TOP, 14.0, 36.0),
+        (Material::Chrome, Tier::Live) => (0.48, ob::GLASS_NIGHT_CHROME_LIVE_FILL, ob::GLASS_NIGHT_SHEEN_TOP, 9.0, 28.0),
+        (Material::Chrome, _) => (0.50, ob::GLASS_NIGHT_CHROME_BAKED_FILL, ob::GLASS_NIGHT_SHEEN_TOP, 9.0, 28.0),
+        (Material::Panel, Tier::Live) => (0.42, ob::GLASS_NIGHT_PANEL_LIVE_FILL, ob::GLASS_NIGHT_SHEEN_TOP, 14.0, 38.0),
+        (Material::Panel, _) => (0.45, ob::GLASS_NIGHT_PANEL_BAKED_FILL, ob::GLASS_NIGHT_SHEEN_TOP, 14.0, 38.0),
         // Stream-time menus stay zero-blur and zero-sheen.
         (Material::Menu, _) => (0.0, ob::GLASS_NIGHT_MENU_FILL, Color32::TRANSPARENT, 14.0, 36.0),
-        (Material::Chip, _) => (0.45, ob::GLASS_NIGHT_CHIP_FILL, ob::GLASS_NIGHT_SHEEN_TOP, 4.0, 16.0),
+        (Material::Chip, _) => (0.48, ob::GLASS_NIGHT_CHIP_FILL, ob::GLASS_NIGHT_SHEEN_TOP, 6.0, 18.0),
     };
     Recipe {
         brightness,

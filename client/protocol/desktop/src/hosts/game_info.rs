@@ -121,6 +121,11 @@ impl Hosts {
         self.game_info.as_ref().is_some_and(|i| i.keys().info())
     }
 
+    /// Whether SteamGridDB artwork (covers & cached hero banners) is enabled.
+    pub fn art_offered(&self) -> bool {
+        self.game_info.as_ref().is_some_and(|i| i.keys().art())
+    }
+
     /// Asks for the facts of `games` that were not asked for yet: from disk when kept, else from
     /// IGDB, one at a time on the worker.
     pub fn want_facts(&mut self, games: Vec<Game>) {

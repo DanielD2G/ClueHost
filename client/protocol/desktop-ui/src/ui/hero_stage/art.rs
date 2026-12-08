@@ -252,17 +252,18 @@ pub(in crate::ui) fn hero_banner_shapes(
         Color32::from_rgba_premultiplied(pm(c.r()), pm(c.g()), pm(c.b()), a)
     };
 
-    // Crisp full-bleed textured mesh (zero downscale blur). On Game Detail (`centered_fade`),
-    // feather vertex alpha to 0 along the bottom edge so the banner dissolves seamlessly into the
+    // Crisp full-bleed textured mesh (zero downscale blur). Feather vertex alpha cleanly along the
+    // bottom edge on BOTH Home and Game Detail so the wide hero art dissolves seamlessly into the
     // page's ambient backdrop with zero horizontal seam.
     let uv = hero_uv(size, banner);
-    let art_base = if day || look == Look::Oled { 0.88 } else { 0.96 };
-    let art_rows = if centered_fade { 14usize } else { 1usize };
+    let art_base = if day || look == Look::Oled { 0.90 } else { 0.98 };
+    let art_rows = 16usize;
+    let fade_start = if centered_fade { 0.62 } else { 0.66 };
     let mut art_mesh = Mesh::with_texture(texture);
     for row in 0..=art_rows {
         let ty = row as f32 / art_rows as f32;
-        let edge_fade = if centered_fade && ty > 0.62 {
-            let u = ((ty - 0.62) / 0.38).clamp(0.0, 1.0);
+        let edge_fade = if ty > fade_start {
+            let u = ((ty - fade_start) / (1.0 - fade_start)).clamp(0.0, 1.0);
             1.0 - u * u * (3.0 - 2.0 * u)
         } else {
             1.0
@@ -280,77 +281,73 @@ pub(in crate::ui) fn hero_banner_shapes(
     }
 
     // Multi-stop directional scrim grid over the sharp artwork:
-    // - Top soft veil keeps floating chrome / wordmark crisp over bright skies.
-    // - Left directional scrim guarantees >= 7:1 text contrast on Home hero stage and Game Detail.
-    // - Bottom dissolve merges cleanly into the canvas (Home) or feathers out seamlessly (Detail).
-    let cols = 28usize;
-    let rows = 14usize;
+    // - Soft top veil keeps floating chrome / wordmark crisp over bright skies while sky breathes.
+    // - Home (`!centered_fade`): smooth bottom-left vignette anchoring foreground text (>= 7:1)
+    //   while leaving upper-center & right ~60% of the wide hero art vivid and crisp, then
+    //   feathering cleanly to 0 at ty = 1.0 so there is zero seam against the page ambient.
+    // - Game Detail (`centered_fade`): unobstructed sharp top ~44%, silky dissolve into canvas below.
+    let cols = 32usize;
+    let rows = 16usize;
     let mut scrim = Mesh::with_texture(TextureId::default());
     for row in 0..=rows {
         let ty = row as f32 / rows as f32;
         for col in 0..=cols {
             let tx = col as f32 / cols as f32;
             let p = banner.min + vec2(banner.width() * tx, banner.height() * ty);
-            // Smooth top veil for top chrome legibility.
-            let top_a = if ty < 0.30 {
-                let u = 1.0 - ty / 0.30;
-                u * u * if day { 0.62 } else { 0.56 }
+            // Restrained top veil for floating liquid-glass chrome legibility.
+            let top_a = if ty < 0.24 {
+                let u = 1.0 - ty / 0.24;
+                u * u * if day { 0.48 } else { 0.42 }
             } else {
                 0.0
             };
             let final_a = if centered_fade {
-                // Game Detail: protect text/metadata band (ty 0.25..0.85, especially left/center)
-                // then feather scrim alpha cleanly to 0 at ty = 1.0 so there is zero seam against ambient.
-                let edge_out = if ty > 0.72 {
-                    let u = ((ty - 0.72) / 0.28).clamp(0.0, 1.0);
+                // Game Detail: keep upper 40% razor-sharp & unobstructed, protect lower metadata
+                // band, and feather cleanly to 0 at ty = 1.0 so there is zero horizontal seam.
+                let edge_out = if ty > 0.76 {
+                    let u = ((ty - 0.76) / 0.24).clamp(0.0, 1.0);
                     1.0 - u * u * (3.0 - 2.0 * u)
                 } else {
                     1.0
                 };
-                let text_band = if ty > 0.18 {
-                    let u = ((ty - 0.18) / 0.54).clamp(0.0, 1.0);
-                    u * u * (3.0 - 2.0 * u) * if day { 0.62 } else { 0.72 }
+                let lower_band = if ty > 0.36 {
+                    let u = ((ty - 0.36) / 0.44).clamp(0.0, 1.0);
+                    u * u * (3.0 - 2.0 * u) * if day { 0.74 } else { 0.84 }
                 } else {
                     0.0
                 };
-                let left_boost = if tx < 0.62 {
-                    let u = 1.0 - tx / 0.62;
-                    u * u * if day { 0.28 } else { 0.32 }
+                let left_lower = if ty > 0.28 && tx < 0.56 {
+                    let ux = 1.0 - tx / 0.56;
+                    let uy = ((ty - 0.28) / 0.44).clamp(0.0, 1.0);
+                    ux * ux * uy * if day { 0.22 } else { 0.26 }
                 } else {
                     0.0
                 };
-                let combined = 1.0 - (1.0 - top_a) * (1.0 - text_band) * (1.0 - left_boost);
+                let combined = 1.0 - (1.0 - top_a) * (1.0 - lower_band) * (1.0 - left_lower);
                 (combined * edge_out * alpha).clamp(0.0, 1.0)
             } else {
-                // Home Hero Stage: smooth bottom merge into obsidian/alabaster canvas + left text scrim.
-                let bottom_a = if ty > 0.50 {
-                    let u = ((ty - 0.50) / 0.50).clamp(0.0, 1.0);
-                    let eased = u * u * (3.0 - 2.0 * u);
-                    eased.powf(1.15)
+                // Home Hero Stage: bottom-left editorial vignette + soft bottom fade that feathers
+                // out completely to 0 at ty = 1.0 so the hero melts into the ambient backdrop cleanly.
+                let edge_out = if ty > 0.78 {
+                    let u = ((ty - 0.78) / 0.22).clamp(0.0, 1.0);
+                    1.0 - u * u * (3.0 - 2.0 * u)
+                } else {
+                    1.0
+                };
+                let bottom_a = if ty > 0.52 {
+                    let u = ((ty - 0.52) / 0.32).clamp(0.0, 1.0);
+                    u * u * (3.0 - 2.0 * u) * if day { 0.68 } else { 0.72 }
                 } else {
                     0.0
                 };
-                let left_a = if day {
-                    if tx < 0.36 {
-                        0.93
-                    } else if tx < 0.72 {
-                        let u = (tx - 0.36) / 0.36;
-                        let s = u * u * (3.0 - 2.0 * u);
-                        0.93 * (1.0 - s) + 0.32 * s
-                    } else {
-                        0.32
-                    }
-                } else if tx < 0.30 {
-                    0.88
-                } else if tx < 0.68 {
-                    let u = (tx - 0.30) / 0.38;
-                    let s = u * u * (3.0 - 2.0 * u);
-                    0.88 * (1.0 - s) + 0.14 * s
-                } else {
-                    0.14
-                };
+                // Elliptical bottom-left editorial scrim: deep behind title/buttons, soft upper-right.
+                let ex = (tx / 0.62).clamp(0.0, 1.0);
+                let ey = ((1.0 - ty) / 0.86).clamp(0.0, 1.0);
+                let d = (ex * ex * 0.88 + ey * ey * 0.48).sqrt().clamp(0.0, 1.0);
+                let smooth = 1.0 - d * d * (3.0 - 2.0 * d);
+                let left_a = smooth * if day { 0.88 } else { 0.84 };
                 let combined = 1.0 - (1.0 - top_a) * (1.0 - bottom_a) * (1.0 - left_a);
-                (combined * alpha + (1.0 - alpha)).clamp(0.0, 1.0)
+                (combined * edge_out * alpha).clamp(0.0, 1.0)
             };
             scrim.vertices.push(Vertex {
                 pos: p,

@@ -23,6 +23,11 @@ const COVER_SHRINK_BELOW: f32 = 0.9;
 /// without reloading, and a library of thousands no longer keeps every cover it ever showed.
 const COVER_BUDGET: usize = 256 << 20;
 
+/// Maximum number of wide hero key-art textures kept live in GPU VRAM across all hosts.
+/// At 1920x1080 RGBA8 (~8 MB each), 8 textures caps hero VRAM well under 64 MB while keeping
+/// rapid back-and-forth game detail browsing instant; evicted entries reload from disk cache.
+pub(super) const HERO_ART_CAP: usize = 8;
+
 #[cfg(test)]
 pub use nightjar_desktop_ui::hosts_model::cover_used;
 pub use nightjar_desktop_ui::hosts_model::covers_noted;
@@ -246,6 +251,11 @@ impl Hosts {
                         live.insert(texture.id());
                     }
                 }
+                for art in host.hero_art.values() {
+                    if let Art::Ready(texture) = art {
+                        live.insert(texture.id());
+                    }
+                }
             }
             crate::ambient::retain_covers(ctx, |id| live.contains(&id));
         }
@@ -304,6 +314,7 @@ impl Hosts {
             return;
         }
         let mut covers = Vec::new();
+        let mut heroes = Vec::new();
         let mut held = 0;
         for (at, host) in self.list.iter().enumerate() {
             for (&app, art) in host.art.iter() {
@@ -312,23 +323,44 @@ impl Hosts {
                     covers.push((self.art_used.get(&texture.id()).copied().unwrap_or(0), at, app, texture.id(), texture.byte_size()));
                 }
             }
+            for (&app, art) in host.hero_art.iter() {
+                if let Art::Ready(texture) = art {
+                    heroes.push((self.art_used.get(&texture.id()).copied().unwrap_or(0), at, app, texture.id()));
+                }
+            }
         }
         // The textures that are gone (dropped here, replaced, their PC removed) need no stamp.
-        let live: std::collections::HashSet<egui::TextureId> = covers.iter().map(|cover| cover.3).collect();
+        let live: std::collections::HashSet<egui::TextureId> = covers
+            .iter()
+            .map(|cover| cover.3)
+            .chain(heroes.iter().map(|hero| hero.3))
+            .collect();
         self.art_used.retain(|texture, _| live.contains(texture));
-        if held <= budget {
-            return;
-        }
-        covers.sort_unstable_by_key(|&(used, at, app, ..)| (used, at, app));
-        for (used, at, app, texture, bytes) in covers {
-            if held <= budget || used >= self.art_frame {
-                break;
+        if held > budget {
+            covers.sort_unstable_by_key(|&(used, at, app, ..)| (used, at, app));
+            for (used, at, app, texture, bytes) in covers {
+                if held <= budget || used >= self.art_frame {
+                    break;
+                }
+                let host = &mut self.list[at];
+                Arc::make_mut(&mut host.art).insert(app, Art::Dropped);
+                Arc::make_mut(&mut host.art_sized).remove(&app);
+                self.art_used.remove(&texture);
+                held -= bytes;
             }
-            let host = &mut self.list[at];
-            Arc::make_mut(&mut host.art).insert(app, Art::Dropped);
-            Arc::make_mut(&mut host.art_sized).remove(&app);
-            self.art_used.remove(&texture);
-            held -= bytes;
+        }
+        if heroes.len() > HERO_ART_CAP {
+            let mut live_heroes = heroes.len();
+            heroes.sort_unstable_by_key(|&(used, at, app, _)| (used, at, app));
+            for (used, at, app, texture) in heroes {
+                if live_heroes <= HERO_ART_CAP || used >= self.art_frame {
+                    break;
+                }
+                let host = &mut self.list[at];
+                Arc::make_mut(&mut host.hero_art).insert(app, Art::Dropped);
+                self.art_used.remove(&texture);
+                live_heroes -= 1;
+            }
         }
     }
 }

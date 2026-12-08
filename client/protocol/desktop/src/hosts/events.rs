@@ -197,19 +197,29 @@ impl Hosts {
                     self.art_landed = true;
                 }
                 Event::HeroArt { id, app, version, image } => {
+                    let frame = self.art_frame;
+                    let mut landed = None;
                     if let Some(host) = self
                         .get_mut(id)
                         .filter(|h| h.hero_art_versions.get(&app) == Some(&version))
                     {
                         let art = match image {
-                            Some(image) => Art::Ready(ctx.load_texture(
-                                format!("hero-art-{id}-{app}"),
-                                image,
-                                egui::TextureOptions::LINEAR,
-                            )),
+                            Some(image) => {
+                                let texture = ctx.load_texture(
+                                    format!("hero-art-{id}-{app}"),
+                                    image,
+                                    egui::TextureOptions::LINEAR,
+                                );
+                                landed = Some(texture.id());
+                                Art::Ready(texture)
+                            }
                             None => Art::Missing,
                         };
                         Arc::make_mut(&mut host.hero_art).insert(app, art);
+                    }
+                    if let Some(texture) = landed {
+                        self.art_used.insert(texture, frame);
+                        self.art_landed = true;
                     }
                 }
                 Event::HeroArtFailed { id, app, version } => {

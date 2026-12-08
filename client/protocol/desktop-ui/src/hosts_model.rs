@@ -460,6 +460,9 @@ impl Host {
 /// test fixtures in `nightjar-desktop-ui`).
 pub trait FactsSource: Send + Sync {
     fn offers_facts(&self) -> bool;
+    fn offers_art(&self) -> bool {
+        false
+    }
     fn cached(&self, key: &str) -> Option<Facts>;
 }
 
@@ -510,6 +513,10 @@ impl Hosts {
 
     pub fn facts_offered(&self) -> bool {
         self.facts_source.as_ref().is_some_and(|s| s.offers_facts())
+    }
+
+    pub fn art_offered(&self) -> bool {
+        self.facts_source.as_ref().is_some_and(|s| s.offers_art())
     }
 
     pub fn facts_asked(&self, key: &str) -> bool {

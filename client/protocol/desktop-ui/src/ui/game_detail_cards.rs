@@ -1,9 +1,10 @@
-//! Modular Game Detail cards: editorial synopsis, IGDB circular rating rings, and specs/time-to-beat
-//! rendered on Smoked Obsidian / Alabaster Mineral detail surfaces.
+//! Modular Game Detail cards: compact horizontal IGDB rating rows (38 pt hollow arc rings +
+//! bold tabular scores + right-aligned counts) and Publisher / Specs metadata rendered on smoked
+//! liquid-glass detail surfaces.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use egui::{Align2, Color32, Context, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Color32, Context, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 use nightjar_policy::game_info::cache::Facts;
 
 use super::design_tokens as t;
@@ -21,15 +22,18 @@ pub(super) struct DetailCardData<'a> {
     pub member_count: Option<String>,
     pub critic_label: &'a str,
     pub critic_count: Option<String>,
-    pub synopsis_title: &'a str,
+    pub publisher_label: &'a str,
+    pub publisher_name: Option<String>,
     pub spec_rows: Vec<(String, String)>,
 }
 
 const CARD_RADIUS: f32 = 20.0;
 const CARD_PAD: f32 = 18.0;
 const CARD_GAP: f32 = 14.0;
-const RING_DIAMETER: f32 = 72.0;
-const RING_STROKE: f32 = 5.5;
+/// Compact 38 pt hollow circular arc ring matching editorial horizontal rating rows.
+pub(super) const RING_DIAMETER: f32 = 38.0;
+pub(super) const RING_STROKE: f32 = 3.6;
+const RATING_ROW_H: f32 = 44.0;
 
 /// Returns whether `facts` has any content to show in the modular `More details` cards.
 pub(super) fn has_detail_cards(facts: &Facts) -> bool {
@@ -82,7 +86,8 @@ pub(super) fn rating_color(score: u8) -> Color32 {
     }
 }
 
-/// Paints a modular detail card container (`DETAIL_CARD_FILL` + crisp 1 px specular rim).
+/// Paints a sculpted translucent smoked-glass detail card (`DETAIL_CARD_FILL` + subtle top
+/// catchlight + crisp 1 px specular top bevel).
 fn paint_card_box(ui: &Ui, rect: Rect) {
     let ctx = ui.ctx();
     let mut out = Vec::new();
@@ -96,24 +101,32 @@ fn paint_card_box(ui: &Ui, rect: Rect) {
         });
     } else {
         glass::solid(&mut out, ctx, rect, CARD_RADIUS, t::DETAIL_CARD_FILL);
-        let top_catch = Color32::from_rgba_unmultiplied(255, 255, 255, 42);
-        let rim_grad = glass::gradient(
+        let sheen = glass::gradient(
             rect,
             180.0,
             &[
-                (0.0, top_catch),
-                (0.35, t::DETAIL_CARD_RIM),
-                (1.0, t::DETAIL_CARD_RIM),
+                (0.0, Color32::from_rgba_premultiplied(12, 14, 18, 12)),
+                (0.28, Color32::TRANSPARENT),
+                (1.0, Color32::TRANSPARENT),
             ],
+        );
+        glass::shaded(&mut out, ctx, rect, CARD_RADIUS, &[0.28], &sheen);
+        let top_catch = Color32::from_rgba_unmultiplied(255, 255, 255, 58);
+        let mid_rim = Color32::from_rgba_unmultiplied(255, 255, 255, 22);
+        let bot_rim = Color32::from_rgba_unmultiplied(255, 255, 255, 28);
+        let rim_grad = glass::gradient(
+            rect,
+            180.0,
+            &[(0.0, top_catch), (0.32, mid_rim), (0.85, mid_rim), (1.0, bot_rim)],
         );
         glass::rim(&mut out, ctx, rect, CARD_RADIUS, 1.0, &rim_grad);
     }
     ui.painter().extend(out);
 }
 
-/// Builds the anti-aliased circular arc ring gauge shapes for a `0..=100` score.
+/// Builds the anti-aliased hollow circular arc ring gauge shapes for a `0..=100` score.
 pub(super) fn rating_ring_shapes(
-    ctx: &Context,
+    _ctx: &Context,
     center: Pos2,
     diameter: f32,
     stroke_w: f32,
@@ -138,7 +151,7 @@ pub(super) fn rating_ring_shapes(
     if clamped > 0 {
         let color = rating_color(clamped);
         let sweep = (f32::from(clamped) / 100.0) * TAU;
-        let steps = ((sweep / TAU * 64.0).ceil() as usize).max(8);
+        let steps = ((sweep / TAU * 64.0).ceil() as usize).max(12);
         let start_a = -FRAC_PI_2;
         let pts: Vec<Pos2> = (0..=steps)
             .map(|i| {
@@ -155,18 +168,11 @@ pub(super) fn rating_ring_shapes(
         }
         out.push(Shape::line(pts, Stroke::new(stroke_w, color)));
     }
-
-    let galley = ctx.fonts_mut(|f| f.layout_no_wrap(clamped.to_string(), bold(22.0), *ON_SURFACE));
-    out.push(Shape::galley(
-        center - galley.size() / 2.0,
-        galley,
-        *ON_SURFACE,
-    ));
     out
 }
 
-/// Paints the `More details` heading and modular obsidian detail cards in `area`.
-/// Returns the bottom y coordinate reached.
+/// Paints the `More details` heading and modular smoked-glass detail cards (compact horizontal
+/// IGDB rating rows + Publisher & Specs card). Returns the bottom y coordinate reached.
 pub(super) fn paint_more_details(
     ui: &Ui,
     facts: &Facts,
@@ -190,24 +196,22 @@ pub(super) fn paint_more_details(
         .galley(pos2(left, y), heading.clone(), *ON_SURFACE);
     y += heading.size().y + 12.0;
 
-    // 1. IGDB Ratings card with circular arc ring gauges.
+    // 1. Compact IGDB Ratings card with sleek horizontal 38 pt arc ring rows.
     if facts.rating.is_some() || facts.aggregated_rating.is_some() {
         y = paint_ratings_card(ui, facts, data, left, width, y) + CARD_GAP;
     }
 
-    // 2. Editorial Synopsis card.
-    if let Some(summary) = facts
-        .summary
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        y = paint_synopsis_card(ui, data.synopsis_title, summary, left, width, y) + CARD_GAP;
-    }
-
-    // 3. Specs & Time to Beat card.
-    if !data.spec_rows.is_empty() {
-        y = paint_specs_card(ui, &data.spec_rows, left, width, y) + CARD_GAP;
+    // 2. Compact Publisher & Specs card.
+    if data.publisher_name.is_some() || !data.spec_rows.is_empty() {
+        y = paint_specs_card(
+            ui,
+            data.publisher_label,
+            data.publisher_name.as_deref(),
+            &data.spec_rows,
+            left,
+            width,
+            y,
+        ) + CARD_GAP;
     }
 
     y
@@ -224,14 +228,24 @@ fn paint_ratings_card(
     let ctx = ui.ctx();
     let title = ui
         .painter()
-        .layout_no_wrap(data.rating_title.to_owned(), bold(16.0), *ON_SURFACE);
-    let source =
-        ui.painter()
-            .layout_no_wrap("IGDB.com".to_owned(), regular(12.5), *ON_SURFACE_VARIANT);
+        .layout_no_wrap(data.rating_title.to_owned(), bold(15.5), *ON_SURFACE);
+    let source = ui
+        .painter()
+        .layout_no_wrap("IGDB.com".to_owned(), regular(12.0), *ON_SURFACE_VARIANT);
+
+    let mut rows: Vec<(u8, String, Option<String>)> = Vec::new();
+    if let Some(score) = facts.rating {
+        rows.push((score, data.member_label.to_owned(), data.member_count.clone()));
+    }
+    if let Some(score) = facts.aggregated_rating {
+        rows.push((score, data.critic_label.to_owned(), data.critic_count.clone()));
+    }
 
     let header_h = title.size().y.max(source.size().y);
-    let gauge_block_h = RING_DIAMETER + 42.0;
-    let card_h = CARD_PAD + header_h + 16.0 + gauge_block_h + CARD_PAD;
+    let row_gap = 12.0;
+    let rows_h = rows.len() as f32 * RATING_ROW_H
+        + rows.len().saturating_sub(1) as f32 * row_gap;
+    let card_h = CARD_PAD + header_h + 14.0 + rows_h + CARD_PAD;
     let rect = Rect::from_min_size(pos2(left, top), vec2(width, card_h));
     paint_card_box(ui, rect);
 
@@ -244,139 +258,199 @@ fn paint_ratings_card(
         *ON_SURFACE_VARIANT,
     );
 
-    let mut gauges: Vec<(u8, String, Option<String>)> = Vec::new();
-    if let Some(score) = facts.rating {
-        gauges.push((
-            score,
-            data.member_label.to_owned(),
-            data.member_count.clone(),
-        ));
-    }
-    if let Some(score) = facts.aggregated_rating {
-        gauges.push((
-            score,
-            data.critic_label.to_owned(),
-            data.critic_count.clone(),
-        ));
-    }
-
-    let inner_w = width - 2.0 * CARD_PAD;
-    let col_w = inner_w / gauges.len().max(1) as f32;
-    let ring_cy = title_y + header_h + 16.0 + RING_DIAMETER / 2.0;
-    for (idx, (score, label, sub)) in gauges.into_iter().enumerate() {
-        let cx = rect.left() + CARD_PAD + col_w * (idx as f32 + 0.5);
-        let shapes = rating_ring_shapes(ctx, pos2(cx, ring_cy), RING_DIAMETER, RING_STROKE, score);
+    let mut cur_y = title_y + header_h + 14.0;
+    for (idx, (score, label, count)) in rows.into_iter().enumerate() {
+        if idx > 0 {
+            ui.painter().hline(
+                rect.left() + CARD_PAD..=rect.right() - CARD_PAD,
+                cur_y - row_gap / 2.0,
+                Stroke::new(1.0, crate::theme::shade::TINT_SEPARATOR.get()),
+            );
+        }
+        let cy = cur_y + RATING_ROW_H / 2.0;
+        let ring_cx = rect.left() + CARD_PAD + RING_DIAMETER / 2.0;
+        let shapes = rating_ring_shapes(ctx, pos2(ring_cx, cy), RING_DIAMETER, RING_STROKE, score);
         ui.painter().extend(shapes);
 
-        let label_y = ring_cy + RING_DIAMETER / 2.0 + 10.0;
-        ui.painter().text(
-            pos2(cx, label_y),
-            Align2::CENTER_TOP,
-            label,
-            semibold(13.5),
+        // Bold tabular score + crisp rating label beside the hollow ring.
+        let score_x = rect.left() + CARD_PAD + RING_DIAMETER + 14.0;
+        let score_g = ui
+            .painter()
+            .layout_no_wrap(score.to_string(), bold(21.0), *ON_SURFACE);
+        let score_w = score_g.size().x.max(28.0);
+        ui.painter().galley(
+            pos2(score_x, cy - score_g.size().y / 2.0),
+            score_g,
             *ON_SURFACE,
         );
-        if let Some(sub) = sub {
-            ui.painter().text(
-                pos2(cx, label_y + 18.0),
-                Align2::CENTER_TOP,
-                sub,
-                regular(12.0),
+
+        let count_g = count.map(|c| {
+            ui.painter()
+                .layout_no_wrap(c, regular(12.5), *ON_SURFACE_VARIANT)
+        });
+        let right_edge = rect.right() - CARD_PAD;
+        let count_w = count_g.as_ref().map_or(0.0, |g| g.size().x + 12.0);
+        let label_x = score_x + score_w + 10.0;
+        let label_room = (right_edge - count_w - label_x).max(40.0);
+        let mut label_job =
+            egui::text::LayoutJob::simple_singleline(label, semibold(14.0), *ON_SURFACE);
+        label_job.wrap = egui::text::TextWrapping::truncate_at_width(label_room);
+        let label_g = ui.painter().layout_job(label_job);
+        ui.painter().galley(
+            pos2(label_x, cy - label_g.size().y / 2.0),
+            label_g,
+            *ON_SURFACE,
+        );
+        if let Some(cg) = count_g {
+            ui.painter().galley(
+                pos2(right_edge - cg.size().x, cy - cg.size().y / 2.0),
+                cg,
                 *ON_SURFACE_VARIANT,
             );
         }
+
+        cur_y += RATING_ROW_H + row_gap;
     }
 
     rect.bottom()
 }
 
-fn paint_synopsis_card(
+fn paint_specs_card(
     ui: &Ui,
-    title_text: &str,
-    summary: &str,
+    publisher_label: &str,
+    publisher_name: Option<&str>,
+    rows: &[(String, String)],
     left: f32,
     width: f32,
     top: f32,
 ) -> f32 {
     let inner_w = (width - 2.0 * CARD_PAD).max(80.0);
-    let title = ui
-        .painter()
-        .layout_no_wrap(title_text.to_owned(), bold(16.0), *ON_SURFACE);
-    let format = egui::TextFormat {
-        font_id: regular(14.5),
-        color: *ON_SURFACE_VARIANT,
-        line_height: Some(21.0),
-        ..Default::default()
+    let two_col = inner_w >= 320.0;
+    let col_gap = 18.0;
+    let half_w = if two_col {
+        ((inner_w - col_gap) / 2.0).floor()
+    } else {
+        inner_w
     };
-    let mut job = egui::text::LayoutJob::single_section(summary.to_owned(), format);
-    job.wrap = egui::text::TextWrapping {
-        max_width: inner_w,
-        max_rows: 6,
-        break_anywhere: false,
-        overflow_character: Some('\u{2026}'),
-    };
-    let body = ui.painter().layout_job(job);
-    let card_h = CARD_PAD + title.size().y + 10.0 + body.size().y + CARD_PAD;
-    let rect = Rect::from_min_size(pos2(left, top), vec2(width, card_h));
-    paint_card_box(ui, rect);
 
-    let title_y = rect.top() + CARD_PAD;
-    ui.painter().galley(
-        pos2(rect.left() + CARD_PAD, title_y),
-        title.clone(),
-        *ON_SURFACE,
-    );
-    ui.painter().galley(
-        pos2(rect.left() + CARD_PAD, title_y + title.size().y + 10.0),
-        body,
-        *ON_SURFACE_VARIANT,
-    );
-    rect.bottom()
-}
+    // Publisher editorial header if available.
+    let pub_header = publisher_name.map(|name| {
+        let cap = ui
+            .painter()
+            .layout_no_wrap(publisher_label.to_owned(), semibold(12.0), *ON_SURFACE_VARIANT);
+        let val = ui
+            .painter()
+            .layout(name.to_owned(), bold(18.0), *ON_SURFACE, inner_w);
+        (cap, val)
+    });
 
-fn paint_specs_card(ui: &Ui, rows: &[(String, String)], left: f32, width: f32, top: f32) -> f32 {
-    let inner_w = (width - 2.0 * CARD_PAD).max(80.0);
-    let mut laid = Vec::with_capacity(rows.len());
-    let mut content_h = 0.0;
-    for (idx, (k, v)) in rows.iter().enumerate() {
-        let key_g = ui
-            .painter()
-            .layout_no_wrap(k.clone(), semibold(12.5), *ON_SURFACE_VARIANT);
-        let val_g = ui
-            .painter()
-            .layout(v.clone(), semibold(14.5), *ON_SURFACE, inner_w);
-        let row_h = key_g.size().y + 3.0 + val_g.size().y;
-        if idx > 0 {
-            content_h += 12.0;
-        }
-        content_h += row_h;
-        laid.push((key_g, val_g, row_h));
+    // Partition specs into short 2-col pairs (e.g. Released + Genres) and full-width rows (e.g. long Time to beat).
+    struct LaidCell {
+        key: std::sync::Arc<egui::Galley>,
+        val: std::sync::Arc<egui::Galley>,
+        h: f32,
     }
+    enum SpecBand {
+        Full(LaidCell),
+        Pair(LaidCell, LaidCell),
+    }
+
+    let layout_cell = |k: &str, v: &str, w: f32| -> LaidCell {
+        let key = ui
+            .painter()
+            .layout_no_wrap(k.to_owned(), semibold(12.0), *ON_SURFACE_VARIANT);
+        let val = ui
+            .painter()
+            .layout(v.to_owned(), semibold(14.0), *ON_SURFACE, w);
+        let h = key.size().y + 3.0 + val.size().y;
+        LaidCell { key, val, h }
+    };
+
+    let mut bands: Vec<SpecBand> = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let (k, v) = &rows[i];
+        let is_long = v.chars().count() > 28;
+        if two_col && !is_long && i + 1 < rows.len() && rows[i + 1].1.chars().count() <= 28 {
+            let a = layout_cell(k, v, half_w);
+            let b = layout_cell(&rows[i + 1].0, &rows[i + 1].1, half_w);
+            bands.push(SpecBand::Pair(a, b));
+            i += 2;
+        } else {
+            bands.push(SpecBand::Full(layout_cell(k, v, inner_w)));
+            i += 1;
+        }
+    }
+
+    let mut content_h = 0.0;
+    if let Some((cap, val)) = &pub_header {
+        content_h += cap.size().y + 3.0 + val.size().y;
+        if !bands.is_empty() {
+            content_h += 16.0;
+        }
+    }
+    for (idx, band) in bands.iter().enumerate() {
+        if idx > 0 {
+            content_h += 14.0;
+        }
+        content_h += match band {
+            SpecBand::Full(c) => c.h,
+            SpecBand::Pair(a, b) => a.h.max(b.h),
+        };
+    }
+
     let card_h = CARD_PAD + content_h + CARD_PAD;
     let rect = Rect::from_min_size(pos2(left, top), vec2(width, card_h));
     paint_card_box(ui, rect);
 
     let mut cur_y = rect.top() + CARD_PAD;
-    for (idx, (key_g, val_g, row_h)) in laid.into_iter().enumerate() {
+    if let Some((cap, val)) = pub_header {
+        let cap_h = cap.size().y;
+        let val_h = val.size().y;
+        ui.painter()
+            .galley(pos2(rect.left() + CARD_PAD, cur_y), cap, *ON_SURFACE_VARIANT);
+        ui.painter()
+            .galley(pos2(rect.left() + CARD_PAD, cur_y + cap_h + 3.0), val, *ON_SURFACE);
+        cur_y += cap_h + 3.0 + val_h;
+        if !bands.is_empty() {
+            ui.painter().hline(
+                rect.left() + CARD_PAD..=rect.right() - CARD_PAD,
+                cur_y + 8.0,
+                Stroke::new(1.0, crate::theme::shade::TINT_SEPARATOR.get()),
+            );
+            cur_y += 16.0;
+        }
+    }
+
+    let paint_cell = |cell: LaidCell, x: f32, y: f32| {
+        let kh = cell.key.size().y;
+        ui.painter()
+            .galley(pos2(x, y), cell.key, *ON_SURFACE_VARIANT);
+        ui.painter()
+            .galley(pos2(x, y + kh + 3.0), cell.val, *ON_SURFACE);
+    };
+
+    for (idx, band) in bands.into_iter().enumerate() {
         if idx > 0 {
             ui.painter().hline(
                 rect.left() + CARD_PAD..=rect.right() - CARD_PAD,
-                cur_y - 6.0,
+                cur_y - 7.0,
                 Stroke::new(1.0, crate::theme::shade::TINT_SEPARATOR.get()),
             );
         }
-        let key_h = key_g.size().y;
-        ui.painter().galley(
-            pos2(rect.left() + CARD_PAD, cur_y),
-            key_g,
-            *ON_SURFACE_VARIANT,
-        );
-        ui.painter().galley(
-            pos2(rect.left() + CARD_PAD, cur_y + key_h + 3.0),
-            val_g,
-            *ON_SURFACE,
-        );
-        cur_y += row_h + 12.0;
+        match band {
+            SpecBand::Full(cell) => {
+                let h = cell.h;
+                paint_cell(cell, rect.left() + CARD_PAD, cur_y);
+                cur_y += h + 14.0;
+            }
+            SpecBand::Pair(a, b) => {
+                let h = a.h.max(b.h);
+                paint_cell(a, rect.left() + CARD_PAD, cur_y);
+                paint_cell(b, rect.left() + CARD_PAD + half_w + col_gap, cur_y);
+                cur_y += h + 14.0;
+            }
+        }
     }
 
     rect.bottom()
@@ -412,11 +486,11 @@ mod tests {
         let center = pos2(120.0, 120.0);
         let mut shapes = Vec::new();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            shapes = rating_ring_shapes(ui.ctx(), center, 72.0, 5.5, 88);
+            shapes = rating_ring_shapes(ui.ctx(), center, RING_DIAMETER, RING_STROKE, 88);
         });
         out.textures_delta.clear();
-        assert!(shapes.len() >= 4, "track, caps, arc, and score text");
-        let box_rect = Rect::from_center_size(center, vec2(72.0, 72.0)).expand(2.0);
+        assert!(shapes.len() >= 4, "track, end caps, and arc line");
+        let box_rect = Rect::from_center_size(center, vec2(RING_DIAMETER, RING_DIAMETER)).expand(2.0);
         for shape in shapes {
             let b = shape.visual_bounding_rect();
             assert!(

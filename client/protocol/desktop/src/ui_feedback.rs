@@ -10,6 +10,7 @@
 //! belong exclusively to the running game.
 
 use std::f32::consts::TAU;
+use std::time::{Duration, Instant};
 
 use nightjar_policy::ui_feedback_contract::{Feedback, Haptic, Sound};
 use sdl3_sys::everything::*;
@@ -18,11 +19,13 @@ const SAMPLE_RATE: f32 = 48_000.0;
 const SAMPLE_RATE_HZ: i32 = 48_000;
 /// Cap queued UI audio to ~100 ms so rapid D-pad navigation stays snappy without lagging behind.
 const MAX_QUEUED_BYTES: i32 = 4800 * 4;
+/// Wait before retrying audio device init after a transient open failure (e.g. device sleep/switch).
+const AUDIO_RETRY_COOLDOWN: Duration = Duration::from_secs(5);
 
 /// Pre-synthesized mono `f32` PCM waveforms for each [`Sound`] cue plus lazy SDL3 audio stream.
 pub(crate) struct UiFeedbackPlayer {
     stream: *mut SDL_AudioStream,
-    audio_failed: bool,
+    audio_retry_after: Option<Instant>,
     tick: Vec<f32>,
     select: Vec<f32>,
     back: Vec<f32>,
@@ -49,7 +52,7 @@ impl UiFeedbackPlayer {
     pub(crate) fn new() -> Self {
         Self {
             stream: std::ptr::null_mut(),
-            audio_failed: false,
+            audio_retry_after: None,
             tick: synthesize(Sound::Tick),
             select: synthesize(Sound::Select),
             back: synthesize(Sound::Back),
@@ -60,33 +63,46 @@ impl UiFeedbackPlayer {
         }
     }
 
-    /// Destroys the SDL audio stream immediately so the playback device is never held during a stream.
+    /// Destroys the SDL audio stream immediately so the playback device is never held during a
+    /// stream or after `SDL_Quit()`.
     pub(crate) fn suspend_for_stream(&mut self) {
         if !self.stream.is_null() {
-            // SAFETY: `self.stream` was created by `SDL_OpenAudioDeviceStream` on the main thread.
+            // SAFETY: check that SDL's audio subsystem is still initialized before destroying
+            // `self.stream` so Drop running after `SDL_Quit()` never causes a UAF.
             unsafe {
-                SDL_DestroyAudioStream(self.stream);
+                if SDL_WasInit(SDL_INIT_AUDIO) != 0 {
+                    SDL_DestroyAudioStream(self.stream);
+                }
             }
             self.stream = std::ptr::null_mut();
         }
     }
 
-    /// Plays a frame's drained feedback batch. Strictly no-op and releases audio when `stream_active`.
+    /// Plays a frame's drained feedback batch. Strictly no-op and releases audio when
+    /// `stream_active`; also releases the audio stream immediately when `!sounds_enabled`.
     pub(crate) fn play_batch(
         &mut self,
         items: &[Feedback],
         stream_active: bool,
+        sounds_enabled: bool,
         gamepad_rumble_allowed: bool,
     ) {
         if stream_active {
             self.suspend_for_stream();
             return;
         }
+        if !sounds_enabled {
+            self.suspend_for_stream();
+        }
         if items.is_empty() {
             return;
         }
         // When multiple events fire in one frame (e.g. focus + confirm), play the strongest cue.
-        let best_sound = items.iter().rev().find_map(|f| f.sound);
+        let best_sound = if sounds_enabled {
+            items.iter().rev().find_map(|f| f.sound)
+        } else {
+            None
+        };
         let best_haptic = items.iter().filter_map(|f| f.haptic).max();
 
         if let Some(sound) = best_sound {
@@ -109,13 +125,29 @@ impl UiFeedbackPlayer {
         }
     }
 
+    fn should_skip_open(&self, now: Instant) -> bool {
+        self.audio_retry_after.is_some_and(|until| now < until)
+    }
+
+    fn note_open_failed(&mut self, now: Instant) {
+        self.audio_retry_after = Some(now + AUDIO_RETRY_COOLDOWN);
+    }
+
     fn ensure_stream(&mut self) -> *mut SDL_AudioStream {
-        if !self.stream.is_null() || self.audio_failed {
+        if !self.stream.is_null() {
             return self.stream;
         }
-        // SAFETY: querying SDL subsystem state on the main thread.
-        if unsafe { SDL_WasInit(SDL_INIT_AUDIO) } == 0 {
+        let now = Instant::now();
+        if self.should_skip_open(now) {
             return std::ptr::null_mut();
+        }
+        // SAFETY: querying / lazily initializing SDL audio subsystem on the main thread (macOS/iOS
+        // defer audio init until needed so launching never grabs audio sessions prematurely).
+        unsafe {
+            if SDL_WasInit(SDL_INIT_AUDIO) == 0 && !SDL_InitSubSystem(SDL_INIT_AUDIO) {
+                self.note_open_failed(now);
+                return std::ptr::null_mut();
+            }
         }
         let spec = SDL_AudioSpec {
             format: SDL_AUDIO_F32,
@@ -132,9 +164,10 @@ impl UiFeedbackPlayer {
             )
         };
         if stream.is_null() {
-            self.audio_failed = true;
+            self.note_open_failed(now);
             return std::ptr::null_mut();
         }
+        self.audio_retry_after = None;
         // SAFETY: `stream` is live.
         unsafe {
             SDL_ResumeAudioStreamDevice(stream);
@@ -355,18 +388,33 @@ mod tests {
     }
 
     #[test]
-    fn stream_active_gate_stays_silent_and_safe_without_sdl() {
+    fn stream_active_and_sounds_off_gates_stay_silent_and_safe_without_sdl() {
         let mut player = UiFeedbackPlayer::new();
         let batch = [Feedback {
             haptic: Some(Haptic::Press),
             sound: Some(Sound::Select),
         }];
-        player.play_batch(&batch, true, true);
+        player.play_batch(&batch, true, true, true);
         assert!(
             player.stream.is_null(),
             "stream must never open while stream_active"
         );
+        player.play_batch(&batch, false, false, false);
+        assert!(
+            player.stream.is_null(),
+            "stream must never open while ui_sounds is disabled"
+        );
         player.suspend_for_stream();
         assert!(player.stream.is_null());
+    }
+
+    #[test]
+    fn audio_open_failure_uses_retry_cooldown_instead_of_permanent_latch() {
+        let mut player = UiFeedbackPlayer::new();
+        let t0 = Instant::now();
+        assert!(!player.should_skip_open(t0));
+        player.note_open_failed(t0);
+        assert!(player.should_skip_open(t0 + Duration::from_secs(1)));
+        assert!(!player.should_skip_open(t0 + AUDIO_RETRY_COOLDOWN + Duration::from_millis(1)));
     }
 }

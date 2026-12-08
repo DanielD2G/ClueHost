@@ -63,27 +63,56 @@ impl StoreKind {
     }
 }
 
-/// Default side length of a corner store micro-badge pill on a cover card.
-pub const CORNER_BADGE_SIZE: f32 = 20.0;
+/// Default diameter of a vivid circular corner store badge on a cover card.
+pub const CORNER_BADGE_SIZE: f32 = 24.0;
 
-/// Shapes for an obsidian micro-badge pill pinned in a cover card corner (`18–22 pt`).
+/// Branded circular badge background color for each storefront so corner badges pop crisply
+/// over both light and dark cover artwork.
+pub fn brand_fill(kind: StoreKind) -> Color32 {
+    match kind {
+        StoreKind::Steam => Color32::from_rgb(0x1B, 0x28, 0x38),
+        StoreKind::Xbox => Color32::from_rgb(0x10, 0x7C, 0x10),
+        StoreKind::PlayStation => Color32::from_rgb(0x00, 0x43, 0x9C),
+        StoreKind::Epic => Color32::from_rgb(0x23, 0x26, 0x2F),
+        StoreKind::Gog => Color32::from_rgb(0x6E, 0x2C, 0x91),
+        StoreKind::Ea => Color32::from_rgb(0xCC, 0x22, 0x22),
+        StoreKind::Ubisoft => Color32::from_rgb(0x24, 0x52, 0xB8),
+        StoreKind::BattleNet => Color32::from_rgb(0x00, 0x74, 0xE0),
+        StoreKind::Playnite => Color32::from_rgb(0x2A, 0x2F, 0x3D),
+        StoreKind::Pc => Color32::from_rgb(0x33, 0x41, 0x55),
+    }
+}
+
+/// Shapes for a vivid branded circular corner store badge (`24 pt`) with crisp glass rim & shadow.
 pub fn corner_badge_shapes(rect: Rect, store_key: Option<&str>) -> Vec<Shape> {
     let kind = StoreKind::from_key(store_key);
-    let radius = CornerRadius::same((rect.width().min(rect.height()) * 0.30).round() as u8);
+    let radius = rect.width().min(rect.height()) * 0.5;
+    let center = rect.center();
     let (fill, rim_color, rim_w, ink) = if high_contrast() {
         (Color32::BLACK, t::HC_COLOR_RIM, 1.5, Color32::WHITE)
     } else {
-        (t::BADGE_FILL, t::BADGE_RIM, 1.0, t::BADGE_INK)
+        (
+            brand_fill(kind),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 118),
+            1.15,
+            Color32::WHITE,
+        )
     };
-    let mut out = Vec::with_capacity(12);
-    out.push(Shape::rect_filled(rect, radius, fill));
-    out.push(Shape::rect_stroke(
-        rect,
-        radius,
+    let mut out = Vec::with_capacity(14);
+    if !high_contrast() {
+        out.push(Shape::circle_filled(
+            center + vec2(0.0, 1.5),
+            radius + 0.6,
+            Color32::from_black_alpha(120),
+        ));
+    }
+    out.push(Shape::circle_filled(center, radius, fill));
+    out.push(Shape::circle_stroke(
+        center,
+        (radius - rim_w * 0.5).max(1.0),
         Stroke::new(rim_w, rim_color),
-        StrokeKind::Inside,
     ));
-    let inset = (rect.width().min(rect.height()) * 0.18).max(2.5);
+    let inset = (rect.width().min(rect.height()) * 0.21).max(3.5);
     out.extend(glyph_shapes(rect.shrink(inset), kind, ink));
     out
 }

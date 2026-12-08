@@ -51,7 +51,15 @@ pub fn set_stream_active(ctx: &Context, active: bool) {
 
 /// Syncs the user's Interface sounds preference (`Settings::ui_sounds`).
 pub fn set_sounds_enabled(ctx: &Context, enabled: bool) {
-    with(ctx, |hook| hook.sounds_enabled = enabled);
+    with(ctx, |hook| {
+        hook.sounds_enabled = enabled;
+        if !enabled {
+            for item in &mut hook.pending {
+                item.sound = None;
+            }
+            hook.pending.retain(|item| !item.is_none());
+        }
+    });
 }
 
 /// Reports `event` and returns what it answers with: [`Feedback::NONE`] while a stream is on

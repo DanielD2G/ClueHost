@@ -244,7 +244,9 @@ pub fn covers(hosts: &mut Hosts, ctx: &egui::Context) {
             image.clone(),
             egui::TextureOptions::LINEAR,
         );
-        let hero_img = synthesize_hero_banner(&image);
+        let hero_img = hero_art::flagship_hero(n)
+            .cloned()
+            .unwrap_or_else(|| synthesize_hero_banner(&image));
         let hero_tex = ctx.load_texture(
             format!("demo-hero-{n}"),
             hero_img,
@@ -484,6 +486,7 @@ impl FileHost for DemoFiles {
 }
 
 mod driver;
+mod hero_art;
 pub use driver::{parse, DemoDialog, DemoMenu, Page, Step};
 
 #[cfg(test)]

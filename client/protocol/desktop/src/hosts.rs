@@ -747,11 +747,17 @@ impl Hosts {
     }
 }
 
-struct HostFactsSource(bool);
+struct HostFactsSource {
+    facts: bool,
+    art: bool,
+}
 
 impl nightjar_desktop_ui::hosts_model::FactsSource for HostFactsSource {
     fn offers_facts(&self) -> bool {
-        self.0
+        self.facts
+    }
+    fn offers_art(&self) -> bool {
+        self.art
     }
     fn cached(&self, _key: &str) -> Option<nightjar_policy::game_info::cache::Facts> {
         None
@@ -798,7 +804,10 @@ impl Hosts {
         out.has_identity = self.identity.is_some();
         out.facts = Arc::clone(&self.facts);
         out.facts_asked = Arc::clone(&self.facts_asked);
-        out.set_facts_source(Some(Arc::new(HostFactsSource(self.facts_offered()))));
+        out.set_facts_source(Some(Arc::new(HostFactsSource {
+            facts: self.facts_offered(),
+            art: self.art_offered(),
+        })));
         out.list = self.list.iter().map(Host::ui_view).collect();
         out
     }
