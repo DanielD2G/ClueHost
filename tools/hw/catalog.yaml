@@ -1027,3 +1027,35 @@ cases:
     pass: exit 0 or review 2 Gbps PyroWave timing metrics; exit 3 is an encoder hang
     output: '{{out}}\e2e-perf-pyrowave-1440p120-2g\result.json'
     status: pending
+
+  - id: perf-vdd-hdr-soak-load
+    device: desktop
+    title: 'Perf soak: 10-bit FP16 HDR + HDR10+ 1440p120 150 Mbps over VDD idd-push under 99% GPU load (60 s)'
+    command: |
+      $w = "C:\tests\p$(Get-Random)"
+      $n = '1440-120-hdr-soak'
+      $dst = '{{out}}\e2e-perf-vdd-hdr-soak-load'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec hevc-hdr --mode 2560x1440x120 --bitrate 150000 --hw-decoder d3d11va --seconds 60 --name $n --gpu-load {{fixtures}}\gpu_load.exe --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=idd-push --config dd_hdr_option=auto
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json', 'gpu-load.log') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+      }
+      Remove-Item -Recurse -Force $w -ErrorAction SilentlyContinue
+      exit $code
+    preconditions: [isolated-ports, system, gpu-lock]
+    verdict: review
+    pass: zero exit-3 hangs across 60 s of 10-bit FP16 HDR + HDR10+ under 99% GPU load
+    output: '{{out}}\e2e-perf-vdd-hdr-soak-load\result.json'
+    status: pending

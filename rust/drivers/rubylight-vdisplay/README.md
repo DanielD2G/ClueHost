@@ -102,7 +102,7 @@ The lifecycle and restart-selection policies have ordinary tests. Real sleep, hi
 PnP restart and multi-session capture still require separate hardware validation of the
 installed driver; compiling the DLL does not perform those transitions.
 
-### GPU fence transport
+### GPU fence transport & dual-mode IddCx 1.11 D3D12 Copy Engine
 
 **GPU fence transport** (`idd_push_fence_ring`, on by default, an advanced setting in the
 **Capture troubleshooting** group) is the default transport for this driver's displays with
@@ -112,19 +112,34 @@ compatible AMD compute capture (`gpu_compute_conversion = true`) and in-place re
 (`idd_push_zero_copy = true`). An older display driver or an incompatible capture device
 uses the keyed-mutex ring and produces a console warning.
 
-The driver continues acquiring and copying frames with **D3D11**. The host creates
-D3D12-owned shared textures and two shared fences, then submits them with
-`IOCTL_SET_FENCE_RING` (`0xB0C`). Atomic slot ownership prevents a producer overwrite while
-any host reader holds the image. A written fence orders conversion after the driver's
-copy; a release fence covers the last compute and graphics readers before the driver can
-reuse a returned slot. The driver picks another free slot or drops a frame instead of
-waiting for the host. The ring is replaced before its frame sequence could wrap.
+The driver ships as a single dual-mode binary (`IddMinimumVersionRequired = 10`) that links the
+IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
+`IddCxIsVersionAvailable(1.11)` at runtime:
 
-This option does not use IddCx's native D3D12 swap-chain API and does not add an IddCx 1.11
-requirement. WGC, Desktop Duplication, every encoder choice and the existing keyed IOCTL
-remain available. Driver and host capability negotiation allow an old host to use the new
-driver's keyed path, and a new host to use an old driver's keyed path. Generation-scoped
-ring cleanup uses `IOCTL_CLEAR_FRAME_RING_GENERATION` (`0xB0B`) when supported.
+- **Windows 11 24H2+ (IddCx 1.11):** acquires D3D12 swap-chain buffers via
+  `IddCxSwapChainReleaseAndAcquireBuffer2` and copies them into the shared frame ring on a
+  dedicated **D3D12 Copy Engine queue** (`driver/src/copier.rs`, `D3D12_COMMAND_LIST_TYPE_COPY`,
+  requesting `GLOBAL_REALTIME` with `HIGH` fallback, 8 pooled command lists, zero resource
+  barriers). Because the copy runs on the hardware SDMA/copy engine rather than the 3D shader
+  queue, capture latency stays sub-100 µs even when a game saturates 99% of the GPU.
+- **Windows 10 / Windows 11 23H2 (IddCx 1.10) or `RLVD_FORCE_D3D11=1`:** automatically falls
+  back to the proven D3D11 swap-chain path, passing the exact IddCx 1.10 struct prefix sizes
+  whenever the framework version is older than 1.11.
+
+In both modes, the host creates D3D12-owned shared textures (default 8 slots) and two shared
+fences, then submits them with `IOCTL_SET_FENCE_RING` (`0xB0C`). Atomic slot ownership prevents
+a producer overwrite while any host reader holds the image. A written fence orders conversion
+after the driver's copy; a release fence covers the last compute and graphics readers before the
+driver can reuse a returned slot. The driver picks another free slot or drops a frame instead of
+waiting for the host, opts `WUDFHost` out of EcoQoS and timer coalescing (`entry.rs`), omits
+redundant 500 ms periodic retained-frame copies (`frame_retry.rs`), and runs `rlvd-cursor` at
+elevated priority while suppressing hidden-to-hidden wake spam (`hardware_cursor.rs`). The ring
+is replaced before its frame sequence could wrap.
+
+WGC, Desktop Duplication, every encoder choice and the existing keyed IOCTL remain available.
+Driver and host capability negotiation allow an old host to use the new driver's keyed path, and
+a new host to use an old driver's keyed path. Generation-scoped ring cleanup uses
+`IOCTL_CLEAR_FRAME_RING_GENERATION` (`0xB0B`) when supported.
 
 If fence setup, shared-resource opening or the first frame fails, the host retries the
 standard keyed ring. A failed GPU ordering operation also retires the fence ring without
@@ -167,17 +182,15 @@ ordinary test suite. To run just these regressions from the repository root (no 
 cargo test -p rubylight-vdisplay-proto frame_retry --locked
 ```
 
-### Probe-only builds (`RLVD_IDDCX_LIB`)
+### IddCx 1.11 headers and stub (`fetch-iddcx.ps1`, `RLVD_IDDCX_LIB`)
 
-The build links the newest `IddCxStub.lib` in the installed kit (IddCx 1.10, whose table ends
-at slot 35). Setting `RLVD_IDDCX_LIB` to a folder with a newer stub (IddCx 1.11 ships in the
-WDK 28000 NuGet package) links that one instead and enables the `rlvd_iddcx_newer_stub` cfg,
-so `DriverEntry` can call `IddCxCheckOsFeatureSupport` and log whether the OS reports D3D12
-swap chains. That build is **probe-only**: its client config is the 1.10 one, which
-`IddCxDeviceInitConfig` rejects, so no adapter is created. Cargo prints a warning when the
-variable is set, and `rust\build.ps1 -Package` refuses to run with it. Never package or
-install such a driver for streaming. Without the variable the probe is skipped (the 1.10
-stub has no slot for that DDI) and the log says so.
+`build-package.ps1` and `driver-env.ps1` automatically fetch the pinned WDK `10.0.28000.2526`
+IddCx 1.11 headers and `IddCxStub.lib` into `target\iddcx-1.11\` via `fetch-iddcx.ps1` when not
+already present, so the driver builds dual-mode out of the box (IddCx 1.11 D3D12 Copy Engine on
+Windows 11 24H2+, automatic IddCx 1.10 D3D11 fallback on older Windows). Setting
+`RLVD_FORCE_D3D11=1` (machine environment variable, then restarting `Root\RubylightVDisplay`)
+forces the D3D11 path on Windows 11 24H2+ for A/B testing or troubleshooting. `RLVD_IDDCX_LIB`
+can still override the stub directory manually when testing a different WDK build.
 
 ## Installing for a local test (needs the machine owner's consent)
 

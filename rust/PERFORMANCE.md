@@ -6,6 +6,7 @@ This is the dated measurement record. For a guided comparison, start with the [p
 
 | Find a result | Recorded evidence |
 | --- | --- |
+| Enthusiast host performance (dual-mode IddCx 1.11 D3D12 copy-engine virtual display, AMD/D3D12 realtime priority retest, parallel AVX-512+GFNI/AVX2 FEC + `PacketSlab` GSO, PyroWave realtime Vulkan + adaptive depth, and NVENC SDK 13.0) | [December 8, enthusiast host performance](#december-8-enthusiast-host-performance-d3d12-copy-engine-vdd-amd-realtime-priority-parallel-transport-pyrowave-and-nvenc-sdk-130) |
 | Automatic mouse mode's cursor state: the control thread's read of Windows' cursor and clip, and the encode loop before and after on an RTX 4070 | [December 2, automatic mouse mode's cursor state](#december-2-automatic-mouse-modes-cursor-state-control-thread-and-encode-loop) |
 | HDR desktop streamed as SDR with BT.2446 Method B: GPU cost of the conversion with `hdr_sdr_tone_map` on and off, grey and saturated 4K, 1:1 and 1080p, 8 and 10-bit, compute and graphics paths, and the cheaper gamut step's error | [November 26, HDR desktop to SDR stream](#november-26-hdr-desktop-to-sdr-stream-bt2446-method-b-conversion-cost) |
 | AMF output collected on a thread of its own, now the default: how often the blocking output query held a finished picture, the encode tail, end to end and CPU, AV1 and HEVC beside a 60 fps and an uncapped GPU load, 6.1.0's release package with the thread off and on | [November 20, AMF output on a thread of its own](#november-20-amf-output-on-a-thread-of-its-own-by-default) |
@@ -86,6 +87,79 @@ This is the dated measurement record. For a guided comparison, start with the [p
 | PyroWave encode overlap, send buffer, Nightjar receive path | [November 10, PyroWave at 1.4 Gbps](#november-10-pyrowave-at-14-gbps-to-a-780m-laptop) |
 | Temporal upscaler for Nightjar (SGSR 2 adaptation), not landed | [November 16, temporal upscaler](#november-16-a-temporal-upscaler-for-nightjar-measured-offline-not-landed) |
 | A capped path and a busy PC | [November 17, a capped path holds its learned rate](#november-17-a-capped-path-holds-its-learned-rate-and-a-busy-pc-is-not-the-network) |
+
+## December 8: enthusiast host performance (D3D12 copy-engine VDD, AMD realtime priority, parallel transport, PyroWave, and NVENC SDK 13.0)
+
+Full-stack host optimizations landed in commits `c52d19d6e9` through `f83dcb3f42` (Waves 1–4) plus `rubylight-vdisplay` `7.7.0.8192`. Measured in shipping release builds (`[profile.release]`, thin LTO, 1 CGU) on two AMD systems:
+
+- **Desktop (HOMEPC):** Ryzen 7 5800X3D, Radeon RX 7900 XT, Adrenalin `32.0.32029.2010`, Windows 11 25H2 (Build 26200).
+- **Laptop:** Ryzen 7 8845HS (AVX-512 + GFNI), Radeon 780M iGPU, Windows 11.
+
+### 1. Dual-mode IddCx 1.11 D3D12 copy-engine virtual display (`rubylight-vdisplay 7.7.0.8192`) + AMD `REALTIME` GPU priority
+
+`rubylight-vdisplay` now links the IddCx 1.11 stub while keeping `IddMinimumVersionRequired = 10` and checking `IddCxIsVersionAvailable(1.11)` at runtime. On Windows 11 24H2+ it copies DWM surfaces into the shared frame ring on a dedicated D3D12 Copy Engine queue (`D3D12_COMMAND_LIST_TYPE_COPY`, requesting `GLOBAL_REALTIME` with `HIGH` fallback, zero barriers) instead of competing with games on the 3D graphics queue; on Windows 10 / 11 23H2 (or with `RLVD_FORCE_D3D11=1`) it automatically falls back to IddCx 1.10 D3D11. The driver also opts out of EcoQoS / timer coalescing, removes 500 ms periodic retained-frame copies, and elevates `rlvd-cursor`.
+
+On the host, the October 18 RX 7900 XT `REALTIME` GPU priority hang was empirically re-tested on Adrenalin `32.0.32029.2010`: **0 hangs (`exit != 3`)** across 10+ loaded 99%-GPU runs, including two 60 s 10-bit FP16 HDR (`RgbaF16`) + HDR10+ soaks under `gpu_load.exe`. AMD now enables `REALTIME` GPU process priority (`priority=5`) and `D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME` (`priority=10000`, fallback `HIGH` → `NORMAL`) for compute colour conversion, `idd-push` uses event-driven waits (`event_driven_wait_interval`), `capture_worker` runs on `Priority::input()`, and `Cursor` D3D11 SRVs are lazy so D3D12 compute does zero D3D11 cursor allocations. `HevcEnableVBAQ=1` measured 0.0 ms difference under 99% GPU load and stays enabled.
+
+**Desktop ABBA (RX 7900 XT + 5800X3D, `tools/hw/catalog.yaml` `perf-*` cases, 20 s per leg, `gpu_load.exe` at 99% GPU load):**
+
+Four legs compare `A0` (`7.6.0` host + `7.6.0.8185` D3D11 VDD), `A1` (`7.6.0` host + `7.7.0.8192` D3D12 Copy Engine VDD, isolating the driver change), and `B1`/`B2` (interleaved final full-LTO host `f83dcb3f42` + `7.7.0.8192` D3D12 VDD). Steady-window averages from `butterpollo.log`:
+
+| Case | Arm | Host FPS | Capture mean/p95/p99 (ms) | Convert mean/p95/p99 (ms) | Encode mean/p99 (ms) | Present-to-send mean/p99 (ms) | Packetize / Send (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `perf-vdd-hevc-1440p120-load` (99% GPU, 150 Mbps) | `A0`: 7.6.0 + D3D11 VDD | 77.2 | 0.11 / 0.20 / 0.42 | 0.17 / 0.20 / 0.23 | 17.93 / 35.61 | 20.77 / 37.75 | 0.00 / 0.01 |
+| | `A1`: 7.6.0 + D3D12 VDD | 117.6 | 0.07 / 0.15 / 0.40 | 0.17 / 0.20 / 0.22 | 7.34 / 13.50 | 8.51 / 17.79 | 0.00 / 0.11 |
+| | `B1`/`B2`: Final + D3D12 VDD | **117.8–119.3** | **0.06–0.07 / 0.14 / 0.27–0.30** | 0.17 / 0.20–0.21 / 0.23–0.24 | **7.27–7.49 / 13.09–13.64** | **8.35–8.94 / 17.10–17.73** | 0.00 / 0.14–0.18 |
+| `perf-vdd-hevc-4k120-load` (99% GPU, 200 Mbps) | `A0`: 7.6.0 + D3D11 VDD | 96.6 | 0.10 / 0.20 / 0.29 | 3.44 / 14.45 / 17.09 | 13.74 / 24.20 | 16.93 / 30.43 | 0.01 / 0.00 |
+| | `A1`: 7.6.0 + D3D12 VDD | 103.6 | 0.07 / 0.14 / 0.26 | 1.87 / 5.03 / 6.19 | 11.25 / 16.85 | 13.21 / 18.60 | 0.01 / 0.18 |
+| | `B1`/`B2`: Final + D3D12 VDD | **97.8–115.4** | **0.05–0.06 / 0.13–0.15 / 0.23–0.26** | **1.02–1.26 / 4.78–4.89 / 5.68–6.17** | **9.66–10.02 / 15.93–17.01** | **11.31–13.41 / 16.45–20.11** | 0.00–0.01 / 0.03–0.29 |
+| `perf-vdd-av1-1440p240-load` (99% GPU, 200 Mbps) | `A0`: 7.6.0 + D3D11 VDD | 91.6 | 0.12 / 0.22 / 0.26 | 0.17 / 0.23 / 0.32 | 15.31 / 35.19 | 17.37 / 36.08 | 0.00 / 0.01 |
+| | `A1`: 7.6.0 + D3D12 VDD | 143.8 | 0.08 / 0.14 / 0.16 | 0.16 / 0.20 / 0.21 | 6.14 / 13.13 | 6.73 / 13.48 | 0.00 / 0.01 |
+| | `B1`/`B2`: Final + D3D12 VDD | **131.3–144.4** | **0.06–0.08 / 0.14–0.15 / 0.17–0.18** | 0.16–0.17 / 0.21 / 0.24 | **5.34–7.83 / 13.02–14.04** | **6.11–8.62 / 13.50–15.26** | 0.00 / 0.01 |
+| `perf-vdd-hevc-1440p240-idle` (240 Hz, 250 Mbps + noise) | `A0`: 7.6.0 + D3D11 VDD | 239.8 | 0.07 / 0.09 / 0.12 | 0.21 / 0.72 / 0.82 | 3.19 / 3.75 | 3.98 / 5.74 | 0.03 / 0.26 |
+| | `A1`: 7.6.0 + D3D12 VDD | 239.7 | 0.03 / 0.04 / 0.07 | 0.21 / 0.72 / 0.85 | 3.19 / 3.94 | 4.22 / 5.72 | 0.03 / 0.24 |
+| | `B1`/`B2`: Final + D3D12 VDD | **239.9–240.0** | **0.03 / 0.04 / 0.06–0.07** | 0.21 / 0.72 / 0.83–0.84 | 3.24–3.27 / 4.01–4.06 | 4.26–4.37 / 5.77–6.12 | 0.03 / **0.20–0.25** |
+| `perf-pyrowave-1440p120-2g` (WGC, 2 Gbps + noise) | `A0`/`A1`: 7.6.0 | 120.7–120.9 | 0.26 / 0.52–0.53 / 0.96–1.08 | 0.17 / 0.21–0.22 / 0.25–0.27 | 0.95–0.96 / 1.22–1.23 | 8.37–9.32 / 11.11–14.06 | 0.14 / 6.30–6.33 (e2e p99 20.75–21.38) |
+| | `B1`/`B2`: Final | 120.7–120.8 | 0.27–0.31 / 0.58–0.59 / 1.20–1.30 | 0.17 / 0.22 / 0.27 | 0.97–1.00 / 1.26–1.30 | 9.40–9.76 / 13.34–14.00 | **0.11 / 6.22–6.27** (**e2e p99 19.78–20.52**) |
+
+**60 s 10-bit FP16 HDR + HDR10+ soak under 99% GPU load (`perf-vdd-hdr-soak-load`, RX 7900 XT, `dd_hdr_option=auto`, `rubylight-vdisplay 7.7.0.8192` D3D12 Copy Engine, `priority=5`, compute `priority=10000`):** 0 hangs (`exit != 3`), `decode_failures = 0`, `format 10` (`RgbaF16`) copied on D3D12 Copy Engine in `0.04 / 0.05 / 0.07–0.14 ms` across 11 five-second steady windows (`100–112 fps` host output, `host_mean_ms = 0.019–0.023 ms`, `encode = 5.04–6.40 / 12.92–13.90 ms`, `present_to_send = 6.72–8.03 / 13.43–15.85 ms`, HDR10+ stats `submit = 16 µs`, `sample = 30 µs`, `splice = 0.79 µs`).
+
+**PyroWave on RX 7900 XT:** `VK_QUEUE_GLOBAL_PRIORITY_REALTIME` (`1024`) is granted natively (`requested=1024 granted=1024`, 0 hangs), adaptive pipeline depth scales `1 → 2` at `>= 180 fps`, `>= 4K100`, or `>= 1.5 Gbps` (`slots=2` on `perf-pyrowave-1440p120-2g`, staying `1` in `lowest_latency`), single-pass sequence shifting avoids the second record walk in `RepeatCacheCore`, and `perf-pyrowave-1440p120-2g` packetization dropped `0.14/0.23/0.26 → 0.11/0.19–0.20/0.21–0.22 ms` (-21% mean) with end-to-end p99 down `20.75–21.38 → 19.78–20.52 ms`.
+
+**Laptop ABBA (Ryzen 7 8845HS + Radeon 780M iGPU, 1080p120 HEVC 80 Mbps over 240 Hz VDD, 15 s per leg):**
+
+| Scenario | Arm | Client FPS / int p99 (ms) | Picture age mean / p99 (ms) | Capture mean/p95/p99 (ms) | Packetize mean/p95/p99 (ms) | `gpu_load` game FPS (p95 ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Idle 1080p120 | `7.6.0` + D3D11 VDD | 120.01 / 9.09 | 10.79 / 11.54 | 0.10 / 0.13 / 0.15 | 0.17 / 0.24 / 0.30 | — |
+| | Final + D3D12 VDD | **120.00 / 9.09** | 11.00 / 11.96 | **0.06 / 0.10 / 0.12** (-40%) | **0.01 / 0.02 / 0.02** (-94%) | — |
+| Loaded (`gpu_load 300:0:80`) | `7.6.0` + D3D11 VDD | 106.65 / 16.12 | 1366.8 / 2141.7 | 0.13 / 0.24 / 0.41 | 0.02 / 0.03 / 0.05 | 97.8 (9.997) |
+| | Final + D3D12 VDD | **108.61 / 15.90** | **1079.1 / 1995.8** | **0.09 / 0.20 / 0.30** (-31%) | 0.02 / 0.03 / 0.05 | **99.2 (9.756)** |
+
+On the same laptop (Wave 3B isolated driver A/B with identical host binary), switching `rubylight-vdisplay` from D3D11 to D3D12 Copy Engine cut idle capture `0.11/0.15/0.17 → 0.05/0.08/0.10 ms` (-55% mean), idle convert p95 `0.54 → 0.43 ms`, loaded `present_to_sent` p99 `25.97 → 20.97 ms` (-5.0 ms), and total CPU `11.9% → 10.2%`.
+
+### 2. Transport, FEC, and encryption microbenchmarks (Wave 1 + Wave 2)
+
+Replaced pure-Rust `chacha20poly1305` with `ring` (AVX2/AVX-512), added a persistent lazy packet worker pool (`parallel.rs`), contiguous `PacketSlab` / `SlabPool` for single-`WSABUF` UDP GSO (`slab.rs`, `batch.rs`), parallel AEAD sealing (`>= 96` packets), register-accumulated AVX-512+GFNI (4×64 B = 256 B tiles) and AVX2+GFNI (2×32 B = 64 B tiles) Cauchy parity kernels with balanced 4-row parallel stripes (`cauchy.rs`), GF(2^16) pipelined multi-block planning (`TARGET_BLOCK_DATA_SHARDS = 512`) with `early::send_gf16`, `SendBuffer::fit` on conventional video, `follow_client_link_default = true`, `SEND_BUFFER_CEILING = 32 MiB`, and `is_line_rate` hardware pacing bypass.
+
+`packetize_bench` medians (`reusable = true`, seven 250 ms rounds, 20% FEC, SHA-256 wire-identical):
+
+| CPU | Case | `7.6.0` median (µs) | Final median (µs) | Delta |
+| --- | --- | --- | --- | --- |
+| Ryzen 7 8845HS (AVX-512 + GFNI) | 192 shards plain | 154.08 | **131.52** | -14.6% |
+| | 192 shards encrypted | 207.53 | **148.62** | **-28.4%** |
+| | 576 shards plain | 473.20 | **399.28** | -15.6% |
+| | 576 shards encrypted | 617.12 | **447.48** | **-27.5%** |
+| Ryzen 7 5800X3D (AVX2) | 576 shards encrypted | — | — | **-51.4% (2.06×)** |
+
+### 3. NVENC SDK 13.0 optimizations (not run on NVIDIA hardware)
+
+No local NVIDIA GPU is present; all five Wave 4 NVENC changes were verified line-by-line against `rust/windows/abi/include/nvEncodeAPI.h` and `dynlink_cuda.h` plus fake-driver / fake-CUDA unit tests in `rust/windows/graphics/src/nvenc/tests/opt_tests.rs` and `cuda.rs`, and are recorded under **Not run on NVIDIA hardware** in [docs/nvenc.md](../docs/nvenc.md):
+
+- Zero-SM-contention `lowest_latency` preset (`MULTI_PASS_DISABLED`, `enableAQ = 0`; `balanced`/`reference` keep quarter-res two-pass and spatial AQ).
+- 3-engine Blackwell scaling (`2.45×` vs 2-engine `1.75×`) and `500 Mpix/s` pixel-rate auto-split threshold (`1440p144–360`, `4K120–240`).
+- Hardware AV1 8→10-bit upconversion (`inputBitDepth = 8`, `outputBitDepth = 10` on NV12 for 10-bit SDR AV1 on API 12.2+, with P010 fallback on API < 12.2; HDR and HEVC keep 10-bit P010).
+- Dedicated `nvenc-output` thread (`Priority::input()`) for D3D11 async sessions (`enableEncodeAsync == 1`), offloading `completionEvent` waits and write-combined bitstream copies off the video stream thread while keeping `nvEncUnmapInputResource`, DPB, scene-cut re-encode, and teardown on the session thread.
+- CUDA primary context retention (`cuDevicePrimaryCtxRetain` / `cuDevicePrimaryCtxRelease_v2` with `cuCtxCreate_v2` fallback) to avoid context creation/teardown stalls across 10-bit 4:4:4 rebuilds.
 
 ## December 2: automatic mouse mode's cursor state, control thread and encode loop
 
