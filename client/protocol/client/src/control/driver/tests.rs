@@ -284,6 +284,7 @@ fn waker_interrupts_sub_ms_and_rebound_waits_immediately() {
 
     // 1. Sub-ms wait with a wake datagram already queued returns immediately.
     waker.wake();
+    std::thread::sleep(Duration::from_millis(10));
     let start = Instant::now();
     control.wait(Duration::from_micros(800));
     assert!(
