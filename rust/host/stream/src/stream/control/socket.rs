@@ -178,6 +178,15 @@ pub(in crate::stream) struct ControlSocket {
     pub(in crate::stream) first_received: Option<Instant>,
     /// Client roaming: what a moved client's datagrams map to.
     pub(in crate::stream) roaming: roaming::Roaming,
+    /// Direct-UDP input fast path (`a=x-rl-direct-input:1`): authenticated continuous input
+    /// datagrams intercepted before ENet.
+    pub(in crate::stream) direct_input: butterpollo_session::direct_input::DirectInputTable<PeerID>,
+    /// Decrypted direct-UDP input payloads queued during `service()` for immediate dispatch.
+    pub(in crate::stream) direct_inputs: Vec<(
+        PeerID,
+        [u8; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES],
+        usize,
+    )>,
 }
 
 impl ControlSocket {
@@ -189,6 +198,8 @@ impl ControlSocket {
             spare: Vec::new(),
             first_received: None,
             roaming: Default::default(),
+            direct_input: Default::default(),
+            direct_inputs: Vec::new(),
         }
     }
     /// Hold back what ENet sends until release(), and start a pass.
@@ -260,6 +271,24 @@ impl rusty_enet::Socket for ControlSocket {
                     local,
                     &buffer[..size],
                 );
+                continue;
+            }
+            if butterpollo_session::direct_input::is_direct_input(&buffer[..size]) {
+                let Some(peer) = self.roaming.peer_of(from) else {
+                    self.roaming.dropped(Instant::now(), from);
+                    continue;
+                };
+                let mut plain = [0u8; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES];
+                if let Some((peer_id, len)) =
+                    self.direct_input
+                        .open_into(peer, &buffer[..size], &mut plain)
+                {
+                    self.first_received.get_or_insert_with(Instant::now);
+                    self.direct_inputs.push((peer_id, plain, len));
+                    if self.direct_inputs.len() >= SWALLOWED_PER_RECEIVE {
+                        return Ok(None);
+                    }
+                }
                 continue;
             }
             let peer = match self.roaming.peer_of(from) {

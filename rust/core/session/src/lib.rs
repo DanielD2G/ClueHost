@@ -17,6 +17,7 @@ pub mod config_ext;
 pub mod connection_commands;
 pub mod couch_menu_model;
 pub mod device_overrides;
+pub mod direct_input;
 pub mod error_catalog;
 pub mod file_transfer;
 #[cfg(test)]

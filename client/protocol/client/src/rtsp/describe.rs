@@ -34,6 +34,8 @@ pub struct DescribeInfo {
     pub microphone: Option<u16>,
     /// The host takes client roaming probes (`a=x-rl-roaming`, version 1 or later).
     pub roaming: bool,
+    /// The host takes direct-UDP continuous input (`a=x-rl-direct-input`, version 1 or later).
+    pub direct_input: bool,
     /// The HDR formats this stream offers (`a=x-rl-video.hdrFormats`, `rubylight_protocol::hdr`
     /// bits) and the host's offer flags (`hdr::OFFER_FLAGS`); 0 for stock HDR only.
     pub hdr_formats: u8,
@@ -152,6 +154,21 @@ fn offers_roaming(sdp: &str) -> bool {
     })
 }
 
+/// `a=x-rl-direct-input:<n>` names the highest direct-UDP input wire format the host speaks;
+/// this client speaks version 1.
+fn offers_direct_input(sdp: &str) -> bool {
+    use rubylight_protocol::direct_input::{SDP_ATTRIBUTE, VERSION};
+    let (name, _) = SDP_ATTRIBUTE
+        .rsplit_once(':')
+        .expect("the attribute has a value");
+    lines(sdp).any(|line| {
+        line.strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .and_then(|version| version.trim().parse::<u8>().ok())
+            .is_some_and(|version| version >= VERSION)
+    })
+}
+
 /// The microphone offer: a mono (or stereo) Opus rtpmap; the port of the last `m=audio`
 /// line before it.
 fn microphone_offer(sdp: &str) -> Option<u16> {
@@ -219,6 +236,7 @@ impl DescribeInfo {
             control_messages: parse_control_messages(sdp),
             microphone: microphone_offer(sdp),
             roaming: offers_roaming(sdp),
+            direct_input: offers_direct_input(sdp),
             hdr_formats: attribute_bits(sdp, hdr::DESCRIBE_ATTRIBUTE, hdr::ALL | hdr::OFFER_FLAGS),
             audio_codecs: attribute_bits(
                 sdp,

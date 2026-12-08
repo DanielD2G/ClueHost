@@ -260,6 +260,9 @@ pub fn describe_with_options(
         s.push_str(rubylight_protocol::roaming::SDP_ATTRIBUTE);
         s.push_str("\r\n");
     }
+    // Direct-UDP input fast path, wire format v1; stock clients ignore it.
+    s.push_str(rubylight_protocol::direct_input::SDP_ATTRIBUTE);
+    s.push_str("\r\n");
     if hevc {
         s.push_str("sprop-parameter-sets=AAAAAU\r\n");
     }

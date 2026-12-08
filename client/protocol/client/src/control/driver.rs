@@ -16,6 +16,7 @@
 //! sees them, and starts an attempt on [`ControlHandle::network_changed`] or after a second
 //! without a word from the host.
 
+pub(crate) mod direct_input;
 mod handle;
 mod socket;
 mod waker;
@@ -115,6 +116,8 @@ pub struct ControlClient {
     disconnect_released_at: Option<Instant>,
     /// Present when both sides have roaming on.
     roaming: Option<Roaming>,
+    /// Present when the host advertised `a=x-rl-direct-input:1` and input is enabled.
+    direct_input: Option<Arc<direct_input::DirectInputSender>>,
     roam_triggers: RoamTriggers,
     roam_events: Vec<RoamEvent>,
     /// Taken input, kept in a reusable flat buffer so each pass allocates nothing per packet.
@@ -215,6 +218,7 @@ pub fn connect(
     let bound = socket.local_addr()?;
     let waker = Waker::new(bound)?;
     let roaming = config.roaming && caps.client_roaming;
+    let direct_input_enabled = caps.direct_input && !config.input_disabled;
     let control_socket = ControlSocket {
         socket,
         host_ip: None,
@@ -272,7 +276,7 @@ pub fn connect(
         }),
         stop: AtomicBool::new(false),
         wake_pending: AtomicBool::new(false),
-        contact_lost: AtomicBool::new(false),
+        contact_lost: Arc::new(AtomicBool::new(false)),
         rtt: Mutex::new(None),
         goodbye: AtomicBool::new(false),
         roaming,
@@ -352,12 +356,31 @@ pub fn connect(
         0,
     );
     lock(&shared.session).start(Instant::now());
+    let direct_input = if direct_input_enabled {
+        host.socket().socket.try_clone().ok().map(|cloned| {
+            let remote = host
+                .peer(peer)
+                .address()
+                .unwrap_or(config.remote);
+            let sender = Arc::new(direct_input::DirectInputSender::new(
+                *key,
+                cloned,
+                remote,
+                shared.contact_lost.clone(),
+            ));
+            lock(&shared.input).set_direct_input(Some(sender.clone()));
+            sender
+        })
+    } else {
+        None
+    };
     let client = ControlClient {
         host,
         peer,
         shared,
         roaming: roaming
             .then(|| Roaming::with_seq(key, config.peer_timeout(), config.roam_seq.clone())),
+        direct_input,
         config,
         disconnect_held_since: None,
         disconnect_released_at: None,
@@ -632,6 +655,16 @@ impl ControlClient {
             && let Some(socket) = lock(&self.shared.next_socket).take()
         {
             self.host.socket_mut().replace(socket);
+            if let Some(direct) = &self.direct_input
+                && let Ok(cloned) = self.host.socket().socket.try_clone()
+            {
+                let remote = self
+                    .host
+                    .peer(self.peer)
+                    .address()
+                    .unwrap_or(self.config.remote);
+                direct.update_socket(cloned, remote);
+            }
         }
     }
 
@@ -658,6 +691,9 @@ impl ControlClient {
             };
             let roam_timer = self.roam(Instant::now());
             if let Some(error) = self.deliver(&mut on_event) {
+                if let Some(direct) = &self.direct_input {
+                    direct.clear();
+                }
                 // The host will not acknowledge a graceful disconnect after terminating.
                 self.host.peer_mut(self.peer).disconnect_now(0);
                 self.host.flush();
@@ -687,6 +723,9 @@ impl ControlClient {
     }
 
     fn teardown(&mut self, on_event: &mut impl FnMut(ControlEvent)) {
+        if let Some(direct) = &self.direct_input {
+            direct.clear();
+        }
         let now = Instant::now();
         lock(&self.shared.input).stop();
         self.transmit(now, true);

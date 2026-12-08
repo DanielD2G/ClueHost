@@ -188,6 +188,8 @@ pub struct RtspOutcome {
     pub host_control_messages: Vec<u16>,
     /// The host takes client roaming probes (`a=x-rl-roaming`).
     pub host_roaming: bool,
+    /// The host takes direct-UDP continuous input (`a=x-rl-direct-input`).
+    pub host_direct_input: bool,
     /// The stream takes pen barrel roll (`a=x-ss-general.penBarrelRoll:1`); send it only
     /// with `Feature::PenBarrelRoll` too.
     pub host_pen_barrel_roll: bool,

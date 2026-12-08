@@ -96,6 +96,11 @@ impl Media {
             .roaming
             .set_enabled(loop_config.client_roaming);
         let mut injected_peers: Vec<PeerID> = Vec::new();
+        let mut direct_inputs: Vec<(
+            PeerID,
+            [u8; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES],
+            usize,
+        )> = Vec::new();
         while !h.stop.load(Ordering::Acquire) {
             while control_wake_receiver.recv(&mut [0]).is_ok() {}
             let Some(m) = media.upgrade() else {
@@ -174,6 +179,28 @@ impl Media {
                     }
                 }
             }
+            // Drain authenticated direct-UDP continuous input payloads intercepted before ENet
+            // and feed them through the exact same permission/Frame-Warp/DSU/queue pipeline.
+            direct_inputs.clear();
+            std::mem::swap(&mut host.socket_mut().direct_inputs, &mut direct_inputs);
+            for &(peer_id, ref payload, len) in &direct_inputs {
+                if let Some(p) = peers.get_mut(&peer_id)
+                    && let Some(s) = p.session.clone()
+                    && !s.stopping()
+                {
+                    p.seen = Instant::now();
+                    p.input_released = false;
+                    handle_input_packet(
+                        &h,
+                        host.peer(peer_id),
+                        p,
+                        &s,
+                        &payload[..len],
+                        true,
+                        &mut scratch.2,
+                    );
+                }
+            }
             // Input first, for every peer: none waits for periodic feedback, QoS, clipboard,
             // extension, or sweep work below.
             let received = host.socket().first_received;
@@ -243,6 +270,11 @@ impl Media {
                 host.socket_mut()
                     .roaming
                     .set_enabled(loop_config.client_roaming);
+            }
+            if peers_went && !host.socket().direct_input.is_empty() {
+                host.socket_mut()
+                    .direct_input
+                    .retain(|peer_id| peers.contains_key(&peer_id));
             }
             if peers_went && host.socket().roaming.has_peers() {
                 let live: Vec<SocketAddr> = host
@@ -699,6 +731,15 @@ fn poll_peer(
             .roaming
             .insert(&p.id, &s.launch.key, address);
         p.roaming = true;
+    }
+    // Register direct-UDP input credentials once the ENet peer and session are live.
+    if !p.direct_input
+        && let Some(address) = host.peer(peer_id).address()
+    {
+        host.socket_mut()
+            .direct_input
+            .insert(peer_id, &s.launch.key, address);
+        p.direct_input = true;
     }
     if !p.input_released && p.seen.elapsed() >= Duration::from_secs(1) {
         #[cfg(any(test, feature = "test-support"))]

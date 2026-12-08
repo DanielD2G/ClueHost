@@ -122,6 +122,18 @@ fn roaming_needs_the_advertisement() {
 }
 
 #[test]
+fn direct_input_needs_the_advertisement() {
+    let with = |line: &str| DescribeInfo::parse(&format!("{RUBYLIGHT}{line}\r\n")).direct_input;
+    assert!(with(rubylight_protocol::direct_input::SDP_ATTRIBUTE));
+    assert!(with("a=x-rl-direct-input:1"));
+    assert!(with("a=x-rl-direct-input:2"));
+    assert!(!with("a=x-rl-direct-input:0"));
+    assert!(!with("a=x-rl-direct-input:"));
+    assert!(!with("a=x-rl-direct-input:yes"));
+    assert!(!with("b=x-rl-direct-input:1"));
+}
+
+#[test]
 fn video_format_selection() {
     let info = DescribeInfo::parse(RUBYLIGHT);
     let all = 0x0F_FF05;

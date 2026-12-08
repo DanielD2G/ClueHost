@@ -8,9 +8,10 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 7.7.1
 
-- WGC capture now briefly retries transient `E_INVALIDARG` errors during virtual display transitions instead of falling back to Desktop Duplication for the session.
+- **Direct-UDP continuous input fast path (`a=x-rl-direct-input:1`):** Multiplexes AES-128-GCM authenticated continuous input (mouse motion, analog stick/trigger updates, active gyro/accelerometer, and touchpad moves) directly onto the existing control UDP socket outside ENet with zero new ports or firewall prompts, while keeping button presses, keyboard, neutral-stick returns, and gyro park on reliable ENet.
+- **WGC virtual display transition recovery (#247):** WGC capture now briefly retries transient `E_INVALIDARG` errors during virtual display transitions instead of falling back to Desktop Duplication for the session.
 
-**Tested.** `cargo check -p butterpollo-win-graphics --tests`, `cargo fmt -- --check`, `tools/arch_check.py`, `tools/code_map.py check`, `tools/i18n.py check`, and Nightjar unit suites (Rust core/policy/desktop-media/desktop-ui/webos + 457 Android unit tests).
+**Tested.** `cargo test -p rubylight-protocol direct_input`, `cargo test -p butterpollo-session direct_input`, `cargo test -p butterpollo-media-policy rtsp`, `cargo clippy -p butterpollo-session -p butterpollo-stream --tests -- -D warnings`, `cargo check -p butterpollo-win-graphics --tests`, `cargo fmt -- --check`, `tools/arch_check.py`, `tools/code_map.py check`, `tools/i18n.py check`, and Nightjar unit/loopback suites (`nightjar-core`, `nightjar-policy`, `nightjar-desktop-media`, `nightjar-desktop-ui`, `nightjar-webos`, and Android unit tests).
 
 ## New in 7.7.0
 

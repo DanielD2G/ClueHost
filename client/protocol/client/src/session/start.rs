@@ -254,6 +254,7 @@ pub(super) fn start(
         encryption_enabled: outcome.encryption_enabled,
         control_messages: outcome.host_control_messages.clone(),
         client_roaming: outcome.host_roaming,
+        direct_input: outcome.host_direct_input,
         cursor_shape_large: config.cursor_shape_large,
         cursor_state: config.cursor_state,
     };

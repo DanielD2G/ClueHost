@@ -397,6 +397,7 @@ fn a_connect_none_of_whose_datagrams_left_fails_with_the_error() {
         encryption_enabled: super::super::negotiation::encryption::CONTROL_V2,
         control_messages: Vec::new(),
         client_roaming: false,
+        direct_input: false,
         cursor_shape_large: false,
         cursor_state: false,
     };
@@ -797,6 +798,7 @@ fn control_connect_stops_promptly_on_interrupt() {
         encryption_enabled: super::super::negotiation::encryption::CONTROL_V2,
         control_messages: Vec::new(),
         client_roaming: false,
+        direct_input: false,
         cursor_shape_large: false,
         cursor_state: false,
     };

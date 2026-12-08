@@ -18,6 +18,7 @@ fn sunshine() -> HostCapabilities {
         encryption_enabled: encryption::CONTROL_V2,
         control_messages: vec![],
         client_roaming: false,
+        direct_input: false,
         cursor_shape_large: false,
         cursor_state: false,
     }

@@ -155,7 +155,7 @@ pub(super) struct Shared {
     /// A producer asked for a service after the last transmit: the control thread continues
     /// instead of waiting, even when its wake datagram was drained with the session's.
     pub(super) wake_pending: AtomicBool,
-    pub(super) contact_lost: AtomicBool,
+    pub(super) contact_lost: Arc<AtomicBool>,
     pub(super) rtt: Mutex<Option<(Duration, Duration)>>,
     /// The connection ended with the host's disconnect ([`ControlHandle::said_goodbye`]).
     pub(super) goodbye: AtomicBool,
@@ -226,10 +226,15 @@ impl ControlHandle {
         }
     }
 
-    /// Runs `f` on the input queue and wakes the control thread.
+    /// Runs `f` on the input queue and wakes the control thread if anything was queued.
     pub fn with_input<R>(&self, f: impl FnOnce(&mut InputQueue) -> R) -> R {
-        let result = f(&mut lock(&self.shared.input));
-        if !self.shared.wake_pending.swap(true, Ordering::AcqRel) {
+        let (result, should_wake) = {
+            let mut input = lock(&self.shared.input);
+            let result = f(&mut input);
+            let should_wake = !input.is_empty() || !input.direct_input_active();
+            (result, should_wake)
+        };
+        if should_wake && !self.shared.wake_pending.swap(true, Ordering::AcqRel) {
             self.shared.waker.wake();
         }
         result
@@ -372,6 +377,7 @@ mod tests {
             encryption_enabled: encryption::CONTROL_V2,
             control_messages: Vec::new(),
             client_roaming: true,
+            direct_input: false,
             cursor_shape_large: false,
             cursor_state: false,
         };
@@ -384,7 +390,7 @@ mod tests {
                 video_signals: Mutex::new(Vec::new()),
                 stop: AtomicBool::new(false),
                 wake_pending: AtomicBool::new(false),
-                contact_lost: AtomicBool::new(false),
+                contact_lost: Arc::new(AtomicBool::new(false)),
                 rtt: Mutex::new(None),
                 goodbye: AtomicBool::new(false),
                 roaming: true,

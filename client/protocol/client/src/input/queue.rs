@@ -229,6 +229,13 @@ pub struct InputQueue {
     /// The slots the host has a controller in, as the last arrival and controller packet told
     /// it: it ignores a speaker binding for one of them.
     speaker_slots: u16,
+    /// Optional direct-UDP sender (`a=x-rl-direct-input:1`) for continuous input fast path.
+    direct_input: Option<std::sync::Arc<crate::control::driver::direct_input::DirectInputSender>>,
+    /// Reusable buffer for encoding direct-UDP input payloads without heap allocation.
+    direct_scratch: Vec<u8>,
+    /// Last `(active_mask, buttons, analog_nonzero)` sent per controller slot, so pure analog
+    /// updates bypass ENet while button/mask transitions and neutral-stick returns stay reliable.
+    controller_direct_state: [Option<(u16, u32, bool)>; MAX_CONTROLLERS as usize],
 }
 
 impl InputQueue {
@@ -265,9 +272,42 @@ impl InputQueue {
             frame_warp: None,
             ps_speaker: None,
             speaker_slots: 0,
+            direct_input: None,
+            direct_scratch: Vec::with_capacity(64),
+            controller_direct_state: [None; MAX_CONTROLLERS as usize],
         };
         let _ = queue.offer(Entry::Event(Pending::new(InputEvent::EnableHaptics)));
         queue
+    }
+
+    /// Attaches or clears the direct-UDP continuous input sender.
+    pub(crate) fn set_direct_input(
+        &mut self,
+        sender: Option<std::sync::Arc<crate::control::driver::direct_input::DirectInputSender>>,
+    ) {
+        self.direct_input = sender;
+    }
+
+    /// Whether direct-UDP continuous input is active.
+    pub(crate) fn direct_input_active(&self) -> bool {
+        self.direct_input.is_some()
+    }
+
+    /// Attempts to send a continuous input event directly over UDP outside ENet.
+    pub(super) fn try_send_direct(&mut self, event: &InputEvent, flags: u8) -> bool {
+        if self.holding {
+            return false;
+        }
+        let Some(direct) = &self.direct_input else {
+            return false;
+        };
+        event.encode_into(self.sunshine, &mut self.direct_scratch);
+        if direct.try_send(&self.direct_scratch, flags) {
+            poll::note_sent(self.frame_warp.as_deref(), event);
+            true
+        } else {
+            false
+        }
     }
 
     /// The host's `x-ss-general.featureFlags`, for a client choosing how to send.
