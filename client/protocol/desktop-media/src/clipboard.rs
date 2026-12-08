@@ -132,6 +132,16 @@ pub fn png_pixel_hash(png: &[u8]) -> Option<u64> {
 /// compound copies (e.g. spreadsheet cells, web images with alt text) preserve both formats.
 /// Main thread.
 pub fn write_text_and_image(text: &str, image: Prepared) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        return if crate::ios_bridge::pasteboard_write_text_and_png(text, &image.data) {
+            Ok(())
+        } else {
+            Err("the clipboard text and image could not be written".into())
+        };
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
     const TEXT_MIME: &CStr = c"text/plain;charset=utf-8";
     struct Compound {
         text: Vec<u8>,
@@ -195,6 +205,7 @@ pub fn write_text_and_image(text: &str, image: Prepared) -> Result<(), String> {
         Err("the clipboard could not be set".into())
     } else {
         Err(error)
+    }
     }
 }
 

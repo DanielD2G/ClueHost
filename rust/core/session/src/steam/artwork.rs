@@ -1,4 +1,5 @@
 //! Local library-cache artwork lookup and Steam CDN store portrait URLs.
+use super::shortcuts::{is_local_dir, is_local_file};
 use std::path::{Path, PathBuf};
 
 type Artwork = (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>);
@@ -6,7 +7,7 @@ fn flat_with_id(dirs: &[PathBuf], id: &str, suffixes: &[String]) -> Option<PathB
     for dir in dirs {
         for suffix in suffixes {
             let path = dir.join(format!("{id}{suffix}"));
-            if path.is_file() {
+            if is_local_file(&path) {
                 return Some(path);
             }
         }
@@ -15,17 +16,36 @@ fn flat_with_id(dirs: &[PathBuf], id: &str, suffixes: &[String]) -> Option<PathB
 }
 
 /// Portrait, header and icon from Steam's library cache, or the user's
-/// custom grid artwork.
+/// custom grid artwork. Rejects reparse points on target and parent components
+/// before touching files.
 pub fn artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Artwork {
     let mut caches = vec![];
     let mut grids = vec![];
     for root in std::iter::once(library).chain(roots.iter().map(PathBuf::as_path)) {
-        caches.push(root.join("appcache").join("librarycache"));
-        caches.push(root.join("librarycache"));
-        if let Ok(users) = std::fs::read_dir(root.join("userdata")) {
-            let mut users: Vec<_> = users.flatten().map(|u| u.path()).collect();
+        for cache in [
+            root.join("appcache").join("librarycache"),
+            root.join("librarycache"),
+        ] {
+            if is_local_dir(&cache) {
+                caches.push(cache);
+            }
+        }
+        let userdata = root.join("userdata");
+        if is_local_dir(&userdata)
+            && let Ok(users) = std::fs::read_dir(&userdata)
+        {
+            let mut users: Vec<_> = users
+                .flatten()
+                .map(|u| u.path())
+                .filter(|u| is_local_dir(u))
+                .collect();
             users.sort();
-            grids.extend(users.into_iter().map(|u| u.join("config").join("grid")));
+            for user in users {
+                let grid = user.join("config").join("grid");
+                if is_local_dir(&grid) {
+                    grids.push(grid);
+                }
+            }
         }
     }
     let id = appid.to_string();
@@ -33,23 +53,29 @@ pub fn artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Artwork {
     let nested = |names: &[String]| {
         caches
             .iter()
-            .flat_map(|dir| names.iter().map(|n| dir.join(&id).join(n)))
-            .find(|path| path.is_file())
+            .map(|dir| dir.join(&id))
+            .filter(|dir| is_local_dir(dir))
+            .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
+            .find(|path| is_local_file(path))
     };
     // Current clients keep store assets under <appid>/<content hash>/.
     let hashed = |names: &[String]| {
         caches.iter().find_map(|dir| {
-            let mut folders: Vec<_> = std::fs::read_dir(dir.join(&id))
+            let app_dir = dir.join(&id);
+            if !is_local_dir(&app_dir) {
+                return None;
+            }
+            let mut folders: Vec<_> = std::fs::read_dir(&app_dir)
                 .ok()?
                 .flatten()
                 .map(|e| e.path())
-                .filter(|p| p.is_dir())
+                .filter(|p| is_local_dir(p))
                 .collect();
             folders.sort();
             folders
                 .iter()
                 .flat_map(|folder| names.iter().map(|n| folder.join(n)))
-                .find(|path| path.is_file())
+                .find(|path| is_local_file(path))
         })
     };
     let images = |stem: &str| ["jpg", "png", "webp"].map(|ext| format!("{stem}.{ext}"));

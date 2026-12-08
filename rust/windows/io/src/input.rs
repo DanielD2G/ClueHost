@@ -257,6 +257,8 @@ struct Pending {
     events: Vec<(usize, Option<Press>)>,
     /// Why events of the pass failed.
     errors: Vec<anyhow::Error>,
+    /// Reusable scratch buffer for gamepad/motion/arrival events batched in one pass.
+    pad_batch: Vec<Event>,
 }
 impl Pending {
     fn sync_routes(&mut self) {

@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
       # Mirror only when each Nightjar workflow passed on the newest commit its paths filter takes
       # (the pathspecs below repeat the filters). GitHub runs a push's last commit only, so the
-      # run that tested that commit is the oldest one on a commit containing it. A run not
+      # run that tested that commit is the newest one on a commit containing it. A run not
       # finished yet mirrors when it ends.
       - id: gate
         env:
@@ -60,7 +60,10 @@ jobs:
             need=$(git log -1 --format=%H "$HEAD" -- "$@")
             [ -n "$need" ] || return 0
             while read -r sha status conclusion; do # newest first
-              if git merge-base --is-ancestor "$need" "$sha" 2> /dev/null; then run="$status $conclusion"; fi
+              if git merge-base --is-ancestor "$need" "$sha" 2> /dev/null; then
+                run="$status $conclusion"
+                break
+              fi
             done < <(gh run list -R "$GITHUB_REPOSITORY" --workflow "$workflow" --branch main --event push --limit 40 \
               --json headSha,status,conclusion --jq '.[] | "\(.headSha) \(.status) \(.conclusion)"')
             if [ "$run" != "completed success" ]; then
@@ -71,7 +74,7 @@ jobs:
           }
           if ! check nightjar-android.yml client ':!client/*.md' ':!client/docs' ':!client/fastlane' ':!client/store-assets' \
             ':!client/LICENSE.txt' ':!client/.github' .config/nextest.toml .github/workflows/nightjar-android.yml || \
-             ! check nightjar-macos.yml client/protocol client/scripts client/app/build.gradle client/app/src/main/assets \
+             ! check nightjar-macos.yml client/protocol client/scripts client/packaging/homebrew client/app/build.gradle client/app/src/main/assets \
             client/app/src/main/res .config/nextest.toml .github/workflows/nightjar-macos.yml || \
              ! check nightjar-ios.yml client/protocol client/scripts client/app/build.gradle client/app/src/main/assets \
             client/app/src/main/res .github/workflows/nightjar-ios.yml; then

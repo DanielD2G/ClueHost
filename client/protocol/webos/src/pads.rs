@@ -300,6 +300,23 @@ impl Pad {
         };
         self.report = Report { buttons, ..state };
     }
+
+    fn release_mouse_and_touch(&mut self, queue: &mut InputQueue) {
+        self.mouse.release(queue);
+        self.touchpad.release(queue);
+        for &(touchpad, finger) in &self.contacts {
+            let _ = queue.send_controller_touch(
+                self.sent_as,
+                touch_event::CANCEL,
+                touchpad,
+                finger,
+                0.0,
+                0.0,
+                0.0,
+            );
+        }
+        self.contacts.clear();
+    }
 }
 
 /// The game controllers plugged into the TV, each in a player slot.
@@ -450,6 +467,14 @@ impl Pads {
         Some((name, instance_id))
     }
 
+    /// Releases held controller-mouse buttons, touchpad-as-mouse buttons, and active controller
+    /// touchpad contacts for `instance_id` before removing the controller.
+    pub fn release_mouse(&mut self, queue: &mut InputQueue, instance_id: i32) {
+        if let Some(pad) = self.pads.get_mut(&instance_id) {
+            pad.release_mouse_and_touch(queue);
+        }
+    }
+
     /// Forgets a removed controller; returns the gamepad number the PC knew it as.
     pub fn removed(&mut self, sdl: &Sdl, instance_id: i32) -> Option<u8> {
         let pad = self.pads.remove(&instance_id)?;
@@ -514,20 +539,7 @@ impl Pads {
     pub fn release(&mut self, queue: &mut InputQueue) {
         let (mask, sends) = (self.mask(), self.sends());
         for pad in self.pads.values_mut() {
-            pad.mouse.release(queue);
-            pad.touchpad.release(queue);
-            for &(touchpad, finger) in &pad.contacts {
-                let _ = queue.send_controller_touch(
-                    pad.sent_as,
-                    touch_event::CANCEL,
-                    touchpad,
-                    finger,
-                    0.0,
-                    0.0,
-                    0.0,
-                );
-            }
-            pad.contacts.clear();
+            pad.release_mouse_and_touch(queue);
             pad.raw_buttons = 0;
             pad.raw_axes = [0; 6];
             pad.clickpad_swallowed = 0;

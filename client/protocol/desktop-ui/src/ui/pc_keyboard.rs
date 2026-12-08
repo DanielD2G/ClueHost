@@ -158,7 +158,7 @@ const ROW_TOP: &[KeyDef] = &[
 ];
 
 const ROW_MID: &[KeyDef] = &[
-    kw(en("Home"), 0x24, 1.5),
+    ke(en("Home"), 0x24, 1.5),
     k("A", 0x41), k("S", 0x53), k("D", 0x44), k("F", 0x46), k("G", 0x47),
     k("H", 0x48), k("J", 0x4A), k("K", 0x4B), k("L", 0x4C),
     k(";", 0xBA), k("'", 0xDE), kw(en("Enter"), 0x0D, 2.0),

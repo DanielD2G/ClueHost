@@ -182,13 +182,24 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         }
         break (guest, transition);
     };
-    // If the running game exited before the launch lock was acquired, a View-streams-only
-    // client admitted solely for guest-join must not fall through to launching an app.
-    if guest_view_only && guest.is_none() {
+    // If the running game exited (or changed) before the launch lock was acquired, a
+    // View-streams-only client admitted for guest-join or an invite must not fall through
+    // to launching an app.
+    let running_app_id = remote_game(&h).map(|game| game.app.id);
+    if view_only_launch_refused(
+        guest_view_only,
+        invited_view,
+        client.allows(butterpollo_session::state::LAUNCH_APPS),
+        guest.is_some(),
+        requested,
+        running_app_id,
+    ) {
         tracing::warn!(
             client = %client.name,
             app_id = requested,
-            "guest-join view-only launch refused after running game ended"
+            invited_view,
+            guest_view_only,
+            "view-only launch refused after running game ended"
         );
         return xml(
             401,
@@ -242,10 +253,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             1 << 26
         },
     );
-    let resume = resume
-        || matches!(control, Some(Control::Resume | Control::RunningGame))
-        || (control == Some(Control::Monitor) && owner == remote::Owner::Monitor)
-        || guest.is_some();
+    let resume = effective_resume(resume, invited_view, control, owner, guest.is_some());
     let result = (|| -> Result<Started> {
         if let Some(id) = guest
             && !h.device_guests.guest_live(&h, id)
@@ -988,6 +996,40 @@ pub(super) fn should_resume_game_display(
             }))
 }
 
+/// Whether a View-streams-only `/launch` admitted before `launch_transition` must be
+/// rejected with `401` once the lock is held.
+fn view_only_launch_refused(
+    guest_view_only: bool,
+    invited_view: bool,
+    can_launch: bool,
+    has_guest: bool,
+    requested: u32,
+    running_app_id: Option<u32>,
+) -> bool {
+    if has_guest {
+        return false;
+    }
+    if guest_view_only {
+        return true;
+    }
+    invited_view && !can_launch && !(requested != 0 && running_app_id == Some(requested))
+}
+
+/// Whether this launch request enters the resume/join path rather than cold-launching an app.
+fn effective_resume(
+    resume: bool,
+    invited_view: bool,
+    control: Option<Control>,
+    owner: remote::Owner,
+    has_guest: bool,
+) -> bool {
+    resume
+        || invited_view
+        || matches!(control, Some(Control::Resume | Control::RunningGame))
+        || (control == Some(Control::Monitor) && owner == remote::Owner::Monitor)
+        || has_guest
+}
+
 /// A failed app lookup keeps its own status: only an unknown app is a 404.
 pub(super) fn launch_app_error(error: anyhow::Error) -> anyhow::Error {
     if error.downcast_ref::<LaunchFailure>().is_none() && error.to_string() == APPLICATION_NOT_FOUND
@@ -1137,5 +1179,103 @@ mod tests {
             joined_display(&ask, Some(running_desktop)).as_deref(),
             Some("device-1")
         );
+    }
+
+    #[test]
+    fn invited_view_client_cannot_bypass_launch_permission_after_toctou() {
+        // Invited view-only client without LAUNCH_APPS must be rejected with 401 once the
+        // launch lock is held if it has no guest slot and the requested app is no longer running.
+        assert!(view_only_launch_refused(
+            false, true, false, false, 42, None
+        ));
+        assert!(view_only_launch_refused(
+            false,
+            true,
+            false,
+            false,
+            42,
+            Some(99)
+        ));
+        assert!(view_only_launch_refused(
+            false,
+            true,
+            false,
+            false,
+            0,
+            Some(0)
+        ));
+        // If the requested app is still running, or the client holds a guest slot or LAUNCH_APPS,
+        // the post-lock guard admits it (and `effective_resume` keeps `invited_view` on resume).
+        assert!(!view_only_launch_refused(
+            false,
+            true,
+            false,
+            false,
+            42,
+            Some(42)
+        ));
+        assert!(!view_only_launch_refused(
+            false, true, false, true, 42, None
+        ));
+        assert!(!view_only_launch_refused(
+            false, true, true, false, 42, None
+        ));
+        // `guest_view_only` without a guest slot remains rejected even if an app is running.
+        assert!(view_only_launch_refused(
+            true,
+            false,
+            false,
+            false,
+            42,
+            Some(42)
+        ));
+        // `invited_view` forces `resume = true` so it can never cold-launch an app.
+        assert!(effective_resume(
+            false,
+            true,
+            None,
+            remote::Owner::None,
+            false
+        ));
+        assert!(!effective_resume(
+            false,
+            false,
+            None,
+            remote::Owner::None,
+            false
+        ));
+
+        // End-to-end check: an invited client without LAUNCH_APPS sending `/launch` when the
+        // requested app is not running is refused with status_code="401" and starts no app.
+        let f = crate::state::test_support::Fixture::new();
+        let _ = f.client(
+            butterpollo_session::state::LIST_APPS | butterpollo_session::state::VIEW_STREAMS,
+        );
+        {
+            let mut paired = f.host.paired.write().unwrap();
+            paired.clients[0].extra.insert(
+                butterpollo_session::invites::MARKER.into(),
+                json!({"until": u64::MAX, "permission": "view"}),
+            );
+            assert!(crate::invites::invited_live(&paired.clients[0]));
+        }
+        let app_id = f.host.apps.read().unwrap()[0].id();
+        let mut args = Args::new();
+        args.insert("appid".into(), app_id.to_string());
+        args.insert("rikey".into(), "00112233445566778899aabbccddeeff".into());
+        args.insert("rikeyid".into(), "1".into());
+        let response = start(f.host.clone(), f.connection(true), args, false);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let body = runtime
+            .block_on(axum::body::to_bytes(response.into_body(), 64 * 1024))
+            .unwrap();
+        let xml_body = String::from_utf8_lossy(&body);
+        assert!(
+            xml_body.contains("status_code=\"401\""),
+            "expected 401 XML refusal, got: {xml_body}"
+        );
+        assert!(f.host.current_app.lock().unwrap().is_none());
     }
 }

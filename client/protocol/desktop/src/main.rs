@@ -348,22 +348,28 @@ mod ios_main {
         let ev = unsafe { *event };
         let kind = SDL_EventType(unsafe { ev.r#type });
         match kind {
-            SDL_EVENT_WILL_ENTER_BACKGROUND | SDL_EVENT_DID_ENTER_BACKGROUND => {
-                state.backgrounded.store(true, Ordering::SeqCst);
-                ios_bridge::stop_haptics();
-                if let Ok(mut app) = state.app.try_borrow_mut() {
-                    let app = &mut *app;
-                    let window = app.window;
-                    if let Some((streaming, _)) = app.streaming.as_mut() {
-                        streaming.suspend_for_background(window, &mut app.pads);
+            SDL_EVENT_WILL_ENTER_BACKGROUND => {
+                if !state.backgrounded.swap(true, Ordering::SeqCst) {
+                    ios_bridge::stop_haptics();
+                    if let Ok(mut app) = state.app.try_borrow_mut() {
+                        let app = &mut *app;
+                        let window = app.window;
+                        if let Some((streaming, _)) = app.streaming.as_mut() {
+                            streaming.suspend_for_background(window, &mut app.pads);
+                        }
+                        app.save_for_next_run();
+                    } else {
+                        state.need_suspend.store(true, Ordering::SeqCst);
                     }
-                    app.save_for_next_run();
-                } else {
-                    state.need_suspend.store(true, Ordering::SeqCst);
                 }
                 SDL_APP_CONTINUE
             }
-            SDL_EVENT_WILL_ENTER_FOREGROUND | SDL_EVENT_DID_ENTER_FOREGROUND => {
+            SDL_EVENT_DID_ENTER_BACKGROUND => {
+                state.backgrounded.store(true, Ordering::SeqCst);
+                SDL_APP_CONTINUE
+            }
+            SDL_EVENT_WILL_ENTER_FOREGROUND => SDL_APP_CONTINUE,
+            SDL_EVENT_DID_ENTER_FOREGROUND => {
                 state.backgrounded.store(false, Ordering::SeqCst);
                 state.need_resume.store(true, Ordering::SeqCst);
                 SDL_APP_CONTINUE

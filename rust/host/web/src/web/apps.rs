@@ -446,15 +446,17 @@ fn has_image_etag(if_none_match: Option<&str>, tag: &str) -> bool {
     })
 }
 
-fn sniff_image_mime(bytes: &[u8]) -> &'static str {
+const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
+        Some("image/png")
     } else if bytes.starts_with(b"\xff\xd8\xff") {
-        "image/jpeg"
+        Some("image/jpeg")
     } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        "image/webp"
+        Some("image/webp")
     } else {
-        "image/png"
+        None
     }
 }
 
@@ -462,7 +464,7 @@ fn sniff_image_mime(bytes: &[u8]) -> &'static str {
 /// the body when unchanged.
 fn read_image(path: &std::path::Path, most: u64, if_none_match: Option<&str>) -> Option<Response> {
     use std::io::Read;
-    let mut file = std::fs::File::open(path).ok()?;
+    let file = std::fs::File::open(path).ok()?;
     let metadata = file.metadata().ok()?;
     if !metadata.is_file() || metadata.len() > most {
         return None;
@@ -481,9 +483,14 @@ fn read_image(path: &std::path::Path, most: u64, if_none_match: Option<&str>) ->
                 .into_response(),
         );
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.read_to_end(&mut bytes).ok()?;
-    let mime = sniff_image_mime(&bytes);
+    let mut bytes = Vec::with_capacity(metadata.len().min(most).min(MAX_IMAGE_BYTES) as usize);
+    std::io::Read::take(file, most.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > most {
+        return None;
+    }
+    let mime = sniff_image_mime(&bytes)?;
     match tag {
         Some(tag) => Some(
             (
@@ -530,7 +537,7 @@ pub(super) async fn icon(h: &Shared, id: &str, headers: &HeaderMap) -> Response 
         .map(str::to_owned);
     tokio::task::spawn_blocking(move || {
         let icon = butterpollo_session::catalog::icon(&app)?;
-        read_image(&icon, u64::MAX, if_none_match.as_deref())
+        read_image(&icon, MAX_IMAGE_BYTES, if_none_match.as_deref())
     })
     .await
     .ok()
@@ -581,7 +588,7 @@ pub(super) async fn cover(h: &Shared, path: &str, headers: &HeaderMap) -> Respon
         .map(str::to_owned);
     tokio::task::spawn_blocking(move || {
         let path = butterpollo_session::catalog::artwork(&app, &assets);
-        read_image(&path, 16 * 1024 * 1024, if_none_match.as_deref())
+        read_image(&path, MAX_IMAGE_BYTES, if_none_match.as_deref())
     })
     .await
     .ok()
@@ -824,16 +831,55 @@ mod tests;
 
 #[cfg(test)]
 mod image_mime_tests {
-    use super::sniff_image_mime;
+    use super::{StatusCode, header, read_image, sniff_image_mime};
 
     #[test]
-    fn sniff_image_mime_detects_png_jpeg_and_webp() {
-        assert_eq!(sniff_image_mime(b"\x89PNG\r\n\x1a\nrest"), "image/png");
-        assert_eq!(sniff_image_mime(b"\xff\xd8\xff\xe0jpeg"), "image/jpeg");
+    fn sniff_image_mime_detects_png_jpeg_and_webp_and_rejects_other_bytes() {
+        assert_eq!(
+            sniff_image_mime(b"\x89PNG\r\n\x1a\nrest"),
+            Some("image/png")
+        );
+        assert_eq!(
+            sniff_image_mime(b"\xff\xd8\xff\xe0jpeg"),
+            Some("image/jpeg")
+        );
         assert_eq!(
             sniff_image_mime(b"RIFF\x12\x00\x00\x00WEBPVP8 "),
-            "image/webp"
+            Some("image/webp")
         );
-        assert_eq!(sniff_image_mime(b"fallback"), "image/png");
+        assert_eq!(sniff_image_mime(b"fallback"), None);
+        assert_eq!(sniff_image_mime(b"<svg></svg>"), None);
+        assert_eq!(sniff_image_mime(b""), None);
+    }
+
+    #[test]
+    fn read_image_enforces_size_limit_and_rejects_non_image_magic() {
+        let dir =
+            std::env::temp_dir().join(format!("rubylight-read-image-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let png = dir.join("icon.png");
+        let png_bytes = b"\x89PNG\r\n\x1a\n01234567";
+        std::fs::write(&png, png_bytes).unwrap();
+        let resp = read_image(&png, png_bytes.len() as u64, None).unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/png");
+        assert!(read_image(&png, (png_bytes.len() - 1) as u64, None).is_none());
+
+        let jpeg = dir.join("icon.jpg");
+        std::fs::write(&jpeg, b"\xff\xd8\xff\xe0body").unwrap();
+        let resp = read_image(&jpeg, 64, None).unwrap();
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/jpeg");
+
+        let webp = dir.join("icon.webp");
+        std::fs::write(&webp, b"RIFF\x04\x00\x00\x00WEBPVP8 ").unwrap();
+        let resp = read_image(&webp, 64, None).unwrap();
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/webp");
+
+        let html = dir.join("fake.png");
+        std::fs::write(&html, b"<html>not an image</html>").unwrap();
+        assert!(read_image(&html, 64, None).is_none());
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -60,6 +60,76 @@ class IosPackagingTests(unittest.TestCase):
             self.assertEqual((width, height), (size, size))
             self.assertEqual(color_type, 2, f"{path.name} must be opaque RGB (color_type=2), got {color_type}")
 
+    def test_version_tuple_normalization_across_packager_and_verifier(self):
+        cases = [
+            ("16", (16, 0, 0)),
+            ("16.0", (16, 0, 0)),
+            ("16.4.1", (16, 4, 1)),
+            ("17.2.0", (17, 2, 0)),
+        ]
+        for raw, expected in cases:
+            self.assertEqual(package_ios.parse_version_tuple(raw), expected)
+            self.assertEqual(verify_ios_bundle.parse_version_tuple(raw), expected)
+        self.assertEqual(verify_ios_bundle.parse_version_tuple((16, 0)), (16, 0, 0))
+        self.assertLessEqual(
+            package_ios.parse_version_tuple("16.0"),
+            package_ios.parse_version_tuple("16.0.0"),
+        )
+        self.assertLess(
+            package_ios.parse_version_tuple("16.0.0"),
+            package_ios.parse_version_tuple("16.4.1"),
+        )
+        for bad in ("", "16.0.0.1", "ios16", "16.-1"):
+            with self.assertRaises(ValueError):
+                package_ios.parse_version_tuple(bad)
+            with self.assertRaises(ValueError):
+                verify_ios_bundle.parse_version_tuple(bad)
+
+    def test_info_plist_omits_icon_name_in_fallback_mode_without_asset_catalog(self):
+        with_car = package_ios.build_info_plist(
+            "7.5.1", "16.0", simulator=False, has_asset_catalog=True
+        )
+        self.assertEqual(with_car.get("CFBundleIconName"), "AppIcon")
+
+        fallback_icons = {
+            "CFBundleIcons": {
+                "CFBundlePrimaryIcon": {
+                    "CFBundleIconFiles": ["AppIcon-120", "AppIcon-180", "AppIcon-1024"],
+                }
+            },
+            "CFBundleIcons~ipad": {
+                "CFBundlePrimaryIcon": {
+                    "CFBundleIconFiles": ["AppIcon-152", "AppIcon-167", "AppIcon-1024"],
+                }
+            },
+        }
+        without_car = package_ios.build_info_plist(
+            "7.5.1",
+            "16.0",
+            simulator=False,
+            extra_icon_plist=fallback_icons,
+            has_asset_catalog=False,
+        )
+        self.assertNotIn("CFBundleIconName", without_car)
+        self.assertIn("CFBundleIcons", without_car)
+        self.assertIn("CFBundleIcons~ipad", without_car)
+        verify_ios_bundle.check_info_plist(without_car, platform="device")
+
+    def test_parse_ios_prefix_uses_tagged_line_ignoring_trailing_noise(self):
+        log = "\n".join(
+            [
+                "ios-deps: SDL patch applied: metal-command-queue.patch",
+                "NIGHTJAR_IOS_PREFIX=/tmp/nightjar/ios-native/iphoneos-arm64-16.0-abc123/prefix",
+                "warning: some trailing stderr message",
+            ]
+        )
+        self.assertEqual(
+            package_ios.parse_ios_prefix(log),
+            Path("/tmp/nightjar/ios-native/iphoneos-arm64-16.0-abc123/prefix"),
+        )
+        with self.assertRaises(RuntimeError):
+            package_ios.parse_ios_prefix("no prefix tag here\n/tmp/just-a-line\n")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,6 @@ pub(super) struct SendContext<'a> {
 
 /// Inline video send path and its lazy handoff into `crate::video_send::Sender`.
 pub(in super::super) struct InlineSender {
-    pub(super) automatic_pacing: bool,
     pub(super) packetizer: VideoPacketizer,
     pub(super) next_wire_frame: std::cell::Cell<u64>,
     pub(super) start: Instant,
@@ -63,7 +62,7 @@ impl InlineSender {
         c: &Config,
         encoder: &Option<Encoder>,
         workers: &Workers,
-        automatic_pacing: bool,
+        _automatic_pacing: bool,
         packetizer: VideoPacketizer,
         next_wire_frame: std::cell::Cell<u64>,
         start: Instant,
@@ -108,7 +107,6 @@ impl InlineSender {
             "video slice delivery"
         );
         Self {
-            automatic_pacing,
             packetizer,
             next_wire_frame,
             start,
@@ -206,7 +204,7 @@ impl InlineSender {
     ) -> Result<()> {
         // A large picture or feedback can make even a fast
         // route block capture. Hand off before that frame sends.
-        let automatic_pacing = self.automatic_pacing || ctx.s.automatic_pacing_enabled();
+        let automatic_pacing = ctx.s.automatic_pacing_enabled();
         let loss_paced =
             self.send_thread && self.video_sender.get().is_none() && ctx.s.keyframe_loss_active();
         // A streamed frame stays on this path until its last unit.

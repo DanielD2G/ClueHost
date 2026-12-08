@@ -306,43 +306,65 @@ pub struct AnnexBUnit<'a> {
     pub payload: &'a [u8],
 }
 
-/// Splits an Annex-B H.264/HEVC bitstream (`0x000001` or `0x00000001` start codes) into raw NAL
-/// payloads with start codes stripped and empty units ignored.
-pub fn split_annex_b(bitstream: &[u8]) -> Vec<AnnexBUnit<'_>> {
-    let mut starts = Vec::new();
-    let mut i = 0;
+/// Zero-allocation Annex-B NAL unit scanner (`0x000001` / `0x00000001` start codes) returning the
+/// number of start codes found.
+fn for_each_annex_b_unit<'a>(
+    bitstream: &'a [u8],
+    mut visit: impl FnMut(&'a [u8]) -> Result<(), &'static str>,
+) -> Result<usize, &'static str> {
+    let mut count = 0usize;
+    let mut payload_start: Option<usize> = None;
+    let mut i = 0usize;
     while i + 2 < bitstream.len() {
-        if bitstream[i] == 0 && bitstream[i + 1] == 0 {
+        let sc_len = if bitstream[i] == 0 && bitstream[i + 1] == 0 {
             if bitstream[i + 2] == 1 {
-                starts.push((i, i + 3));
-                i += 3;
-                continue;
+                3
+            } else if i + 3 < bitstream.len() && bitstream[i + 2] == 0 && bitstream[i + 3] == 1 {
+                4
+            } else {
+                0
             }
-            if i + 3 < bitstream.len() && bitstream[i + 2] == 0 && bitstream[i + 3] == 1 {
-                starts.push((i, i + 4));
-                i += 4;
-                continue;
+        } else {
+            0
+        };
+        if sc_len > 0 {
+            if let Some(start) = payload_start {
+                let mut end = i;
+                // Trim Annex-B trailing_zero_8bits padding between NAL units.
+                while end > start && bitstream[end - 1] == 0 {
+                    end -= 1;
+                }
+                if start < end {
+                    visit(&bitstream[start..end])?;
+                }
             }
+            count += 1;
+            payload_start = Some(i + sc_len);
+            i += sc_len;
+            continue;
         }
         i += 1;
     }
-    if starts.is_empty() {
-        return Vec::new();
-    }
-    let mut units = Vec::with_capacity(starts.len());
-    for idx in 0..starts.len() {
-        let payload_start = starts[idx].1;
-        let mut payload_end = starts.get(idx + 1).map_or(bitstream.len(), |&(sc, _)| sc);
-        // Trim Annex-B trailing_zero_8bits padding between NAL units or at AU end.
-        while payload_end > payload_start && bitstream[payload_end - 1] == 0 {
-            payload_end -= 1;
+    if let Some(start) = payload_start {
+        let mut end = bitstream.len();
+        while end > start && bitstream[end - 1] == 0 {
+            end -= 1;
         }
-        if payload_start < payload_end {
-            units.push(AnnexBUnit {
-                payload: &bitstream[payload_start..payload_end],
-            });
+        if start < end {
+            visit(&bitstream[start..end])?;
         }
     }
+    Ok(count)
+}
+
+/// Splits an Annex-B H.264/HEVC bitstream (`0x000001` or `0x00000001` start codes) into raw NAL
+/// payloads with start codes stripped and empty units ignored.
+pub fn split_annex_b(bitstream: &[u8]) -> Vec<AnnexBUnit<'_>> {
+    let mut units = Vec::new();
+    let _ = for_each_annex_b_unit(bitstream, |payload| {
+        units.push(AnnexBUnit { payload });
+        Ok(())
+    });
     units
 }
 
@@ -404,6 +426,51 @@ pub fn extract_hevc_parameter_sets(bitstream: &[u8]) -> HevcParameterSets {
 }
 
 /// Converts an Annex-B H.264 or HEVC access unit into 4-byte big-endian length-prefixed AVCC/HVCC
+/// sample data inside the caller's reusable `out` scratch buffer, returning `Ok(false)` when the
+/// access unit contained only stripped parameter sets / AUDs.
+pub fn annex_b_to_length_prefixed_au_into(
+    codec: VtCodec,
+    bitstream: &[u8],
+    strip_param_sets: bool,
+    out: &mut Vec<u8>,
+) -> Result<bool, &'static str> {
+    if codec == VtCodec::Av1 {
+        return Err("AV1 uses raw OBU framing rather than 4-byte length-prefixed NAL units");
+    }
+    out.clear();
+    out.reserve(bitstream.len());
+    let mut saw_stripped = false;
+    let mut saw_unit = false;
+    let count = for_each_annex_b_unit(bitstream, |payload| {
+        saw_unit = true;
+        let is_param = match codec {
+            VtCodec::H264 => matches!(payload[0] & 0x1F, 7..=9),
+            VtCodec::Hevc => matches!((payload[0] >> 1) & 0x3F, 32..=35),
+            VtCodec::Av1 => false,
+        };
+        if strip_param_sets && is_param {
+            saw_stripped = true;
+            return Ok(());
+        }
+        let len = u32::try_from(payload.len()).map_err(|_| "NAL unit exceeds u32::MAX bytes")?;
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(payload);
+        Ok(())
+    })?;
+    if count == 0 || !saw_unit {
+        return Err("no Annex-B NAL start codes in access unit");
+    }
+    if out.is_empty() {
+        return if saw_stripped {
+            Ok(false)
+        } else {
+            Err("access unit contained no decodable NAL units")
+        };
+    }
+    Ok(true)
+}
+
+/// Converts an Annex-B H.264 or HEVC access unit into 4-byte big-endian length-prefixed AVCC/HVCC
 /// sample data, returning `Ok(None)` when the access unit contained only stripped parameter sets /
 /// AUDs so callers can update `CMVideoFormatDescription` without flagging a decode error.
 pub fn annex_b_to_length_prefixed_au(
@@ -411,38 +478,12 @@ pub fn annex_b_to_length_prefixed_au(
     bitstream: &[u8],
     strip_param_sets: bool,
 ) -> Result<Option<Vec<u8>>, &'static str> {
-    if codec == VtCodec::Av1 {
-        return Err("AV1 uses raw OBU framing rather than 4-byte length-prefixed NAL units");
+    let mut out = Vec::new();
+    if annex_b_to_length_prefixed_au_into(codec, bitstream, strip_param_sets, &mut out)? {
+        Ok(Some(out))
+    } else {
+        Ok(None)
     }
-    let units = split_annex_b(bitstream);
-    if units.is_empty() {
-        return Err("no Annex-B NAL start codes in access unit");
-    }
-    let mut out = Vec::with_capacity(bitstream.len());
-    let mut saw_stripped = false;
-    for unit in units {
-        let is_param = match codec {
-            VtCodec::H264 => matches!(unit.payload[0] & 0x1F, 7..=9),
-            VtCodec::Hevc => matches!((unit.payload[0] >> 1) & 0x3F, 32..=35),
-            VtCodec::Av1 => false,
-        };
-        if strip_param_sets && is_param {
-            saw_stripped = true;
-            continue;
-        }
-        let len =
-            u32::try_from(unit.payload.len()).map_err(|_| "NAL unit exceeds u32::MAX bytes")?;
-        out.extend_from_slice(&len.to_be_bytes());
-        out.extend_from_slice(unit.payload);
-    }
-    if out.is_empty() {
-        return if saw_stripped {
-            Ok(None)
-        } else {
-            Err("access unit contained no decodable NAL units")
-        };
-    }
-    Ok(Some(out))
 }
 
 /// Converts an Annex-B H.264 or HEVC access unit into 4-byte big-endian length-prefixed AVCC/HVCC
@@ -457,15 +498,18 @@ pub fn annex_b_to_length_prefixed(
         .ok_or("access unit contained only stripped parameter sets")
 }
 
-/// Strips `OBU_TEMPORAL_DELIMITER` (`obu_type == 2`) OBUs from an AV1 temporal unit before
-/// wrapping it in a CoreMedia `CMSampleBuffer` (per AV1 ISO BMFF / CoreMedia sample rules).
-pub fn strip_av1_temporal_delimiters(obu_stream: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(obu_stream.len());
+/// Strips `OBU_TEMPORAL_DELIMITER` (`obu_type == 2`) OBUs from an AV1 temporal unit into a
+/// reusable `out` scratch buffer before wrapping in a CoreMedia `CMSampleBuffer`.
+pub fn strip_av1_temporal_delimiters_into(obu_stream: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(obu_stream.len());
     let mut offset = 0usize;
     while offset < obu_stream.len() {
         let header = obu_stream[offset];
         if header & 0x80 != 0 {
-            return obu_stream.to_vec();
+            out.clear();
+            out.extend_from_slice(obu_stream);
+            return;
         }
         let obu_type = (header >> 3) & 0x0F;
         let has_extension = (header & 0x04) != 0;
@@ -473,13 +517,17 @@ pub fn strip_av1_temporal_delimiters(obu_stream: &[u8]) -> Vec<u8> {
         let mut cursor = offset + 1;
         if has_extension {
             if cursor >= obu_stream.len() {
-                return obu_stream.to_vec();
+                out.clear();
+                out.extend_from_slice(obu_stream);
+                return;
             }
             cursor += 1;
         }
         let payload_len = if has_size {
             let Some((len, used)) = read_leb128(&obu_stream[cursor..]) else {
-                return obu_stream.to_vec();
+                out.clear();
+                out.extend_from_slice(obu_stream);
+                return;
             };
             cursor += used;
             len
@@ -487,16 +535,27 @@ pub fn strip_av1_temporal_delimiters(obu_stream: &[u8]) -> Vec<u8> {
             obu_stream.len() - cursor
         };
         let Some(end) = cursor.checked_add(payload_len) else {
-            return obu_stream.to_vec();
+            out.clear();
+            out.extend_from_slice(obu_stream);
+            return;
         };
         if end > obu_stream.len() {
-            return obu_stream.to_vec();
+            out.clear();
+            out.extend_from_slice(obu_stream);
+            return;
         }
         if obu_type != 2 {
             out.extend_from_slice(&obu_stream[offset..end]);
         }
         offset = end;
     }
+}
+
+/// Strips `OBU_TEMPORAL_DELIMITER` (`obu_type == 2`) OBUs from an AV1 temporal unit before
+/// wrapping it in a CoreMedia `CMSampleBuffer` (per AV1 ISO BMFF / CoreMedia sample rules).
+pub fn strip_av1_temporal_delimiters(obu_stream: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    strip_av1_temporal_delimiters_into(obu_stream, &mut out);
     out
 }
 
@@ -881,9 +940,9 @@ pub mod native {
     use std::sync::{Arc, Mutex};
 
     use super::{
-        VtCodec, VtColorInfo, VtPixelFormat, ZeroReorderQueue, annex_b_to_length_prefixed_au,
+        VtCodec, VtColorInfo, VtPixelFormat, ZeroReorderQueue, annex_b_to_length_prefixed_au_into,
         extract_av1c_config, extract_h264_parameter_sets, extract_hevc_parameter_sets,
-        strip_av1_temporal_delimiters,
+        strip_av1_temporal_delimiters_into,
     };
 
     /// `kVTDecodeInfo_FrameDropped` (`1 << 1`) from `<VideoToolbox/VTErrors.h>`.
@@ -1085,6 +1144,7 @@ pub mod native {
         raw: *mut c_void,
         codec: VtCodec,
         state: Arc<CallbackState>,
+        scratch: Vec<u8>,
     }
 
     // SAFETY: `VtSession` serializes calls on the decoder thread; the async callback only locks
@@ -1217,34 +1277,42 @@ pub mod native {
             if raw.is_null() {
                 return Err(format!("VTDecompressionSessionCreate failed for {codec:?}"));
             }
-            Ok(Self { raw, codec, state })
+            Ok(Self {
+                raw,
+                codec,
+                state,
+                scratch: Vec::new(),
+            })
         }
 
         /// Submits one Annex-B (H.264/HEVC) or OBU (AV1) access unit for real-time hardware decode.
         /// Returns `Ok(false)` when the access unit carried only stripped parameter sets /
         /// temporal delimiters and did not submit a picture.
         pub fn decode(&mut self, bitstream: &[u8], pts_us: u64) -> Result<bool, String> {
-            let owned;
-            let payload = match self.codec {
+            match self.codec {
                 VtCodec::Av1 => {
-                    owned = strip_av1_temporal_delimiters(bitstream);
-                    if owned.is_empty() {
+                    strip_av1_temporal_delimiters_into(bitstream, &mut self.scratch);
+                    if self.scratch.is_empty() {
                         return Ok(false);
                     }
-                    owned.as_slice()
                 }
                 VtCodec::H264 | VtCodec::Hevc => {
-                    let Some(framed) = annex_b_to_length_prefixed_au(self.codec, bitstream, true)
-                        .map_err(str::to_owned)?
-                    else {
+                    let has_vcl = annex_b_to_length_prefixed_au_into(
+                        self.codec,
+                        bitstream,
+                        true,
+                        &mut self.scratch,
+                    )
+                    .map_err(str::to_owned)?;
+                    if !has_vcl {
                         return Ok(false);
-                    };
-                    owned = framed;
-                    owned.as_slice()
+                    }
                 }
+            }
+            // SAFETY: `self.raw` is a live session and `self.scratch` stays alive across the call.
+            let status = unsafe {
+                nj_vt_decode(self.raw, self.scratch.as_ptr(), self.scratch.len(), pts_us)
             };
-            // SAFETY: `self.raw` is a live session and `payload` is valid for the duration of the call.
-            let status = unsafe { nj_vt_decode(self.raw, payload.as_ptr(), payload.len(), pts_us) };
             if status != 0 {
                 return Err(format!("VTDecompressionSessionDecodeFrame status {status}"));
             }

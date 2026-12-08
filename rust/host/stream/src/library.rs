@@ -333,13 +333,14 @@ pub fn stamp_synced(h: &Shared) -> Result<()> {
 }
 
 /// A launcher's PNG cover in the profile's covers folder, converted once: the launcher's own
-/// file, or the box art on its image server (`cover_url`, Epic's), downloaded once as Steam's
-/// store portrait is.
+/// file (read while impersonating the active session user when running as SYSTEM so SYSTEM
+/// never discloses admin/SYSTEM-only files), or the box art on its image server (`cover_url`,
+/// Epic's), downloaded once as Steam's store portrait is.
 fn launcher_cover(h: &Shared, game: &mut library::Game) {
     let folder = h.directory.join("covers");
     let destination = folder.join(format!("launcher_{}.png", game.uuid()));
-    let source = match game.cover.take() {
-        Some(source) => source,
+    let (source, user_sourced) = match game.cover.take() {
+        Some(source) => (source, true),
         None => {
             let Some(url) = game.cover_url.as_deref() else {
                 return;
@@ -349,7 +350,7 @@ fn launcher_cover(h: &Shared, game: &mut library::Game) {
                 return;
             }
             match downloaded_cover(&folder, &game.uuid(), url) {
-                Some(file) => file,
+                Some(file) => (file, false),
                 None => return,
             }
         }
@@ -358,7 +359,19 @@ fn launcher_cover(h: &Shared, game: &mut library::Game) {
         game.cover = Some(destination);
         return;
     }
-    match butterpollo_win_graphics::image::to_png(&source, &destination) {
+    let converted = if user_sourced {
+        let Some(bytes) = butterpollo_win_io::steam::read_user_artwork(
+            &source,
+            butterpollo_win_graphics::image::MAX_SOURCE_BYTES,
+        ) else {
+            tracing::debug!(source = %source.display(), "Launcher cover unavailable");
+            return;
+        };
+        butterpollo_win_graphics::image::to_png_bytes(&bytes, &destination)
+    } else {
+        butterpollo_win_graphics::image::to_png(&source, &destination)
+    };
+    match converted {
         Ok(_) => game.cover = Some(destination),
         Err(error) => {
             tracing::debug!(%error, source = %source.display(), "Launcher cover unavailable")

@@ -465,11 +465,9 @@ final class ControllerUsbRouter {
                     context.leftTrigger = (byte) context.usbAxesOut[4];
                     context.rightTrigger = (byte) context.usbAxesOut[5];
                     if (com.limelight.binding.input.driver.SteamController2026Driver.isSc26Controller(context.device)) {
-                        byte type = context.arrivalType();
-                        short scopedCaps = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(
-                                type, context.capabilities());
+                        ControllerContextLifecycle.UsbContextCache cache = handler.lifecycle.usbContextCache(context);
                         buttons = com.limelight.binding.input.driver.SteamController2026Driver.filterButtonFlags(
-                                type, scopedCaps, buttons, false);
+                                cache.arrivalType, cache.scopedSc26Capabilities, buttons, false);
                     }
                     context.inputMap = context.clickpadButtons(buttons);
                     int chordMappedButtons = chordButtonMask(context, buttons);
@@ -585,7 +583,7 @@ final class ControllerUsbRouter {
     void reportControllerTouch(int controllerId, byte eventType, byte touchpad, int pointerId, float x, float y, float pressure) {
         ControllerHandler.UsbDeviceContext context = handler.usbDeviceContexts.get(controllerId);
         if (!handler.stopped && handler.inputEnabled && handler.prefConfig.sendControllers && context != null && context.assignedControllerNumber &&
-                (context.capabilities() & MoonBridge.LI_CCAP_TOUCHPAD) != 0) {
+                (handler.lifecycle.usbCapabilities(context) & MoonBridge.LI_CCAP_TOUCHPAD) != 0) {
             if (touchpad == 0) {
                 handler.conn.sendControllerTouchEvent((byte) context.controllerNumber, eventType, pointerId, x, y, pressure);
             } else {
@@ -597,7 +595,7 @@ final class ControllerUsbRouter {
     void reportControllerMotion(int controllerId, byte motionType, float x, float y, float z) {
         ControllerHandler.UsbDeviceContext context = handler.usbDeviceContexts.get(controllerId);
         if (!handler.stopped && handler.inputEnabled && handler.sensorsEnabled && handler.prefConfig.sendControllers && handler.prefConfig.gamepadMotionSensors && context != null &&
-                context.assignedControllerNumber && !handler.dropsMotionAndTouchpadFor(context.buttonMap)) {
+                context.assignedControllerNumber && !handler.lifecycle.usbDropsMotionAndTouchpad(context)) {
             if (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) {
                 GyroAxisTransformer mapping = GyroDiagnosticOverlay.isFlydigiForced()
                         ? GyroMappingPreferences.FLYDIGI_TRANSFORM : context.gyroMapping;
@@ -634,13 +632,11 @@ final class ControllerUsbRouter {
         if (context == null || !context.assignedControllerNumber) {
             return;
         }
-        byte type = context.arrivalType();
-        if (type != MoonBridge.LI_CTYPE_STEAM) {
+        ControllerContextLifecycle.UsbContextCache cache = handler.lifecycle.usbContextCache(context);
+        if (cache.arrivalType != MoonBridge.LI_CTYPE_STEAM) {
             return;
         }
-        short caps = com.limelight.binding.input.driver.SteamController2026Driver.scopeDriverCapabilities(
-                type, context.capabilities());
-        if ((caps & com.limelight.binding.input.driver.SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES) == 0) {
+        if ((cache.scopedSc26Capabilities & com.limelight.binding.input.driver.SteamController2026Driver.LI_CCAP_STEAM_ATTRIBUTES) == 0) {
             return;
         }
         byte[] copy = packet.clone();
@@ -691,6 +687,7 @@ final class ControllerUsbRouter {
                 waveformFallback.resetSlot(context.controllerNumber);
             }
             handler.usbDeviceContexts.remove(controller.getControllerId(), context);
+            handler.lifecycle.clearUsbContextCache(context);
             context.destroy();
             if (context.assignedControllerNumber) handler.slots.announceBuiltInControls(context.controllerNumber);
         }
@@ -707,6 +704,7 @@ final class ControllerUsbRouter {
         }
 
         ControllerHandler.UsbDeviceContext context = handler.classifier.createUsbDeviceContextForDevice(controller);
+        handler.lifecycle.refreshUsbContextCache(context);
         handler.usbDeviceContexts.put(controller.getControllerId(), context);
         if (handler.connectionStarted && handler.conn.canSendControllerInput()) handler.sendControllerInputPacket(context);
         handler.slots.announcePresence();

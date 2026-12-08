@@ -27,6 +27,21 @@ REQUIRED_INFO_KEYS = (
 )
 
 
+def parse_version_tuple(version):
+    """Normalizes a dotted version string or numeric tuple into `(major, minor, patch)`."""
+    if isinstance(version, tuple):
+        if not 1 <= len(version) <= 3 or any(not isinstance(n, int) or n < 0 for n in version):
+            raise ValueError(f"Invalid version tuple: {version!r}")
+        return tuple(list(version) + [0] * (3 - len(version)))
+    raw = str(version).strip()
+    if not re.fullmatch(r"\d+(?:\.\d+){0,2}", raw):
+        raise ValueError(f"Invalid version string: {version!r}")
+    parts = [int(n) for n in raw.split(".")]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
 def check_info_plist(info, *, platform):
     """Validates required iOS Info.plist keys, entitlements metadata, and platform alignment."""
     missing = [key for key in REQUIRED_INFO_KEYS if key not in info]
@@ -75,9 +90,10 @@ def check_vtool(binary, *, platform, max_minos):
     want_plat = "IOSSIMULATOR" if platform == "simulator" else "IOS"
     if got_plat != want_plat:
         raise ValueError(f"{binary.name} has Mach-O platform {got_plat}, expected {want_plat}")
-    got_minos = tuple(int(n) for n in minos_match.group(1).split("."))
-    if got_minos > max_minos:
-        raise ValueError(f"{binary.name} minos {got_minos} exceeds allowed {max_minos}")
+    got_minos = parse_version_tuple(minos_match.group(1))
+    allowed_minos = parse_version_tuple(max_minos)
+    if got_minos > allowed_minos:
+        raise ValueError(f"{binary.name} minos {got_minos} exceeds allowed {allowed_minos}")
 
 
 def verify_app(app_path, *, platform, arch, max_minos=(16, 0, 0)):
@@ -167,7 +183,7 @@ def main():
     parser.add_argument("--arch", choices=("arm64", "x86_64"), default="arm64")
     parser.add_argument("--max-minos", default="16.0")
     args = parser.parse_args()
-    max_minos = tuple(int(n) for n in args.max_minos.split(".")) + (0,)
+    max_minos = parse_version_tuple(args.max_minos)
     if args.target.suffix.lower() == ".ipa":
         verify_ipa(args.target, platform=args.platform, arch=args.arch, max_minos=max_minos)
     else:

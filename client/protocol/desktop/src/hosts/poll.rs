@@ -210,6 +210,12 @@ pub enum Event {
     },
 }
 
+#[cfg(target_os = "ios")]
+static IOS_BONJOUR_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(target_os = "ios")]
+static IOS_BONJOUR_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 impl Hosts {
     pub(super) fn spawn(&self, name: &str, work: impl FnOnce() -> Option<Event> + Send + 'static) {
         // The demo library never reaches for a network, even by accident.
@@ -285,53 +291,113 @@ impl Hosts {
     /// Starts looking for PCs on the network again, when it could not start (a network not up yet,
     /// or its port held). True when it runs now.
     pub fn search_again(&mut self) -> bool {
-        if self._mdns.is_none() {
-            self._mdns = self.start_discovery();
-            self.discovering = self._mdns.is_some();
+        #[cfg(target_os = "ios")]
+        {
+            if !self.discovering {
+                self._mdns = self.start_discovery();
+                self.discovering =
+                    IOS_BONJOUR_ACTIVE.load(std::sync::atomic::Ordering::Acquire);
+            }
+            return self.discovering;
         }
-        self.discovering
+        #[cfg(not(target_os = "ios"))]
+        {
+            if self._mdns.is_none() {
+                self._mdns = self.start_discovery();
+                self.discovering = self._mdns.is_some();
+            }
+            self.discovering
+        }
     }
 
     pub(super) fn start_discovery(&self) -> Option<mdns_sd::ServiceDaemon> {
-        let daemon = mdns_sd::ServiceDaemon::new().ok()?;
-        let receiver = daemon.browse(MDNS_SERVICE).ok()?;
-        let sender = self.sender.clone();
-        let waker = self.waker.clone();
-        std::thread::Builder::new()
-            .name("mdns".into())
-            .spawn(move || {
-                while let Ok(event) = receiver.recv() {
-                    if let mdns_sd::ServiceEvent::ServiceResolved(service) = event {
-                        let mut addresses: Vec<IpAddr> = service
-                            .addresses
-                            .iter()
-                            .map(|a| a.to_ip_addr())
-                            .filter(|a| !a.is_loopback())
-                            .collect();
-                        // IPv4 first: link-local IPv6 needs a scope the HTTP client may lack.
-                        addresses.sort_by_key(|a| !a.is_ipv4());
-                        let name = service
-                            .fullname
-                            .split("._nvstream")
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned();
-                        if sender
-                            .send(Event::Discovered {
-                                name,
-                                addresses,
-                                port: service.port,
-                            })
-                            .is_err()
-                        {
-                            break;
+        #[cfg(target_os = "ios")]
+        {
+            let _ = MDNS_SERVICE;
+            if !crate::ios_bridge::start_bonjour_browser() {
+                return None;
+            }
+            let generation =
+                IOS_BONJOUR_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            IOS_BONJOUR_ACTIVE.store(true, std::sync::atomic::Ordering::Release);
+            let sender = self.sender.clone();
+            let waker = self.waker.clone();
+            let started = std::thread::Builder::new()
+                .name("ios-bonjour".into())
+                .spawn(move || {
+                    while IOS_BONJOUR_GEN.load(std::sync::atomic::Ordering::Acquire) == generation {
+                        let hosts = crate::ios_bridge::poll_bonjour_hosts();
+                        for (name, addresses, port) in hosts {
+                            if sender
+                                .send(Event::Discovered {
+                                    name,
+                                    addresses,
+                                    port,
+                                })
+                                .is_err()
+                            {
+                                if IOS_BONJOUR_GEN.load(std::sync::atomic::Ordering::Acquire)
+                                    == generation
+                                {
+                                    IOS_BONJOUR_ACTIVE
+                                        .store(false, std::sync::atomic::Ordering::Release);
+                                    crate::ios_bridge::stop_bonjour_browser();
+                                }
+                                return;
+                            }
+                            waker();
                         }
-                        waker();
+                        std::thread::sleep(std::time::Duration::from_millis(250));
                     }
-                }
-            })
-            .ok()?;
-        Some(daemon)
+                });
+            if started.is_err() {
+                IOS_BONJOUR_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+                crate::ios_bridge::stop_bonjour_browser();
+            }
+            None
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let daemon = mdns_sd::ServiceDaemon::new().ok()?;
+            let receiver = daemon.browse(MDNS_SERVICE).ok()?;
+            let sender = self.sender.clone();
+            let waker = self.waker.clone();
+            std::thread::Builder::new()
+                .name("mdns".into())
+                .spawn(move || {
+                    while let Ok(event) = receiver.recv() {
+                        if let mdns_sd::ServiceEvent::ServiceResolved(service) = event {
+                            let mut addresses: Vec<IpAddr> = service
+                                .addresses
+                                .iter()
+                                .map(|a| a.to_ip_addr())
+                                .filter(|a| !a.is_loopback())
+                                .collect();
+                            // IPv4 first: link-local IPv6 needs a scope the HTTP client may lack.
+                            addresses.sort_by_key(|a| !a.is_ipv4());
+                            let name = service
+                                .fullname
+                                .split("._nvstream")
+                                .next()
+                                .unwrap_or_default()
+                                .to_owned();
+                            if sender
+                                .send(Event::Discovered {
+                                    name,
+                                    addresses,
+                                    port: service.port,
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                            waker();
+                        }
+                    }
+                })
+                .ok()?;
+            Some(daemon)
+        }
     }
 
     /// Asks STUN for this device's WAN address, which reaches a PC on its LAN from outside it
@@ -355,6 +421,10 @@ impl Hosts {
     /// woken (`waking`) and those in their recheck window are: a wake waits for its PC's answer,
     /// and a quit or a stream's end for the PC's new state. The others wait for the window.
     pub fn poll(&mut self, shown: bool, waking: Option<u64>) {
+        #[cfg(target_os = "ios")]
+        {
+            self.discovering = IOS_BONJOUR_ACTIVE.load(std::sync::atomic::Ordering::Acquire);
+        }
         for id in self.due(Instant::now(), shown, waking) {
             self.start_poll(id, Lane::Background);
         }

@@ -12,7 +12,14 @@ fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let target_triple = std::env::var("TARGET").unwrap_or_default();
+    let opt_level = std::env::var("OPT_LEVEL").unwrap_or_default();
+    let objc_opt = opt_level != "0";
     let ios = target_os == "ios";
+    let ios_deploy = std::env::var("IPHONEOS_DEPLOYMENT_TARGET")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "16.0".to_owned());
     let ios_sim = ios
         && (std::env::var("CARGO_CFG_TARGET_ABI").as_deref() == Ok("sim")
             || target_triple.ends_with("-sim")
@@ -35,6 +42,9 @@ fn main() {
             let obj = out.join(format!("{name}.o"));
             let mut cmd = std::process::Command::new("clang");
             cmd.args(["-fobjc-arc", "-arch", arch, "-mmacosx-version-min=13.0", "-c"]);
+            if objc_opt {
+                cmd.arg("-O2");
+            }
             if strict {
                 cmd.args(["-Wall", "-Werror"]);
             }
@@ -73,12 +83,10 @@ fn main() {
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
         let arch = if target_arch == "aarch64" { "arm64" } else { "x86_64" };
         let sdk = if ios_sim { "iphonesimulator" } else { "iphoneos" };
-        let deploy = std::env::var("IPHONEOS_DEPLOYMENT_TARGET")
-            .unwrap_or_else(|_| "16.0".to_owned());
         let min_flag = if ios_sim {
-            format!("-mios-simulator-version-min={deploy}")
+            format!("-mios-simulator-version-min={ios_deploy}")
         } else {
-            format!("-miphoneos-version-min={deploy}")
+            format!("-miphoneos-version-min={ios_deploy}")
         };
         let sdk_out = std::process::Command::new("xcrun")
             .args(["--sdk", sdk, "--show-sdk-path"])
@@ -122,6 +130,9 @@ fn main() {
             let obj = out.join(format!("{name}.o"));
             let mut cmd = std::process::Command::new(&clang_bin);
             cmd.args(["-fobjc-arc", "-arch", arch, "-isysroot", &sysroot, &min_flag, "-c"]);
+            if objc_opt {
+                cmd.arg("-O2");
+            }
             if strict {
                 cmd.args(["-Wall", "-Werror"]);
             }
@@ -229,9 +240,9 @@ fn main() {
     }
     if ios {
         let clang_target = if ios_sim {
-            format!("{target_arch}-apple-ios16.0-simulator")
+            format!("{target_arch}-apple-ios{ios_deploy}-simulator")
         } else {
-            format!("{target_arch}-apple-ios16.0")
+            format!("{target_arch}-apple-ios{ios_deploy}")
         };
         bindings = bindings.clang_arg(format!("--target={clang_target}"));
         if let Some(sysroot) = &ios_sdk_path {
@@ -276,6 +287,12 @@ fn main() {
                     .probe("opus")
                     .unwrap_or_else(|e| panic!("opus not found: {e}"));
             }
+        }
+        None if ios => {
+            panic!(
+                "NIGHTJAR_IOS_DEPS_DIR (or NIGHTJAR_FFMPEG_DIR) must be set when building for iOS; \
+                 run client/protocol/desktop-media/ios-deps.sh first"
+            );
         }
         None => {
             for library in ["libavcodec", "libavutil", "opus"] {

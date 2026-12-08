@@ -118,23 +118,12 @@ pub(super) fn scan_steam(
         for name in ["SteamPath", "InstallPath"] {
             if let Some(folder) = registry_string(root, &key, name) {
                 let candidate = PathBuf::from(folder);
-                if !super::on_this_pc(&candidate) {
-                    continue;
-                }
-                let Ok(canonical) = std::fs::canonicalize(&candidate) else {
+                let Some(clean) = crate::steam::validated_installation(&candidate) else {
                     continue;
                 };
-                if !super::on_this_pc(&canonical) {
-                    continue;
-                }
-                let clean = canonical.to_string_lossy();
-                let clean = PathBuf::from(clean.strip_prefix(r"\\?\").unwrap_or(&clean));
-                let exists = clean.join("steamapps").is_dir() || clean.join("steam.exe").is_file();
-                if exists
-                    && !roots.iter().any(|existing| {
-                        crate::user_folder::same_name(existing.as_os_str(), clean.as_os_str())
-                    })
-                {
+                if !roots.iter().any(|existing| {
+                    crate::user_folder::same_name(existing.as_os_str(), clean.as_os_str())
+                }) {
                     roots.push(clean);
                 }
             }
@@ -224,13 +213,16 @@ pub(super) fn scan_epic_v2_folders(
         let parsed = bytes(&manifest)
             .and_then(|data| library::epic_v2(&data, |folder| display_name(installs, folder)))
             .with_context(|| manifest.display().to_string());
-        let found = match parsed {
-            Ok(found) => found,
+        let (found, parse_errors) = match parsed {
+            Ok(parsed) => parsed,
             Err(error) => {
                 errors.push(format!("{error:#}"));
                 continue;
             }
         };
+        for error in parse_errors {
+            errors.push(format!("{}: {error}", manifest.display()));
+        }
         for game in found {
             if games.iter().any(|existing| {
                 existing.source == Source::Epic && existing.id.eq_ignore_ascii_case(&game.id)
@@ -291,15 +283,36 @@ pub(super) fn scan_epic(
     }
     let found_v2 =
         scan_epic_v2_folders(v2_candidates, installs, &covers, can_launch, games, errors);
-    if !found_legacy_item
-        && !found_v2
-        && can_launch
-        && crate::process::is_system()
-        && !crate::process::user_signed_in()
-    {
+    apply_epic_signed_out(
+        found_legacy_item,
+        found_v2,
+        can_launch,
+        crate::process::is_system(),
+        crate::process::user_signed_in(),
+        errors,
+        signed_out,
+    )
+}
+
+/// Marks Epic `signed_out` whenever SYSTEM runs at the sign-in screen without `eglv2`
+/// installations (even when legacy `.item` manifests exist on upgraded installs) so sync
+/// never deletes previously synced `eglv2` games. Only pushes [`EPIC_SIGNED_OUT`] and
+/// reports unavailable when no legacy `.item` manifests were found either.
+pub(super) fn apply_epic_signed_out(
+    found_legacy_item: bool,
+    found_v2: bool,
+    can_launch: bool,
+    is_system: bool,
+    user_signed_in: bool,
+    errors: &mut Vec<String>,
+    signed_out: &mut bool,
+) -> bool {
+    if !found_v2 && can_launch && is_system && !user_signed_in {
         *signed_out = true;
-        errors.push(EPIC_SIGNED_OUT.into());
-        return false;
+        if !found_legacy_item {
+            errors.push(EPIC_SIGNED_OUT.into());
+            return false;
+        }
     }
     can_launch
 }

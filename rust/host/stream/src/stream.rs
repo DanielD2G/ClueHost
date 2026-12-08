@@ -550,6 +550,8 @@ fn restart_on_new_path(s: &Session, c: &Config) {
     s.set_remote_unknown_link(remote_unknown);
     let wireless = s.config.client_wireless || remote_unknown;
     s.configure_automatic_pacing(c.adaptive_packet_pacing(s.config.codec, wireless));
+    s.configure_adaptive_pacing_on_loss(c.adaptive_pacing_after_loss(s.config.codec, wireless));
+    s.configure_keyframe_loss(c.keyframe_loss_pacing(s.config.codec, wireless));
     s.request_host_keyframe();
     let mut stream = s.config.clone();
     s.requested_mode()
@@ -969,3 +971,35 @@ impl Media {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod roam_pacing_tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+
+    #[test]
+    fn restart_on_new_path_reconfigures_pacing_for_lan_and_wan_roaming() {
+        let f = Fixture::new();
+        let config = Config::default();
+        let client = f.client(u32::MAX);
+        let s = f.session(client, Role::Stream);
+
+        // Start on LAN (wired stock client): automatic pacing off, keyframe-loss pacing on.
+        s.roamed("192.168.1.50".parse().unwrap(), Instant::now());
+        restart_on_new_path(&s, &config);
+        assert!(!s.automatic_pacing_enabled());
+        assert!(s.keyframe_loss.lock().unwrap().enabled());
+
+        // Roam to WAN (unknown link): automatic pacing on, keyframe-loss pacing off.
+        s.roamed("203.0.113.10".parse().unwrap(), Instant::now());
+        restart_on_new_path(&s, &config);
+        assert!(s.automatic_pacing_enabled());
+        assert!(!s.keyframe_loss.lock().unwrap().enabled());
+
+        // Roam back to LAN: automatic pacing turns back off and keyframe-loss pacing restores.
+        s.roamed("192.168.1.50".parse().unwrap(), Instant::now());
+        restart_on_new_path(&s, &config);
+        assert!(!s.automatic_pacing_enabled());
+        assert!(s.keyframe_loss.lock().unwrap().enabled());
+    }
+}

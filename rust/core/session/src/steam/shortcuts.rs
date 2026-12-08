@@ -34,8 +34,23 @@ fn read_bytes_capped(path: &Path) -> std::io::Result<Vec<u8>> {
             format!("{size} bytes, more than the {MAX_STEAM_TEXT} this reads"),
         )
     };
-    let file = std::fs::File::open(path)?;
-    let size = file.metadata()?.len();
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: open the link itself so metadata reveals a reparse point.
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    if is_reparse_point(&meta) || !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to read reparse point or non-file",
+        ));
+    }
+    let size = meta.len();
     if size > MAX_STEAM_TEXT {
         return Err(too_large(size));
     }
@@ -79,28 +94,74 @@ fn local_absolute(raw: &str) -> Option<PathBuf> {
     Some(PathBuf::from(trim_trailing_sep(local)))
 }
 
-fn is_local_file(path: &Path) -> bool {
-    if !on_this_pc(path) || !path.is_file() {
-        return false;
-    }
-    if let Ok(canon) = std::fs::canonicalize(path)
-        && !on_this_pc(&canon)
+pub(super) fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
     {
-        return false;
+        use std::os::windows::fs::MetadataExt;
+        meta.file_type().is_symlink() || (meta.file_attributes() & 0x400) != 0
     }
-    true
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
-fn is_local_dir(path: &Path) -> bool {
-    if !on_this_pc(path) || !path.is_dir() {
+/// Checks every path component from root to leaf with `symlink_metadata` BEFORE calling
+/// `is_file`/`is_dir`/`canonicalize`, rejecting `..` segments and any reparse point
+/// (`FILE_ATTRIBUTE_REPARSE_POINT` / symlinks / junctions).
+pub(super) fn has_no_reparse_points(path: &Path) -> bool {
+    let mut cur = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::ParentDir => return false,
+            std::path::Component::Prefix(_) | std::path::Component::RootDir => {
+                cur.push(comp);
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(part) => {
+                cur.push(part);
+                let Ok(meta) = std::fs::symlink_metadata(&cur) else {
+                    return false;
+                };
+                if is_reparse_point(&meta) {
+                    return false;
+                }
+            }
+        }
+    }
+    !cur.as_os_str().is_empty()
+}
+
+pub(super) fn is_local_file(path: &Path) -> bool {
+    if !on_this_pc(path) || !has_no_reparse_points(path) {
         return false;
     }
-    if let Ok(canon) = std::fs::canonicalize(path)
-        && !on_this_pc(&canon)
-    {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if is_reparse_point(&meta) || !meta.is_file() {
         return false;
     }
-    true
+    let Ok(canon) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    on_this_pc(&canon)
+}
+
+pub(super) fn is_local_dir(path: &Path) -> bool {
+    if !on_this_pc(path) || !has_no_reparse_points(path) {
+        return false;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if is_reparse_point(&meta) || !meta.is_dir() {
+        return false;
+    }
+    let Ok(canon) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    on_this_pc(&canon)
 }
 
 fn supported_icon_image(path: &Path) -> bool {
@@ -197,7 +258,12 @@ pub(super) fn parse_shortcuts(data: &[u8], steam_root: &Path) -> Option<Vec<Game
 pub(super) fn discover_into(steam_roots: &[&PathBuf], games: &mut BTreeMap<u32, Game>) -> bool {
     let mut unreadable = false;
     for root in steam_roots {
-        let Ok(entries) = std::fs::read_dir(root.join("userdata")) else {
+        let userdata = root.join("userdata");
+        if !is_local_dir(&userdata) {
+            unreadable = true;
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&userdata) else {
             unreadable = true;
             continue;
         };
@@ -206,7 +272,7 @@ pub(super) fn discover_into(steam_roots: &[&PathBuf], games: &mut BTreeMap<u32, 
             match entry {
                 Ok(entry) => {
                     let path = entry.path();
-                    if path.is_dir() {
+                    if is_local_dir(&path) {
                         users.push(path);
                     }
                 }
@@ -215,7 +281,45 @@ pub(super) fn discover_into(steam_roots: &[&PathBuf], games: &mut BTreeMap<u32, 
         }
         users.sort();
         for user in users {
-            let file = user.join("config").join("shortcuts.vdf");
+            let config = user.join("config");
+            match std::fs::symlink_metadata(&config) {
+                Ok(meta) if !is_reparse_point(&meta) && meta.is_dir() => {
+                    if !is_local_dir(&config) {
+                        unreadable = true;
+                        continue;
+                    }
+                }
+                Ok(_) => {
+                    unreadable = true;
+                    continue;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => {
+                    unreadable = true;
+                    continue;
+                }
+            }
+            let file = config.join("shortcuts.vdf");
+            match std::fs::symlink_metadata(&file) {
+                Ok(meta) if !is_reparse_point(&meta) && meta.is_file() => {
+                    if !std::fs::canonicalize(&file).is_ok_and(|canon| on_this_pc(&canon)) {
+                        tracing::warn!(file = %file.display(), "Steam shortcuts.vdf rejected by local path check");
+                        unreadable = true;
+                        continue;
+                    }
+                }
+                Ok(_) => {
+                    tracing::warn!(file = %file.display(), "Steam shortcuts.vdf is a reparse point or non-file");
+                    unreadable = true;
+                    continue;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    tracing::warn!(%error, file = %file.display(), "Steam shortcuts.vdf could not be inspected");
+                    unreadable = true;
+                    continue;
+                }
+            }
             let data = match read_bytes_capped(&file) {
                 Ok(data) => data,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,

@@ -43,6 +43,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /**
@@ -73,13 +78,22 @@ final class ControllerTestOutputs {
 
     private VibratorManager vibratorManager;
     private Vibrator vibrator;
+    private final ExecutorService companionIoExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "ControllerTestRumbleIO");
+        t.setDaemon(true);
+        return t;
+    });
+    private final AtomicLong companionGeneration = new AtomicLong();
+    private final Set<GameSirHidRumbleSink> pendingOpenedSinks = ConcurrentHashMap.newKeySet();
     private GameSirHidRumbleSink companionRumbleSink;
     private String companionDeviceKey;
+    private String companionOpeningKey;
     private final Set<String> companionPermissionRequested = new HashSet<>();
     private final Set<String> companionFailedKeys = new HashSet<>();
     private boolean companionReceiverRegistered;
     private boolean showingCompanionRumbleActions;
     private boolean paused;
+    private boolean destroyed;
     private LightsManager.LightsSession lightsSession;
     private final List<Light> rgbLights = new ArrayList<>();
     private SensorManager sensorManager;
@@ -89,21 +103,19 @@ final class ControllerTestOutputs {
     private final BroadcastReceiver companionUsbReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context ctx, Intent intent) {
-            if (intent == null) {
+            if (intent == null || destroyed) {
                 return;
             }
             String action = intent.getAction();
             if (ACTION_COMPANION_USB_PERMISSION.equals(action)) {
                 InputDevice current = deviceSupplier.get();
-                if (current != null && usbSupplier.get() == null
-                        && openCompanionRumbleIfAvailable(current, false)) {
-                    buildActions();
+                if (current != null && usbSupplier.get() == null) {
+                    openCompanionRumbleIfAvailable(current, false);
                 }
             } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
                 InputDevice current = deviceSupplier.get();
-                if (!paused && current != null && usbSupplier.get() == null
-                        && openCompanionRumbleIfAvailable(current, true)) {
-                    buildActions();
+                if (!paused && current != null && usbSupplier.get() == null) {
+                    openCompanionRumbleIfAvailable(current, true);
                 }
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
                 UsbDevice dev = extractUsbDevice(intent);
@@ -111,7 +123,7 @@ final class ControllerTestOutputs {
                     String key = usbDeviceKey(dev);
                     companionPermissionRequested.remove(key);
                     companionFailedKeys.remove(key);
-                    if (key.equals(companionDeviceKey)) {
+                    if (key.equals(companionDeviceKey) || key.equals(companionOpeningKey)) {
                         closeCompanionRumble();
                         buildActions();
                     }
@@ -163,6 +175,9 @@ final class ControllerTestOutputs {
     }
 
     void resumeCompanionRumble() {
+        if (destroyed) {
+            return;
+        }
         paused = false;
         InputDevice dev = deviceSupplier.get();
         if (dev == null || usbSupplier.get() != null || vibratorManager != null || vibrator != null) {
@@ -177,14 +192,15 @@ final class ControllerTestOutputs {
             }
             return;
         }
-        boolean opened = openCompanionRumbleIfAvailable(dev, true);
-        if (opened || showingCompanionRumbleActions) {
+        if (showingCompanionRumbleActions) {
             buildActions();
         }
+        openCompanionRumbleIfAvailable(dev, true);
     }
 
     void destroy() {
         paused = true;
+        destroyed = true;
         release();
         if (companionReceiverRegistered) {
             companionReceiverRegistered = false;
@@ -195,6 +211,7 @@ final class ControllerTestOutputs {
         }
         companionPermissionRequested.clear();
         companionFailedKeys.clear();
+        companionIoExecutor.shutdown();
     }
 
     void configure(PreferenceConfiguration config) {
@@ -275,18 +292,18 @@ final class ControllerTestOutputs {
         hasTouchpad = detectTouchpad(dev);
     }
 
-    private boolean openCompanionRumbleIfAvailable(InputDevice dev, boolean allowPermissionPrompt) {
-        if (paused || dev == null || usbManager == null || usbSupplier.get() != null
+    private void openCompanionRumbleIfAvailable(InputDevice dev, boolean allowPermissionPrompt) {
+        if (paused || destroyed || dev == null || usbManager == null || usbSupplier.get() != null
                 || vibratorManager != null || vibrator != null) {
-            return false;
+            return;
         }
         if (dev.getVendorId() != GameSirHidRumbleSink.VENDOR_ID
                 || dev.getProductId() != GameSirHidRumbleSink.PRODUCT_ID) {
-            return false;
+            return;
         }
         if (companionRumbleSink != null) {
             if (companionRumbleSink.isOperational()) {
-                return false;
+                return;
             }
             closeCompanionRumble();
         }
@@ -294,10 +311,10 @@ final class ControllerTestOutputs {
         try {
             devices = usbManager.getDeviceList();
         } catch (RuntimeException e) {
-            return false;
+            return;
         }
         if (devices == null || devices.isEmpty()) {
-            return false;
+            return;
         }
         UsbDevice matched = null;
         for (UsbDevice usbDev : devices.values()) {
@@ -309,43 +326,105 @@ final class ControllerTestOutputs {
             }
         }
         if (matched == null || UsbForwarding.isForwardingDevice(matched)) {
-            return false;
+            return;
         }
         String key = usbDeviceKey(matched);
-        if (companionFailedKeys.contains(key)) {
-            return false;
+        if (companionFailedKeys.contains(key) || key.equals(companionOpeningKey)) {
+            return;
         }
         if (!usbManager.hasPermission(matched)) {
             if (allowPermissionPrompt && companionPermissionRequested.add(key)) {
                 requestCompanionPermission(matched);
             }
-            return false;
+            return;
         }
-        GameSirHidRumbleSink sink = GameSirHidRumbleSink.open(usbManager, matched);
-        if (sink == null) {
-            companionFailedKeys.add(key);
-            return false;
-        }
-        companionRumbleSink = sink;
-        companionDeviceKey = key;
-        sink.setOnFailure(() -> handler.post(() -> {
-            if (companionRumbleSink == sink) {
-                companionRumbleSink = null;
-                companionDeviceKey = null;
-                companionFailedKeys.add(key);
-                buildActions();
+        final long gen = companionGeneration.incrementAndGet();
+        final UsbDevice targetDevice = matched;
+        companionOpeningKey = key;
+        try {
+            companionIoExecutor.execute(() -> {
+                if (companionGeneration.get() != gen) {
+                    return;
+                }
+                GameSirHidRumbleSink sink = GameSirHidRumbleSink.open(usbManager, targetDevice);
+                if (sink == null) {
+                    handler.post(() -> {
+                        if (companionGeneration.get() != gen) {
+                            return;
+                        }
+                        if (key.equals(companionOpeningKey)) {
+                            companionOpeningKey = null;
+                        }
+                        companionFailedKeys.add(key);
+                    });
+                    return;
+                }
+                pendingOpenedSinks.add(sink);
+                if (companionGeneration.get() != gen) {
+                    if (pendingOpenedSinks.remove(sink)) {
+                        sink.stop();
+                    }
+                    return;
+                }
+                handler.post(() -> {
+                    if (!pendingOpenedSinks.remove(sink)) {
+                        return;
+                    }
+                    if (paused || destroyed || companionGeneration.get() != gen
+                            || usbSupplier.get() != null || vibratorManager != null || vibrator != null) {
+                        if (key.equals(companionOpeningKey)) {
+                            companionOpeningKey = null;
+                        }
+                        stopSinkOffMainThread(sink);
+                        return;
+                    }
+                    if (key.equals(companionOpeningKey)) {
+                        companionOpeningKey = null;
+                    }
+                    companionRumbleSink = sink;
+                    companionDeviceKey = key;
+                    sink.setOnFailure(() -> handler.post(() -> {
+                        if (companionRumbleSink == sink) {
+                            companionRumbleSink = null;
+                            companionDeviceKey = null;
+                            companionFailedKeys.add(key);
+                            buildActions();
+                        }
+                    }));
+                    buildActions();
+                });
+            });
+        } catch (RejectedExecutionException ignored) {
+            if (key.equals(companionOpeningKey)) {
+                companionOpeningKey = null;
             }
-        }));
-        return true;
+        }
     }
 
     private void closeCompanionRumble() {
+        companionGeneration.incrementAndGet();
+        companionOpeningKey = null;
+        for (GameSirHidRumbleSink pending : new ArrayList<>(pendingOpenedSinks)) {
+            if (pendingOpenedSinks.remove(pending)) {
+                stopSinkOffMainThread(pending);
+            }
+        }
         GameSirHidRumbleSink sink = companionRumbleSink;
         companionRumbleSink = null;
         companionDeviceKey = null;
         if (sink != null) {
-            sink.setOnFailure(null);
-            sink.stop();
+            stopSinkOffMainThread(sink);
+        }
+    }
+
+    private void stopSinkOffMainThread(GameSirHidRumbleSink sink) {
+        sink.setOnFailure(null);
+        sink.stopAsync();
+        try {
+            companionIoExecutor.execute(() -> sink.awaitShutdown(300L));
+        } catch (RejectedExecutionException ignored) {
+            // stopAsync() already signaled the sink's daemon worker to send motor-off,
+            // release the USB interface, and close the connection.
         }
     }
 
@@ -585,13 +664,21 @@ final class ControllerTestOutputs {
     }
 
     private void usbRumble(short strong, short weak) {
-        usbSupplier.get().rumble(RumblePolicy.shapeMotor(strong, rumbleFeel), RumblePolicy.shapeMotor(weak, rumbleFeel));
+        AbstractController usb = usbSupplier.get();
+        if (usb == null) {
+            return;
+        }
+        usb.rumble(RumblePolicy.shapeMotor(strong, rumbleFeel), RumblePolicy.shapeMotor(weak, rumbleFeel));
         handler.removeCallbacks(rumbleTimeout);
         handler.postDelayed(rumbleTimeout, RUMBLE_MS);
     }
 
     private void usbTriggerRumble(short left, short right) {
-        usbSupplier.get().rumbleTriggers(RumblePolicy.shapeMotor(left, rumbleFeel), RumblePolicy.shapeMotor(right, rumbleFeel));
+        AbstractController usb = usbSupplier.get();
+        if (usb == null) {
+            return;
+        }
+        usb.rumbleTriggers(RumblePolicy.shapeMotor(left, rumbleFeel), RumblePolicy.shapeMotor(right, rumbleFeel));
         handler.removeCallbacks(rumbleTimeout);
         handler.postDelayed(rumbleTimeout, RUMBLE_MS);
     }

@@ -104,6 +104,8 @@ pub enum State {
 /// Maximum unread incoming bytes buffered across local connection writers before applying
 /// backpressure to the reliable receive window.
 pub(super) const MAX_RECEIVE_QUEUE: usize = crate::stream::SEND_BUFFER;
+/// Maximum concurrent TCP streams bridged per host tunnel.
+pub(super) const MAX_CONNECTIONS: usize = 64;
 
 struct QueuedData {
     data: Vec<u8>,
@@ -688,14 +690,22 @@ impl Tunnel {
             return;
         };
         let (writer, writes) = mpsc::channel();
-        self.shared.inner.lock().unwrap().connections.insert(
-            stream,
-            Connection {
-                writer,
-                finished_in: false,
-                finished_out: false,
-            },
-        );
+        {
+            let mut inner = self.shared.inner.lock().unwrap();
+            if inner.connections.len() >= MAX_CONNECTIONS || inner.connections.contains_key(&stream)
+            {
+                inner.reliable.reset(stream);
+                return;
+            }
+            inner.connections.insert(
+                stream,
+                Connection {
+                    writer,
+                    finished_in: false,
+                    finished_out: false,
+                },
+            );
+        }
         let (service, source) = (SocketAddr::new(*service, port), *source);
         let device = device.clone();
         let tunnel = self.clone();

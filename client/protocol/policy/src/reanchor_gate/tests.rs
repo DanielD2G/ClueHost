@@ -273,10 +273,44 @@ fn every_arm_site_moves_the_counter_and_the_backstop_does_not() {
     g.arm(T);
     g.arm(T);
     assert_eq!(g.arms(), 2);
+    // Lift via IDR so poll's drop-climb arm site runs from a non-awaiting state.
+    assert_eq!(g.on_decoded(SOF, true, T), GateVerdict::Present);
     assert!(g.poll(1, T));
     assert_eq!(g.arms(), 3);
     assert!(g.poll(1, T + REANCHOR_FREEZE_MAX_MS + 1));
     assert_eq!(g.arms(), 3, "the backstop asks, it does not arm");
+}
+
+#[test]
+fn continuous_drops_while_awaiting_still_trigger_overdue_backstop() {
+    let mut g = ReanchorGate::new(0);
+    assert!(g.poll(1, T), "initial drop arms the freeze");
+    assert!(g.is_holding());
+    assert_eq!(g.arms(), 1);
+    // Continuous P-frame drops during the freeze must advance last_dropped without re-arming or
+    // pushing out the 500 ms backstop deadline.
+    for (i, offset) in [100u64, 200, 300, 400, 499].into_iter().enumerate() {
+        let dropped = (i as u64) + 2;
+        assert!(
+            !g.poll(dropped, T + offset),
+            "drop {dropped} at +{offset} ms must not re-arm or trigger early"
+        );
+        assert!(g.is_holding());
+        assert_eq!(g.arms(), 1);
+    }
+    // At the 500 ms deadline, even with another drop climbing simultaneously, the overdue backstop
+    // must fire without incrementing arms.
+    assert!(
+        g.poll(7, T + REANCHOR_FREEZE_MAX_MS),
+        "500 ms overdue backstop must fire despite continuous drops"
+    );
+    assert!(g.is_holding());
+    assert_eq!(g.arms(), 1);
+    // Further drops before the next 500 ms interval still do not starve the next backstop.
+    assert!(!g.poll(8, T + REANCHOR_FREEZE_MAX_MS + 250));
+    assert!(g.poll(9, T + 2 * REANCHOR_FREEZE_MAX_MS));
+    assert!(g.is_holding());
+    assert_eq!(g.arms(), 1);
 }
 
 #[test]

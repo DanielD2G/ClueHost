@@ -93,8 +93,15 @@ impl VtDirect {
             }
         }
 
-        let new_key = parameter_set_key(self.codec, frame.data());
-        let is_idr = frame.frame_type == FrameType::Idr || new_key.is_some();
+        // Skip full Annex-B / OBU parameter-set scanning on steady-state non-keyframe P-frames
+        // once a format description/session is already active.
+        let is_idr_frame = frame.frame_type == FrameType::Idr;
+        let new_key = if is_idr_frame || self.session.is_none() {
+            parameter_set_key(self.codec, frame.data())
+        } else {
+            None
+        };
+        let is_idr = is_idr_frame || new_key.is_some();
 
         if let Some(session) = &self.session
             && let Some(err) = session.take_last_error()

@@ -141,10 +141,12 @@ impl App {
         #[cfg(target_os = "ios")]
         {
             let ui_win = ios_bridge::uikit_window(self.window);
-            ios_bridge::configure_audio_session(
-                settings.microphone && !streaming.microphone_muted,
-                settings.mic_allow_bluetooth,
-            );
+            let with_mic = settings.microphone
+                && !streaming.microphone_muted
+                && streaming.facts.role != nightjar_core::http::AppRole::RemoteMonitor
+                && streaming.session.microphone_available();
+            ios_bridge::configure_audio_session(with_mic, settings.mic_allow_bluetooth);
+            streaming.mobile.ios_audio_mic_state = Some((with_mic, settings.mic_allow_bluetooth));
             ios_bridge::request_orientation(ui_win, settings.stream_orientation);
             if settings.hdr && settings.hdr_max_brightness {
                 ios_bridge::set_hdr_brightness(ui_win, true);
@@ -581,18 +583,25 @@ impl App {
         // Kept for the next stream, which turns the PC's automatic bitrate on only after it is off.
         let stopped_host = streaming.host_id;
         let closes_app = streaming.closes_app;
+        self.overlay.floating_orb_finger = None;
+        let mut released_pc_mods = Vec::new();
+        self.overlay.pc_keyboard.release_modifiers(&mut released_pc_mods);
+        if !released_pc_mods.is_empty() {
+            let keys: Vec<(u16, bool, u8, u8)> = released_pc_mods
+                .iter()
+                .map(|ev| (ev.vk, ev.down, ev.modifiers, ev.flags))
+                .collect();
+            streaming.send_pc_keys(&keys);
+        }
+        self.overlay.pc_keyboard.visible = false;
         let (stop, teardown) = streaming.finish(self.window, &mut self.pads);
         #[cfg(target_os = "ios")]
         {
             let ui_win = ios_bridge::uikit_window(self.window);
-            ios_bridge::stop_haptics();
-            ios_bridge::set_device_motion_enabled(false);
-            ios_bridge::set_hdr_brightness(ui_win, false);
             ios_bridge::request_orientation(
                 ui_win,
-                nightjar_policy::touch_modes::StreamOrientation::Auto,
+                nightjar_policy::touch_modes::StreamOrientation::Rotate,
             );
-            ios_bridge::deactivate_audio_session();
         }
         // A player who just left a stream, maybe with a controller, is still there.
         self.screen_awake.active(Instant::now());
@@ -684,7 +693,12 @@ impl App {
         self.second_screen_step();
         let window = self.window;
         let renderer = self.renderer;
-        let display = display_of(window);
+        #[cfg(target_os = "ios")]
+        let ios_info = ios_bridge::display_info(ios_bridge::uikit_window(window));
+        #[cfg(not(target_os = "ios"))]
+        let ios_info: Option<ios_bridge::DisplayInfo> = None;
+        let display = startup::display_of_with_info(window, ios_info);
+        self.overlay.cached_ios_info = ios_info;
         // The stream menu animates at most once per refresh.
         let menu_frame = Duration::from_secs_f32(1.0 / display.refresh_hz.max(30.0));
         let renderer_lost = self.is_renderer_lost()
@@ -695,6 +709,17 @@ impl App {
         let Some((streaming, _)) = self.streaming.as_mut() else {
             return;
         };
+        #[cfg(target_os = "ios")]
+        if let Some(info) = ios_info {
+            streaming
+                .mobile
+                .set_cached_safe_insets(stream::mobile_runtime::SafeInsets {
+                    top: info.safe_top.max(0.0),
+                    bottom: info.safe_bottom.max(0.0),
+                    left: info.safe_left.max(0.0),
+                    right: info.safe_right.max(0.0),
+                });
+        }
         // SAFETY: the window lives as long as the app.
         let away =
             unsafe { SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN) != 0 };
@@ -829,12 +854,30 @@ impl App {
                     streaming.toggle_screen_keyboard(window);
                 }
                 FingerTapAction::PcKeyboard => {
+                    if self.overlay.pc_keyboard.visible {
+                        let mut released = Vec::new();
+                        self.overlay.pc_keyboard.release_modifiers(&mut released);
+                        if !released.is_empty() {
+                            let keys: Vec<(u16, bool, u8, u8)> = released
+                                .iter()
+                                .map(|ev| (ev.vk, ev.down, ev.modifiers, ev.flags))
+                                .collect();
+                            streaming.send_pc_keys(&keys);
+                        }
+                    } else {
+                        streaming.release_virtual_pad(&self.pads);
+                        streaming.mobile.osc_was_active = false;
+                    }
                     self.overlay.pc_keyboard.visible = !self.overlay.pc_keyboard.visible;
                     streaming.needs_redraw = true;
                 }
                 FingerTapAction::OnScreenControls => {
                     streaming.settings.show_onscreen_controls =
                         !streaming.settings.show_onscreen_controls;
+                    if !streaming.settings.show_onscreen_controls {
+                        streaming.release_virtual_pad(&self.pads);
+                        streaming.mobile.osc_was_active = false;
+                    }
                     streaming.needs_redraw = true;
                 }
                 FingerTapAction::RightClick => {
@@ -1126,15 +1169,17 @@ impl App {
                 streaming.curtain_down(),
                 streaming.mic_only(),
             );
-        if (!orb_visible
+        if !orb_visible
             || matches!(
                 kind,
                 SDL_EVENT_WINDOW_FOCUS_LOST | SDL_EVENT_WINDOW_MOUSE_LEAVE
-            ))
-            && self.overlay.floating_orb.reset_interaction()
+            )
         {
-            self.gui.pointer_gone();
-            streaming.needs_redraw = true;
+            self.overlay.floating_orb_finger = None;
+            if self.overlay.floating_orb.reset_interaction() {
+                self.gui.pointer_gone();
+                streaming.needs_redraw = true;
+            }
         }
         if orb_visible
             && matches!(
@@ -1145,59 +1190,83 @@ impl App {
                     | SDL_EVENT_FINGER_CANCELED
             )
         {
-            let scale = Scale::of(self.window);
-            let zoom = self.gui.ctx.zoom_factor().max(0.01);
             // SAFETY: union member matches the touch finger event checked above.
             let f = unsafe { event.tfinger };
-            let p = scale.point(f.x * scale.size.x, f.y * scale.size.y);
-            let pos = egui::Pos2::new(p.x / zoom, p.y / zoom);
-            let orb_event = match kind {
-                SDL_EVENT_FINGER_DOWN => ui::stream_hud::OrbMouseEvent::ButtonDown {
-                    pos,
-                    primary: true,
-                },
-                SDL_EVENT_FINGER_MOTION => ui::stream_hud::OrbMouseEvent::Motion {
-                    pos,
-                    buttons_down: true,
-                },
-                _ => ui::stream_hud::OrbMouseEvent::ButtonUp {
-                    pos,
-                    primary: true,
-                },
+            // SAFETY: querying SDL touch device type on the main thread.
+            let direct_touch = unsafe { SDL_GetTouchDeviceType(f.touchID) == SDL_TOUCH_DEVICE_DIRECT };
+            let orb_owns_finger = match kind {
+                SDL_EVENT_FINGER_DOWN => direct_touch && self.overlay.floating_orb_finger.is_none(),
+                _ => direct_touch && self.overlay.floating_orb_finger == Some(f.fingerID),
             };
-            match self.overlay.floating_orb.route_mouse_event(orb_event) {
-                ui::stream_hud::OrbPointerRouting::ConsumeInOrb => {
-                    match kind {
-                        SDL_EVENT_FINGER_DOWN => {
-                            self.gui.push(egui::Event::PointerMoved(pos));
-                            self.gui.push(egui::Event::PointerButton {
-                                pos,
-                                button: egui::PointerButton::Primary,
-                                pressed: true,
-                                modifiers: egui::Modifiers::NONE,
-                            });
-                        }
-                        SDL_EVENT_FINGER_MOTION => {
-                            self.gui.push(egui::Event::PointerMoved(pos));
-                        }
-                        _ => {
-                            self.gui.push(egui::Event::PointerButton {
-                                pos,
-                                button: egui::PointerButton::Primary,
-                                pressed: false,
-                                modifiers: egui::Modifiers::NONE,
-                            });
-                            self.gui.pointer_gone();
-                        }
-                    }
+            if orb_owns_finger {
+                if kind == SDL_EVENT_FINGER_CANCELED {
+                    self.overlay.floating_orb_finger = None;
+                    self.overlay.floating_orb.reset_interaction();
+                    self.gui.pointer_gone();
                     streaming.needs_redraw = true;
                     return;
                 }
-                ui::stream_hud::OrbPointerRouting::PassToStreamAndClearHover => {
-                    self.gui.pointer_gone();
-                    streaming.needs_redraw = true;
+                let scale = Scale::of(self.window);
+                let zoom = self.gui.ctx.zoom_factor().max(0.01);
+                let p = scale.point(f.x * scale.size.x, f.y * scale.size.y);
+                let pos = egui::Pos2::new(p.x / zoom, p.y / zoom);
+                let orb_event = match kind {
+                    SDL_EVENT_FINGER_DOWN => ui::stream_hud::OrbMouseEvent::ButtonDown {
+                        pos,
+                        primary: true,
+                    },
+                    SDL_EVENT_FINGER_MOTION => ui::stream_hud::OrbMouseEvent::Motion {
+                        pos,
+                        buttons_down: true,
+                    },
+                    _ => ui::stream_hud::OrbMouseEvent::ButtonUp {
+                        pos,
+                        primary: true,
+                    },
+                };
+                match self.overlay.floating_orb.route_mouse_event(orb_event) {
+                    ui::stream_hud::OrbPointerRouting::ConsumeInOrb => {
+                        match kind {
+                            SDL_EVENT_FINGER_DOWN => {
+                                self.overlay.floating_orb_finger = Some(f.fingerID);
+                                self.gui.push(egui::Event::PointerMoved(pos));
+                                self.gui.push(egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed: true,
+                                    modifiers: egui::Modifiers::NONE,
+                                });
+                            }
+                            SDL_EVENT_FINGER_MOTION => {
+                                self.gui.push(egui::Event::PointerMoved(pos));
+                            }
+                            _ => {
+                                self.overlay.floating_orb_finger = None;
+                                self.gui.push(egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed: false,
+                                    modifiers: egui::Modifiers::NONE,
+                                });
+                                self.gui.pointer_gone();
+                            }
+                        }
+                        streaming.needs_redraw = true;
+                        return;
+                    }
+                    ui::stream_hud::OrbPointerRouting::PassToStreamAndClearHover => {
+                        if kind == SDL_EVENT_FINGER_UP {
+                            self.overlay.floating_orb_finger = None;
+                        }
+                        self.gui.pointer_gone();
+                        streaming.needs_redraw = true;
+                    }
+                    ui::stream_hud::OrbPointerRouting::PassToStream => {
+                        if kind == SDL_EVENT_FINGER_UP {
+                            self.overlay.floating_orb_finger = None;
+                        }
+                    }
                 }
-                ui::stream_hud::OrbPointerRouting::PassToStream => {}
             }
         }
         if orb_visible

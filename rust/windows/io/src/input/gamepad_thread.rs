@@ -513,48 +513,58 @@ impl GamepadThread {
             .as_ref()
             .is_none_or(JoinHandle::is_finished)
     }
+    fn record_event_metadata(&self, event: &Event, unmapped_grips: u32) {
+        if let Event::Arrival { id, .. } = event
+            && *id < 16
+        {
+            self.shared.ready.fetch_and(!(1 << *id), Ordering::Release);
+        }
+        if let Event::ControllerIdentity(identity) = event {
+            self.identities.lock().unwrap().insert(
+                u16::from(identity.controller),
+                (identity.vendor, identity.product),
+            );
+        }
+        if let Event::Controller { id, buttons, .. } = event
+            && buttons & unmapped_grips != 0
+            && buttons & unmapped_grips & !self.pad_back_grips(*id) != 0
+        {
+            self.shared.warnings.lock().unwrap().event(
+                "input_back_grips",
+                butterpollo_input_policy::input_policy::BACK_GRIP_HINT,
+                butterpollo_session::session::EVENT_PERIOD,
+            );
+        }
+    }
     pub fn send(&self, event: Event) {
-        self.send_batch(std::iter::once(event));
+        let unmapped_grips = self.unmapped_grips.load(Ordering::Acquire);
+        self.record_event_metadata(&event, unmapped_grips);
+        let mut queue = self.shared.queue.lock().unwrap();
+        if queue.oldest.is_none() {
+            queue.oldest = Some(Instant::now());
+        }
+        if !enqueue(&mut queue.events, event) && !std::mem::replace(&mut queue.full, true) {
+            self.shared.warnings.lock().unwrap().event("input_gamepad_queue", "Virtual gamepad driver is not keeping up; controller input was dropped. Check the virtual gamepad driver or choose another supported profile.", butterpollo_session::session::EVENT_PERIOD);
+        }
+        drop(queue);
+        self.shared.wake();
     }
     /// Enqueues a pass's gamepad/motion/arrival events under a single queue lock
-    /// and wakes the gamepad worker once.
-    pub fn send_batch(&self, events: impl IntoIterator<Item = Event>) {
-        let mut any = false;
-        let mut pending = Vec::new();
-        let unmapped_grips = self.unmapped_grips.load(Ordering::Acquire);
-        for event in events {
-            any = true;
-            if let Event::Arrival { id, .. } = &event
-                && *id < 16
-            {
-                self.shared.ready.fetch_and(!(1 << *id), Ordering::Release);
-            }
-            if let Event::ControllerIdentity(identity) = &event {
-                self.identities.lock().unwrap().insert(
-                    u16::from(identity.controller),
-                    (identity.vendor, identity.product),
-                );
-            }
-            if let Event::Controller { id, buttons, .. } = &event
-                && buttons & unmapped_grips != 0
-                && buttons & unmapped_grips & !self.pad_back_grips(*id) != 0
-            {
-                self.shared.warnings.lock().unwrap().event(
-                    "input_back_grips",
-                    butterpollo_input_policy::input_policy::BACK_GRIP_HINT,
-                    butterpollo_session::session::EVENT_PERIOD,
-                );
-            }
-            pending.push(event);
-        }
-        if !any {
+    /// and wakes the gamepad worker once, draining `events` in place so callers
+    /// can reuse its backing allocation across passes.
+    pub fn send_batch(&self, events: &mut Vec<Event>) {
+        if events.is_empty() {
             return;
+        }
+        let unmapped_grips = self.unmapped_grips.load(Ordering::Acquire);
+        for event in events.iter() {
+            self.record_event_metadata(event, unmapped_grips);
         }
         let mut queue = self.shared.queue.lock().unwrap();
         if queue.oldest.is_none() {
             queue.oldest = Some(Instant::now());
         }
-        for event in pending {
+        for event in events.drain(..) {
             if !enqueue(&mut queue.events, event) && !std::mem::replace(&mut queue.full, true) {
                 self.shared.warnings.lock().unwrap().event("input_gamepad_queue", "Virtual gamepad driver is not keeping up; controller input was dropped. Check the virtual gamepad driver or choose another supported profile.", butterpollo_session::session::EVENT_PERIOD);
             }

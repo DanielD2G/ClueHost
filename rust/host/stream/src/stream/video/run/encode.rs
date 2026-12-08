@@ -167,11 +167,7 @@ pub(super) fn encode_frame(
                 .saturating_add(encoding as u64)
                 .saturating_add(sending as u64)
                 .max(1);
-            let next_deadline = Instant::now() + RFI_CONFIRM_KEYFRAME;
-            *confirm_keyframe = Some(match *confirm_keyframe {
-                Some((_, prev)) => (next_deadline, prev.max(repair_frame)),
-                None => (next_deadline, repair_frame),
-            });
+            arm_confirm_keyframe(confirm_keyframe, Instant::now(), repair_frame);
         }
     }
     if let Some((at, repair_frame)) = *confirm_keyframe {
@@ -471,6 +467,21 @@ pub(super) fn encode_frame(
     }
 }
 
+/// Schedules or updates the confirming IDR deadline after an AMF reference-frame
+/// invalidation repair. Preserves the original deadline once armed so repeated `0x0301`
+/// RFIs cannot starve the 1-second confirming IDR indefinitely, while advancing the
+/// required `0x0350` LTR confirmation frame number to the latest repair.
+fn arm_confirm_keyframe(
+    confirm_keyframe: &mut Option<(Instant, u64)>,
+    now: Instant,
+    repair_frame: u64,
+) {
+    *confirm_keyframe = Some(match *confirm_keyframe {
+        Some((prev_at, prev)) => (prev_at, prev.max(repair_frame)),
+        None => (now + RFI_CONFIRM_KEYFRAME, repair_frame),
+    });
+}
+
 /// Whether `encode_frame` may omit the pointer from the encoded video and hand its shape to
 /// the client-drawn cursor. Only Desktop Duplication and `idd-push` frames whose virtual
 /// display driver actively separated the OS cursor qualify; any other frame already has the
@@ -528,7 +539,29 @@ const fn is_repeat_picture(
 
 #[cfg(test)]
 mod tests {
-    use super::{can_leave_pointer_out, is_repeat_picture, should_skip_cursor_only_encode};
+    use super::{
+        RFI_CONFIRM_KEYFRAME, arm_confirm_keyframe, can_leave_pointer_out, is_repeat_picture,
+        should_skip_cursor_only_encode,
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn confirm_keyframe_keeps_original_deadline_under_repeated_rfis() {
+        let t0 = Instant::now();
+        let mut confirm = None;
+        arm_confirm_keyframe(&mut confirm, t0, 10);
+        let first_deadline = t0 + RFI_CONFIRM_KEYFRAME;
+        assert_eq!(confirm, Some((first_deadline, 10)));
+
+        // A second RFI before the deadline must not push out the confirming IDR deadline,
+        // while still advancing the required LTR confirmation frame.
+        arm_confirm_keyframe(&mut confirm, t0 + Duration::from_millis(500), 25);
+        assert_eq!(confirm, Some((first_deadline, 25)));
+
+        // An older or lower frame estimate must keep both the original deadline and max frame.
+        arm_confirm_keyframe(&mut confirm, t0 + Duration::from_millis(900), 20);
+        assert_eq!(confirm, Some((first_deadline, 25)));
+    }
 
     #[test]
     fn leave_pointer_out_requires_ddx_or_active_idd_push_separation() {

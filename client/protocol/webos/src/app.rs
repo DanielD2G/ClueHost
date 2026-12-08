@@ -841,7 +841,12 @@ impl<'a> App<'a> {
                 }
             }
             sdl::CONTROLLERDEVICEREMOVED => {
-                if let Some(number) = self.pads.removed(self.sdl, e.controller_which()) {
+                let which = e.controller_which();
+                if let Some(running) = &self.running {
+                    let pads = &mut self.pads;
+                    running.session.input(|q| pads.release_mouse(q, which));
+                }
+                if let Some(number) = self.pads.removed(self.sdl, which) {
                     self.pads_view = self.pads.view();
                     self.toast("Controller disconnected".to_owned());
                     if let Some(running) = &self.running {

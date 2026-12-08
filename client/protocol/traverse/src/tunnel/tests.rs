@@ -604,3 +604,100 @@ fn atomic_addr_concurrent_v6_v4_transitions_never_return_phantom_none() {
     addr.store(None);
     assert_eq!(addr.load(), None);
 }
+
+#[test]
+fn opened_enforces_connection_cap_and_rejects_duplicate_stream_ids() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let ports = Ports {
+        http: listener.local_addr().unwrap().port(),
+        ..Ports::default()
+    };
+    let node = Node::bind("127.0.0.1:0".parse().unwrap(), Vec::new()).unwrap();
+    let keys = Keys::new([0x44; 32]).path(&[1; 16], &[2; 16]);
+    let tunnel = Tunnel::start(
+        node.clone(),
+        Role::Host,
+        keys,
+        [2; 16],
+        Vec::new(),
+        Bridge::Host {
+            service: "127.0.0.1".parse().unwrap(),
+            source: "127.0.0.1".parse().unwrap(),
+            ports,
+            device: "cap-test".into(),
+        },
+    )
+    .unwrap();
+
+    // Seed stream 1 and verify a duplicate `opened(1, ..)` is reset without replacing it or
+    // spawning a TCP connect thread.
+    let (tx1, rx1) = mpsc::channel();
+    let mut keep_rxs = vec![rx1];
+    {
+        let mut inner = tunnel.shared.inner.lock().unwrap();
+        inner.connections.insert(
+            1,
+            Connection {
+                writer: tx1,
+                finished_in: false,
+                finished_out: false,
+            },
+        );
+    }
+    tunnel.opened(1, TARGET_HTTP);
+    {
+        let mut inner = tunnel.shared.inner.lock().unwrap();
+        assert_eq!(inner.connections.len(), 1);
+        assert!(
+            inner.reliable.poll_transmit(0).is_some(),
+            "duplicate stream ID must queue a reliable reset"
+        );
+        // Existing stream 1 channel must remain intact.
+        inner.connections[&1]
+            .writer
+            .send(Outgoing::Finish)
+            .expect("original stream 1 channel should not be replaced");
+    }
+    assert!(matches!(keep_rxs[0].try_recv(), Ok(Outgoing::Finish)));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+
+    // Fill up to MAX_CONNECTIONS and verify stream MAX_CONNECTIONS + 1 is reset without spawning.
+    {
+        let mut inner = tunnel.shared.inner.lock().unwrap();
+        for id in 2..=(MAX_CONNECTIONS as StreamId) {
+            let (tx, rx) = mpsc::channel();
+            keep_rxs.push(rx);
+            inner.connections.insert(
+                id,
+                Connection {
+                    writer: tx,
+                    finished_in: false,
+                    finished_out: false,
+                },
+            );
+        }
+        while inner.reliable.poll_transmit(0).is_some() {}
+    }
+    let overflow_id = (MAX_CONNECTIONS + 1) as StreamId;
+    tunnel.opened(overflow_id, TARGET_HTTP);
+    {
+        let mut inner = tunnel.shared.inner.lock().unwrap();
+        assert_eq!(inner.connections.len(), MAX_CONNECTIONS);
+        assert!(!inner.connections.contains_key(&overflow_id));
+        assert!(
+            inner.reliable.poll_transmit(0).is_some(),
+            "connection cap overflow must queue a reliable reset"
+        );
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+
+    tunnel.close("test done");
+    node.stop();
+}

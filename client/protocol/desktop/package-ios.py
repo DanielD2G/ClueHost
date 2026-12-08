@@ -18,6 +18,29 @@ ROOT = WORKSPACE.parent
 
 BUNDLE_ID = "io.github.ramazankara.nightjar.ios"
 DEFAULT_DEPLOY_TARGET = "16.0"
+IOS_PREFIX_TAG = "NIGHTJAR_IOS_PREFIX="
+
+
+def parse_version_tuple(version):
+    """Normalizes a dotted numeric version string into a 3-element `(major, minor, patch)` tuple."""
+    raw = str(version).strip()
+    if not re.fullmatch(r"\d+(?:\.\d+){0,2}", raw):
+        raise ValueError(f"Invalid version string: {version!r}")
+    parts = [int(n) for n in raw.split(".")]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def parse_ios_prefix(log_text):
+    """Extracts the native iOS dependency prefix from the tagged `NIGHTJAR_IOS_PREFIX=` line."""
+    for line in reversed(log_text.splitlines()):
+        stripped = line.strip()
+        if stripped.startswith(IOS_PREFIX_TAG):
+            value = stripped[len(IOS_PREFIX_TAG):].strip()
+            if value:
+                return Path(value)
+    raise RuntimeError(f"ios-deps.sh output missing {IOS_PREFIX_TAG}<path> line")
 
 RUST_TARGETS = {
     ("iphoneos", "arm64"): "aarch64-apple-ios",
@@ -74,7 +97,7 @@ def build_platform_and_minos(binary):
     if not plat_match or not minos_match:
         raise RuntimeError(f"Could not parse vtool -show-build output for {binary}:\n{text}")
     plat = plat_match.group(1).upper()
-    minos = tuple(int(n) for n in minos_match.group(1).split("."))
+    minos = parse_version_tuple(minos_match.group(1))
     return plat, minos
 
 
@@ -88,7 +111,14 @@ def app_icon_contents():
     }
 
 
-def build_info_plist(version, deploy, *, simulator, extra_icon_plist=None):
+def build_info_plist(
+    version,
+    deploy,
+    *,
+    simulator,
+    extra_icon_plist=None,
+    has_asset_catalog=True,
+):
     """Constructs the iOS/iPadOS Info.plist dictionary."""
     short_version = version
     bundle_version = version.split("-")[0]
@@ -148,10 +178,13 @@ def build_info_plist(version, deploy, *, simulator, extra_icon_plist=None):
                 "CFBundleURLSchemes": ["rubylight"],
             }
         ],
-        "CFBundleIconName": "AppIcon",
     }
+    if has_asset_catalog:
+        info["CFBundleIconName"] = "AppIcon"
     if extra_icon_plist:
         info.update(extra_icon_plist)
+    if not has_asset_catalog:
+        info.pop("CFBundleIconName", None)
     return info
 
 
@@ -193,8 +226,10 @@ def compile_assets_and_storyboard(app, work, deploy, sdk):
     ]
     res = subprocess.run(actool_cmd, capture_output=True, text=True)
     extra_plist = {}
-    if res.returncode == 0 and partial_plist.is_file():
+    has_asset_catalog = False
+    if res.returncode == 0 and partial_plist.is_file() and (app / "Assets.car").is_file():
         extra_plist = plistlib.loads(partial_plist.read_bytes())
+        has_asset_catalog = True
     else:
         # Fallback if actool is unavailable (e.g. Command Line Tools without full Xcode): copy raw icons.
         sys.stderr.write(f"warning: actool failed ({res.returncode}): {res.stderr.strip()}\n")
@@ -230,7 +265,7 @@ def compile_assets_and_storyboard(app, work, deploy, sdk):
         str(storyboard),
     ]
     subprocess.run(ibtool_cmd, check=True)
-    return extra_plist
+    return extra_plist, has_asset_catalog
 
 
 def copy_licenses(notices, prefix):
@@ -305,11 +340,11 @@ def main():
         )
     if result.returncode:
         raise SystemExit(f"{log}\n" + "\n".join(log.read_text(encoding="utf-8").splitlines()[-30:]))
-    lines = [line for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
-    for line in lines:
+    log_text = log.read_text(encoding="utf-8")
+    for line in log_text.splitlines():
         if line.startswith("ios-deps: "):
             print(line)
-    prefix = Path(lines[-1])
+    prefix = parse_ios_prefix(log_text)
     if not prefix.is_dir():
         raise RuntimeError(f"ios-deps.sh did not print a valid prefix directory: {prefix}")
 
@@ -378,14 +413,14 @@ def main():
         expected_plat = "IOSSIMULATOR" if args.simulator else "IOS"
         if plat != expected_plat:
             raise RuntimeError(f"{binary.name} has Mach-O platform {plat}, expected {expected_plat}")
-        requested_minos = tuple(int(n) for n in deploy.split(".")) + (0,)
+        requested_minos = parse_version_tuple(deploy)
         if minos > requested_minos:
             raise RuntimeError(f"{binary.name} requires iOS {minos}, newer than requested {deploy}")
         for dep in dependencies(binary):
             if not dep.startswith(("/usr/lib/", "/System/Library/")):
                 raise RuntimeError(f"{binary.name} dynamically links non-system library: {dep}")
 
-        extra_icon_plist = compile_assets_and_storyboard(app, work, deploy, sdk)
+        extra_icon_plist, has_asset_catalog = compile_assets_and_storyboard(app, work, deploy, sdk)
         copy_licenses(app / "Licenses", prefix)
 
         info = build_info_plist(
@@ -393,6 +428,7 @@ def main():
             deploy,
             simulator=args.simulator,
             extra_icon_plist=extra_icon_plist,
+            has_asset_catalog=has_asset_catalog,
         )
         with (app / "Info.plist").open("wb") as plist_file:
             plistlib.dump(info, plist_file, fmt=plistlib.FMT_BINARY)

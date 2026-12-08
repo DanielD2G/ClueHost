@@ -751,3 +751,23 @@ fn warnings_updates_propagate_to_open_pads_when_version_advances() {
     pads.stop_within(Duration::from_secs(5)).unwrap();
     assert_eq!(seen, vec![Arc::as_ptr(&initial) as usize, expected]);
 }
+
+#[test]
+fn send_batch_drains_caller_vec_in_place_preserving_capacity() {
+    let (pads, gate, log) = fake();
+    gate.open();
+    let mut batch = Vec::with_capacity(8);
+    let initial_cap = batch.capacity();
+    let initial_ptr = batch.as_ptr();
+    let expected = [state(0, 1, 1, 10), state(0, 1, 2, 20)];
+    batch.extend(expected.clone());
+    pads.send_batch(&mut batch);
+    assert!(batch.is_empty());
+    assert_eq!(batch.capacity(), initial_cap);
+    assert_eq!(batch.as_ptr(), initial_ptr);
+
+    gate.wait_until(|| log.lock().unwrap().len() >= expected.len());
+    let applied = log.lock().unwrap().clone();
+    pads.stop_within(Duration::from_secs(5)).unwrap();
+    assert_eq!(applied, logged(&expected));
+}

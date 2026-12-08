@@ -292,6 +292,19 @@ impl Host<'_> {
                     *self.open_soft_keyboard = true;
                 }
                 "pc_keyboard" => {
+                    s.release_virtual_pad(pads);
+                    s.mobile.osc_was_active = false;
+                    if self.pc_keyboard.visible {
+                        let mut released = Vec::new();
+                        self.pc_keyboard.release_modifiers(&mut released);
+                        if !released.is_empty() {
+                            let keys: Vec<(u16, bool, u8, u8)> = released
+                                .iter()
+                                .map(|ev| (ev.vk, ev.down, ev.modifiers, ev.flags))
+                                .collect();
+                            s.send_pc_keys(&keys);
+                        }
+                    }
                     s.toggle_menu(window, pads);
                     self.pc_keyboard.visible = !self.pc_keyboard.visible;
                     s.needs_redraw = true;
@@ -311,9 +324,15 @@ impl Host<'_> {
                 }
                 "onscreen_controls" => {
                     s.settings.show_onscreen_controls = !s.settings.show_onscreen_controls;
+                    if !s.settings.show_onscreen_controls {
+                        s.release_virtual_pad(pads);
+                        s.mobile.osc_was_active = false;
+                    }
                     s.needs_redraw = true;
                 }
                 "controls_layout" => {
+                    s.release_virtual_pad(pads);
+                    s.mobile.osc_was_active = false;
                     s.toggle_menu(window, pads);
                     self.osc_editor.active = true;
                     s.needs_redraw = true;

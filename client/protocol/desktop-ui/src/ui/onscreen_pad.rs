@@ -134,7 +134,7 @@ fn paint_control(
             let knob_center = stick_visual.filter(|v| v.active).map_or(ring_center, |v| {
                 pos2(
                     ring_center.x + v.deflect_x * max_travel,
-                    ring_center.y + v.deflect_y * max_travel,
+                    ring_center.y - v.deflect_y * max_travel,
                 )
             });
             let knob_fill = if stick_visual.is_some_and(|v| v.active) {

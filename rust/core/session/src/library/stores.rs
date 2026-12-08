@@ -88,23 +88,41 @@ pub fn epic(bytes: &[u8]) -> Result<Option<Game>> {
 /// The file is an append-only JSON Lines journal: a header object followed by installation
 /// records keyed by `installationId` where the last record for an ID wins. Since `eglv2`
 /// records may omit a display title, `resolve_name` provides a fallback name for the game folder.
-pub fn epic_v2(bytes: &[u8], mut resolve_name: impl FnMut(&Path) -> String) -> Result<Vec<Game>> {
+///
+/// Per-line JSON and per-record validation errors are collected into the returned `Vec<String>`
+/// instead of aborting the whole file, so valid games remain discovered while any parse errors
+/// still mark the Epic source incomplete and protect synced entries from deletion.
+pub fn epic_v2(
+    bytes: &[u8],
+    mut resolve_name: impl FnMut(&Path) -> String,
+) -> Result<(Vec<Game>, Vec<String>)> {
     let text = std::str::from_utf8(bytes)
         .context("The Epic Games installations file is not valid UTF-8.")?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut records: Vec<Value> = Vec::new();
+    let mut records: Vec<(usize, Value)> = Vec::new();
     let mut by_install_id: HashMap<String, usize> = HashMap::new();
-    for line in text.lines() {
-        let line = line.trim();
+    let mut errors: Vec<String> = Vec::new();
+    for (index, raw_line) in text.lines().enumerate() {
+        let line_no = index + 1;
+        let line = raw_line.trim();
         if line.is_empty() {
             continue;
         }
-        let record: Value =
-            serde_json::from_str(line).context("Invalid Epic Games installation record.")?;
-        ensure!(
-            record.is_object(),
-            "Invalid Epic Games installation record."
-        );
+        let record: Value = match serde_json::from_str(line) {
+            Ok(record) => record,
+            Err(error) => {
+                errors.push(format!(
+                    "line {line_no}: Invalid Epic Games installation record: {error}"
+                ));
+                continue;
+            }
+        };
+        if !record.is_object() {
+            errors.push(format!(
+                "line {line_no}: Invalid Epic Games installation record."
+            ));
+            continue;
+        }
         let install_key = {
             let field = |key: &str| record[key].as_str().map_or("", str::trim);
             let install_id = field("installationId");
@@ -118,18 +136,18 @@ pub fn epic_v2(bytes: &[u8], mut resolve_name: impl FnMut(&Path) -> String) -> R
         };
         match install_key {
             Some(key) => match by_install_id.entry(key) {
-                Entry::Occupied(entry) => records[*entry.get()] = record,
+                Entry::Occupied(entry) => records[*entry.get()] = (line_no, record),
                 Entry::Vacant(entry) => {
                     entry.insert(records.len());
-                    records.push(record);
+                    records.push((line_no, record));
                 }
             },
-            None => records.push(record),
+            None => records.push((line_no, record)),
         }
     }
 
     let mut games = Vec::new();
-    for record in &records {
+    for (line_no, record) in &records {
         if record["complete"] != Value::Bool(true)
             || record["removed"] == Value::Bool(true)
             || record["uninstalled"] == Value::Bool(true)
@@ -146,48 +164,54 @@ pub fn epic_v2(bytes: &[u8], mut resolve_name: impl FnMut(&Path) -> String) -> R
         if launch_exe.is_empty() {
             continue;
         }
-        let namespace = identifier(text("namespace"))?;
-        let item = identifier(text("itemId"))?;
-        let artifact = identifier(text("artifactId"))?;
-        let install_dir = text("dir");
-        ensure!(
-            !install_dir.is_empty(),
-            "The Epic game has no installation folder."
-        );
-        let folder = Path::new(install_dir);
-        relative_file(folder, launch_exe)?;
-        let explicit_name = ["displayName", "DisplayName", "title", "Title"]
-            .into_iter()
-            .find_map(|key| {
-                let value = text(key);
-                (!value.is_empty()).then_some(value)
-            });
-        let name = if let Some(explicit) = explicit_name {
-            explicit.to_owned()
-        } else {
-            let resolved = resolve_name(folder);
-            let trimmed = resolved.trim();
-            if trimmed.is_empty() {
-                artifact.to_owned()
+        let parsed = (|| -> Result<Game> {
+            let namespace = identifier(text("namespace"))?;
+            let item = identifier(text("itemId"))?;
+            let artifact = identifier(text("artifactId"))?;
+            let install_dir = text("dir");
+            ensure!(
+                !install_dir.is_empty(),
+                "The Epic game has no installation folder."
+            );
+            let folder = Path::new(install_dir);
+            relative_file(folder, launch_exe)?;
+            let explicit_name = ["displayName", "DisplayName", "title", "Title"]
+                .into_iter()
+                .find_map(|key| {
+                    let value = text(key);
+                    (!value.is_empty()).then_some(value)
+                });
+            let name = if let Some(explicit) = explicit_name {
+                explicit.to_owned()
             } else {
-                trimmed.to_owned()
-            }
-        };
-        let id = format!("{namespace}:{item}:{artifact}");
-        games.push(Game::new(
-            Source::Epic,
-            id.clone(),
-            name,
-            folder,
-            Some(Launch::Uri {
-                uri: format!(
-                    "com.epicgames.launcher://apps/{}?action=launch&silent=true",
-                    uri_part(&id)
-                ),
-            }),
-        ));
+                let resolved = resolve_name(folder);
+                let trimmed = resolved.trim();
+                if trimmed.is_empty() {
+                    artifact.to_owned()
+                } else {
+                    trimmed.to_owned()
+                }
+            };
+            let id = format!("{namespace}:{item}:{artifact}");
+            Ok(Game::new(
+                Source::Epic,
+                id.clone(),
+                name,
+                folder,
+                Some(Launch::Uri {
+                    uri: format!(
+                        "com.epicgames.launcher://apps/{}?action=launch&silent=true",
+                        uri_part(&id)
+                    ),
+                }),
+            ))
+        })();
+        match parsed {
+            Ok(game) => games.push(game),
+            Err(error) => errors.push(format!("line {line_no}: {error:#}")),
+        }
     }
-    Ok(games)
+    Ok((games, errors))
 }
 
 #[derive(Deserialize)]
@@ -466,5 +490,30 @@ mod gog_path_tests {
         );
         // Root drive paths keep their separator.
         assert_eq!(gog_path_arg(Path::new(r"C:\")), r"C:\");
+    }
+
+    #[test]
+    fn epic_v2_collects_per_line_and_per_record_errors_without_dropping_valid_games() {
+        let jsonl = [
+            r#"{"version": 1, "writtenAt": "2026-11-14T16:25:27Z", "entries": 0}"#,
+            "{broken json",
+            "123",
+            r#"{"installationId":"BAD-EXE","complete":true,"dir":"D:\\Games\\BadExe","platform":"Windows","namespace":"ns-b","itemId":"it-b","artifactId":"BadExe","launchExecutable":"..\\evil.exe"}"#,
+            r#"{"installationId":"BAD-ID","complete":true,"dir":"D:\\Games\\BadId","platform":"Windows","namespace":"ns-c","itemId":"it-c","artifactId":"bad&id","launchExecutable":"Game.exe"}"#,
+            r#"{"installationId":"NO-DIR","complete":true,"dir":"","platform":"Windows","namespace":"ns-d","itemId":"it-d","artifactId":"NoDir","launchExecutable":"Game.exe"}"#,
+            r#"{"installationId":"GOOD","complete":true,"dir":"D:\\Games\\GoodGame","platform":"Windows","namespace":"ns-ok","itemId":"it-ok","artifactId":"GoodArt","displayName":"Good Game","launchExecutable":"Bin/Good.exe"}"#,
+        ]
+        .join("\n");
+
+        let (games, errors) = epic_v2(jsonl.as_bytes(), |_| "Fallback".into()).unwrap();
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].id, "ns-ok:it-ok:GoodArt");
+        assert_eq!(games[0].name, "Good Game");
+        assert_eq!(errors.len(), 5, "{errors:?}");
+        assert!(errors[0].contains("line 2"), "{errors:?}");
+        assert!(errors[1].contains("line 3"), "{errors:?}");
+        assert!(errors[2].contains("line 4"), "{errors:?}");
+        assert!(errors[3].contains("line 5"), "{errors:?}");
+        assert!(errors[4].contains("line 6"), "{errors:?}");
     }
 }

@@ -131,7 +131,11 @@ impl Streaming {
                 self.settings.video_scaling,
                 self.settings.align_video_top,
             );
-            let safe_insets = super::mobile_runtime::SafeInsets::of_window(window);
+            let safe_insets = if cfg!(target_os = "ios") {
+                self.mobile.safe_insets_for(window)
+            } else {
+                super::mobile_runtime::SafeInsets::default()
+            };
             let dst = super::mobile_runtime::adjust_video_rect(
                 base_dst,
                 (w, h),
@@ -144,6 +148,7 @@ impl Streaming {
                 self.mobile.pan_x,
                 self.mobile.pan_y,
             );
+            self.mobile.last_video_rect = Some((dst, (w, h)));
             let output = (dst.w as i32, dst.h as i32);
             let input = self.texture.size();
             // An OS cursor is made at the size the picture draws it, and made again when a

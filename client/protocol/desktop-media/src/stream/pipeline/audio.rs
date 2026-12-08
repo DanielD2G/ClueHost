@@ -275,7 +275,10 @@ impl Audio {
         // SAFETY: `self.stream` is checked non-null before querying its bound device.
         let detached = !self.stream.is_null()
             && unsafe { SDL_GetAudioStreamDevice(self.stream).0 == 0 };
-        if !self.stream.is_null() && !named && !detached {
+        // On iOS, CoreAudio route changes and AVAudioSession interruption/background recovery
+        // leave the default-playback SDL audio stream stopped or stale without detaching it,
+        // so reopen/resume the stream whenever `audio_devices_changed` bumps.
+        if !cfg!(target_os = "ios") && !self.stream.is_null() && !named && !detached {
             // SDL3 migrates `SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK` transparently on OS default
             // output or format changes (e.g. macOS speakers <-> Bluetooth), which can change
             // the device period without detaching the stream.
@@ -292,7 +295,7 @@ impl Audio {
         } else {
             SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK
         };
-        if !self.stream.is_null() && !detached && wanted == self.opened_device_id {
+        if !cfg!(target_os = "ios") && !self.stream.is_null() && !detached && wanted == self.opened_device_id {
             if let Some(playout) = self.playout.as_ref() {
                 let _locked = StreamLock::new(self.stream);
                 // SAFETY: `self.stream` was checked non-null above.
@@ -571,7 +574,7 @@ impl AudioRenderer for Audio {
         let queued = sink.queued();
         let fed = playout.packet(packet, (queued / bytes_per_sample) as usize);
         let counters = &self.shared.counters;
-        let bytes_per_us = 48.0 * f64::from(bytes_per_sample) / 1000.0;
+        let bytes_per_us = f64::from(self.sample_rate.max(1)) * f64::from(bytes_per_sample) / 1_000_000.0;
         counters.audio_queued_us.store((f64::from(queued) / bytes_per_us) as u64, Ordering::Relaxed);
         counters.audio_concealed.fetch_add(playout.take_concealed(), Ordering::Relaxed);
         if playout.take_bursts_started() {

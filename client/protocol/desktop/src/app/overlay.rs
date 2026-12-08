@@ -144,6 +144,10 @@ pub(crate) struct StreamOverlay {
     pub(crate) control_center_scale: u32,
     /// Optional draggable translucent ruby orb that opens the Control Center on click.
     pub(crate) floating_orb: ui::stream_hud::FloatingOrbState,
+    /// Touch finger currently owning a floating orb press/drag so secondary fingers do not steal it.
+    pub(crate) floating_orb_finger: Option<SDL_FingerID>,
+    /// Per-frame cached iOS display metrics populated in `App::stream_frame`.
+    pub(crate) cached_ios_info: Option<ios_bridge::DisplayInfo>,
     /// Interactive in-stream On-Screen Controls Layout Editor state.
     pub(crate) osc_editor: ui::onscreen_pad::EditorState,
     /// Translucent On-Screen PC Keyboard overlay state.
@@ -228,9 +232,10 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
     // A stream started from the command line never drew the launcher, which loads these too.
     ensure_overlay_fonts(&gui.ctx, strings::current(), &s.facts.app_name, &s.facts.host_name);
     gui.follow_overlay_zoom(window, s.menu_visible, overlay.ui_zoom, overlay.control_center_scale);
+    s.mobile.ui_zoom_factor = gui.ctx.zoom_factor().max(0.1);
     ui::safe_area::set_mobile_context(
         &gui.ctx,
-        startup::mobile_context(window, gui.ctx.zoom_factor()),
+        startup::mobile_context_with_info(window, gui.ctx.zoom_factor(), overlay.cached_ios_info),
     );
     let mut shortcuts_changed = false;
     // While the game is paused on the PC, its line shows where a toast does.
@@ -241,13 +246,34 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
     if !s.menu_visible {
         s.settle_bitrate_slider(nightjar_desktop_ui::stream_overlay_widgets::take_pending_bitrate_slider(&gui.ctx));
     }
+    if s.menu_visible || !s.is_focused() {
+        let mut released = Vec::new();
+        overlay.pc_keyboard.release_modifiers(&mut released);
+        if !released.is_empty() {
+            let keys: Vec<(u16, bool, u8, u8)> = released
+                .iter()
+                .map(|ev| (ev.vk, ev.down, ev.modifiers, ev.flags))
+                .collect();
+            s.send_pc_keys(&keys);
+        }
+    }
     let curtain = s.curtain_view();
-    let osc_visible = s.settings.show_onscreen_controls
+    let osc_visible = cfg!(target_os = "ios")
+        && nightjar_policy::onscreen_pad::should_show_onscreen_pad(
+            s.settings.show_onscreen_controls,
+            s.settings.osc_auto_hide,
+            s.settings.osc_only_l3_r3,
+            pads.connected_count() > 0,
+        )
+        && s.sends_controllers()
         && !s.menu_visible
         && curtain.is_none()
         && !mic_only
-        && !overlay.osc_editor.active
-        && !(s.settings.osc_auto_hide && !pads.pads.is_empty());
+        && !overlay.osc_editor.active;
+    if s.mobile.osc_was_active && !osc_visible {
+        s.release_virtual_pad(pads);
+    }
+    s.mobile.osc_was_active = osc_visible;
     let floating_orb_shown = !overlay.osc_editor.active
         && ui::stream_hud::floating_button_visible_for(
             cfg!(target_os = "ios"),
@@ -261,6 +287,7 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
     if !floating_orb_shown {
         overlay.floating_orb.dragging = false;
         overlay.floating_orb.last_rect = None;
+        overlay.floating_orb_finger = None;
     }
     if !s.overlay_visible && toast.is_none() && !input_only && !s.menu_visible
         && curtain.is_none()
@@ -501,11 +528,11 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
         if overlay.pc_keyboard.visible {
             let events = ui::pc_keyboard::draw(&ctx, &mut overlay.pc_keyboard);
             if !events.is_empty() {
-                s.session.input(|q| {
-                    for ev in &events {
-                        let _ = q.send_keyboard(0x8000 | ev.vk, ev.down, ev.modifiers, ev.flags);
-                    }
-                });
+                let keys: Vec<(u16, bool, u8, u8)> = events
+                    .iter()
+                    .map(|ev| (ev.vk, ev.down, ev.modifiers, ev.flags))
+                    .collect();
+                s.send_pc_keys(&keys);
             }
         }
         if floating_orb_shown

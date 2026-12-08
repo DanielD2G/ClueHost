@@ -1457,20 +1457,25 @@ jobs:
             fi
             exit 0
           fi
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 -w0)"
+          auth=$(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          tap_remote="https://github.com/RamazanKara/homebrew-tap.git"
+          export GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.${tap_remote}.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           tap="$RUNNER_TEMP/homebrew-tap"
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3; do
             rm -rf "$tap"
-            git -c "http.https://github.com/.extraheader=$auth_header" clone --depth=1 https://github.com/RamazanKara/homebrew-tap.git "$tap"
+            git clone --depth=1 "$tap_remote" "$tap"
             mkdir -p "$tap/Casks"
             cp homebrew/Casks/nightjar.rb "$tap/Casks/nightjar.rb"
             if [ -n "$(git -C "$tap" status --porcelain -- Casks/nightjar.rb)" ]; then
               git -C "$tap" add Casks/nightjar.rb
               git -C "$tap" commit -m "chore(nightjar): update Cask to v${VERSION}" \
                 -m "Signed-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
-              if git -C "$tap" -c "http.https://github.com/.extraheader=$auth_header" push origin HEAD; then
+              if git -C "$tap" push origin HEAD; then
                 exit 0
               fi
               if [ "$attempt" = 3 ]; then

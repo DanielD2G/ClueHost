@@ -23,10 +23,17 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 /**
@@ -51,15 +58,24 @@ public final class UsbRumbleCompanion {
     private final ControllerHandler controllerHandler;
     private final Predicate<UsbDevice> isForwarded;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Runnable slotTopologyListener = () -> mainHandler.post(this::refresh);
+    private final Runnable slotTopologyListener = this::refresh;
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "UsbRumbleCompanion");
+        t.setDaemon(true);
+        return t;
+    });
+    private final AtomicBoolean refreshQueued = new AtomicBoolean(false);
+    private final Object stateLock = new Object();
 
     private final Map<String, CompanionBinding> activeCompanions = new HashMap<>();
     private final Map<String, GameSirHidRumbleSink> stoppingCompanions = new ConcurrentHashMap<>();
-    private final Set<String> forwardedDeviceKeys = Collections.synchronizedSet(new HashSet<>());
+    private final Map<String, CountDownLatch> inFlightOpens = new ConcurrentHashMap<>();
+    private final Set<String> forwardedDeviceKeys = new HashSet<>();
     private final Set<String> permissionRequestedKeys = new HashSet<>();
     private final Set<String> failedDeviceKeys = new HashSet<>();
 
-    private volatile boolean started;
+    private long generation;
+    private boolean started;
     private volatile boolean stopped;
 
     private static final class CompanionBinding {
@@ -87,8 +103,8 @@ public final class UsbRumbleCompanion {
                     UsbDevice dev = extractUsbDevice(intent);
                     if (dev != null && dev.getDeviceName() != null) {
                         String key = dev.getDeviceName();
-                        forwardedDeviceKeys.remove(key);
-                        synchronized (UsbRumbleCompanion.this) {
+                        synchronized (stateLock) {
+                            forwardedDeviceKeys.remove(key);
                             permissionRequestedKeys.remove(key);
                             failedDeviceKeys.remove(key);
                         }
@@ -116,11 +132,13 @@ public final class UsbRumbleCompanion {
         this.isForwarded = isForwarded != null ? isForwarded : dev -> false;
     }
 
-    public synchronized void start() {
-        if (started || stopped) {
-            return;
+    public void start() {
+        synchronized (stateLock) {
+            if (started || stopped) {
+                return;
+            }
+            started = true;
         }
-        started = true;
         activeInstances.add(this);
         IntentFilter filter = new IntentFilter();
         filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
@@ -132,6 +150,14 @@ public final class UsbRumbleCompanion {
         }
         if (controllerHandler != null) {
             controllerHandler.addSlotTopologyListener(slotTopologyListener);
+        }
+        if (stopped) {
+            activeInstances.remove(this);
+            if (controllerHandler != null) {
+                controllerHandler.removeSlotTopologyListener(slotTopologyListener);
+            }
+            unregisterListeners();
+            return;
         }
         refresh();
     }
@@ -145,40 +171,64 @@ public final class UsbRumbleCompanion {
         }
     }
 
-    public synchronized void stop() {
-        if (stopped) {
-            return;
+    private void unregisterListeners() {
+        try {
+            appContext.unregisterReceiver(usbReceiver);
+        } catch (RuntimeException ignored) {
         }
-        stopped = true;
+        if (inputManager != null) {
+            try {
+                inputManager.unregisterInputDeviceListener(inputDeviceListener);
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    public void stop() {
+        boolean wasStarted;
+        List<CompanionBinding> toStop;
+        synchronized (stateLock) {
+            if (stopped) {
+                return;
+            }
+            stopped = true;
+            generation++;
+            wasStarted = started;
+            started = false;
+            toStop = new ArrayList<>(activeCompanions.values());
+            activeCompanions.clear();
+            forwardedDeviceKeys.clear();
+            permissionRequestedKeys.clear();
+            failedDeviceKeys.clear();
+        }
         activeInstances.remove(this);
-        forwardedDeviceKeys.clear();
         if (controllerHandler != null) {
             controllerHandler.removeSlotTopologyListener(slotTopologyListener);
         }
-        if (started) {
-            started = false;
-            try {
-                appContext.unregisterReceiver(usbReceiver);
-            } catch (RuntimeException ignored) {
-            }
-            if (inputManager != null) {
-                try {
-                    inputManager.unregisterInputDeviceListener(inputDeviceListener);
-                } catch (RuntimeException ignored) {
-                }
-            }
+        if (wasStarted) {
+            unregisterListeners();
         }
-        for (CompanionBinding binding : new ArrayList<>(activeCompanions.values())) {
+        for (CompanionBinding binding : toStop) {
             binding.sink.setOnFailure(null);
             if (controllerHandler != null) {
                 controllerHandler.unregisterCompanionRumbleSink(binding.playerSlot, binding.sink);
             }
-            binding.sink.stop();
+            binding.sink.stopAsync();
         }
-        activeCompanions.clear();
-        stoppingCompanions.clear();
-        permissionRequestedKeys.clear();
-        failedDeviceKeys.clear();
+        try {
+            ioExecutor.execute(() -> {
+                for (CompanionBinding binding : toStop) {
+                    binding.sink.awaitShutdown(300L);
+                }
+                for (GameSirHidRumbleSink stopping : stoppingCompanions.values()) {
+                    stopping.awaitShutdown(300L);
+                }
+                stoppingCompanions.clear();
+            });
+        } catch (RejectedExecutionException ignored) {
+            stoppingCompanions.clear();
+        }
+        ioExecutor.shutdown();
     }
 
     /**
@@ -218,8 +268,12 @@ public final class UsbRumbleCompanion {
         }
         String key = device.getDeviceName();
         for (UsbRumbleCompanion companion : activeInstances) {
-            if (companion.forwardedDeviceKeys.remove(key)) {
-                companion.mainHandler.post(companion::refresh);
+            boolean removed;
+            synchronized (companion.stateLock) {
+                removed = companion.forwardedDeviceKeys.remove(key);
+            }
+            if (removed) {
+                companion.refresh();
             }
         }
     }
@@ -228,29 +282,38 @@ public final class UsbRumbleCompanion {
     public static void clearForwardingHolds() {
         for (UsbRumbleCompanion companion : activeInstances) {
             boolean cleared;
-            synchronized (companion.forwardedDeviceKeys) {
+            synchronized (companion.stateLock) {
                 cleared = !companion.forwardedDeviceKeys.isEmpty();
                 companion.forwardedDeviceKeys.clear();
             }
             if (cleared) {
-                companion.mainHandler.post(companion::refresh);
+                companion.refresh();
             }
         }
     }
 
-    synchronized void releaseDeviceForForwarding(UsbDevice device) {
+    void releaseDeviceForForwarding(UsbDevice device) {
         if (stopped || device == null || device.getDeviceName() == null) {
             return;
         }
         String key = device.getDeviceName();
-        forwardedDeviceKeys.add(key);
-        CompanionBinding binding = activeCompanions.remove(key);
+        CompanionBinding binding;
+        synchronized (stateLock) {
+            if (stopped) {
+                return;
+            }
+            generation++;
+            forwardedDeviceKeys.add(key);
+            binding = activeCompanions.remove(key);
+            if (binding != null) {
+                stoppingCompanions.put(key, binding.sink);
+            }
+        }
         if (binding != null) {
             binding.sink.setOnFailure(null);
             if (controllerHandler != null) {
                 controllerHandler.unregisterCompanionRumbleSink(binding.playerSlot, binding.sink);
             }
-            stoppingCompanions.put(key, binding.sink);
             binding.sink.stopAsync();
         }
     }
@@ -260,11 +323,25 @@ public final class UsbRumbleCompanion {
             return true;
         }
         String key = device.getDeviceName();
+        long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
+        CountDownLatch openLatch = inFlightOpens.get(key);
+        if (openLatch != null) {
+            long remainingMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, deadlineNs - System.nanoTime()));
+            try {
+                if (!openLatch.await(remainingMs, TimeUnit.MILLISECONDS)) {
+                    return false;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
         GameSirHidRumbleSink stopping = stoppingCompanions.get(key);
         if (stopping == null) {
             return true;
         }
-        boolean finished = stopping.awaitShutdown(timeoutMs);
+        long remainingMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, deadlineNs - System.nanoTime()));
+        boolean finished = stopping.awaitShutdown(remainingMs);
         if (finished) {
             stoppingCompanions.remove(key, stopping);
         }
@@ -272,7 +349,24 @@ public final class UsbRumbleCompanion {
     }
 
     /** Re-scans attached USB devices and binds or tears down output-only rumble companions. */
-    public synchronized void refresh() {
+    public void refresh() {
+        if (stopped || usbManager == null || controllerHandler == null || !controllerHandler.isRumbleAllowed()) {
+            return;
+        }
+        if (!refreshQueued.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            ioExecutor.execute(() -> {
+                refreshQueued.set(false);
+                runRefresh();
+            });
+        } catch (RejectedExecutionException ignored) {
+            refreshQueued.set(false);
+        }
+    }
+
+    private void runRefresh() {
         if (stopped || usbManager == null || controllerHandler == null || !controllerHandler.isRumbleAllowed()) {
             return;
         }
@@ -288,6 +382,9 @@ public final class UsbRumbleCompanion {
 
         Set<String> seenKeys = new HashSet<>();
         for (UsbDevice dev : deviceMap.values()) {
+            if (stopped) {
+                return;
+            }
             if (!GameSirHidRumbleSink.matches(dev)) {
                 continue;
             }
@@ -297,48 +394,112 @@ public final class UsbRumbleCompanion {
             }
             seenKeys.add(key);
 
-            boolean forwarded = forwardedDeviceKeys.contains(key) || isForwarded.test(dev);
+            boolean forwardedByKey;
+            boolean failed;
+            CompanionBinding existing;
+            synchronized (stateLock) {
+                if (stopped) {
+                    return;
+                }
+                forwardedByKey = forwardedDeviceKeys.contains(key);
+                failed = failedDeviceKeys.contains(key);
+                existing = activeCompanions.get(key);
+            }
+
+            boolean forwarded = forwardedByKey || isForwarded.test(dev);
             short slot = controllerHandler.findUniqueInputSlotForUsb(
                     GameSirHidRumbleSink.VENDOR_ID, GameSirHidRumbleSink.PRODUCT_ID);
-            if (forwarded || slot < 0 || failedDeviceKeys.contains(key)) {
-                teardownCompanionLocked(key);
+            if (forwarded || slot < 0 || failed) {
+                teardownCompanion(key);
                 continue;
             }
 
-            CompanionBinding existing = activeCompanions.get(key);
             if (existing != null && existing.sink.isOperational() && existing.playerSlot == slot) {
                 continue;
             }
 
             if (!usbManager.hasPermission(dev)) {
-                teardownCompanionLocked(key);
-                if (permissionRequestedKeys.add(key)) {
-                    requestPermissionLocked(dev);
+                teardownCompanion(key);
+                boolean requestNow;
+                synchronized (stateLock) {
+                    requestNow = !stopped && permissionRequestedKeys.add(key);
+                }
+                if (requestNow) {
+                    requestPermission(dev);
                 }
                 continue;
             }
 
-            teardownCompanionLocked(key);
-            GameSirHidRumbleSink sink = GameSirHidRumbleSink.open(usbManager, dev);
-            if (sink == null) {
-                failedDeviceKeys.add(key);
-                continue;
+            teardownCompanion(key);
+
+            long openGen;
+            CountDownLatch openLatch;
+            synchronized (stateLock) {
+                if (stopped || forwardedDeviceKeys.contains(key) || failedDeviceKeys.contains(key)) {
+                    continue;
+                }
+                openGen = generation;
+                openLatch = new CountDownLatch(1);
+                inFlightOpens.put(key, openLatch);
             }
-            sink.setOnFailure(() -> mainHandler.post(() -> handleCompanionFailure(key, slot, sink)));
-            activeCompanions.put(key, new CompanionBinding(slot, sink));
-            controllerHandler.registerCompanionRumbleSink(slot, sink);
+
+            try {
+                GameSirHidRumbleSink sink = GameSirHidRumbleSink.open(usbManager, dev);
+                if (sink == null) {
+                    synchronized (stateLock) {
+                        if (!stopped && generation == openGen && !forwardedDeviceKeys.contains(key)) {
+                            failedDeviceKeys.add(key);
+                        }
+                    }
+                    continue;
+                }
+                sink.setOnFailure(() -> scheduleFailureHandling(key, slot, sink));
+                boolean forwardedNow = isForwarded.test(dev);
+                CompanionBinding binding = null;
+                synchronized (stateLock) {
+                    if (!stopped && generation == openGen && !forwardedNow && !forwardedDeviceKeys.contains(key)) {
+                        binding = new CompanionBinding(slot, sink);
+                        activeCompanions.put(key, binding);
+                    }
+                }
+                if (binding == null) {
+                    sink.setOnFailure(null);
+                    sink.stop();
+                    continue;
+                }
+                controllerHandler.registerCompanionRumbleSink(slot, sink);
+                boolean stillActive;
+                synchronized (stateLock) {
+                    stillActive = !stopped && activeCompanions.get(key) == binding;
+                }
+                if (!stillActive) {
+                    controllerHandler.unregisterCompanionRumbleSink(slot, sink);
+                }
+            } finally {
+                inFlightOpens.remove(key, openLatch);
+                openLatch.countDown();
+            }
         }
 
-        for (String existingKey : new ArrayList<>(activeCompanions.keySet())) {
-            if (!seenKeys.contains(existingKey)) {
-                teardownCompanionLocked(existingKey);
+        List<String> staleKeys = new ArrayList<>();
+        synchronized (stateLock) {
+            if (stopped) {
+                return;
             }
+            for (String existingKey : activeCompanions.keySet()) {
+                if (!seenKeys.contains(existingKey)) {
+                    staleKeys.add(existingKey);
+                }
+            }
+            failedDeviceKeys.retainAll(seenKeys);
+            permissionRequestedKeys.retainAll(seenKeys);
         }
-        failedDeviceKeys.retainAll(seenKeys);
-        permissionRequestedKeys.retainAll(seenKeys);
+        for (String staleKey : staleKeys) {
+            teardownCompanion(staleKey);
+        }
     }
 
-    private void requestPermissionLocked(UsbDevice dev) {
+    private void requestPermission(UsbDevice dev) {
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             flags |= PendingIntent.FLAG_MUTABLE;
@@ -353,18 +514,32 @@ public final class UsbRumbleCompanion {
         }
     }
 
-    private synchronized void handleCompanionFailure(
-            String key, short slot, GameSirHidRumbleSink failedSink) {
+    private void scheduleFailureHandling(String key, short slot, GameSirHidRumbleSink failedSink) {
         if (stopped) {
             return;
         }
-        CompanionBinding cur = activeCompanions.get(key);
-        if (cur != null && cur.sink == failedSink) {
-            activeCompanions.remove(key);
-            failedDeviceKeys.add(key);
-            if (controllerHandler != null) {
-                controllerHandler.unregisterCompanionRumbleSink(slot, failedSink);
+        try {
+            ioExecutor.execute(() -> handleCompanionFailure(key, slot, failedSink));
+        } catch (RejectedExecutionException ignored) {
+        }
+    }
+
+    private void handleCompanionFailure(
+            String key, short slot, GameSirHidRumbleSink failedSink) {
+        boolean removed = false;
+        synchronized (stateLock) {
+            if (stopped) {
+                return;
             }
+            CompanionBinding cur = activeCompanions.get(key);
+            if (cur != null && cur.sink == failedSink) {
+                activeCompanions.remove(key);
+                failedDeviceKeys.add(key);
+                removed = true;
+            }
+        }
+        if (removed && controllerHandler != null) {
+            controllerHandler.unregisterCompanionRumbleSink(slot, failedSink);
         }
     }
 
@@ -376,18 +551,27 @@ public final class UsbRumbleCompanion {
         return intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
     }
 
-    private void teardownCompanionLocked(String deviceKey) {
-        GameSirHidRumbleSink stopping = stoppingCompanions.remove(deviceKey);
+    private void teardownCompanion(String deviceKey) {
+        GameSirHidRumbleSink stopping = stoppingCompanions.get(deviceKey);
         if (stopping != null) {
-            stopping.awaitShutdown(300L);
+            if (stopping.awaitShutdown(300L)) {
+                stoppingCompanions.remove(deviceKey, stopping);
+            }
         }
-        CompanionBinding binding = activeCompanions.remove(deviceKey);
+        CompanionBinding binding;
+        synchronized (stateLock) {
+            binding = activeCompanions.remove(deviceKey);
+            if (binding != null) {
+                stoppingCompanions.put(deviceKey, binding.sink);
+            }
+        }
         if (binding != null) {
             binding.sink.setOnFailure(null);
             if (controllerHandler != null) {
                 controllerHandler.unregisterCompanionRumbleSink(binding.playerSlot, binding.sink);
             }
             binding.sink.stop();
+            stoppingCompanions.remove(deviceKey, binding.sink);
         }
     }
 }

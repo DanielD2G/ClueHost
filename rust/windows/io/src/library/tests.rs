@@ -882,7 +882,7 @@ fn epic_v2_folder_scan_deduplicates_legacy_attaches_covers_and_reports_errors() 
     std::fs::write(&manifest, "{broken").unwrap();
     errors.clear();
     let found = launchers::scan_epic_v2_folders(
-        [eglv2_dir],
+        [eglv2_dir.clone()],
         &installs,
         &covers,
         true,
@@ -892,4 +892,89 @@ fn epic_v2_folder_scan_deduplicates_legacy_attaches_covers_and_reports_errors() 
     assert!(found);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("installations.jsonl"), "{errors:?}");
+
+    // A single malformed line alongside a valid game still discovers the valid game while
+    // recording the error so Epic stays incomplete and protects synced entries.
+    let mixed = [
+        "{broken".to_owned(),
+        serde_json::json!({
+            "installationId": "VALID-AFTER-BROKEN",
+            "complete": true,
+            "dir": v2_dir,
+            "platform": "Windows",
+            "namespace": "ns-mixed",
+            "itemId": "it-mixed",
+            "artifactId": "MixedGame",
+            "displayName": "Mixed Game",
+            "launchExecutable": "Mixed.exe",
+        })
+        .to_string(),
+    ]
+    .join("\n");
+    std::fs::write(&manifest, mixed).unwrap();
+    let mut mixed_games = vec![];
+    errors.clear();
+    let found = launchers::scan_epic_v2_folders(
+        [eglv2_dir],
+        &installs,
+        &covers,
+        true,
+        &mut mixed_games,
+        &mut errors,
+    );
+    assert!(found);
+    assert_eq!(mixed_games.len(), 1);
+    assert_eq!(mixed_games[0].name, "Mixed Game");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("installations.jsonl"), "{errors:?}");
+}
+
+#[test]
+fn epic_signed_out_protects_eglv2_games_even_when_legacy_items_exist() {
+    // Upgraded install at Windows sign-in screen: legacy .item exists, eglv2 unreadable.
+    let mut errors = vec![];
+    let mut signed_out = false;
+    let available = launchers::apply_epic_signed_out(
+        true,
+        false,
+        true,
+        true,
+        false,
+        &mut errors,
+        &mut signed_out,
+    );
+    assert!(signed_out);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(available);
+
+    // Pure eglv2 install at Windows sign-in screen: no legacy .item, eglv2 unreadable.
+    errors.clear();
+    signed_out = false;
+    let available = launchers::apply_epic_signed_out(
+        false,
+        false,
+        true,
+        true,
+        false,
+        &mut errors,
+        &mut signed_out,
+    );
+    assert!(signed_out);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(!available);
+
+    // Signed-in user or non-SYSTEM does not set signed_out.
+    errors.clear();
+    signed_out = false;
+    assert!(launchers::apply_epic_signed_out(
+        true,
+        false,
+        true,
+        true,
+        true,
+        &mut errors,
+        &mut signed_out
+    ));
+    assert!(!signed_out);
+    assert!(errors.is_empty());
 }

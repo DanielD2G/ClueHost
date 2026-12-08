@@ -81,6 +81,11 @@ mod ffi {
         pub fn nj_ios_pasteboard_read_png(out_data: *mut *mut u8, out_len: *mut usize) -> bool;
         pub fn nj_ios_free_buffer(ptr: *mut u8);
         pub fn nj_ios_pasteboard_write_png(data: *const u8, len: usize) -> bool;
+        pub fn nj_ios_pasteboard_write_text_and_png(
+            text: *const c_char,
+            png: *const u8,
+            png_len: usize,
+        ) -> bool;
         pub fn nj_ios_battery_percent() -> i32;
         pub fn nj_ios_thermal_state() -> i32;
         pub fn nj_ios_keyboard_height() -> f32;
@@ -89,6 +94,9 @@ mod ffi {
         pub fn nj_ios_take_pencil_taps() -> u32;
         pub fn nj_ios_qr_scan_start(ui_window: *mut c_void) -> bool;
         pub fn nj_ios_qr_scan_take(buf: *mut c_char, cap: usize) -> usize;
+        pub fn nj_ios_bonjour_start() -> bool;
+        pub fn nj_ios_bonjour_stop();
+        pub fn nj_ios_bonjour_poll(buf: *mut c_char, cap: usize) -> usize;
     }
 }
 
@@ -413,6 +421,28 @@ pub fn pasteboard_write_png(png: &[u8]) -> bool {
     }
 }
 
+/// Atomically writes both UTF-8 `text` and `png` onto `UIPasteboard`.
+pub fn pasteboard_write_text_and_png(text: &str, png: &[u8]) -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        if png.is_empty() {
+            return false;
+        }
+        let Ok(c_text) = std::ffi::CString::new(text) else {
+            return false;
+        };
+        // SAFETY: `c_text` is NUL-terminated and `png` is valid for `png.len()` bytes.
+        unsafe {
+            ffi::nj_ios_pasteboard_write_text_and_png(c_text.as_ptr(), png.as_ptr(), png.len())
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (text, png);
+        false
+    }
+}
+
 /// Reads device battery percentage (`0..=100`), or `None` when unavailable (e.g. Simulator).
 pub fn battery_percent() -> Option<u8> {
     #[cfg(target_os = "ios")]
@@ -530,5 +560,120 @@ pub fn take_qr_scan_result() -> Option<String> {
     #[cfg(not(target_os = "ios"))]
     {
         None
+    }
+}
+
+/// Starts Apple's `NWBrowser` for `_nvstream._tcp` LAN discovery (respects iOS Local Network
+/// permissions without requiring Apple's restricted multicast entitlement).
+pub fn start_bonjour_browser() -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        // SAFETY: Thread-safe dispatch onto private Network.framework serial queue.
+        unsafe { ffi::nj_ios_bonjour_start() }
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        false
+    }
+}
+
+/// Stops the active `NWBrowser` LAN discovery session and cancels in-flight resolves.
+pub fn stop_bonjour_browser() {
+    #[cfg(target_os = "ios")]
+    // SAFETY: Thread-safe dispatch onto private Network.framework serial queue.
+    unsafe {
+        ffi::nj_ios_bonjour_stop();
+    }
+}
+
+/// Drains newly resolved `_nvstream._tcp` hosts as `(name, addresses, port)` tuples.
+pub fn poll_bonjour_hosts() -> Vec<(String, Vec<std::net::IpAddr>, u16)> {
+    #[cfg(target_os = "ios")]
+    {
+        let mut buf = [0u8; 16_384];
+        // SAFETY: `buf` is valid writable memory of length `buf.len()`.
+        let len = unsafe { ffi::nj_ios_bonjour_poll(buf.as_mut_ptr().cast(), buf.len()) };
+        if len == 0 {
+            return Vec::new();
+        }
+        let raw = String::from_utf8_lossy(&buf[..len]);
+        parse_bonjour_poll_lines(&raw)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        Vec::new()
+    }
+}
+
+/// Parses tab-separated `name\tip\tport` lines emitted by `nj_ios_bonjour_poll`, grouping
+/// addresses by `(name, port)`, filtering loopback, and ordering IPv4 before IPv6.
+pub fn parse_bonjour_poll_lines(raw: &str) -> Vec<(String, Vec<std::net::IpAddr>, u16)> {
+    use std::collections::BTreeMap;
+    use std::net::IpAddr;
+
+    let mut grouped: BTreeMap<(String, u16), Vec<IpAddr>> = BTreeMap::new();
+    for line in raw.lines() {
+        let mut parts = line.split('\t');
+        let Some(name) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(ip_str) = parts.next().map(str::trim) else {
+            continue;
+        };
+        let Some(port_str) = parts.next().map(str::trim) else {
+            continue;
+        };
+        let Ok(ip) = ip_str.parse::<IpAddr>() else {
+            continue;
+        };
+        if ip.is_loopback() {
+            continue;
+        }
+        let Ok(port) = port_str.parse::<u16>() else {
+            continue;
+        };
+        if port == 0 {
+            continue;
+        }
+        let addrs = grouped.entry((name.to_owned(), port)).or_default();
+        if !addrs.contains(&ip) {
+            addrs.push(ip);
+        }
+    }
+    grouped
+        .into_iter()
+        .map(|((name, port), mut addresses)| {
+            addresses.sort_by_key(|a| !a.is_ipv4());
+            (name, addresses, port)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn bonjour_poll_lines_group_filter_loopback_and_prefer_ipv4() {
+        let raw = concat!(
+            "Gaming-PC\tfe80::1\t47989\n",
+            "Gaming-PC\t192.168.1.50\t47989\n",
+            "Gaming-PC\t127.0.0.1\t47989\n",
+            "Gaming-PC\t192.168.1.50\t47989\n",
+            "BadLine\tnot-an-ip\t47989\n",
+            "ZeroPort\t192.168.1.60\t0\n",
+        );
+        let parsed = parse_bonjour_poll_lines(raw);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0, "Gaming-PC");
+        assert_eq!(parsed[0].2, 47989);
+        assert_eq!(
+            parsed[0].1,
+            vec![
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)),
+                IpAddr::V6("fe80::1".parse::<Ipv6Addr>().unwrap()),
+            ]
+        );
     }
 }

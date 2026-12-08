@@ -26,7 +26,7 @@ impl Injector {
         // Fast path: if every event in this pass is a gamepad/motion/battery/arrival event,
         // submit them in one batch without taking the global keyboard/mouse `SEND_ORDER` mutex.
         if !events.is_empty() && events.iter().all(is_gamepad_event) {
-            let mut pad_batch = Vec::with_capacity(events.len());
+            self.pending.pad_batch.clear();
             for e in events {
                 if !self.policy.allows(e) {
                     continue;
@@ -37,23 +37,18 @@ impl Injector {
                         gamepads.set_haptics(enabled);
                     }
                 } else {
-                    pad_batch.push(e.clone());
+                    self.pending.pad_batch.push(e.clone());
                 }
             }
-            if !pad_batch.is_empty() {
-                match self.gamepads() {
-                    Ok(gamepads) => gamepads.send_batch(pad_batch),
-                    Err(error) => self.pending.errors.push(error.into()),
-                }
-            }
+            self.flush_pad_batch();
             return std::mem::take(&mut self.pending.errors);
         }
-        let mut pad_batch: Vec<Event> = Vec::new();
+        self.pending.pad_batch.clear();
         let order = SEND_ORDER.lock().unwrap();
         for e in events {
             if is_gamepad_event(e) && !matches!(e, Event::Haptics(_)) {
                 if self.policy.allows(e) {
-                    pad_batch.push(e.clone());
+                    self.pending.pad_batch.push(e.clone());
                 }
                 continue;
             }
@@ -66,13 +61,25 @@ impl Injector {
         }
         self.flush_and_sync_locked(&order);
         drop(order);
-        if !pad_batch.is_empty() {
-            match self.gamepads() {
-                Ok(gamepads) => gamepads.send_batch(pad_batch),
-                Err(error) => self.pending.errors.push(error.into()),
-            }
-        }
+        self.flush_pad_batch();
         std::mem::take(&mut self.pending.errors)
+    }
+    /// Drains the pass's scratch gamepad batch into the gamepad worker, preserving its
+    /// backing allocation for subsequent passes.
+    fn flush_pad_batch(&mut self) {
+        if self.pending.pad_batch.is_empty() {
+            return;
+        }
+        if self.gamepads.is_none()
+            && let Err(error) = self.gamepads()
+        {
+            self.pending.pad_batch.clear();
+            self.pending.errors.push(error.into());
+            return;
+        }
+        if let Some(gamepads) = &self.gamepads {
+            gamepads.send_batch(&mut self.pending.pad_batch);
+        }
     }
     /// Add an event's keyboard and mouse input to the pass, or apply it.
     fn stage(&mut self, e: &Event, order: &std::sync::MutexGuard<'_, ()>) -> Result<()> {

@@ -483,3 +483,86 @@ fn library_stamp_changes_when_shortcuts_vdf_changes() {
     );
     assert_ne!(library_stamp(&roots), added);
 }
+
+#[cfg(windows)]
+#[test]
+fn shortcuts_and_artwork_reject_reparse_point_junctions() {
+    let temp = tempfile::tempdir().unwrap();
+    let steam = temp.path().join("Steam");
+    let target_dir = temp.path().join("TargetDir");
+    let plain_dir = temp.path().join("PlainDir");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&plain_dir).unwrap();
+    let target_exe = target_dir.join("game.exe");
+    let target_icon = target_dir.join("secret.png");
+    let plain_exe = plain_dir.join("plain.exe");
+    std::fs::write(&target_exe, b"MZ").unwrap();
+    std::fs::write(&target_icon, b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(&plain_exe, b"MZ").unwrap();
+
+    // Create a directory junction (requires no elevation on Windows).
+    let link_dir = temp.path().join("JunctionDir");
+    let status = std::process::Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &link_dir.to_string_lossy(),
+            &target_dir.to_string_lossy(),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success(), "mklink /J failed");
+
+    let junction_exe = link_dir.join("game.exe");
+    let junction_icon = link_dir.join("secret.png");
+    let data = shortcuts_vdf(&[
+        // Shortcut whose Exe goes through a junction -> rejected entirely.
+        object(
+            "0",
+            &[
+                int32("appid", 0x8000_0101),
+                text("AppName", "Junction Exe"),
+                text("Exe", &junction_exe.to_string_lossy()),
+            ],
+        ),
+        // Shortcut with plain Exe but junction StartDir and junction icon -> StartDir falls back
+        // to plain Exe parent and icon is rejected.
+        object(
+            "1",
+            &[
+                int32("appid", 0x8000_0102),
+                text("AppName", "Junction Icon"),
+                text("Exe", &plain_exe.to_string_lossy()),
+                text("StartDir", &link_dir.to_string_lossy()),
+                text("icon", &junction_icon.to_string_lossy()),
+            ],
+        ),
+    ]);
+    let parsed = parse_shortcuts(&data, &steam).expect("valid shortcuts.vdf");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].appid, 0x8000_0102);
+    assert!(same_path(&parsed[0].install_dir, &plain_dir));
+    assert_eq!(parsed[0].icon_path, None);
+
+    // A junction replacing `userdata/<uid>/config/grid` must also be rejected by `artwork()`.
+    let grid_target = temp.path().join("GridTarget");
+    std::fs::create_dir_all(&grid_target).unwrap();
+    std::fs::write(grid_target.join("2147483906p.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let config_dir = steam.join("userdata").join("1001").join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let grid_junction = config_dir.join("grid");
+    let status = std::process::Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &grid_junction.to_string_lossy(),
+            &grid_target.to_string_lossy(),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success(), "mklink /J for grid failed");
+    let (portrait, header, icon) = artwork(0x8000_0102, &steam, std::slice::from_ref(&steam));
+    assert_eq!((portrait, header, icon), (None, None, None));
+}

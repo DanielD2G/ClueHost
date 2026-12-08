@@ -40,7 +40,7 @@ fn a_cover_the_browser_holds_is_not_sent_again_until_the_file_changes() {
     let folder = std::env::temp_dir().join(format!("rubylight-cover-tag-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("cover.png");
-    std::fs::write(&path, b"first").unwrap();
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\n1").unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -60,7 +60,7 @@ fn a_cover_the_browser_holds_is_not_sent_again_until_the_file_changes() {
     held.insert(header::IF_NONE_MATCH, several.parse().unwrap());
     assert_eq!(ask(&held, 16).unwrap().status(), StatusCode::NOT_MODIFIED);
     // A changed file is sent in full under a new name.
-    std::fs::write(&path, b"second cover").unwrap();
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\n22").unwrap();
     held.insert(header::IF_NONE_MATCH, tag.clone());
     let changed = ask(&held, 16).unwrap();
     assert_eq!(changed.status(), StatusCode::OK);

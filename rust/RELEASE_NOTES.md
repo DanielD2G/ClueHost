@@ -25,12 +25,12 @@ Rubylight 7.6.0 adds opt-in Steam non-Steam shortcut sync, updates Epic Games li
 <details>
 <summary>Under the hood</summary>
 
-- **Steam & Epic sync:** `steam_include_shortcuts` reads `userdata/*/config/shortcuts.vdf`, computes 64-bit `steam://rungameid/` launch IDs without querying Steam's store CDN, and skips deletion if `shortcuts.vdf` cannot be read. Epic sync reads `com.epicgames.eglv2\installations.jsonl` alongside legacy `.item` manifests.
-- **Pacing & link rate:** `frame_pacing = grid` smoothly pulls its slot anchor behind steady WGC arrivals; `LinkRate` updates `minimum_rtt` to `RttFloor::floor()` once `FLOOR_REBASELINE_BUCKETS` (20 buckets) span nearly the 30 s window in `State::Full` with no standing queue.
+- **Steam & Epic sync:** `steam_include_shortcuts` reads `userdata/*/config/shortcuts.vdf`, computes 64-bit `steam://rungameid/` launch IDs without querying Steam's store CDN, and skips deletion if `shortcuts.vdf` cannot be read. Epic sync reads `com.epicgames.eglv2\installations.jsonl` alongside legacy `.item` manifests, isolates malformed JSONL lines so valid entries stay discovered, and protects synced `eglv2` games while Windows is at the sign-in screen even on upgraded installs with legacy manifests.
+- **Pacing, link rate, input, and security hardening:** `frame_pacing = grid` smoothly pulls its slot anchor behind steady WGC arrivals; `LinkRate` updates `minimum_rtt` to `RttFloor::floor()` once `FLOOR_REBASELINE_BUCKETS` (20 buckets) span nearly the 30 s window in `State::Full` with no standing queue. Kept AMF's confirming IDR deadline anchored under repeated RFIs, synced `adaptive_pacing_on_loss` and `keyframe_loss` across LAN/WAN roaming, removed per-pass allocations on the 1 kHz gamepad path, enforced view-only `invited_view` launch checks under `launch_transition`, and hardened Steam/artwork/icon reads against reparse points, cross-user disclosure, and oversized WIC image decodes.
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: host and Nightjar workspace `clippy -D warnings`, `butterpollo-media-policy` (`1,451` tests) and full host CI suites, `rust/release/test_release.py` (`136/136`), `arch_check`, `code_map`, and CI `test_ci.py` (`19/19`). Hardware validation results (`VALIDATION.json` and `REAL-CLIENT.json`) are attached after the release build completes.
+**Tested.** Automated checks passed on this release's code: `cargo fmt -- --check`, host and Nightjar workspace `clippy -D warnings`, full modified host (`butterpollo-media-policy`, `butterpollo-session`, `butterpollo-win-io`, `butterpollo-win-graphics`, `butterpollo-stream`, `butterpollo-web`), Nightjar Rust, Android unit, `rust/release/test_release.py` (`136/136`), `arch_check`, `code_map`, and CI `test_ci.py` (`20/20`) suites. Hardware validation results (`VALIDATION.json` and `REAL-CLIENT.json`) are attached after the release build completes.
 
 ## New in 7.5.1
 

@@ -368,109 +368,164 @@ impl Streaming {
                 SDL_EVENT_FINGER_DOWN | SDL_EVENT_FINGER_MOTION | SDL_EVENT_FINGER_UP | SDL_EVENT_FINGER_CANCELED => {
                     if !self.captured || !self.focused || self.plan.mic_only { return; }
                     let f = event.tfinger;
-                    let mut win_size = (0, 0);
-                    SDL_GetWindowSize(window, &mut win_size.0, &mut win_size.1);
-                    let (win_w, win_h) = (win_size.0.max(1) as f32, win_size.1.max(1) as f32);
-                    let px = f.x * win_w;
-                    let py = f.y * win_h;
-                    let portrait = win_h > win_w;
+                    // Ignore indirect touch devices (e.g. macOS Force Touch trackpads); only direct
+                    // touchscreens may drive on-screen controls or screen-touch input.
+                    if SDL_GetTouchDeviceType(f.touchID) != SDL_TOUCH_DEVICE_DIRECT {
+                        return;
+                    }
+                    if cfg!(target_os = "ios") {
+                        let mut win_size = (0, 0);
+                        SDL_GetWindowSize(window, &mut win_size.0, &mut win_size.1);
+                        let (win_w, win_h) = (win_size.0.max(1) as f32, win_size.1.max(1) as f32);
+                        let portrait = win_h > win_w;
+                        let display_scale = SDL_GetWindowDisplayScale(window);
+                        let density_raw = SDL_GetWindowPixelDensity(window);
+                        let density_val = if density_raw > 0.0 { density_raw } else { 1.0 };
+                        let ppp = if display_scale > 0.0 { display_scale } else { density_val };
+                        let zoom = self.mobile.ui_zoom_factor.max(0.1);
+                        let pt_scale = (density_val / ppp) / zoom;
+                        let logical_w = (win_w * pt_scale).max(1.0);
+                        let logical_h = (win_h * pt_scale).max(1.0);
+                        let px = f.x * logical_w;
+                        let py = f.y * logical_h;
 
-                    // 1. Virtual on-screen touch gamepad consumes touches over active pad controls.
-                    let osc_active = nightjar_policy::onscreen_pad::should_show_onscreen_pad(
-                        self.settings.show_onscreen_controls,
-                        self.settings.osc_auto_hide,
-                        self.settings.osc_only_l3_r3,
-                        pads.connected_count() > 0,
-                    );
-                    if osc_active && self.sends_controllers() {
-                        let safe = super::mobile_runtime::SafeInsets::of_window(window);
-                        let bounds = super::mobile_runtime::MobileRuntime::pad_bounds((win_w, win_h), safe);
-                        let scale = (self.settings.osc_scale as f32 / 100.0).clamp(0.6, 1.6);
-                        let layout = self.mobile.active_layout(portrait).clone();
-                        let fid = f.fingerID.0;
-                        let (consumed, haptic) = match kind {
-                            SDL_EVENT_FINGER_DOWN => self.mobile.pad_runtime.touch_down(
-                                fid,
-                                px,
-                                py,
-                                bounds,
-                                &layout,
-                                scale,
-                                self.settings.osc_only_l3_r3,
-                                self.settings.osc_stick_mode,
-                                self.settings.deadzone.max(8),
-                                self.settings.swap_face_buttons,
-                            ),
-                            SDL_EVENT_FINGER_MOTION => (
-                                self.mobile.pad_runtime.touch_move(
+                        // 1. Virtual on-screen touch gamepad consumes touches over active pad controls.
+                        let osc_active = nightjar_policy::onscreen_pad::should_show_onscreen_pad(
+                            self.settings.show_onscreen_controls,
+                            self.settings.osc_auto_hide,
+                            self.settings.osc_only_l3_r3,
+                            pads.connected_count() > 0,
+                        ) && self.sends_controllers();
+                        if self.mobile.osc_was_active && !osc_active {
+                            self.release_virtual_pad(pads);
+                        }
+                        self.mobile.osc_was_active = osc_active;
+                        if osc_active {
+                            let safe_pt = self.mobile.safe_insets_for(window);
+                            let safe = super::mobile_runtime::SafeInsets {
+                                top: safe_pt.top / zoom,
+                                bottom: safe_pt.bottom / zoom,
+                                left: safe_pt.left / zoom,
+                                right: safe_pt.right / zoom,
+                            };
+                            let bounds = super::mobile_runtime::MobileRuntime::pad_bounds(
+                                (logical_w, logical_h),
+                                safe,
+                            );
+                            let scale = (self.settings.osc_scale as f32 / 100.0).clamp(0.6, 1.6);
+                            let fid = f.fingerID.0;
+                            let deadzone = self.settings.deadzone.max(8);
+                            let swap_face = self.settings.swap_face_buttons;
+                            let only_l3_r3 = self.settings.osc_only_l3_r3;
+                            let stick_mode = self.settings.osc_stick_mode;
+                            let (pad_runtime, layout) = self.mobile.pad_parts_mut(portrait);
+                            let (consumed, haptic) = match kind {
+                                SDL_EVENT_FINGER_DOWN => pad_runtime.touch_down(
                                     fid,
                                     px,
                                     py,
                                     bounds,
-                                    &layout,
+                                    layout,
                                     scale,
-                                    self.settings.deadzone.max(8),
-                                    self.settings.swap_face_buttons,
+                                    only_l3_r3,
+                                    stick_mode,
+                                    deadzone,
+                                    swap_face,
                                 ),
-                                false,
-                            ),
-                            _ => (
-                                self.mobile.pad_runtime.touch_up(
-                                    fid,
-                                    bounds,
-                                    &layout,
-                                    scale,
-                                    self.settings.deadzone.max(8),
-                                    self.settings.swap_face_buttons,
+                                SDL_EVENT_FINGER_MOTION => (
+                                    pad_runtime.touch_move(
+                                        fid,
+                                        px,
+                                        py,
+                                        bounds,
+                                        layout,
+                                        scale,
+                                        deadzone,
+                                        swap_face,
+                                    ),
+                                    false,
                                 ),
-                                false,
-                            ),
-                        };
-                        if consumed {
-                            if haptic && self.settings.osc_haptics {
-                                crate::ios_bridge::tap_haptic(0);
+                                _ => (
+                                    pad_runtime.touch_up(
+                                        fid,
+                                        bounds,
+                                        layout,
+                                        scale,
+                                        deadzone,
+                                        swap_face,
+                                    ),
+                                    false,
+                                ),
+                            };
+                            if consumed {
+                                if haptic && self.settings.osc_haptics {
+                                    crate::ios_bridge::tap_haptic(0);
+                                }
+                                let pad_mask = pads.active_mask();
+                                let phys_slot0 =
+                                    super::mobile_runtime::MobileRuntime::physical_slot0_report(
+                                        pads,
+                                        &self.settings,
+                                    );
+                                let mobile = &mut self.mobile;
+                                self.session.input(|q| {
+                                    mobile.flush_virtual_pad(pad_mask, phys_slot0, q);
+                                });
+                                self.needs_redraw = true;
+                                return;
                             }
-                            let pad_mask = pads.active_mask();
-                            let mobile = &mut self.mobile;
-                            self.session.input(|q| mobile.flush_virtual_pad(pad_mask, q));
-                            self.needs_redraw = true;
-                            return;
                         }
-                    }
 
-                    // 2. Mobile 6-mode touch engine (Trackpad, Touchpad, Direct, LocalCursor, MultiTouch, Off).
-                    let touch_cfg = super::mobile_runtime::MobileRuntime::touch_config(
-                        &self.settings,
-                        self.facts.touch,
-                    );
-                    if cfg!(target_os = "ios")
-                        || !nightjar_policy::touch_modes::TouchStateMachine::forwards_native_multi_touch(&touch_cfg)
-                    {
-                        let mut area = (0, 0);
-                        SDL_GetCurrentRenderOutputSize(renderer, &mut area.0, &mut area.1);
-                        let picture = self.picture_size(area);
-                        let base_rect = viewport(picture, area, self.settings.video_scaling, self.settings.align_video_top);
-                        let area_w = area.0.max(1) as f32;
-                        let area_h = area.1.max(1) as f32;
-                        let vp = nightjar_policy::touch_modes::VideoViewport {
-                            x: base_rect.x / area_w,
-                            y: base_rect.y / area_h,
-                            w: base_rect.w / area_w,
-                            h: base_rect.h / area_h,
-                            window_w: win_w,
-                            window_h: win_h,
+                        // 2. Mobile 6-mode touch engine (Trackpad, Touchpad, Direct, LocalCursor, MultiTouch, Off).
+                        let touch_cfg = super::mobile_runtime::MobileRuntime::touch_config(
+                            &self.settings,
+                            self.facts.touch,
+                        );
+                        let fallback = if self.mobile.last_video_rect.is_some() {
+                            None
+                        } else {
+                            let mut area = (0, 0);
+                            SDL_GetCurrentRenderOutputSize(renderer, &mut area.0, &mut area.1);
+                            let picture = self.picture_size(area);
+                            let base_rect = viewport(
+                                picture,
+                                area,
+                                self.settings.video_scaling,
+                                self.settings.align_video_top,
+                            );
+                            let safe_pt = self.mobile.safe_insets_for(window);
+                            let adj = super::mobile_runtime::adjust_video_rect(
+                                base_rect,
+                                area,
+                                safe_pt,
+                                density_val.clamp(1.0, 4.0),
+                                self.settings.safe_area_fit,
+                                self.settings.picture_position_x,
+                                self.settings.picture_position_y,
+                                self.mobile.zoom_scale,
+                                self.mobile.pan_x,
+                                self.mobile.pan_y,
+                            );
+                            Some((adj, area))
+                        };
+                        let vp = self.mobile.video_viewport(fallback, (win_w, win_h));
+                        let (fx, fy) = if self.settings.flip_screen {
+                            (1.0 - f.x, 1.0 - f.y)
+                        } else {
+                            (f.x, f.y)
                         };
                         let now_ms = self.started.elapsed().as_millis() as u64;
-                        let mut actions = Vec::new();
+                        let mut actions = std::mem::take(&mut self.mobile.touch_actions_scratch);
+                        actions.clear();
                         match kind {
                             SDL_EVENT_FINGER_DOWN => self.mobile.touch_sm.finger_down(
-                                f.fingerID.0, f.x, f.y, now_ms, &touch_cfg, vp, &mut actions,
+                                f.fingerID.0, fx, fy, now_ms, &touch_cfg, vp, &mut actions,
                             ),
                             SDL_EVENT_FINGER_MOTION => self.mobile.touch_sm.finger_move(
-                                f.fingerID.0, f.x, f.y, now_ms, &touch_cfg, vp, &mut actions,
+                                f.fingerID.0, fx, fy, now_ms, &touch_cfg, vp, &mut actions,
                             ),
                             _ => self.mobile.touch_sm.finger_up(
-                                f.fingerID.0, f.x, f.y, now_ms, kind == SDL_EVENT_FINGER_CANCELED, &touch_cfg, &mut actions,
+                                f.fingerID.0, fx, fy, now_ms, kind == SDL_EVENT_FINGER_CANCELED, &touch_cfg, &mut actions,
                             ),
                         }
                         if !actions.is_empty() {
@@ -480,27 +535,69 @@ impl Streaming {
                             self.session.input(|q| mobile.apply_touch_actions(&actions, (ref_w, ref_h), q));
                             self.needs_redraw = true;
                         }
+                        actions.clear();
+                        self.mobile.touch_actions_scratch = actions;
                         if !nightjar_policy::touch_modes::TouchStateMachine::forwards_native_multi_touch(&touch_cfg) {
                             return;
                         }
                     }
                     if !self.facts.touch { return; }
-                    let mut area = (0, 0);
-                    SDL_GetCurrentRenderOutputSize(renderer, &mut area.0, &mut area.1);
-                    let picture = self.picture_size(area);
                     let density = SDL_GetWindowPixelDensity(window).max(0.01);
-                    let rect = viewport(picture, area, self.settings.video_scaling, self.settings.align_video_top);
-                    self.session.input(|q| self.touch.handle(event, rect, area, density, q));
+                    let (rect, area) = self.mobile.last_video_rect.unwrap_or_else(|| {
+                        let mut area = (0, 0);
+                        SDL_GetCurrentRenderOutputSize(renderer, &mut area.0, &mut area.1);
+                        let picture = self.picture_size(area);
+                        let rect = viewport(picture, area, self.settings.video_scaling, self.settings.align_video_top);
+                        (rect, area)
+                    });
+                    if self.settings.flip_screen {
+                        let mut flipped = *event;
+                        flipped.tfinger.x = 1.0 - f.x;
+                        flipped.tfinger.y = 1.0 - f.y;
+                        self.session.input(|q| self.touch.handle(&flipped, rect, area, density, q));
+                    } else {
+                        self.session.input(|q| self.touch.handle(event, rect, area, density, q));
+                    }
                 }
                 SDL_EVENT_PEN_MOTION | SDL_EVENT_PEN_DOWN | SDL_EVENT_PEN_UP | SDL_EVENT_PEN_AXIS
                 | SDL_EVENT_PEN_BUTTON_DOWN | SDL_EVENT_PEN_BUTTON_UP | SDL_EVENT_PEN_PROXIMITY_OUT => {
                     if !self.facts.touch || !self.captured || !self.focused { return; }
-                    let mut area = (0, 0);
-                    SDL_GetCurrentRenderOutputSize(renderer, &mut area.0, &mut area.1);
-                    let picture = self.picture_size(area);
                     let density = SDL_GetWindowPixelDensity(window).max(0.01);
-                    let rect = viewport(picture, area, self.settings.video_scaling, self.settings.align_video_top);
-                    self.session.input(|q| self.touch.handle(event, rect, area, density, q));
+                    let (rect, area) = self.mobile.last_video_rect.unwrap_or_else(|| {
+                        let mut area = (0, 0);
+                        SDL_GetCurrentRenderOutputSize(renderer, &mut area.0, &mut area.1);
+                        let picture = self.picture_size(area);
+                        let rect = viewport(picture, area, self.settings.video_scaling, self.settings.align_video_top);
+                        (rect, area)
+                    });
+                    if self.settings.flip_screen && kind != SDL_EVENT_PEN_PROXIMITY_OUT {
+                        let (mut win_w, mut win_h) = (0, 0);
+                        SDL_GetWindowSize(window, &mut win_w, &mut win_h);
+                        let (wf, hf) = (win_w.max(1) as f32, win_h.max(1) as f32);
+                        let mut flipped = *event;
+                        match kind {
+                            SDL_EVENT_PEN_MOTION => {
+                                flipped.pmotion.x = wf - flipped.pmotion.x;
+                                flipped.pmotion.y = hf - flipped.pmotion.y;
+                            }
+                            SDL_EVENT_PEN_DOWN | SDL_EVENT_PEN_UP => {
+                                flipped.ptouch.x = wf - flipped.ptouch.x;
+                                flipped.ptouch.y = hf - flipped.ptouch.y;
+                            }
+                            SDL_EVENT_PEN_BUTTON_DOWN | SDL_EVENT_PEN_BUTTON_UP => {
+                                flipped.pbutton.x = wf - flipped.pbutton.x;
+                                flipped.pbutton.y = hf - flipped.pbutton.y;
+                            }
+                            SDL_EVENT_PEN_AXIS => {
+                                flipped.paxis.x = wf - flipped.paxis.x;
+                                flipped.paxis.y = hf - flipped.paxis.y;
+                            }
+                            _ => {}
+                        }
+                        self.session.input(|q| self.touch.handle(&flipped, rect, area, density, q));
+                    } else {
+                        self.session.input(|q| self.touch.handle(event, rect, area, density, q));
+                    }
                 }
                 SDL_EVENT_GAMEPAD_ADDED => {
                     if let Err(why) = pads.added(event.gdevice.which) {

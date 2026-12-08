@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.hardware.BatteryState;
 import android.hardware.Sensor;
+import android.hardware.SensorManager;
 import android.hardware.lights.Light;
 import android.hardware.lights.LightState;
 import android.hardware.lights.LightsManager;
@@ -19,6 +20,8 @@ import android.widget.Toast;
 
 import com.limelight.LimeLog;
 import com.limelight.R;
+import com.limelight.binding.input.driver.AbstractController;
+import com.limelight.binding.input.driver.SteamController2026Driver;
 import com.limelight.binding.input.haptics.UsbRumbleSink;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarInputJni;
@@ -27,6 +30,7 @@ import org.cgutman.shieldcontrollerextensions.SceChargingState;
 import org.cgutman.shieldcontrollerextensions.SceConnectionType;
 
 import java.util.ArrayList;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Handles {@link ControllerHandler.InputDeviceContext} and {@link ControllerHandler.UsbDeviceContext}
@@ -37,6 +41,56 @@ final class ControllerContextLifecycle {
     private final ControllerHandler handler;
     private final int[] batteryOut = new int[2];
     private final float[] sceCapOut = new float[1];
+    // Lazily cached host device battery presence (-1 unknown, 0 absent, 1 present) so USB/BLE
+    // hot paths never invoke synchronous registerReceiver(null, ACTION_BATTERY_CHANGED) IPCs.
+    private volatile int cachedHasDeviceBattery = -1;
+    private final ConcurrentHashMap<ControllerHandler.UsbDeviceContext, UsbContextCache> usbContextCaches =
+            new ConcurrentHashMap<>();
+
+    static final class UsbContextCache {
+        final AbstractController device;
+        final byte deviceType;
+        final short rawCapabilities;
+        final SensorManager deviceSensors;
+        final ControllerButtonMap buttonMap;
+        final byte connectAs;
+        final boolean reportDeviceBattery;
+
+        final byte arrivalType;
+        final short capabilities;
+        final short scopedSc26Capabilities;
+        final boolean dropsMotionAndTouchpad;
+
+        UsbContextCache(AbstractController device, byte deviceType, short rawCapabilities,
+                        SensorManager deviceSensors, ControllerButtonMap buttonMap,
+                        byte connectAs, boolean reportDeviceBattery,
+                        byte arrivalType, short capabilities, short scopedSc26Capabilities,
+                        boolean dropsMotionAndTouchpad) {
+            this.device = device;
+            this.deviceType = deviceType;
+            this.rawCapabilities = rawCapabilities;
+            this.deviceSensors = deviceSensors;
+            this.buttonMap = buttonMap;
+            this.connectAs = connectAs;
+            this.reportDeviceBattery = reportDeviceBattery;
+            this.arrivalType = arrivalType;
+            this.capabilities = capabilities;
+            this.scopedSc26Capabilities = scopedSc26Capabilities;
+            this.dropsMotionAndTouchpad = dropsMotionAndTouchpad;
+        }
+
+        boolean matches(AbstractController device, byte deviceType, short rawCapabilities,
+                        SensorManager deviceSensors, ControllerButtonMap buttonMap,
+                        byte connectAs, boolean reportDeviceBattery) {
+            return this.device == device
+                    && this.deviceType == deviceType
+                    && this.rawCapabilities == rawCapabilities
+                    && this.deviceSensors == deviceSensors
+                    && this.buttonMap == buttonMap
+                    && this.connectAs == connectAs
+                    && this.reportDeviceBattery == reportDeviceBattery;
+        }
+    }
 
     ControllerContextLifecycle(ControllerHandler handler) {
         this.handler = handler;
@@ -92,6 +146,7 @@ final class ControllerContextLifecycle {
             }
         }
         handler.usbDeviceContexts.clear();
+        usbContextCaches.clear();
         handler.waveformControllers.clear();
         handler.companionWaveformSinks.clear();
         for (UsbRumbleSink sink : new ArrayList<>(handler.companionRumbleSinks.values())) {
@@ -158,7 +213,12 @@ final class ControllerContextLifecycle {
     }
 
     boolean hasDeviceBattery() {
-        return readDeviceBattery(handler.activityContext) != null;
+        int cached = cachedHasDeviceBattery;
+        if (cached < 0) {
+            cached = readDeviceBattery(handler.activityContext) != null ? 1 : 0;
+            cachedHasDeviceBattery = cached;
+        }
+        return cached != 0;
     }
 
     // A Binder call that can block for seconds (long enough for an ANR on a OnePlus Pad 2), so
@@ -597,20 +657,66 @@ final class ControllerContextLifecycle {
         handler.backgroundThreadHandler.post(target.batteryStateUpdateRunnable);
     }
 
-    short usbCapabilities(ControllerHandler.UsbDeviceContext context) {
-        short capabilities = handler.arrivalCapabilitiesFor(context.device.getCapabilities(), context.buttonMap);
-        if (context.deviceSensors != null && context.deviceSensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null) {
+    UsbContextCache refreshUsbContextCache(ControllerHandler.UsbDeviceContext context) {
+        AbstractController dev = context.device;
+        byte devType = dev != null ? dev.getType() : MoonBridge.LI_CTYPE_UNKNOWN;
+        short rawCaps = dev != null ? dev.getCapabilities() : 0;
+        SensorManager sensors = context.deviceSensors;
+        ControllerButtonMap map = context.buttonMap;
+        byte connectAs = map == null ? ControllerButtonMap.CONNECT_AS_AUTOMATIC : map.connectAs();
+        boolean reportBattery = handler.prefConfig.reportDeviceBattery;
+
+        byte arrivalType = handler.inputDeviceArrivalTypeFor(devType, sensors != null, map);
+        short capabilities = handler.arrivalCapabilitiesFor(rawCaps, map);
+        if (sensors != null && sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null) {
             capabilities |= MoonBridge.LI_CCAP_ACCEL;
         }
-        if (context.deviceSensors != null && context.deviceSensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null) {
+        if (sensors != null && sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null) {
             capabilities |= MoonBridge.LI_CCAP_GYRO;
         }
-        if (handler.prefConfig.reportDeviceBattery
+        if (reportBattery
                 && (capabilities & MoonBridge.LI_CCAP_BATTERY_STATE) == 0
                 && hasDeviceBattery()) {
             capabilities |= MoonBridge.LI_CCAP_BATTERY_STATE;
         }
-        return capabilities;
+        short scopedSc26Caps = SteamController2026Driver.scopeDriverCapabilities(arrivalType, capabilities);
+        boolean dropsMotionAndTouchpad = handler.dropsMotionAndTouchpadFor(map);
+
+        UsbContextCache cache = new UsbContextCache(
+                dev, devType, rawCaps, sensors, map, connectAs, reportBattery,
+                arrivalType, capabilities, scopedSc26Caps, dropsMotionAndTouchpad);
+        usbContextCaches.put(context, cache);
+        return cache;
+    }
+
+    UsbContextCache usbContextCache(ControllerHandler.UsbDeviceContext context) {
+        AbstractController dev = context.device;
+        byte devType = dev != null ? dev.getType() : MoonBridge.LI_CTYPE_UNKNOWN;
+        short rawCaps = dev != null ? dev.getCapabilities() : 0;
+        SensorManager sensors = context.deviceSensors;
+        ControllerButtonMap map = context.buttonMap;
+        byte connectAs = map == null ? ControllerButtonMap.CONNECT_AS_AUTOMATIC : map.connectAs();
+        boolean reportBattery = handler.prefConfig.reportDeviceBattery;
+
+        UsbContextCache cached = usbContextCaches.get(context);
+        if (cached != null && cached.matches(dev, devType, rawCaps, sensors, map, connectAs, reportBattery)) {
+            return cached;
+        }
+        return refreshUsbContextCache(context);
+    }
+
+    void clearUsbContextCache(ControllerHandler.UsbDeviceContext context) {
+        if (context != null) {
+            usbContextCaches.remove(context);
+        }
+    }
+
+    short usbCapabilities(ControllerHandler.UsbDeviceContext context) {
+        return usbContextCache(context).capabilities;
+    }
+
+    boolean usbDropsMotionAndTouchpad(ControllerHandler.UsbDeviceContext context) {
+        return usbContextCache(context).dropsMotionAndTouchpad;
     }
 
     void sendUsbDeviceArrival(ControllerHandler.UsbDeviceContext context) {
@@ -621,7 +727,8 @@ final class ControllerContextLifecycle {
             context.arrivalRetryAt = android.os.SystemClock.uptimeMillis() + 1000;
             return;
         }
-        short capabilities = context.capabilities();
+        UsbContextCache cache = refreshUsbContextCache(context);
+        short capabilities = cache.capabilities;
         if ((capabilities & MoonBridge.LI_CCAP_HAPTICS_PCM) != 0) {
             handler.waveformControllers.put((short) context.controllerNumber, context.device);
             if (context.device instanceof com.limelight.binding.input.driver.DualSenseController) {
@@ -636,7 +743,7 @@ final class ControllerContextLifecycle {
         if (!handler.prefConfig.gamepadMotionSensors) {
             capabilities &= ~(MoonBridge.LI_CCAP_ACCEL | MoonBridge.LI_CCAP_GYRO);
         }
-        byte type = context.arrivalType();
+        byte type = cache.arrivalType;
         if (!handler.prefConfig.sendControllers) return;
         boolean isSc26 = com.limelight.binding.input.driver.SteamController2026Driver.isSc26Controller(context.device);
         if (isSc26) {

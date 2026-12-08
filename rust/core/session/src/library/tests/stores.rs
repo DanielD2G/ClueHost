@@ -84,7 +84,7 @@ fn epic_v2_installations_jsonl_parses_games_and_resolves_names() {
     let mut payload = String::from('\u{feff}');
     payload.push_str(&jsonl);
 
-    let games = epic_v2(payload.as_bytes(), |folder| {
+    let (games, errors) = epic_v2(payload.as_bytes(), |folder| {
         if folder == Path::new(r"C:\Users\Alice\Epic Games\ManifoldGarden") {
             "  Manifold Garden  ".into()
         } else if folder == Path::new(r"E:\Jeux\Étoile") {
@@ -94,6 +94,7 @@ fn epic_v2_installations_jsonl_parses_games_and_resolves_names() {
         }
     })
     .unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
 
     assert_eq!(games.len(), 3);
     assert_eq!(games[0].source, Source::Epic);
@@ -237,7 +238,7 @@ fn epic_v2_skips_non_launchable_entries_and_applies_journal_updates() {
     .collect::<Vec<_>>()
     .join("\n");
 
-    let games = epic_v2(jsonl.as_bytes(), |folder| {
+    let (games, errors) = epic_v2(jsonl.as_bytes(), |folder| {
         folder
             .file_name()
             .unwrap_or_default()
@@ -245,6 +246,7 @@ fn epic_v2_skips_non_launchable_entries_and_applies_journal_updates() {
             .into_owned()
     })
     .unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(games.len(), 1);
     assert_eq!(games[0].id, "ns-a:it-a:Alpha");
     assert_eq!(games[0].name, "Alpha Updated");
@@ -255,9 +257,13 @@ fn epic_v2_skips_non_launchable_entries_and_applies_journal_updates() {
 fn epic_v2_rejects_malformed_json_and_unsafe_paths() {
     let valid_header = r#"{"version": 1, "writtenAt": "2026-11-14T16:25:27Z", "entries": 0}"#;
     let malformed = format!("{valid_header}\n{{broken");
-    assert!(epic_v2(malformed.as_bytes(), |_| "Game".into()).is_err());
+    let (games, errors) = epic_v2(malformed.as_bytes(), |_| "Game".into()).unwrap();
+    assert!(games.is_empty());
+    assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(epic_v2(&[0xff, 0xfe], |_| "Game".into()).is_err());
-    assert!(epic_v2(b"123", |_| "Game".into()).is_err());
+    let (games, errors) = epic_v2(b"123", |_| "Game".into()).unwrap();
+    assert!(games.is_empty());
+    assert_eq!(errors.len(), 1, "{errors:?}");
 
     for bad_exe in [
         r"..\evil.exe",
@@ -275,10 +281,9 @@ fn epic_v2_rejects_malformed_json_and_unsafe_paths() {
             "launchExecutable": bad_exe,
         })
         .to_string();
-        assert!(
-            epic_v2(record.as_bytes(), |_| "Game".into()).is_err(),
-            "{bad_exe}"
-        );
+        let (games, errors) = epic_v2(record.as_bytes(), |_| "Game".into()).unwrap();
+        assert!(games.is_empty(), "{bad_exe}");
+        assert_eq!(errors.len(), 1, "{bad_exe}: {errors:?}");
     }
 
     let bad_id = json!({
@@ -292,7 +297,9 @@ fn epic_v2_rejects_malformed_json_and_unsafe_paths() {
         "launchExecutable": "Game.exe",
     })
     .to_string();
-    assert!(epic_v2(bad_id.as_bytes(), |_| "Game".into()).is_err());
+    let (games, errors) = epic_v2(bad_id.as_bytes(), |_| "Game".into()).unwrap();
+    assert!(games.is_empty());
+    assert_eq!(errors.len(), 1, "{errors:?}");
 }
 
 #[test]

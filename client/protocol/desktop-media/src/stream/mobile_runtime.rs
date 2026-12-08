@@ -169,13 +169,27 @@ pub struct MobileRuntime {
     pub pad_layout_portrait: PadLayout,
     pub last_pad_state: VirtualGamepadState,
     pub last_pad_sent: bool,
+    pub osc_was_active: bool,
     pub zoom_scale: f32,
     pub pan_x: f32,
     pub pan_y: f32,
+    /// Last rendered (adjusted) video rect and render output size written by `render_flip`.
+    pub last_video_rect: Option<(SDL_FRect, (i32, i32))>,
+    /// Last egui zoom factor synced from `overlay.rs` so OSC hit-testing matches drawing 1:1.
+    pub ui_zoom_factor: f32,
+    /// Per-frame cached iOS safe-area insets in window points (avoids repeated ObjC queries).
+    pub cached_safe_insets: SafeInsets,
+    pub has_cached_safe_insets: bool,
+    /// Reusable scratch buffer for `TouchStateMachine` output actions (zero alloc per motion).
+    pub touch_actions_scratch: Vec<TouchAction>,
     pub pending_gestures: Vec<FingerTapAction>,
     pub pcm_ring: Arc<SpscPcmRing>,
     pub audio_haptics_dsp: AudioHapticsDsp,
     pub rumble_mixer: RumblePriorityMixer,
+    pub audio_haptics_was_enabled: bool,
+    pub audio_haptics_prev_target: OutputTarget,
+    /// Last applied iOS `AVAudioSession` `(with_mic, allow_bluetooth)` configuration.
+    pub ios_audio_mic_state: Option<(bool, bool)>,
     pub last_tick_ms: u64,
     pub last_motion_ms: u64,
     pub last_audio_route_gen: u64,
@@ -196,13 +210,22 @@ impl MobileRuntime {
             pad_layout_portrait: PadLayout::default_portrait(),
             last_pad_state: VirtualGamepadState::default(),
             last_pad_sent: false,
+            osc_was_active: false,
             zoom_scale: 1.0,
             pan_x: 0.0,
             pan_y: 0.0,
+            last_video_rect: None,
+            ui_zoom_factor: 1.0,
+            cached_safe_insets: SafeInsets::default(),
+            has_cached_safe_insets: false,
+            touch_actions_scratch: Vec::new(),
             pending_gestures: Vec::new(),
             pcm_ring: Arc::new(SpscPcmRing::new()),
             audio_haptics_dsp: AudioHapticsDsp::new(48_000, AudioHapticsConfig::default()),
             rumble_mixer: RumblePriorityMixer::new(),
+            audio_haptics_was_enabled: false,
+            audio_haptics_prev_target: OutputTarget::Device,
+            ios_audio_mic_state: None,
             last_tick_ms: 0,
             last_motion_ms: 0,
             last_audio_route_gen: crate::ios_bridge::audio_route_generation(),
@@ -222,6 +245,66 @@ impl MobileRuntime {
             &mut self.pad_layout_portrait
         } else {
             &mut self.pad_layout_landscape
+        }
+    }
+
+    /// Split-borrows the virtual pad runtime alongside the active layout without cloning its `BTreeMap`.
+    pub fn pad_parts_mut(&mut self, portrait: bool) -> (&mut OnScreenPadRuntime, &PadLayout) {
+        let layout = if portrait {
+            &self.pad_layout_portrait
+        } else {
+            &self.pad_layout_landscape
+        };
+        (&mut self.pad_runtime, layout)
+    }
+
+    /// Updates cached safe-area insets (in logical window points) from the per-frame iOS display query.
+    pub fn set_cached_safe_insets(&mut self, insets: SafeInsets) {
+        self.cached_safe_insets = insets;
+        self.has_cached_safe_insets = true;
+    }
+
+    /// Returns cached iOS safe-area insets, falling back to [`SafeInsets::of_window`] on iOS if uncached.
+    ///
+    /// # Safety
+    /// `window` must be null or a live `SDL_Window` on the main thread.
+    pub unsafe fn safe_insets_for(&self, window: *mut SDL_Window) -> SafeInsets {
+        if !cfg!(target_os = "ios") {
+            return SafeInsets::default();
+        }
+        if self.has_cached_safe_insets {
+            self.cached_safe_insets
+        } else {
+            // SAFETY: caller guarantees `window` is null or a live `SDL_Window` on the main thread.
+            unsafe { SafeInsets::of_window(window) }
+        }
+    }
+
+    /// Builds a normalized [`VideoViewport`] from the cached adjusted video rectangle, falling back
+    /// to `fallback` or the full window if no frame has been rendered yet.
+    pub fn video_viewport(
+        &self,
+        fallback: Option<(SDL_FRect, (i32, i32))>,
+        window_size: (f32, f32),
+    ) -> VideoViewport {
+        let (rect, area) = self.last_video_rect.or(fallback).unwrap_or((
+            SDL_FRect {
+                x: 0.0,
+                y: 0.0,
+                w: 1.0,
+                h: 1.0,
+            },
+            (1, 1),
+        ));
+        let area_w = area.0.max(1) as f32;
+        let area_h = area.1.max(1) as f32;
+        VideoViewport {
+            x: rect.x / area_w,
+            y: rect.y / area_h,
+            w: rect.w / area_w,
+            h: rect.h / area_h,
+            window_w: window_size.0.max(1.0),
+            window_h: window_size.1.max(1.0),
         }
     }
 
@@ -287,27 +370,154 @@ impl MobileRuntime {
         }
     }
 
-    /// Sends updated virtual on-screen gamepad state to slot 0 if changed.
-    pub fn flush_virtual_pad(&mut self, active_pads_mask: u16, q: &mut InputQueue) {
+    /// Merges virtual on-screen pad input with a physical gamepad report occupying slot 0 so
+    /// virtual controls (e.g. `osc_only_l3_r3`) never clobber held physical buttons, triggers,
+    /// or analog sticks with zeroes.
+    pub fn merge_virtual_with_physical(
+        virt: VirtualGamepadState,
+        phys: crate::gamepad_types::Report,
+    ) -> VirtualGamepadState {
+        VirtualGamepadState {
+            buttons: phys.buttons | virt.buttons,
+            left_trigger: phys.lt.max(virt.left_trigger),
+            right_trigger: phys.rt.max(virt.right_trigger),
+            left_stick_x: if virt.left_stick_x != 0 {
+                virt.left_stick_x
+            } else {
+                phys.ls.0
+            },
+            left_stick_y: if virt.left_stick_y != 0 {
+                virt.left_stick_y
+            } else {
+                phys.ls.1
+            },
+            right_stick_x: if virt.right_stick_x != 0 {
+                virt.right_stick_x
+            } else {
+                phys.rs.0
+            },
+            right_stick_y: if virt.right_stick_y != 0 {
+                virt.right_stick_y
+            } else {
+                phys.rs.1
+            },
+        }
+    }
+
+    /// Snapshots the merged live physical state of any non-refused physical pad on host slot 0.
+    pub fn physical_slot0_report(
+        pads: &crate::gamepad::Gamepads,
+        settings: &Settings,
+    ) -> Option<crate::gamepad_types::Report> {
+        let pad_settings = crate::gamepad_types::PadSettings::from(settings);
+        let mut merged: Option<crate::gamepad_types::Report> = None;
+        for pad in &pads.pads {
+            if pad.slot() != Some(0) {
+                continue;
+            }
+            let report = pad.preview(&pad.mapping, pad_settings);
+            merged = Some(match merged {
+                None => report,
+                Some(acc) => crate::gamepad_types::Report {
+                    buttons: acc.buttons | report.buttons,
+                    lt: acc.lt.max(report.lt),
+                    rt: acc.rt.max(report.rt),
+                    ls: (
+                        if report.ls.0 != 0 {
+                            report.ls.0
+                        } else {
+                            acc.ls.0
+                        },
+                        if report.ls.1 != 0 {
+                            report.ls.1
+                        } else {
+                            acc.ls.1
+                        },
+                    ),
+                    rs: (
+                        if report.rs.0 != 0 {
+                            report.rs.0
+                        } else {
+                            acc.rs.0
+                        },
+                        if report.rs.1 != 0 {
+                            report.rs.1
+                        } else {
+                            acc.rs.1
+                        },
+                    ),
+                },
+            });
+        }
+        merged
+    }
+
+    /// Sends updated virtual on-screen gamepad state to slot 0 if changed, merging with
+    /// `phys_slot0` whenever a physical controller occupies slot 0 so it is never clobbered.
+    pub fn flush_virtual_pad(
+        &mut self,
+        active_pads_mask: u16,
+        phys_slot0: Option<crate::gamepad_types::Report>,
+        q: &mut InputQueue,
+    ) {
         let st = self.pad_runtime.state;
         let non_zero = st != VirtualGamepadState::default();
-        if st != self.last_pad_state || (non_zero && !self.last_pad_sent) {
+        if st != self.last_pad_state || (non_zero != self.last_pad_sent) {
             self.last_pad_state = st;
             self.last_pad_sent = non_zero;
+            let out = match phys_slot0 {
+                Some(phys) => Self::merge_virtual_with_physical(st, phys),
+                None => st,
+            };
             let mask = active_pads_mask | 1;
             let _ = q.send_controller(
                 0,
                 mask,
-                st.buttons,
-                st.left_trigger,
-                st.right_trigger,
-                (st.left_stick_x, st.left_stick_y),
-                (st.right_stick_x, st.right_stick_y),
+                out.buttons,
+                out.left_trigger,
+                out.right_trigger,
+                (out.left_stick_x, out.left_stick_y),
+                (out.right_stick_x, out.right_stick_y),
             );
         }
     }
 
-    /// Advances momentum, Audio-to-Haptics DSP -> CoreHaptics, and CoreMotion gyro fallback.
+    /// Returns true if host-authored device rumble is active or within its holdover cooldown.
+    fn device_host_rumble_or_cooldown(&mut self, now_ms: u64) -> bool {
+        self.rumble_mixer.set_device_audio_amplitude(0);
+        if self.rumble_mixer.effective_device_amplitude(now_ms) != 0 {
+            return true;
+        }
+        self.rumble_mixer.set_device_audio_amplitude(1);
+        self.rumble_mixer.effective_device_amplitude(now_ms) == 0
+    }
+
+    fn clear_controller_audio_haptics(
+        &self,
+        now_ms: u64,
+        host_busy: bool,
+        pads: &crate::gamepad::Gamepads,
+    ) {
+        if host_busy {
+            return;
+        }
+        let mut seen = 0u16;
+        for pad in &pads.pads {
+            let Some(slot) = pad.slot() else {
+                continue;
+            };
+            let bit = 1u16 << u16::from(slot);
+            if seen & bit != 0 {
+                continue;
+            }
+            seen |= bit;
+            if !self.rumble_mixer.is_authored_active(usize::from(slot), now_ms) {
+                pads.rumble(u16::from(slot), 0, 0);
+            }
+        }
+    }
+
+    /// Advances momentum, Audio-to-Haptics DSP -> CoreHaptics / controllers, and CoreMotion gyro fallback.
     #[allow(clippy::too_many_arguments)]
     pub fn tick(
         &mut self,
@@ -317,6 +527,8 @@ impl MobileRuntime {
         ref_size: (i16, i16),
         host_supports_multi_touch: bool,
         physical_pad_has_gyro: bool,
+        rumble_allowed: bool,
+        pads: &crate::gamepad::Gamepads,
         q: &mut InputQueue,
     ) {
         let dt_ms = if self.last_tick_ms == 0 {
@@ -326,16 +538,55 @@ impl MobileRuntime {
         };
         self.last_tick_ms = now_ms;
 
-        // 1. Touch momentum and pending tap release pulses.
+        // 1. Touch momentum and pending tap release pulses (reusing scratch buffer).
         let cfg = Self::touch_config(settings, host_supports_multi_touch);
-        let mut actions = Vec::new();
+        let mut actions = std::mem::take(&mut self.touch_actions_scratch);
+        actions.clear();
         self.touch_sm.tick(now_ms, dt_ms, &cfg, viewport, &mut actions);
         if !actions.is_empty() {
             self.apply_touch_actions(&actions, ref_size, q);
         }
+        actions.clear();
+        self.touch_actions_scratch = actions;
 
-        // 2. Audio-to-Haptics DSP -> CoreHaptics device Taptic Engine (mixed behind real host rumble).
-        if settings.audio_haptics {
+        // 2. Audio-to-Haptics DSP -> CoreHaptics device Taptic Engine and/or connected controllers.
+        let haptics_active = settings.audio_haptics && rumble_allowed;
+        if !haptics_active {
+            if self.audio_haptics_was_enabled {
+                self.audio_haptics_was_enabled = false;
+                let host_busy = self.device_host_rumble_or_cooldown(now_ms);
+                self.audio_haptics_dsp.reset();
+                self.pcm_ring.clear();
+                self.rumble_mixer.set_device_audio_amplitude(0);
+                self.rumble_mixer.set_all_audio_haptics(0, 0);
+                if !host_busy || !rumble_allowed {
+                    crate::ios_bridge::set_haptics_rumble(0.0, 0.0);
+                }
+                if self.audio_haptics_prev_target.routes_to_controller() {
+                    self.clear_controller_audio_haptics(now_ms, host_busy && rumble_allowed, pads);
+                }
+            }
+        } else {
+            if self.audio_haptics_was_enabled
+                && self.audio_haptics_prev_target != settings.audio_haptics_target
+            {
+                let host_busy = self.device_host_rumble_or_cooldown(now_ms);
+                if self.audio_haptics_prev_target.routes_to_device()
+                    && !settings.audio_haptics_target.routes_to_device()
+                    && !host_busy
+                {
+                    self.rumble_mixer.set_device_audio_amplitude(0);
+                    crate::ios_bridge::set_haptics_rumble(0.0, 0.0);
+                }
+                if self.audio_haptics_prev_target.routes_to_controller()
+                    && !settings.audio_haptics_target.routes_to_controller()
+                {
+                    self.rumble_mixer.set_all_audio_haptics(0, 0);
+                    self.clear_controller_audio_haptics(now_ms, host_busy, pads);
+                }
+            }
+            self.audio_haptics_was_enabled = true;
+            self.audio_haptics_prev_target = settings.audio_haptics_target;
             let dsp_cfg = AudioHapticsConfig {
                 enabled: true,
                 scene: settings.audio_haptics_scene,
@@ -348,21 +599,37 @@ impl MobileRuntime {
             let (n, sample_rate) = self.pcm_ring.pop_into(&mut samples);
             if n > 0 {
                 let frame = self.audio_haptics_dsp.process_mono(&samples[..n], sample_rate);
+                let host_busy = self.device_host_rumble_or_cooldown(now_ms);
                 self.rumble_mixer
                     .set_device_audio_amplitude(frame.device_amplitude);
-                if matches!(
-                    settings.audio_haptics_target,
-                    OutputTarget::Device | OutputTarget::Both
-                ) {
+                self.rumble_mixer
+                    .set_all_audio_haptics(frame.gamepad_low, frame.gamepad_high);
+                if settings.audio_haptics_target.routes_to_device() && !host_busy {
                     let eff = self.rumble_mixer.effective_device_amplitude(now_ms);
                     if eff == 0 {
                         crate::ios_bridge::set_haptics_rumble(0.0, 0.0);
-                    } else if self.rumble_mixer.effective_device_amplitude(now_ms)
-                        == frame.device_amplitude
-                    {
+                    } else {
                         let lo = f32::from(frame.gamepad_low) / 65535.0;
                         let hi = f32::from(frame.gamepad_high) / 65535.0;
                         crate::ios_bridge::set_haptics_rumble(lo, hi);
+                    }
+                }
+                if settings.audio_haptics_target.routes_to_controller() && !host_busy {
+                    let mut seen = 0u16;
+                    for pad in &pads.pads {
+                        let Some(slot) = pad.slot() else {
+                            continue;
+                        };
+                        let bit = 1u16 << u16::from(slot);
+                        if seen & bit != 0 {
+                            continue;
+                        }
+                        seen |= bit;
+                        if !self.rumble_mixer.is_authored_active(usize::from(slot), now_ms) {
+                            let (lo, hi) =
+                                self.rumble_mixer.effective_motors(usize::from(slot), now_ms);
+                            pads.rumble(u16::from(slot), lo, hi);
+                        }
                     }
                 }
             }
@@ -437,5 +704,64 @@ mod tests {
         assert_eq!(cap_mobile_bitrate(60_000, 15_000, false), 60_000);
         assert_eq!(cap_mobile_bitrate(10_000, 15_000, true), 10_000);
         assert_eq!(cap_mobile_bitrate(60_000, 0, true), 60_000);
+    }
+
+    #[test]
+    fn merge_virtual_with_physical_preserves_slot0_state() {
+        let phys = crate::gamepad_types::Report {
+            buttons: 0x0010,
+            lt: 120,
+            rt: 200,
+            ls: (12_000, -8_000),
+            rs: (-4_000, 6_000),
+        };
+        let virt = VirtualGamepadState {
+            buttons: 0x0040,
+            ..Default::default()
+        };
+        let merged = MobileRuntime::merge_virtual_with_physical(virt, phys);
+        assert_eq!(merged.buttons, 0x0050);
+        assert_eq!(merged.left_trigger, 120);
+        assert_eq!(merged.right_trigger, 200);
+        assert_eq!((merged.left_stick_x, merged.left_stick_y), (12_000, -8_000));
+        assert_eq!((merged.right_stick_x, merged.right_stick_y), (-4_000, 6_000));
+
+        // Releasing virtual input restores physical state cleanly rather than zeroing slot 0.
+        let released =
+            MobileRuntime::merge_virtual_with_physical(VirtualGamepadState::default(), phys);
+        assert_eq!(released.buttons, 0x0010);
+        assert_eq!(released.right_trigger, 200);
+        assert_eq!((released.left_stick_x, released.left_stick_y), (12_000, -8_000));
+    }
+
+    #[test]
+    fn audio_haptics_disable_resets_dsp_ring_and_mixer() {
+        let mut mobile = MobileRuntime::new();
+        let mut settings = Settings {
+            audio_haptics: true,
+            audio_haptics_target: OutputTarget::Both,
+            ..Settings::default()
+        };
+        mobile.pcm_ring.try_push_interleaved(&[20_000i16; 960], 1, 48_000);
+        let pads = crate::gamepad::Gamepads::default();
+        let mut q = InputQueue::new(&nightjar_core::control::HostCapabilities::default());
+        let vp = VideoViewport {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+            window_w: 844.0,
+            window_h: 390.0,
+        };
+        mobile.tick(100, &settings, vp, (1920, 1080), false, false, true, &pads, &mut q);
+        assert!(mobile.audio_haptics_was_enabled);
+
+        settings.audio_haptics = false;
+        mobile.pcm_ring.try_push_interleaved(&[20_000i16; 240], 1, 48_000);
+        mobile.tick(120, &settings, vp, (1920, 1080), false, false, true, &pads, &mut q);
+        assert!(!mobile.audio_haptics_was_enabled);
+        assert_eq!(mobile.pcm_ring.buffered_len(), 0);
+        assert_eq!(mobile.rumble_mixer.effective_device_amplitude(120), 0);
+        assert_eq!(mobile.rumble_mixer.effective_motors(0, 120), (0, 0));
     }
 }

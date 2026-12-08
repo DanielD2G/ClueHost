@@ -86,6 +86,12 @@ pub trait Clipboard {
     fn should_read_png(&self) -> bool {
         true
     }
+    /// Monotonic OS clipboard generation counter (`UIPasteboard.changeCount` on iOS) that avoids
+    /// reading pasteboard content — and triggering iOS 16+ paste alert banners — when unchanged or
+    /// reflecting our own write.
+    fn change_count(&self) -> Option<i64> {
+        None
+    }
 }
 
 /// SDL3 + native OS clipboard backend. Main thread.
@@ -207,6 +213,11 @@ impl Clipboard for Sdl {
     fn should_read_png(&self) -> bool {
         crate::ios_bridge::pasteboard_has_image()
     }
+
+    #[cfg(target_os = "ios")]
+    fn change_count(&self) -> Option<i64> {
+        Some(crate::ios_bridge::pasteboard_change_count())
+    }
 }
 
 /// Out-of-band HTTPS or file-staging work to execute off the SDL main thread.
@@ -283,6 +294,9 @@ pub struct Sync<C> {
     active_local_offer: Option<LocalFileOffer>,
     /// RAII temp-staging directory for host-copied files currently on this device's clipboard.
     staging: Option<ClientStagingGuard>,
+    /// Last observed `Clipboard::change_count()` (iOS `UIPasteboard.changeCount`) to avoid
+    /// redundant reads and suppress echoes of our own writes without touching pasteboard contents.
+    last_change_count: Option<i64>,
 }
 
 const TOLD_LARGE: u8 = 1;
@@ -329,6 +343,7 @@ impl<C: Clipboard> Sync<C> {
                 last_pixel_hash = crate::clipboard::png_pixel_hash(&png);
             }
         }
+        let last_change_count = clipboard.change_count();
         let hello = rules.hello();
         (
             Self {
@@ -339,6 +354,7 @@ impl<C: Clipboard> Sync<C> {
                 in_flight_upload_hash: None,
                 active_local_offer: None,
                 staging: None,
+                last_change_count,
             },
             hello,
         )
@@ -357,6 +373,12 @@ impl<C: Clipboard> Sync<C> {
 
     /// The clipboard here changed.
     pub fn changed(&mut self, now: Instant) -> Step {
+        if let Some(count) = self.clipboard.change_count() {
+            if self.last_change_count == Some(count) {
+                return Step::default();
+            }
+            self.last_change_count = Some(count);
+        }
         // 1. OS clipboard files.
         if self.clipboard.holds_files() {
             self.last_pixel_hash = None;
@@ -567,7 +589,10 @@ impl<C: Clipboard> Sync<C> {
                 self.last_pixel_hash = None;
                 self.staging = None;
                 return match self.clipboard.set_text(&text) {
-                    Ok(()) => Step::default(),
+                    Ok(()) => {
+                        self.last_change_count = self.clipboard.change_count();
+                        Step::default()
+                    }
                     Err(error) => {
                         eprintln!(
                             "nightjar: clipboard sync: could not put the PC's copy on the clipboard: {error}"
@@ -604,7 +629,10 @@ impl<C: Clipboard> Sync<C> {
                 self.last_pixel_hash = Some(pixel_hash);
                 self.staging = None;
                 return match self.clipboard.write_prepared_png(prepared, &png) {
-                    Ok(()) => Step::default(),
+                    Ok(()) => {
+                        self.last_change_count = self.clipboard.change_count();
+                        Step::default()
+                    }
                     Err(error) => {
                         eprintln!(
                             "nightjar: clipboard sync: could not put the PC's image on the clipboard: {error}"
@@ -646,7 +674,10 @@ impl<C: Clipboard> Sync<C> {
                     .clipboard
                     .write_text_and_prepared_png(&text, prepared, &png)
                 {
-                    Ok(()) => Step::default(),
+                    Ok(()) => {
+                        self.last_change_count = self.clipboard.change_count();
+                        Step::default()
+                    }
                     Err(error) => {
                         eprintln!(
                             "nightjar: clipboard sync: could not put the PC's text+image on the clipboard: {error}"
@@ -824,6 +855,8 @@ impl<C: Clipboard> Sync<C> {
                     eprintln!(
                         "nightjar: clipboard sync: could not write downloaded image: {error}"
                     );
+                } else {
+                    self.last_change_count = self.clipboard.change_count();
                 }
                 Step::default()
             }
@@ -838,6 +871,8 @@ impl<C: Clipboard> Sync<C> {
                     eprintln!(
                         "nightjar: clipboard sync: could not place downloaded files on clipboard: {error}"
                     );
+                } else {
+                    self.last_change_count = self.clipboard.change_count();
                 }
                 Step::default()
             }
@@ -943,13 +978,19 @@ mod tests {
         compound_writes: u32,
         file_writes: u32,
         files: bool,
+        change_count: Option<i64>,
+        reads: std::cell::Cell<u32>,
     }
 
     impl Clipboard for &mut Fake {
         fn holds_files(&self) -> bool {
             self.files || !self.file_paths.is_empty()
         }
+        fn change_count(&self) -> Option<i64> {
+            self.change_count
+        }
         fn text(&self) -> Result<String, String> {
+            self.reads.set(self.reads.get() + 1);
             if self.fail_read {
                 Err("locked".into())
             } else {
@@ -962,6 +1003,9 @@ mod tests {
             }
             self.writes += 1;
             self.text = text.into();
+            if let Some(c) = &mut self.change_count {
+                *c += 1;
+            }
             Ok(())
         }
         fn read_png(&self) -> Result<Option<Vec<u8>>, String> {
@@ -1408,5 +1452,36 @@ mod tests {
         assert!(!file1.exists(), "old staging dir should be cleaned up");
         assert!(file2.exists(), "new staging dir must remain intact");
         assert_eq!(std::fs::read(&file2).unwrap(), b"v2");
+    }
+
+    #[test]
+    fn change_count_skips_unchanged_reads_and_ignores_own_writes() {
+        let mut fake = Fake {
+            text: "initial".into(),
+            change_count: Some(10),
+            ..Fake::default()
+        };
+        let (mut sync, _) = Sync::start_with_caps(&mut fake, true, false, false);
+        let initial_reads = sync.clipboard.reads.get();
+        let now = Instant::now();
+
+        // Unchanged changeCount must NOT touch `text()` (no iOS 16+ paste alert).
+        assert_eq!(sync.changed(now), Step::default());
+        assert_eq!(sync.clipboard.reads.get(), initial_reads);
+
+        // Receiving text from host updates changeCount to 11; subsequent changed() must skip reading.
+        assert_eq!(sync.received(from_pc(1, "from host"), now), Step::default());
+        assert_eq!(sync.clipboard.change_count, Some(11));
+        assert_eq!(sync.changed(now), Step::default());
+        assert_eq!(sync.clipboard.reads.get(), initial_reads);
+
+        // External local copy increments changeCount to 12 -> reads and sends once.
+        sync.clipboard.text = "local copy".into();
+        sync.clipboard.change_count = Some(12);
+        let sent = sent_frame(&mut sync, now);
+        assert_eq!(sent.payload, b"local copy");
+        assert_eq!(sync.clipboard.reads.get(), initial_reads + 1);
+        assert_eq!(sync.changed(now), Step::default());
+        assert_eq!(sync.clipboard.reads.get(), initial_reads + 1);
     }
 }

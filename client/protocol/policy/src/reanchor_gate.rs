@@ -324,8 +324,8 @@ impl ReanchorGate {
     }
 
     /// Fold `frames_dropped` and the overdue backstop. True means ask for a keyframe: a climb
-    /// beyond the gap-arm credit is a fresh loss (arm), or the freeze has held
-    /// [`REANCHOR_FREEZE_MAX_MS`] without a re-anchor (ask again and keep holding).
+    /// beyond the gap-arm credit when not already holding is a fresh loss (arm), or the freeze has
+    /// held [`REANCHOR_FREEZE_MAX_MS`] without a re-anchor (ask again and keep holding).
     pub fn poll(&mut self, frames_dropped: u64, now_ms: u64) -> bool {
         let mut want_keyframe = false;
         if frames_dropped > self.last_dropped {
@@ -340,7 +340,7 @@ impl ReanchorGate {
             if self.drop_credit == 0 {
                 self.drop_credit_expiry_ms = None;
             }
-            if climb > credited {
+            if climb > credited && !self.awaiting {
                 self.arm(now_ms);
                 want_keyframe = true;
             }

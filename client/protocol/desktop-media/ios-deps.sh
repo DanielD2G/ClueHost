@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build static native media libraries (SDL3, Opus, dav1d, decode-only FFmpeg) for iOS/iPadOS
-# (device `iphoneos` or simulator `iphonesimulator`). The last stdout line is the install prefix.
+# (device `iphoneos` or simulator `iphonesimulator`). Prints `NIGHTJAR_IOS_PREFIX=<prefix>` on stdout.
 set -euo pipefail
 cache=${1:?usage: ios-deps.sh <absolute build cache> [iphoneos|iphonesimulator] [arm64|x86_64]}
 sdk=${2:-iphoneos}
@@ -41,7 +41,7 @@ stamp=$(cat "$0" "${ffmpeg_patches[@]}" "${sdl_patches[@]}" | shasum -a 256 | cu
 work="$cache/$sdk-$arch-$IPHONEOS_DEPLOYMENT_TARGET-$stamp"
 prefix="$work/prefix"
 if [[ -f "$prefix/.complete" ]]; then
-  echo "$prefix"
+  echo "NIGHTJAR_IOS_PREFIX=$prefix"
   exit 0
 fi
 
@@ -174,4 +174,4 @@ cp "${ffmpeg_patches[@]}" "$prefix/licenses/FFmpeg/"
 cp "$work/opus/COPYING" "$prefix/licenses/Opus/"
 cp "$work/dav1d/COPYING" "$prefix/licenses/dav1d/"
 touch "$prefix/.complete"
-echo "$prefix"
+echo "NIGHTJAR_IOS_PREFIX=$prefix"

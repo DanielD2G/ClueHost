@@ -61,43 +61,64 @@ pub(super) fn page_margin(width: f32) -> f32 {
     ((width - CONTENT_MAX) / 2.0).max((width * 0.0375).clamp(24.0, 48.0))
 }
 
-/// Where the brand sits in a window: the mark, and the wordmark when there is room for it. It has no
-/// glass of its own, so the veil over the page keeps its words readable.
-pub(super) fn brand_rect(screen: Rect) -> Rect {
+/// Where the brand sits in a window with `safe` insets: aligned to the top bar's `left_edge`.
+fn brand_rect_with_safe(screen: Rect, safe: safe_area::SafeAreaInsets) -> Rect {
     let margin = page_margin(screen.width());
+    let left = screen.left() + margin.max(safe.left + 12.0);
     let width = if screen.width() >= WORDMARK_GOES_BELOW {
         BRAND_WORDED_W
     } else {
         30.0
     };
     Rect::from_min_size(
-        pos2(
-            screen.left() + margin,
-            screen.top() + BAR_TOP + BAR_H / 2.0 - 15.0,
-        ),
+        pos2(left, screen.top() + BAR_TOP + safe.top + BAR_H / 2.0 - 15.0),
         vec2(width, 30.0),
     )
 }
 
-/// Where Back shows with its page's slot starting at `slot_top`: with the page, then held in the bar.
-pub(super) fn back_top(screen: Rect, slot_top: f32) -> f32 {
-    slot_top.max(screen.top() + BACK_HELD_AT)
+/// Where the brand sits in a window: the mark, and the wordmark when there is room for it. It has no
+/// glass of its own, so the veil over the page keeps its words readable.
+pub(super) fn brand_rect(screen: Rect) -> Rect {
+    brand_rect_with_safe(screen, safe_area::SafeAreaInsets::ZERO)
 }
 
-/// The brand's strength with Back's slot at `slot_top`, None on a page without Back. The mark never
-/// shows through Back.
-pub(super) fn brand_alpha(screen: Rect, slot_top: Option<f32>) -> f32 {
+/// Where Back shows with its page's slot starting at `slot_top`, respecting `safe.top`.
+fn back_top_with_safe(screen: Rect, safe: safe_area::SafeAreaInsets, slot_top: f32) -> f32 {
+    slot_top.max(screen.top() + safe.top + BACK_HELD_AT)
+}
+
+/// Where Back shows with its page's slot starting at `slot_top`: with the page, then held in the bar.
+#[cfg(test)]
+pub(super) fn back_top(screen: Rect, slot_top: f32) -> f32 {
+    back_top_with_safe(screen, safe_area::SafeAreaInsets::ZERO, slot_top)
+}
+
+/// The brand's strength with Back's slot at `slot_top`, respecting `safe.top`.
+fn brand_alpha_with_safe(
+    screen: Rect,
+    safe: safe_area::SafeAreaInsets,
+    slot_top: Option<f32>,
+) -> f32 {
     slot_top.map_or(1.0, |top| {
-        let scrolled = screen.top() + PAGE_TOP - top;
+        let scrolled = screen.top() + safe.top + PAGE_TOP - top;
         1.0 - ((scrolled - BRAND_FADES_FROM) / (BRAND_GONE_AT - BRAND_FADES_FROM)).clamp(0.0, 1.0)
     })
 }
 
-/// All the places Back can show, for the live chain: from its rest down the page to the bar.
-fn back_column(screen: Rect) -> Rect {
+/// The brand's strength with Back's slot at `slot_top`, None on a page without Back. The mark never
+/// shows through Back.
+#[cfg(test)]
+pub(super) fn brand_alpha(screen: Rect, slot_top: Option<f32>) -> f32 {
+    brand_alpha_with_safe(screen, safe_area::SafeAreaInsets::ZERO, slot_top)
+}
+
+/// All the places Back can show, for the live chain: from its rest down the page to the bar,
+/// respecting `safe.top` and `safe.left`.
+fn back_column_with_safe(screen: Rect, safe: safe_area::SafeAreaInsets) -> Rect {
     let margin = page_margin(screen.width());
+    let left = screen.left() + margin.max(safe.left + 12.0);
     Rect::from_min_size(
-        pos2(screen.left() + margin, screen.top() + BACK_HELD_AT),
+        pos2(left, screen.top() + safe.top + BACK_HELD_AT),
         vec2(BACK_SIZE, PAGE_TOP - BACK_HELD_AT + BACK_SIZE),
     )
 }
@@ -182,7 +203,7 @@ impl Launcher {
                 ui.set_min_size(bar.size());
                 let mut regions = vec![bar];
                 if self.has_back() {
-                    regions.push(back_column(screen));
+                    regions.push(back_column_with_safe(screen, safe));
                 }
                 // A panel sits anywhere on the page, so all of it is blurred under one.
                 if self.panel_is_up(view) {
@@ -265,11 +286,11 @@ impl Launcher {
     ) {
         let screen = ctx.content_rect();
         let safe = safe_area::safe_area(ctx);
-        let alpha = brand_alpha(screen, self.back_slot);
+        let alpha = brand_alpha_with_safe(screen, safe, self.back_slot);
         if alpha <= 0.0 {
             return;
         }
-        let area = brand_rect(screen).translate(vec2(safe.left.max(0.0), safe.top));
+        let area = brand_rect_with_safe(screen, safe);
         let mark = Rect::from_min_size(area.min, Vec2::splat(30.0));
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
         let tint = Color32::WHITE.gamma_multiply(alpha);
@@ -290,9 +311,10 @@ impl Launcher {
     /// room the header keeps for it.
     pub(super) fn sticky_back(&mut self, page: &Ui, slot: Rect, said: &str) -> Response {
         let ctx = page.ctx().clone();
+        let safe = safe_area::safe_area(&ctx);
         self.back_slot = Some(slot.top());
         let rect = Rect::from_min_size(
-            pos2(slot.left(), back_top(ctx.content_rect(), slot.top())),
+            pos2(slot.left(), back_top_with_safe(ctx.content_rect(), safe, slot.top())),
             Vec2::splat(BACK_SIZE),
         );
         let mut ui = Ui::new(
@@ -508,11 +530,12 @@ impl Launcher {
     ) {
         let screen = ctx.content_rect();
         let safe = safe_area::safe_area(ctx);
+        let bottom_inset = safe.bottom.max(safe_area::keyboard_inset_bottom(ctx));
         let bar_h = t::SIZE_TAB_BAR_HEIGHT.max(54.0);
         let margin = 12.0;
         let bar = Rect::from_min_max(
-            pos2(screen.left() + safe.left + margin, screen.bottom() - safe.bottom - bar_h - 8.0),
-            pos2(screen.right() - safe.right - margin, screen.bottom() - safe.bottom - 8.0),
+            pos2(screen.left() + safe.left + margin, screen.bottom() - bottom_inset - bar_h - 8.0),
+            pos2(screen.right() - safe.right - margin, screen.bottom() - bottom_inset - 8.0),
         );
         let marked = self.screen.destination();
         let offered = self.offered_destinations();

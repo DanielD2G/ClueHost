@@ -292,18 +292,6 @@ impl Streaming {
                     .shared
                     .audio_haptics_enabled
                     .store(settings.audio_haptics, std::sync::atomic::Ordering::Relaxed);
-                #[cfg(target_os = "ios")]
-                {
-                    // SAFETY: live window pointer if provided later; null falls back to active scene.
-                    crate::ios_bridge::request_orientation(std::ptr::null_mut(), settings.stream_orientation);
-                    if settings.hdr && settings.hdr_max_brightness {
-                        crate::ios_bridge::set_hdr_brightness(std::ptr::null_mut(), true);
-                    }
-                    if settings.gamepad_motion_fallback && settings.controller_motion {
-                        crate::ios_bridge::set_device_motion_enabled(true);
-                    }
-                    crate::ios_bridge::install_pencil_interaction(std::ptr::null_mut());
-                }
                 m
             },
             shared: connecting.shared,
@@ -582,9 +570,10 @@ impl Streaming {
         }
         #[cfg(target_os = "ios")]
         {
+            let ui_win = crate::ios_bridge::uikit_window(window);
             crate::ios_bridge::stop_haptics();
             crate::ios_bridge::set_device_motion_enabled(false);
-            crate::ios_bridge::set_hdr_brightness(std::ptr::null_mut(), false);
+            crate::ios_bridge::set_hdr_brightness(ui_win, false);
             crate::ios_bridge::deactivate_audio_session();
         }
         #[cfg(windows)]
@@ -681,6 +670,9 @@ impl Streaming {
     /// Advances mobile touch momentum, Audio-to-Haptics DSP -> CoreHaptics, CoreMotion gyro
     /// fallback, Apple Pencil double-taps, and CoreAudio route-change detection.
     pub fn tick_mobile(&mut self, window: *mut SDL_Window, pads: &mut Gamepads) {
+        if !cfg!(target_os = "ios") {
+            return;
+        }
         let now_ms = self.started.elapsed().as_millis() as u64;
         self.shared
             .audio_haptics_enabled
@@ -690,7 +682,7 @@ impl Streaming {
             self.mobile.last_audio_route_gen = route_gen;
             self.shared
                 .audio_devices_changed
-                .fetch_add(1, Ordering::Relaxed);
+                .fetch_add(1, Ordering::AcqRel);
         }
         let pencil_taps = crate::ios_bridge::take_pencil_taps();
         for _ in 0..pencil_taps {
@@ -701,14 +693,10 @@ impl Streaming {
         let (mut win_w, mut win_h) = (0, 0);
         // SAFETY: `window` is the live stream window on the main thread.
         unsafe { SDL_GetWindowSize(window, &mut win_w, &mut win_h) };
-        let viewport = nightjar_policy::touch_modes::VideoViewport {
-            x: 0.0,
-            y: 0.0,
-            w: 1.0,
-            h: 1.0,
-            window_w: (win_w.max(1)) as f32,
-            window_h: (win_h.max(1)) as f32,
-        };
+        let viewport = self.mobile.video_viewport(
+            None,
+            ((win_w.max(1)) as f32, (win_h.max(1)) as f32),
+        );
         let ref_size = (
             self.facts.width.clamp(1, i32::from(i16::MAX)) as i16,
             self.facts.height.clamp(1, i32::from(i16::MAX)) as i16,
@@ -717,16 +705,20 @@ impl Streaming {
             // SAFETY: open SDL gamepad handle on the UI thread.
             unsafe { SDL_GamepadHasSensor(p.handle, SDL_SENSOR_GYRO) }
         });
-        let settings = self.settings.clone();
         let host_touch = self.facts.touch;
+        let rumble_allowed = self.rumble_allowed();
+        let settings = &self.settings;
+        let mobile = &mut self.mobile;
         self.session.input(|q| {
-            self.mobile.tick(
+            mobile.tick(
                 now_ms,
-                &settings,
+                settings,
                 viewport,
                 ref_size,
                 host_touch,
                 physical_pad_has_gyro,
+                rumble_allowed,
+                pads,
                 q,
             );
         });
@@ -742,40 +734,39 @@ impl Streaming {
         self.text_field.toggle_manual(window);
     }
 
-    /// Suspends stream input and device haptics/sensors when iOS enters the background so no
-    /// keys, buttons, touches, or GPU resources hang while suspended.
+    /// Suspends stream input, mic/audio session, and device haptics/sensors when iOS enters the
+    /// background so no keys, buttons, touches, or GPU/audio resources hang while suspended.
     pub fn suspend_for_background(&mut self, window: *mut SDL_Window, pads: &mut Gamepads) {
+        self.microphone = None;
+        self.mobile.ios_audio_mic_state = None;
+        pads.stop_rumble();
         self.raise_all_keys();
-        let mut release_actions = Vec::new();
-        self.mobile.touch_sm.reset_contacts(&mut release_actions);
-        self.mobile.pad_runtime.clear();
-        let ref_size = (
-            self.facts.width.clamp(1, i32::from(i16::MAX)) as i16,
-            self.facts.height.clamp(1, i32::from(i16::MAX)) as i16,
-        );
-        let active_mask = pads.active_mask();
-        self.session.input(|q| {
-            if !release_actions.is_empty() {
-                self.mobile.apply_touch_actions(&release_actions, ref_size, q);
-            }
-            pads.release(q);
-            self.mobile.flush_virtual_pad(active_mask, q);
-        });
+        self.session.input(|q| pads.release(q));
         self.text_field.stop(window);
         self.shared.background_muted.store(true, Ordering::Relaxed);
         let ui_window = crate::ios_bridge::uikit_window(window);
         crate::ios_bridge::stop_haptics();
         crate::ios_bridge::set_device_motion_enabled(false);
         crate::ios_bridge::set_hdr_brightness(ui_window, false);
+        crate::ios_bridge::deactivate_audio_session();
     }
 
-    /// Resumes stream sensors, audio, HDR brightness, and requests a fresh keyframe when iOS
-    /// returns to the foreground.
+    /// Resumes stream sensors, audio session/playback, mic, HDR brightness, and requests a fresh
+    /// IDR keyframe when iOS returns to the foreground.
     pub fn resume_from_foreground(&mut self, window: *mut SDL_Window) {
         self.shared.background_muted.store(false, Ordering::Relaxed);
+        #[cfg(target_os = "ios")]
+        {
+            let with_mic = self.settings.microphone
+                && !self.microphone_muted
+                && self.facts.role != AppRole::RemoteMonitor
+                && self.session.microphone_available();
+            crate::ios_bridge::configure_audio_session(with_mic, self.settings.mic_allow_bluetooth);
+            self.mobile.ios_audio_mic_state = Some((with_mic, self.settings.mic_allow_bluetooth));
+        }
         self.shared
             .audio_devices_changed
-            .fetch_add(1, Ordering::Relaxed);
+            .fetch_add(1, Ordering::AcqRel);
         let ui_window = crate::ios_bridge::uikit_window(window);
         if self.settings.hdr && self.settings.hdr_max_brightness {
             crate::ios_bridge::set_hdr_brightness(ui_window, true);
@@ -784,6 +775,7 @@ impl Streaming {
             crate::ios_bridge::set_device_motion_enabled(true);
         }
         crate::ios_bridge::request_orientation(ui_window, self.settings.stream_orientation);
+        self.session.request_idr_frame();
         self.needs_redraw = true;
     }
 }

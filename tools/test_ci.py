@@ -387,12 +387,32 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         mirror = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-mirror.yml').read_text(encoding='utf-8'))
         gate = next(s['run'] for s in mirror['jobs']['mirror']['steps'] if s.get('id') == 'gate')
         android = gate[gate.index('check nightjar-android.yml'):gate.index('check nightjar-macos.yml')]
-        macos = gate[gate.index('check nightjar-macos.yml'):]
+        macos = gate[gate.index('check nightjar-macos.yml'):gate.index('check nightjar-ios.yml')]
         self.assertIn('.config/nextest.toml', android)
         self.assertIn('.config/nextest.toml', macos)
+        self.assertIn('client/packaging/homebrew', macos)
         body = gate[gate.index('check()'):gate.index('check nightjar-android.yml')]
         self.assertNotIn('exit 0', body)
         self.assertIn('return 1', body)
+        loop_body = body[body.index('run="$status $conclusion"'):body.index('done <')]
+        self.assertIn('break', loop_body)
+
+    def test_release_homebrew_token_is_masked_via_git_config_and_signing_script_matches(self):
+        release_text = (ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
+        release = yaml.safe_load(release_text)
+        pages_steps = release['jobs']['pages-repos']['steps']
+        tap_run = next(s['run'] for s in pages_steps if s.get('name') == 'Publish Homebrew Cask to RamazanKara/homebrew-tap')
+        self.assertIn('::add-mask::$auth', tap_run)
+        self.assertIn('GIT_CONFIG_COUNT=1', tap_run)
+        self.assertIn('GIT_CONFIG_KEY_0=', tap_run)
+        self.assertIn('GIT_CONFIG_VALUE_0=', tap_run)
+        self.assertNotIn('git -c ', tap_run)
+        self.assertNotIn(' -c "http.', tap_run)
+
+        sign_ps1 = (ci.ROOT / 'client/scripts/sign-windows-release.ps1').read_text(encoding='utf-8')
+        unsigned_marker = 'the desktop, iOS/iPadOS and TV packages (Windows installer and zip; '
+        self.assertIn(f"$unsigned = '{unsigned_marker}'", sign_ps1)
+        self.assertIn(unsigned_marker, release_text)
 
     def test_desktop_media_paths_and_dry_run_signing_environment(self):
         release_text = (ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')

@@ -11,8 +11,21 @@ pub(crate) fn session_now_ns() -> i64 {
 
 pub(crate) fn display_of(window: *mut SDL_Window) -> Display {
     #[cfg(target_os = "ios")]
+    let ios_info = ios_bridge::display_info(ios_bridge::uikit_window(window));
+    #[cfg(not(target_os = "ios"))]
+    let ios_info = None;
+    display_of_with_info(window, ios_info)
+}
+
+/// Like [`display_of`], reusing an already-fetched [`ios_bridge::DisplayInfo`] to avoid redundant
+/// per-frame ObjC main-thread queries on iOS.
+pub(crate) fn display_of_with_info(
+    window: *mut SDL_Window,
+    ios_info: Option<ios_bridge::DisplayInfo>,
+) -> Display {
+    #[cfg(target_os = "ios")]
     {
-        if let Some(info) = ios_bridge::display_info(ios_bridge::uikit_window(window)) {
+        if let Some(info) = ios_info {
             let (mut w, mut h) = (0, 0);
             // SAFETY: live SDL window on the main thread.
             let density = unsafe {
@@ -38,6 +51,8 @@ pub(crate) fn display_of(window: *mut SDL_Window) -> Display {
             };
         }
     }
+    #[cfg(not(target_os = "ios"))]
+    let _ = ios_info;
     // SAFETY: a live window; the mode pointer is owned by SDL.
     unsafe {
         let id = SDL_GetDisplayForWindow(window);
@@ -53,15 +68,35 @@ pub(crate) fn display_of(window: *mut SDL_Window) -> Display {
 
 /// Captures live safe-area insets, soft keyboard height, and phone/tablet form factor for egui.
 pub(crate) fn mobile_context(window: *mut SDL_Window, zoom: f32) -> ui::safe_area::MobileContext {
+    mobile_context_with_info(window, zoom, None)
+}
+
+/// Like [`mobile_context`], reusing a cached [`ios_bridge::DisplayInfo`] when already queried this frame.
+pub(crate) fn mobile_context_with_info(
+    window: *mut SDL_Window,
+    zoom: f32,
+    ios_info: Option<ios_bridge::DisplayInfo>,
+) -> ui::safe_area::MobileContext {
     if !cfg!(target_os = "ios") {
+        let _ = (window, zoom, ios_info);
         return ui::safe_area::MobileContext::default();
     }
     let zoom = zoom.max(0.1);
     let (mut w, mut h) = (0, 0);
     // SAFETY: live SDL window on the main thread.
     unsafe { SDL_GetWindowSize(window, &mut w, &mut h) };
-    let safe_pt = unsafe { stream::mobile_runtime::SafeInsets::of_window(window) };
-    let is_pad = ios_bridge::display_info(ios_bridge::uikit_window(window)).is_some_and(|i| i.is_pad);
+    let info = ios_info.or_else(|| ios_bridge::display_info(ios_bridge::uikit_window(window)));
+    let safe_pt = match info {
+        Some(i) => stream::mobile_runtime::SafeInsets {
+            top: i.safe_top.max(0.0),
+            bottom: i.safe_bottom.max(0.0),
+            left: i.safe_left.max(0.0),
+            right: i.safe_right.max(0.0),
+        },
+        // SAFETY: live SDL window on the main thread.
+        None => unsafe { stream::mobile_runtime::SafeInsets::of_window(window) },
+    };
+    let is_pad = info.is_some_and(|i| i.is_pad);
     let kb_pt = ios_bridge::keyboard_height().max(0.0);
     let width_pt = (w.max(1) as f32) / zoom;
     let height_pt = (h.max(1) as f32) / zoom;

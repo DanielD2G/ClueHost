@@ -213,41 +213,74 @@ pub fn update_library(
 }
 /// The game's cover as a PNG in the profile's covers folder. A missing or
 /// small local portrait is replaced by Steam's 600x900 store image.
+/// User-controlled Steam artwork/icon/grid files are inspected and read while
+/// impersonating the active session user when running as SYSTEM so SYSTEM never
+/// discloses admin/SYSTEM-only files to unprivileged users.
 fn cover(h: &Shared, game: &Game) -> Option<PathBuf> {
     let folder = h.directory.join("covers");
     let png = folder.join(format!("steam_{}.png", game.appid));
     let mut source = game.artwork().map(Path::to_owned);
+    let mut user_sourced = source.is_some();
     if !game.shortcut {
         let small = source.as_deref().is_none_or(|path| {
-            let Ok((w, h)) = butterpollo_win_graphics::image::dimensions(path) else {
+            let Some(bytes) = butterpollo_win_io::steam::read_user_artwork(
+                path,
+                butterpollo_win_graphics::image::MAX_SOURCE_BYTES,
+            ) else {
+                return false;
+            };
+            let Ok((w, h)) = butterpollo_win_graphics::image::dimensions_bytes(&bytes) else {
                 return false;
             };
             w < 600 || h < 900
         });
         if small && let Some(download) = store_portrait(&folder, game.appid, source.as_deref()) {
             source = Some(download);
+            user_sourced = false;
         }
     }
     let Some(source) = source else {
         return png.is_file().then_some(png);
     };
     let meta = folder.join(format!("steam_{}.png.meta", game.appid));
-    let stamp = std::fs::metadata(&source).ok().map(|m| {
+    let (size, modified) = if user_sourced {
+        match butterpollo_win_io::steam::stat_user_artwork(
+            &source,
+            butterpollo_win_graphics::image::MAX_SOURCE_BYTES,
+        ) {
+            Some(stat) => stat,
+            None => return png.is_file().then_some(png),
+        }
+    } else {
+        let Ok(m) = std::fs::metadata(&source) else {
+            return png.is_file().then_some(png);
+        };
         let modified = m
             .modified()
             .ok()
             .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs());
-        format!(
-            "version=1\npath={}\nsize={}\nmtime={modified}\n",
-            source.display(),
-            m.len()
-        )
-    })?;
+        (m.len(), modified)
+    };
+    let stamp = format!(
+        "version=1\npath={}\nsize={size}\nmtime={modified}\n",
+        source.display(),
+    );
     if png.is_file() && std::fs::read_to_string(&meta).is_ok_and(|saved| saved == stamp) {
         return Some(png);
     }
-    match butterpollo_win_graphics::image::to_png(&source, &png) {
+    let converted = if user_sourced {
+        let Some(bytes) = butterpollo_win_io::steam::read_user_artwork(
+            &source,
+            butterpollo_win_graphics::image::MAX_SOURCE_BYTES,
+        ) else {
+            return png.is_file().then_some(png);
+        };
+        butterpollo_win_graphics::image::to_png_bytes(&bytes, &png)
+    } else {
+        butterpollo_win_graphics::image::to_png(&source, &png)
+    };
+    match converted {
         Ok(_) => {
             let _ = butterpollo_session::state::atomic_write(&meta, stamp.as_bytes());
             Some(png)
@@ -378,9 +411,18 @@ fn fingerprint(settings: &Settings, roots: &[PathBuf]) -> u64 {
     format!("{settings:?}").hash(&mut hasher);
     let mut stamp = |path: &Path| {
         path.hash(&mut hasher);
-        if let Ok(metadata) = std::fs::metadata(path) {
-            metadata.len().hash(&mut hasher);
-            metadata.modified().ok().hash(&mut hasher);
+        if let Ok(metadata) = std::fs::symlink_metadata(path) {
+            #[cfg(windows)]
+            let is_reparse = {
+                use std::os::windows::fs::MetadataExt;
+                metadata.file_type().is_symlink() || (metadata.file_attributes() & 0x400) != 0
+            };
+            #[cfg(not(windows))]
+            let is_reparse = metadata.file_type().is_symlink();
+            if !is_reparse {
+                metadata.len().hash(&mut hasher);
+                metadata.modified().ok().hash(&mut hasher);
+            }
         }
     };
     let mut libraries = vec![];
