@@ -289,7 +289,7 @@ fn the_shoulders_step_through_the_destinations() {
         store: None,
         installed: Some(true),
         running: false,
-        artwork: Artwork { cover: None, version: String::new() },
+        artwork: Artwork { cover: None, hero: None, version: String::new() },
         last_played: None,
         playtime_minutes: None,
         collections: Vec::new(),

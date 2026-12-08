@@ -296,6 +296,7 @@ final class PreferenceReader {
                 prefs.getString(NETWORK_GRACE_PREF_STRING, "0"));
         config.fecChoice = FecChoice.fromPreference(prefs.getString(FEC_CHOICE_PREF_STRING, FecChoice.HOST.wireValue));
         config.quickResume = prefs.getBoolean(QUICK_RESUME_PREF_STRING, false);
+        config.uiSounds = prefs.getBoolean(UI_SOUNDS_PREF_STRING, true);
         config.adaptiveQualityMode = com.limelight.nvstream.AdaptiveQualityController.Mode.parse(
                 prefs.getString("adaptive_quality_mode", "off"));
         config.qualityMinShortEdge = PreferenceResolution.listChoice(

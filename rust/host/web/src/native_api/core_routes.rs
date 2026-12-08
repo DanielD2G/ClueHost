@@ -50,11 +50,27 @@ fn library_of(h: &Shared) -> native_api::library::Library {
     if let Some(scan) = &scan {
         library::tell_collections_cut(&apps, scan);
     }
-    // The same directory `/appasset` serves covers from.
+    // The same directory `/appasset` serves covers and hero art from.
     let assets = h.assets.parent().unwrap_or(&h.assets);
-    native::library_with(&apps, scan.as_ref(), current, |app| {
-        cover_fingerprint(app, assets)
-    })
+    native::library_with_artwork(
+        &apps,
+        scan.as_ref(),
+        current,
+        |app| cover_fingerprint(app, assets),
+        |app| hero_fingerprint(app, assets),
+    )
+}
+
+fn file_fingerprint(path: &Path) -> String {
+    let (size, modified) = std::fs::metadata(path).map_or((0, 0), |meta| {
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        (meta.len(), modified)
+    });
+    format!("{}|{size}|{modified}", path.display())
 }
 
 /// What identifies a cover image file: its path, size and modification time.
@@ -65,15 +81,13 @@ fn cover_fingerprint(app: &App, assets: &Path) -> Option<String> {
     if path == assets.join("box.png") {
         return None;
     }
-    let (size, modified) = std::fs::metadata(&path).map_or((0, 0), |meta| {
-        let modified = meta
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |elapsed| elapsed.as_nanos());
-        (meta.len(), modified)
-    });
-    Some(format!("{}|{size}|{modified}", path.display()))
+    Some(file_fingerprint(&path))
+}
+
+/// What identifies a wide hero image file, or `None` when the app has none.
+fn hero_fingerprint(app: &App, assets: &Path) -> Option<String> {
+    let path = butterpollo_session::catalog::hero_artwork(app, assets)?;
+    Some(file_fingerprint(&path))
 }
 
 pub(super) async fn session(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {

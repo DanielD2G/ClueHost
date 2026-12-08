@@ -284,14 +284,10 @@ fn is_wan_address(address: &str) -> bool {
         };
     }
     let host = without_scope.trim_end_matches('.').to_ascii_lowercase();
-    if host.is_empty()
+    !(host.is_empty()
         || host == "localhost"
         || !host.contains('.')
-        || INTERNAL_DNS_SUFFIXES.iter().any(|sfx| host.ends_with(sfx))
-    {
-        return false;
-    }
-    true
+        || INTERNAL_DNS_SUFFIXES.iter().any(|sfx| host.ends_with(sfx)))
 }
 
 /// Whether `candidate` targets a public WAN address (`Remote`, global public IPv6, or a

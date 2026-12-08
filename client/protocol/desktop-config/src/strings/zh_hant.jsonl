@@ -2132,3 +2132,5 @@
 ["Nightjar wants to forward {} to the PC. macOS is using it, and only an administrator can take a device from macOS. macOS gets it back when you detach it or the stream ends.", "Nightjar 想將 {} 轉發到電腦。macOS 正在使用該裝置，只有管理員才能從 macOS 接管裝置。中斷裝置連線或串流結束後，macOS 會重新接管它。"]
 ["Nightjar is asking by itself because Automatic is ticked for this device. Cancel to leave it with macOS.", "此裝置已勾選「自動」，因此 Nightjar 會自行詢問。取消即可讓裝置留給 macOS。"]
 ["The TV’s decoder is falling behind. Lower the frame rate or resolution for smoother streaming.", "電視解碼器已落後。請降低影格速率或解析度以獲得更流暢的串流體驗。"]
+["Interface sounds", "介面音效"]
+["Play subtle sounds when moving focus, confirming, or opening menus. Automatically muted while a stream is running.", "在移動焦點、確認或開啟選單時播放柔和音效。串流期間自動靜音。"]

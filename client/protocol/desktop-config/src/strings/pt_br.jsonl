@@ -2132,3 +2132,5 @@
 ["Nightjar wants to forward {} to the PC. macOS is using it, and only an administrator can take a device from macOS. macOS gets it back when you detach it or the stream ends.", "O Nightjar quer encaminhar {} para o PC. O macOS está usando o dispositivo, e só um administrador pode tirar um dispositivo do macOS. O macOS o recebe de volta quando você o desconecta ou a transmissão termina."]
 ["Nightjar is asking by itself because Automatic is ticked for this device. Cancel to leave it with macOS.", "O Nightjar está pedindo por conta própria porque Automático está marcado para este dispositivo. Cancele para deixá-lo com o macOS."]
 ["The TV’s decoder is falling behind. Lower the frame rate or resolution for smoother streaming.", "O decodificador da TV está ficando para trás. Reduza a taxa de quadros ou a resolução para uma transmissão mais fluida."]
+["Interface sounds", "Sons da interface"]
+["Play subtle sounds when moving focus, confirming, or opening menus. Automatically muted while a stream is running.", "Reproduz sons sutis ao mover o foco, confirmar ou abrir menus. Silenciado automaticamente durante a transmissão."]

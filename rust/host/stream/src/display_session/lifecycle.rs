@@ -599,12 +599,8 @@ impl WarmResumeMatch {
         {
             return false;
         }
-        if let Some(expected_scale) = self.expected_scale
-            && self.actual_scale != Some(expected_scale)
-        {
-            return false;
-        }
-        true
+        self.expected_scale
+            .is_none_or(|expected_scale| self.actual_scale == Some(expected_scale))
     }
 }
 

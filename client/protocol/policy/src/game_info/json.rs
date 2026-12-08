@@ -121,6 +121,13 @@ fn answer(call: Call) -> Value {
             "hastily": library::hours(facts.hastily),
             "normally": library::hours(facts.normally),
             "completely": library::hours(facts.completely),
+            "summary": facts.summary,
+            "rating": facts.rating,
+            "rating_count": facts.rating_count,
+            "aggregated_rating": facts.aggregated_rating,
+            "aggregated_rating_count": facts.aggregated_rating_count,
+            "release_year": facts.release_year,
+            "publisher": facts.publisher,
         }),
         Call::Files { key, url } => json!({"record": record_file(&key), "image": url.as_deref().map(image_file)}),
         Call::Redact { text, secrets } => {

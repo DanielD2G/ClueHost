@@ -333,6 +333,11 @@ pub(super) fn update(app: &mut Value, game: &Game, source: &str, cover: Option<&
     );
     set_or_remove(
         fields,
+        "steam-hero-path",
+        game.hero_path.as_deref().map(generic),
+    );
+    set_or_remove(
+        fields,
         "steam-header-path",
         game.header_path.as_deref().map(generic),
     );

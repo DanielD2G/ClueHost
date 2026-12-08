@@ -157,7 +157,7 @@ fn a_pcs_page_asks_for_the_covers_on_screen_at_the_version_every_page_asks_with(
             store: None,
             installed: Some(true),
             running: false,
-            artwork: Artwork { cover: Some(format!("/cover/{n}")), version: format!("cover-{n}") },
+            artwork: Artwork { cover: Some(format!("/cover/{n}")), hero: None, version: format!("cover-{n}") },
             last_played: None,
             playtime_minutes: None,
             collections: Vec::new(),

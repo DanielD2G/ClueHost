@@ -129,6 +129,7 @@ pub fn fill(hosts: &mut Hosts, launcher: &mut Launcher, ctx: &egui::Context) {
             running: n == RUNNING,
             artwork: Artwork {
                 cover: Some(format!("/cover/{n}")),
+                hero: Some(format!("/hero/{n}")),
                 version: "1".into(),
             },
             last_played: None,

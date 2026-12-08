@@ -125,6 +125,38 @@ pub fn network_covers(apps: &[App]) -> Vec<String> {
         .map(|app| app.name.clone())
         .collect()
 }
+/// Wide hero/banner artwork for `app` (`hero-path`, `steam-hero-path`, or `steam-header-path`).
+/// Returns `None` when the app has no valid local wide artwork (rejecting network/device paths).
+pub fn hero_artwork(app: &App, assets: &Path) -> Option<PathBuf> {
+    for key in ["hero-path", "steam-hero-path", "steam-header-path"] {
+        let raw = app
+            .extra
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if raw.is_empty() {
+            continue;
+        }
+        let lower = raw.to_ascii_lowercase();
+        if ![".png", ".jpg", ".jpeg"]
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+        {
+            continue;
+        }
+        let candidate = assets.join(raw);
+        if self::image(&candidate).is_some() {
+            return Some(candidate);
+        }
+        let direct = Path::new(raw);
+        if self::image(direct).is_some() {
+            return Some(direct.to_path_buf());
+        }
+    }
+    None
+}
+
 pub fn artwork(app: &App, assets: &Path) -> PathBuf {
     let image = app
         .extra
@@ -419,5 +451,30 @@ mod tests {
         assert!(apps[0].aliases.contains(&previous));
         std::fs::write(&path, b"not an image").unwrap();
         assert_eq!(artwork(&apps[0], d.path()), d.path().join("box.png"));
+    }
+
+    #[test]
+    fn hero_artwork_prefers_hero_over_header_and_rejects_network_paths() {
+        let d = tempfile::tempdir().unwrap();
+        let hero = d.path().join("library_hero.jpg");
+        let header = d.path().join("header.jpg");
+        std::fs::write(&hero, b"\xff\xd8\xffhero-art").unwrap();
+        std::fs::write(&header, b"\xff\xd8\xffheader-art").unwrap();
+
+        let mut app = App::desktop();
+        assert_eq!(hero_artwork(&app, d.path()), None);
+
+        app.extra
+            .insert("steam-header-path".into(), json!(header.display().to_string()));
+        assert_eq!(hero_artwork(&app, d.path()), Some(header.clone()));
+
+        app.extra
+            .insert("steam-hero-path".into(), json!(hero.display().to_string()));
+        assert_eq!(hero_artwork(&app, d.path()), Some(hero.clone()));
+
+        let mut unc = App::desktop();
+        unc.extra
+            .insert("steam-hero-path".into(), json!(r"\\192.0.2.1\share\hero.jpg"));
+        assert_eq!(hero_artwork(&unc, d.path()), None);
     }
 }

@@ -244,6 +244,7 @@ pub(super) fn parse_shortcuts(data: &[u8], steam_root: &Path) -> Option<Vec<Game
             history: true,
             playtime_minutes: 0,
             portrait_path: None,
+            hero_path: None,
             header_path: None,
             icon_path,
             shortcut: true,

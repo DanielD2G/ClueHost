@@ -286,7 +286,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("second_screen_width", "list_resolution_screen2"), ("input_only_any_host", "checkbox_input_only_any_host"),
     // App
     ("theme", "theme"), ("language", "list_languages"), ("open_on_start", "list_open_on_start"),
-    ("quick_resume", "checkbox_quick_resume"), ("pin_lock", "pin_lock"), ("help", "help"), ("report_problem", "report_problem"), ("check_updates_now", "check_updates_now"),
+    ("quick_resume", "checkbox_quick_resume"), ("ui_sounds", "checkbox_ui_sounds"), ("pin_lock", "pin_lock"), ("help", "help"), ("report_problem", "report_problem"), ("check_updates_now", "check_updates_now"),
     ("check_updates", "checkbox_check_updates"), ("home_card_size", "checkbox_small_icon_mode"),
     ("show_debug_settings", "checkbox_show_debug_settings"), ("about_app", "about_app"),
     ("reset_all", "reset_all"),

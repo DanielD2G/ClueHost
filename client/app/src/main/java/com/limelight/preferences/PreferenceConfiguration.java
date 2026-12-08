@@ -115,6 +115,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     /** Whether the bitrate is automatic for the stream's size and rate. */
     public boolean automaticBitrate;
     public boolean quickResume;
+    /** Subtle menu/focus interface sounds outside an active stream (default on). */
+    public boolean uiSounds = true;
     public com.limelight.nvstream.AdaptiveQualityController.Mode adaptiveQualityMode =
             com.limelight.nvstream.AdaptiveQualityController.Mode.OFF;
     public int qualityMinShortEdge = 720, qualityMinFps = 30;

@@ -173,7 +173,7 @@ fn covers_name_the_game_inside_without_art_and_under_art_always() {
     let pc = &mut f.hosts.list[0];
     let game01_id = {
         let g = &mut Arc::make_mut(pc.native.library.as_mut().expect("a library")).games[1];
-        g.artwork = rubylight_native_api::library::Artwork { cover: Some(format!("/cover/{}", g.app_id)), version: "1".into() };
+        g.artwork = rubylight_native_api::library::Artwork { cover: Some(format!("/cover/{}", g.app_id)), hero: None, version: "1".into() };
         g.app_id as i32
     };
     Arc::make_mut(&mut pc.art).insert(game01_id, Art::Ready(texture.clone()));
@@ -188,7 +188,7 @@ fn covers_name_the_game_inside_without_art_and_under_art_always() {
         .games
         .iter_mut()
         .map(|g| {
-            g.artwork = rubylight_native_api::library::Artwork { cover: Some(format!("/cover/{}", g.app_id)), version: "1".into() };
+            g.artwork = rubylight_native_api::library::Artwork { cover: Some(format!("/cover/{}", g.app_id)), hero: None, version: "1".into() };
             g.app_id as i32
         })
         .collect();
@@ -256,7 +256,7 @@ fn cover_art_fills_its_box_cropped_never_squashed() {
     let pc = &mut f.hosts.list[0];
     let app_id = {
         let g = &mut Arc::make_mut(pc.native.library.as_mut().expect("a library")).games[0];
-        g.artwork = rubylight_native_api::library::Artwork { cover: Some("/cover/0".into()), version: "1".into() };
+        g.artwork = rubylight_native_api::library::Artwork { cover: Some("/cover/0".into()), hero: None, version: "1".into() };
         g.app_id as i32
     };
     Arc::make_mut(&mut pc.art).insert(app_id, Art::Ready(texture.clone()));

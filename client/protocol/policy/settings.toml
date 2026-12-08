@@ -1077,6 +1077,12 @@ type = "String"
 value = "checkbox_quick_resume"
 
 [[android_const]]
+name = "UI_SOUNDS_PREF_STRING"
+vis = "public"
+type = "String"
+value = "checkbox_ui_sounds"
+
+[[android_const]]
 name = "ENABLE_PERF_OVERLAY_STRING"
 vis = "package"
 type = "String"
@@ -3737,6 +3743,16 @@ desktop_key = "quick_resume"
 advice = "Enable to go straight back into the running game when you tap its PC, skipping the library. Use the PC's menu for the library while a game runs. Off keeps the tap opening the library."
 
 [[android_setting]]
+key = "checkbox_ui_sounds"
+category = "category_ui_settings"
+tier = "more"
+kind = "bool"
+xml_default = "true"
+scope = "global"
+desktop_key = "ui_sounds"
+advice = "Play subtle interface sounds when moving focus, opening menus, or launching games. Automatically silenced while a stream is running."
+
+[[android_setting]]
 key = "pin_lock"
 category = "category_ui_settings"
 tier = "more"
@@ -4977,6 +4993,14 @@ default_expr = "ReduceMotion::System"
 scope = "global"
 override_allowed = false
 android_key = "list_reduce_motion"
+
+[[desktop_setting]]
+key = "ui_sounds"
+rust_type = "bool"
+default_expr = "true"
+scope = "global"
+override_allowed = false
+android_key = "checkbox_ui_sounds"
 
 [[desktop_setting]]
 key = "language"

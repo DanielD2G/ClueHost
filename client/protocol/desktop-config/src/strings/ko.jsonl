@@ -2132,3 +2132,5 @@
 ["Nightjar wants to forward {} to the PC. macOS is using it, and only an administrator can take a device from macOS. macOS gets it back when you detach it or the stream ends.", "Nightjar가 {}을(를) PC로 전달하려고 합니다. macOS가 이 기기를 사용 중이며, 관리자만 macOS에서 기기를 가져올 수 있습니다. 분리하거나 스트림이 끝나면 macOS가 기기를 되찾습니다."]
 ["Nightjar is asking by itself because Automatic is ticked for this device. Cancel to leave it with macOS.", "이 기기에 자동이 선택되어 있어 Nightjar가 스스로 묻는 것입니다. 취소하면 기기는 macOS에 그대로 남습니다."]
 ["The TV’s decoder is falling behind. Lower the frame rate or resolution for smoother streaming.", "TV 디코더가 뒤처지고 있습니다. 더 부드러운 스트림을 위해 프레임 속도나 해상도를 낮추세요."]
+["Interface sounds", "인터페이스 사운드"]
+["Play subtle sounds when moving focus, confirming, or opening menus. Automatically muted while a stream is running.", "포커스 이동, 확인, 메뉴 열기 시 은은한 효과음을 재생합니다. 스트리밍 중에는 자동으로 음소거됩니다."]

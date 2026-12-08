@@ -15,10 +15,38 @@ fn flat_with_id(dirs: &[PathBuf], id: &str, suffixes: &[String]) -> Option<PathB
     None
 }
 
-/// Portrait, header and icon from Steam's library cache, or the user's
-/// custom grid artwork. Rejects reparse points on target and parent components
-/// before touching files.
-pub fn artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Artwork {
+/// Wide hero artwork from Steam's library cache (`library_hero`), the user's
+/// custom grid (`_hero`), or falling back to Steam's landscape header artwork.
+/// Rejects reparse points on target and parent components before touching files.
+pub fn hero_artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    let (caches, grids) = artwork_dirs(library, roots);
+    let id = appid.to_string();
+    let flat = |dirs: &[PathBuf], suffixes: &[String]| flat_with_id(dirs, &id, suffixes);
+    let nested = |names: &[String]| nested_in(&caches, &id, names);
+    let hashed = |names: &[String]| hashed_in(&caches, &id, names);
+    let images = |stem: &str| ["jpg", "png", "webp"].map(|ext| format!("{stem}.{ext}"));
+    let grid = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let rungame_id = (appid >= 0x8000_0000).then(|| super::shortcut_rungameid(appid).to_string());
+    let grid_any = |suffixes: &[&str]| {
+        let suffixes = grid(suffixes);
+        flat(&grids, &suffixes).or_else(|| {
+            rungame_id
+                .as_deref()
+                .and_then(|gid| flat_with_id(&grids, gid, &suffixes))
+        })
+    };
+    grid_any(&["_hero.png", "_hero.jpg", "_hero.jpeg", "_hero.webp"])
+        .or_else(|| flat(&caches, &images("_library_hero_2x")))
+        .or_else(|| nested(&images("library_hero_2x")))
+        .or_else(|| flat(&caches, &images("_library_hero")))
+        .or_else(|| nested(&images("library_hero")))
+        .or_else(|| hashed(&images("library_hero")))
+        .or_else(|| flat(&caches, &images("_header")))
+        .or_else(|| nested(&images("header")))
+        .or_else(|| hashed(&images("library_header")))
+}
+
+fn artwork_dirs(library: &Path, roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut caches = vec![];
     let mut grids = vec![];
     for root in std::iter::once(library).chain(roots.iter().map(PathBuf::as_path)) {
@@ -48,36 +76,48 @@ pub fn artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Artwork {
             }
         }
     }
+    (caches, grids)
+}
+
+fn nested_in(caches: &[PathBuf], id: &str, names: &[String]) -> Option<PathBuf> {
+    caches
+        .iter()
+        .map(|dir| dir.join(id))
+        .filter(|dir| is_local_dir(dir))
+        .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
+        .find(|path| is_local_file(path))
+}
+
+fn hashed_in(caches: &[PathBuf], id: &str, names: &[String]) -> Option<PathBuf> {
+    caches.iter().find_map(|dir| {
+        let app_dir = dir.join(id);
+        if !is_local_dir(&app_dir) {
+            return None;
+        }
+        let mut folders: Vec<_> = std::fs::read_dir(&app_dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| is_local_dir(p))
+            .collect();
+        folders.sort();
+        folders
+            .iter()
+            .flat_map(|folder| names.iter().map(|n| folder.join(n)))
+            .find(|path| is_local_file(path))
+    })
+}
+
+/// Portrait, header and icon from Steam's library cache, or the user's
+/// custom grid artwork. Rejects reparse points on target and parent components
+/// before touching files.
+pub fn artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Artwork {
+    let (caches, grids) = artwork_dirs(library, roots);
     let id = appid.to_string();
     let flat = |dirs: &[PathBuf], suffixes: &[String]| flat_with_id(dirs, &id, suffixes);
-    let nested = |names: &[String]| {
-        caches
-            .iter()
-            .map(|dir| dir.join(&id))
-            .filter(|dir| is_local_dir(dir))
-            .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
-            .find(|path| is_local_file(path))
-    };
+    let nested = |names: &[String]| nested_in(&caches, &id, names);
     // Current clients keep store assets under <appid>/<content hash>/.
-    let hashed = |names: &[String]| {
-        caches.iter().find_map(|dir| {
-            let app_dir = dir.join(&id);
-            if !is_local_dir(&app_dir) {
-                return None;
-            }
-            let mut folders: Vec<_> = std::fs::read_dir(&app_dir)
-                .ok()?
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| is_local_dir(p))
-                .collect();
-            folders.sort();
-            folders
-                .iter()
-                .flat_map(|folder| names.iter().map(|n| folder.join(n)))
-                .find(|path| is_local_file(path))
-        })
-    };
+    let hashed = |names: &[String]| hashed_in(&caches, &id, names);
     let images = |stem: &str| ["jpg", "png", "webp"].map(|ext| format!("{stem}.{ext}"));
     let grid = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
     let rungame_id = (appid >= 0x8000_0000).then(|| super::shortcut_rungameid(appid).to_string());

@@ -56,7 +56,7 @@ public class SettingsKeysTest {
             "checkbox_fractional_vsync", "checkbox_unlock_fps",
             "checkbox_reduce_refresh_rate", "checkbox_full_range", "checkbox_usb_driver", "checkbox_usb_dualsense",
             "checkbox_usb_dualsense_haptics", "checkbox_usb_bind_all",
-            "checkbox_disable_warnings", "export_latency_csv", "checkbox_quick_resume",
+            "checkbox_disable_warnings", "export_latency_csv", "checkbox_quick_resume", "checkbox_ui_sounds",
             com.limelight.console.HomeSettings.PREF_KEY,
             "list_virtual_display_dpi", "checkbox_mute_audio", "checkbox_mute_on_focus_loss", "checkbox_dual_screen", "list_resolution_screen2",
             "automatic_bitrate", "checkbox_system_keys_fullscreen_only",
@@ -412,6 +412,7 @@ public class SettingsKeysTest {
         reads.put("list_languages", new Read("default", "de", c -> c.language));
         reads.put("checkbox_small_icon_mode", new Read(false, true, c -> c.smallIconMode));
         reads.put("checkbox_quick_resume", new Read(false, true, c -> c.quickResume));
+        reads.put("checkbox_ui_sounds", new Read(true, false, c -> c.uiSounds));
         reads.put("list_hevc_low_latency_mode", new Read("auto", "on", c -> c.hevcLowLatencyMode));
         reads.put("checkbox_phone_performance_hints", new Read(true, false, c -> c.phonePerformanceHints));
         reads.put("checkbox_fractional_vsync", new Read(true, false, c -> c.fractionalVsync));

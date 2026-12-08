@@ -580,10 +580,24 @@ async fn appasset(
         },
         None => None,
     };
-    let path = control_art
-        .map(|name| assets.join("remote-session").join(name))
-        .or_else(|| app.map(|a| butterpollo_session::catalog::artwork(&a, assets)))
-        .unwrap_or_else(|| assets.join("box.png"));
+    let asset_type = args
+        .get("AssetType")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(2);
+    let path = if matches!(asset_type, 1 | 3) {
+        let Some(hero) = app
+            .as_ref()
+            .and_then(|a| butterpollo_session::catalog::hero_artwork(a, assets))
+        else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        hero
+    } else {
+        control_art
+            .map(|name| assets.join("remote-session").join(name))
+            .or_else(|| app.map(|a| butterpollo_session::catalog::artwork(&a, assets)))
+            .unwrap_or_else(|| assets.join("box.png"))
+    };
     if !tokio::fs::metadata(&path)
         .await
         .is_ok_and(|m| m.len() <= 16 * 1024 * 1024)

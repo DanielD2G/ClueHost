@@ -420,6 +420,18 @@ pub fn library_with(
     current: Option<u32>,
     cover: impl Fn(&App) -> Option<String>,
 ) -> Library {
+    library_with_artwork(apps, scan, current, cover, |_| None)
+}
+
+/// Like [`library_with`], also advertising wide hero artwork (`artwork.hero`)
+/// when `hero` returns a fingerprint for the app's local hero image.
+pub fn library_with_artwork(
+    apps: &[App],
+    scan: Option<&Scan>,
+    current: Option<u32>,
+    cover: impl Fn(&App) -> Option<String>,
+    hero: impl Fn(&App) -> Option<String>,
+) -> Library {
     let mut games = Vec::with_capacity(apps.len());
     let mut played = Vec::with_capacity(apps.len());
     for app in apps {
@@ -437,6 +449,14 @@ pub fn library_with(
             (Some(game_id), Some(scan)) => scan.installed(game_id),
             _ => None,
         };
+        let cover_fp = cover(app);
+        let hero_fp = hero(app);
+        let version = match (&cover_fp, &hero_fp) {
+            (Some(c), Some(h)) => hash(format!("{c}\n{h}").as_bytes()),
+            (Some(c), None) => hash(c.as_bytes()),
+            (None, Some(h)) => hash(format!("hero:{h}").as_bytes()),
+            (None, None) => String::new(),
+        };
         games.push(Game {
             install_id,
             app_id: id,
@@ -445,15 +465,12 @@ pub fn library_with(
             store,
             installed,
             running: false,
-            artwork: match cover(app) {
-                Some(file) => Artwork {
-                    cover: Some(format!("/appasset?appid={id}&AssetType=2&AssetIdx=0")),
-                    version: hash(file.as_bytes()),
-                },
-                None => Artwork {
-                    cover: None,
-                    version: String::new(),
-                },
+            artwork: Artwork {
+                cover: cover_fp
+                    .map(|_| format!("/appasset?appid={id}&AssetType=2&AssetIdx=0")),
+                hero: hero_fp
+                    .map(|_| format!("/appasset?appid={id}&AssetType=3&AssetIdx=0")),
+                version,
             },
             last_played: None,
             playtime_minutes: None,

@@ -22,7 +22,7 @@ mod shortcuts;
 mod sync;
 mod tracker;
 mod vdf;
-pub use artwork::{artwork, hashed_store_portrait_url, store_portrait_url};
+pub use artwork::{artwork, hashed_store_portrait_url, hero_artwork, store_portrait_url};
 use collections::collections_file;
 pub use collections::{Collections, LastCollections, MAX_FAILED_COLLECTION_READS, collections};
 pub use launch::{Launch, LibraryApp, game_executable, library_app, valve_anti_cheat};
@@ -112,6 +112,7 @@ pub struct Game {
     pub history: bool,
     pub playtime_minutes: u64,
     pub portrait_path: Option<PathBuf>,
+    pub hero_path: Option<PathBuf>,
     pub header_path: Option<PathBuf>,
     pub icon_path: Option<PathBuf>,
     pub shortcut: bool,
@@ -245,6 +246,7 @@ pub fn discover_checked_with(roots: &[PathBuf], include_shortcuts: bool) -> Disc
     for game in games.values_mut() {
         let (portrait, header, icon) = artwork(game.appid, &game.library_path, &local_roots);
         game.portrait_path = portrait;
+        game.hero_path = hero_artwork(game.appid, &game.library_path, &local_roots);
         game.header_path = header;
         if let Some(icon) = icon {
             game.icon_path = Some(icon);

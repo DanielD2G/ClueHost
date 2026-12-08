@@ -2132,3 +2132,5 @@
 ["Nightjar wants to forward {} to the PC. macOS is using it, and only an administrator can take a device from macOS. macOS gets it back when you detach it or the stream ends.", "Nightjar muốn chuyển tiếp {} tới PC. macOS đang dùng thiết bị này, và chỉ quản trị viên mới có thể lấy thiết bị từ macOS. macOS sẽ nhận lại thiết bị khi bạn tháo nó hoặc luồng kết thúc."]
 ["Nightjar is asking by itself because Automatic is ticked for this device. Cancel to leave it with macOS.", "Nightjar tự hỏi vì Tự động được chọn cho thiết bị này. Hãy hủy để để thiết bị lại cho macOS."]
 ["The TV’s decoder is falling behind. Lower the frame rate or resolution for smoother streaming.", "Bộ giải mã của TV đang bị chậm lại. Hãy giảm tốc độ khung hình hoặc độ phân giải để luồng mượt hơn."]
+["Interface sounds", "Âm thanh giao diện"]
+["Play subtle sounds when moving focus, confirming, or opening menus. Automatically muted while a stream is running.", "Phát âm thanh nhẹ khi di chuyển tiêu điểm, xác nhận hoặc mở menu. Tự động tắt tiếng khi đang phát trực tuyến."]

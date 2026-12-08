@@ -1119,6 +1119,11 @@
             android:title="@string/title_quick_resume"
             android:dialogMessage="@string/summary_quick_resume"
             android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_ui_sounds"
+            android:title="@string/title_ui_sounds"
+            android:dialogMessage="@string/summary_ui_sounds"
+            android:defaultValue="true" />
         <Preference android:key="pin_lock" android:title="@string/pin_lock_title"
             android:summary="@string/pin_lock_summary" android:persistent="false" />
         <Preference android:key="backup_and_sync" android:title="@string/backup_sync_title"
