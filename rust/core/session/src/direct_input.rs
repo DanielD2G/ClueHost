@@ -10,7 +10,7 @@
 use butterpollo_crypto::crypto::{PacketSealer, ecb_block, gcm_seal_aad};
 use rubylight_protocol::direct_input::{
     DatagramRef, Header, KEY_BLOCK, MAX_DATAGRAM_BYTES, MAX_PAYLOAD_BYTES, ReplayGuard,
-    SESSION_TAG_BYTES, StreamKey, TAG_BLOCK, write_datagram,
+    SESSION_TAG_BYTES, TAG_BLOCK, write_datagram,
 };
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};

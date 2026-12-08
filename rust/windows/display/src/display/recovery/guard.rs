@@ -525,10 +525,7 @@ impl Guard {
     /// pending recovery restore and currently active in `monitors` under
     /// `self.output`, returns its active monitor, expected `(width, height, refresh_millihz)`
     /// timing, and expected HDR state.
-    pub fn virtual_warm_state<'a>(
-        &self,
-        monitors: &'a [Monitor],
-    ) -> Option<(&'a Monitor, (u32, u32, u32), Option<bool>)> {
+    pub fn virtual_warm_state<'a>(&self, monitors: &'a [Monitor]) -> Option<VirtualWarmState<'a>> {
         if self.restore_pending {
             return None;
         }
@@ -551,6 +548,10 @@ impl Guard {
         Ok(())
     }
 }
+/// Active virtual monitor, expected `(width, height, refresh_millihz)` timing,
+/// and expected HDR state returned by [`Guard::virtual_warm_state`].
+pub type VirtualWarmState<'a> = (&'a Monitor, (u32, u32, u32), Option<bool>);
+
 /// Replaces the leased applied scale with what Windows actually landed on
 /// (`read_back.unwrap_or(requested)`), keeping the original scale intact.
 fn record_landed_scale(

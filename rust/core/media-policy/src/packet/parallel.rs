@@ -119,10 +119,10 @@ impl Pool {
                 seen = state.generation;
                 state.job
             };
-            // SAFETY: The submitting thread keeps `Job` alive on its stack until
-            // `self.remaining` reaches 0. Every access to `job` finishes before we
-            // decrement `self.remaining`.
             {
+                // SAFETY: The submitting thread keeps `Job` alive on its stack until
+                // `self.remaining` reaches 0. Every access to `job` finishes before we
+                // decrement `self.remaining`.
                 let job = unsafe { &*job_ptr };
                 run_job(job);
             }

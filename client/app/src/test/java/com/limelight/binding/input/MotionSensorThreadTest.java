@@ -420,9 +420,8 @@ public class MotionSensorThreadTest {
         deviceShadow.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GYROSCOPE_UNCALIBRATED));
         deviceShadow.addSensor(ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER));
 
-        // Controller sensor manager has ONLY an accelerometer (no gyroscope).
-        SensorManager padSensors = (SensorManager) activity.createConfigurationContext(
-                activity.getResources().getConfiguration()).getSystemService(Context.SENSOR_SERVICE);
+        // Controller sensor manager has ONLY an accelerometer (no gyroscope), distinct from deviceSensors.
+        SensorManager padSensors = Shadow.newInstanceOf(SensorManager.class);
         RecordingSensors padShadow = Shadow.extract(padSensors);
         padShadow.addSensor(ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER));
 
