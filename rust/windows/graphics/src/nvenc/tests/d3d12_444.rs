@@ -239,8 +239,7 @@ fn d3d12_readback_buffer_is_right_sized_from_bitrate_vbv_and_clamped_to_2_to_8_m
         yuv444: true,
         ..Default::default()
     };
-    let expected_250m =
-        (u64::from(Tuning::vbv_bits(250_000, 60_000, 0)).div_ceil(8) * 8) as u32;
+    let expected_250m = (u64::from(Tuning::vbv_bits(250_000, 60_000, 0)).div_ceil(8) * 8) as u32;
     assert_eq!(readback_size(&high_250m), expected_250m);
     assert!(readback_size(&high_250m) > 4 * MIB && readback_size(&high_250m) < 5 * MIB);
 

@@ -197,11 +197,7 @@ struct ExitGuard<'a>(&'a Shared);
 
 impl Drop for ExitGuard<'_> {
     fn drop(&mut self) {
-        let _done = self
-            .0
-            .done
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _done = self.0.done.lock().unwrap_or_else(PoisonError::into_inner);
         self.0.exited.store(true, Ordering::SeqCst);
         let _ = self.0.ready.set();
     }

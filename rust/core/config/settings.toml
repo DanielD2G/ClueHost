@@ -2908,7 +2908,7 @@ override_allowed = true
 category = "frame-limiting"
 group = "Frame limiter"
 label = "Virtual display refresh rate"
-description = "Refresh rate for virtual displays. Accepted values: legacy (2× stream rate, default), enabled (4× stream rate), 480hz (fixed 480 Hz), vrr (fixed 1000 Hz), or disabled (match stream rate and disable automatic FPS capping). Arbitrary Hz strings such as 120hz are unsupported."
+description = "Runs the virtual display at a multiple of the stream rate or a fixed ceiling for smoother pacing. Leave on 2× unless tuning frame pacing; use Off to match the stream rate."
 doc_summary = "Virtual display refresh mode: `legacy` (2× stream rate, default), `enabled` (4×), `480hz` (fixed 480 Hz), `vrr` (fixed 1000 Hz), or `disabled` (match stream rate and turn off automatic FPS capping). Arbitrary Hz values such as `120hz` are unsupported; use `disabled` to match the stream rate or `legacy` for 2×."
 details = "All modes except disabled enable automatic FPS capping when Frame limiter is set to Automatic, and use 1000 Hz for VRR clients. Arbitrary Hz strings like 120hz are unsupported—use disabled to match the stream rate or legacy for 2×. Falls back to the highest supported rate if a mode is rejected."
 control = { kind = "select", options = [{ value = "legacy", label = "2× stream rate" }, { value = "enabled", label = "4× stream rate" }, { value = "480hz", label = "480 Hz" }, { value = "vrr", label = "1000 Hz" }, { value = "disabled", label = "Off (match stream rate)" }] }

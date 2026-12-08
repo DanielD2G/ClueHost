@@ -784,14 +784,28 @@ mod runtime_config_tests {
         assert!(cap > fec_whole_gf8 as u64);
 
         // Legacy GF(2^8): clamps both VBV cap and scene-cut re-encode limit to 4-block limit.
-        let (gf8_cap, gf8_cut) =
-            resolve_frame_cap(cap, false, false, fec_whole_gf8, packet_size, bitrate, period);
+        let (gf8_cap, gf8_cut) = resolve_frame_cap(
+            cap,
+            false,
+            false,
+            fec_whole_gf8,
+            packet_size,
+            bitrate,
+            period,
+        );
         assert_eq!(gf8_cap, fec_whole_gf8 as u64);
         assert_eq!(gf8_cut, fec_whole_gf8 as u64);
 
         // GF(2^16): keeps full pace-sized VBV cap and disables unnecessary scene-cut re-encodes.
-        let (gf16_cap, gf16_cut) =
-            resolve_frame_cap(cap, true, false, fec_whole_gf8, packet_size, bitrate, period);
+        let (gf16_cap, gf16_cut) = resolve_frame_cap(
+            cap,
+            true,
+            false,
+            fec_whole_gf8,
+            packet_size,
+            bitrate,
+            period,
+        );
         assert_eq!(gf16_cap, cap);
         assert_eq!(gf16_cut, 0);
 

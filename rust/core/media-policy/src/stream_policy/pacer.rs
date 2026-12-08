@@ -200,8 +200,7 @@ impl GridPhase {
             let mut s2 = folded2;
             s2[..n].sort_unstable();
             let iqr2 = s2[(n * 3) / 4].saturating_sub(s2[n / 4]);
-            if iqr2 <= max_iqr.min(period_ns / 8)
-                && Self::half_drift_ns(&folded2[..n]) <= max_drift
+            if iqr2 <= max_iqr.min(period_ns / 8) && Self::half_drift_ns(&folded2[..n]) <= max_drift
             {
                 return false;
             }
@@ -1125,9 +1124,8 @@ mod grid_phase_tests {
                     // Mid-stream genuine frame stall (> period / 2).
                     hiccup_ns += 24_000_000;
                 }
-                let ideal_present_ns = (initial_offset_us * 1_000)
-                    + (frame as u64) * 16_667_500
-                    + hiccup_ns;
+                let ideal_present_ns =
+                    (initial_offset_us * 1_000) + (frame as u64) * 16_667_500 + hiccup_ns;
                 // Deterministic RTSS wobble (-0.95 ms..+0.95 ms) quantized to 480 Hz.
                 let wobble_ns = ((next_rand() % 1_900_001) as i64) - 950_000;
                 let wobbled_ns = (ideal_present_ns as i64 + wobble_ns).max(0) as u64;
@@ -1141,8 +1139,7 @@ mod grid_phase_tests {
                 let begin = due_before.max(ready);
                 cadence.submitted_captured(begin, ready);
 
-                let in_steady =
-                    frame >= WARMUP && !(HICCUP_AT..HICCUP_AT + 40).contains(&frame);
+                let in_steady = frame >= WARMUP && !(HICCUP_AT..HICCUP_AT + 40).contains(&frame);
                 if in_steady {
                     steady_count += 1;
                     if ready > due_before {

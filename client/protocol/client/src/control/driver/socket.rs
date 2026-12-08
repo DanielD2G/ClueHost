@@ -7,7 +7,7 @@ use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 use rubylight_protocol::roaming::is_roaming;
-use rusty_enet::{PacketReceived, MTU_MAX};
+use rusty_enet::{MTU_MAX, PacketReceived};
 
 use super::Warn;
 use crate::priority;
@@ -343,18 +343,18 @@ mod waiter {
         Ok(ready)
     }
 
-    pub(super) struct ReadinessWaiter {
+    pub struct ReadinessWaiter {
         inner: Option<WinHandles>,
     }
 
     impl ReadinessWaiter {
-        pub(super) fn new(socket: &UdpSocket) -> Self {
+        pub fn new(socket: &UdpSocket) -> Self {
             Self {
                 inner: create_handles(socket),
             }
         }
 
-        pub(super) fn rebind(&mut self, old: &UdpSocket, new: &UdpSocket) {
+        pub fn rebind(&mut self, old: &UdpSocket, new: &UdpSocket) {
             if let Some(handles) = &self.inner {
                 // SAFETY: detaches old socket before associating the new one.
                 unsafe {
@@ -371,7 +371,7 @@ mod waiter {
             }
         }
 
-        pub(super) fn detach(&self, socket: &UdpSocket) {
+        pub fn detach(&self, socket: &UdpSocket) {
             if self.inner.is_some() {
                 // SAFETY: `socket` is still open during ControlSocket::drop.
                 unsafe {
@@ -380,7 +380,7 @@ mod waiter {
             }
         }
 
-        pub(super) fn wait(&self, socket: &UdpSocket, timeout: Duration) -> io::Result<()> {
+        pub fn wait(&self, socket: &UdpSocket, timeout: Duration) -> io::Result<()> {
             if let Some(handles) = &self.inner
                 && self.wait_high_res(handles, socket, timeout).is_ok()
             {
@@ -439,7 +439,7 @@ mod waiter {
     use std::os::unix::io::AsRawFd;
     use std::time::Duration;
 
-    pub(super) struct ReadinessWaiter {
+    pub struct ReadinessWaiter {
         kq: Option<libc::c_int>,
     }
 
@@ -478,13 +478,13 @@ mod waiter {
     }
 
     impl ReadinessWaiter {
-        pub(super) fn new(socket: &UdpSocket) -> Self {
+        pub fn new(socket: &UdpSocket) -> Self {
             Self {
                 kq: create_kqueue(socket),
             }
         }
 
-        pub(super) fn rebind(&mut self, old: &UdpSocket, new: &UdpSocket) {
+        pub fn rebind(&mut self, old: &UdpSocket, new: &UdpSocket) {
             if let Some(kq) = self.kq {
                 let del = libc::kevent {
                     ident: old.as_raw_fd() as libc::uintptr_t,
@@ -515,9 +515,9 @@ mod waiter {
             }
         }
 
-        pub(super) fn detach(&self, _socket: &UdpSocket) {}
+        pub fn detach(&self, _socket: &UdpSocket) {}
 
-        pub(super) fn wait(&self, socket: &UdpSocket, timeout: Duration) -> io::Result<()> {
+        pub fn wait(&self, socket: &UdpSocket, timeout: Duration) -> io::Result<()> {
             if let Some(kq) = self.kq {
                 let ts = libc::timespec {
                     tv_sec: timeout.as_secs().min(libc::time_t::MAX as u64) as libc::time_t,
@@ -526,8 +526,7 @@ mod waiter {
                 // SAFETY: zeroed `libc::kevent` is valid output storage for `kevent`.
                 let mut event: libc::kevent = unsafe { std::mem::zeroed() };
                 // SAFETY: `kq` is a live kqueue fd; `event` and `ts` outlive the call.
-                let ready =
-                    unsafe { libc::kevent(kq, std::ptr::null(), 0, &mut event, 1, &ts) };
+                let ready = unsafe { libc::kevent(kq, std::ptr::null(), 0, &mut event, 1, &ts) };
                 if ready >= 0 {
                     return Ok(());
                 }
@@ -547,18 +546,18 @@ mod waiter {
     use std::net::UdpSocket;
     use std::time::Duration;
 
-    pub(super) struct ReadinessWaiter;
+    pub struct ReadinessWaiter;
 
     impl ReadinessWaiter {
-        pub(super) fn new(_socket: &UdpSocket) -> Self {
+        pub fn new(_socket: &UdpSocket) -> Self {
             Self
         }
 
-        pub(super) fn rebind(&mut self, _old: &UdpSocket, _new: &UdpSocket) {}
+        pub fn rebind(&mut self, _old: &UdpSocket, _new: &UdpSocket) {}
 
-        pub(super) fn detach(&self, _socket: &UdpSocket) {}
+        pub fn detach(&self, _socket: &UdpSocket) {}
 
-        pub(super) fn wait(&self, socket: &UdpSocket, timeout: Duration) -> io::Result<()> {
+        pub fn wait(&self, socket: &UdpSocket, timeout: Duration) -> io::Result<()> {
             // POSIX/Unix (Linux, Android, BSD): ppoll/poll waits for socket readability.
             #[cfg(unix)]
             {
@@ -712,8 +711,9 @@ impl ControlSocket {
         if self.marked {
             let ipv6 = socket.local_addr().is_ok_and(|a| a.is_ipv6());
             if let Err(e) = priority::mark_control_socket(&socket, ipv6, true) {
-                self.warn
-                    .say(&format!("Could not mark the moved control socket for QoS: {e}"));
+                self.warn.say(&format!(
+                    "Could not mark the moved control socket for QoS: {e}"
+                ));
             }
         }
         set_control_buffers(&socket);

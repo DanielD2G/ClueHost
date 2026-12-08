@@ -88,7 +88,11 @@ fn nvidia_refusal_names_nvenc_driver_instead_of_amf() {
         &Outcome::Failed("NV_ENC_ERR_UNSUPPORTED_DEVICE".into()),
     )
     .unwrap();
-    assert!(mobile.reason.contains("NVENC driver refused it"), "{}", mobile.reason);
+    assert!(
+        mobile.reason.contains("NVENC driver refused it"),
+        "{}",
+        mobile.reason
+    );
     assert!(!mobile.reason.contains("AMD"), "{}", mobile.reason);
 }
 

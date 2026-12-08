@@ -71,8 +71,12 @@ const READBACK_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// (clamped to 2–8 MiB), giving headroom for IDR and scene-cut spikes without
 /// pinning 16 MiB per conversion slot at 4K.
 pub(super) fn readback_size(stream: &Negotiated) -> u32 {
-    let one_frame_vbv_bytes =
-        u64::from(Tuning::vbv_bits(stream.bitrate_kbps, stream.fps_millihz(), 0)).div_ceil(8);
+    let one_frame_vbv_bytes = u64::from(Tuning::vbv_bits(
+        stream.bitrate_kbps,
+        stream.fps_millihz(),
+        0,
+    ))
+    .div_ceil(8);
     one_frame_vbv_bytes
         .saturating_mul(8)
         .clamp(READBACK_MIN_BYTES, READBACK_MAX_BYTES) as u32

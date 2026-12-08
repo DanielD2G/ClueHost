@@ -457,7 +457,10 @@ fn gf16_video_frame_wire_rate_tracks_full_parity_past_four_block_limit() {
                 gf16_bps,
                 (wire_bytes as f64 * 8. / period.as_secs_f64()).ceil() as u64
             );
-            assert_eq!(video_frame_wire_rate_bps(&packetizer, 0, period, ipv6, true), 0);
+            assert_eq!(
+                video_frame_wire_rate_bps(&packetizer, 0, period, ipv6, true),
+                0
+            );
         }
     }
 }

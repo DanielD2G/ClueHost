@@ -649,10 +649,30 @@ fn handle_receive(
             p.pre_active_packets.clear();
             break;
         }
-        handle_control_packet(h, control_wake, commands, host, peer_id, p, &s, &buffered, scratch);
+        handle_control_packet(
+            h,
+            control_wake,
+            commands,
+            host,
+            peer_id,
+            p,
+            &s,
+            &buffered,
+            scratch,
+        );
     }
     if !s.stopping() {
-        handle_control_packet(h, control_wake, commands, host, peer_id, p, &s, data, scratch);
+        handle_control_packet(
+            h,
+            control_wake,
+            commands,
+            host,
+            peer_id,
+            p,
+            &s,
+            data,
+            scratch,
+        );
     }
 }
 

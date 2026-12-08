@@ -168,9 +168,8 @@ mod tests {
     #[test]
     fn inline_blocks_holds_all_sixteen_gf16_blocks() {
         assert_eq!(MAX_INLINE_BLOCKS, 16);
-        let mut blocks: InlineBlocks<(usize, usize)> = (0..MAX_INLINE_BLOCKS)
-            .map(|i| (512 + i, 103))
-            .collect();
+        let mut blocks: InlineBlocks<(usize, usize)> =
+            (0..MAX_INLINE_BLOCKS).map(|i| (512 + i, 103)).collect();
         assert_eq!(blocks.len(), MAX_INLINE_BLOCKS);
         assert_eq!(blocks[0], (512, 103));
         assert_eq!(blocks[15], (527, 103));

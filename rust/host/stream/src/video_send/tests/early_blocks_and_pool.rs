@@ -441,8 +441,8 @@ fn gf16_frame_past_four_blocks_sends_early_blocks_without_panic_and_prerecords_l
         "2050 shards split into 5 GF(2^16) blocks"
     );
     let total_packets: usize = gf_blocks.iter().map(|b| b.data + b.parity).sum();
-    let total_wire = total_packets
-        * (256 + 16 + butterpollo_media_policy::network_pacing::overhead(false));
+    let total_wire =
+        total_packets * (256 + 16 + butterpollo_media_policy::network_pacing::overhead(false));
     let make_picture = || Encoded {
         framing: None,
         bytes: vec![0x5Au8; payload_len],
@@ -555,9 +555,11 @@ fn gf16_frame_past_four_blocks_sends_early_blocks_without_panic_and_prerecords_l
     assert!(received > 0);
 
     let mut recorded = Vec::new();
-    session.link_sent.drain(&mut 0, |wire_frame, packets, bytes, _| {
-        recorded.push((wire_frame, packets, bytes));
-    });
+    session
+        .link_sent
+        .drain(&mut 0, |wire_frame, packets, bytes, _| {
+            recorded.push((wire_frame, packets, bytes));
+        });
     assert_eq!(
         recorded.len(),
         2,

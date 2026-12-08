@@ -5,10 +5,9 @@ use super::{
     apply, beside_the_streams, connected, disabled_original_displays, display_left,
     displays_to_watch, first_baseline, first_layout, forget_saved_layout, joins_a_cut_watch,
     lay_out_after_wake, layout_matches_current, left_as_applied, note_device, persist,
-    physical_displays, recall_to_undo,
-    release_owner, remembered, remove_added_owner, repair_saves, settle_layout, settled,
-    start_left_watch, start_post_unplug_watch, start_wake_watch, state, switch_off_strays,
-    unchanged, undo_recall_after_departure, wake_follow,
+    physical_displays, recall_to_undo, release_owner, remembered, remove_added_owner, repair_saves,
+    settle_layout, settled, start_left_watch, start_post_unplug_watch, start_wake_watch, state,
+    switch_off_strays, unchanged, undo_recall_after_departure, wake_follow,
 };
 use crate::display::{Snapshot, Topology};
 use anyhow::Result;
@@ -422,8 +421,7 @@ impl Lease {
             return false;
         }
         let target = crate::lock_unpoisoned(&self.target);
-        if *target != target_monitor.device_id
-            || !state.owners.iter().any(|(id, _)| id == &*target)
+        if *target != target_monitor.device_id || !state.owners.iter().any(|(id, _)| id == &*target)
         {
             return false;
         }

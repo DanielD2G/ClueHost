@@ -130,18 +130,10 @@ impl StreamFences {
                 {
                     let lt = payload[18];
                     let rt = payload[19];
-                    let ls = u32::from_le_bytes([
-                        payload[20],
-                        payload[21],
-                        payload[22],
-                        payload[23],
-                    ]);
-                    let rs = u32::from_le_bytes([
-                        payload[24],
-                        payload[25],
-                        payload[26],
-                        payload[27],
-                    ]);
+                    let ls =
+                        u32::from_le_bytes([payload[20], payload[21], payload[22], payload[23]]);
+                    let rs =
+                        u32::from_le_bytes([payload[24], payload[25], payload[26], payload[27]]);
                     let nonzero = u8::from(lt != 0)
                         | (u8::from(rt != 0) << 1)
                         | (u8::from(ls != 0) << 2)
@@ -155,8 +147,9 @@ impl StreamFences {
             StreamKey::ControllerMotion {
                 controller,
                 motion_type: 2,
-            } if usize::from(controller) < 16 => !self.gyro_park_until[usize::from(controller)]
-                .is_some_and(|until| now < until),
+            } if usize::from(controller) < 16 => {
+                !self.gyro_park_until[usize::from(controller)].is_some_and(|until| now < until)
+            }
             StreamKey::ControllerTouch { controller, bucket }
                 if usize::from(controller) < 16 && usize::from(bucket) < 4 =>
             {
@@ -536,14 +529,30 @@ mod tests {
         );
         let mut plain = [0u8; MAX_PAYLOAD_BYTES];
         // Newer gyro arriving first must not drop slightly delayed P1 or P2 stick updates.
-        assert!(table.open_into(addr(50000), &gyro[..gyro_len], &mut plain).is_some());
-        assert!(table.open_into(addr(50000), &p1[..p1_len], &mut plain).is_some());
-        assert!(table.open_into(addr(50000), &p2[..p2_len], &mut plain).is_some());
+        assert!(
+            table
+                .open_into(addr(50000), &gyro[..gyro_len], &mut plain)
+                .is_some()
+        );
+        assert!(
+            table
+                .open_into(addr(50000), &p1[..p1_len], &mut plain)
+                .is_some()
+        );
+        assert!(
+            table
+                .open_into(addr(50000), &p2[..p2_len], &mut plain)
+                .is_some()
+        );
 
         // Evicting peer 7 immediately rejects subsequent packets from that peer.
         table.remove(7usize);
         let (next, next_len) = seal(&keys, 11, &gyro_payload(0, 4.0, 5.0, 6.0));
-        assert!(table.open_into(addr(50000), &next[..next_len], &mut plain).is_none());
+        assert!(
+            table
+                .open_into(addr(50000), &next[..next_len], &mut plain)
+                .is_none()
+        );
     }
 
     #[test]

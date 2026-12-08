@@ -154,7 +154,10 @@ fn noop_layout_skips_save_current_and_detects_active_or_position_changes() {
     let mut cur_b = node("b", true, false);
     cur_b.desired_position = Position { x: 1920, y: 0 };
     let desired_same = vec![cur_a.clone(), cur_b.clone(), node("off", false, false)];
-    assert!(layout_matches_current(&[cur_a.clone(), cur_b.clone()], &desired_same));
+    assert!(layout_matches_current(
+        &[cur_a.clone(), cur_b.clone()],
+        &desired_same
+    ));
 
     let mut moved_b = cur_b.clone();
     moved_b.desired_position = Position { x: 2560, y: 0 };
@@ -162,10 +165,7 @@ fn noop_layout_skips_save_current_and_detects_active_or_position_changes() {
         &[cur_a.clone(), cur_b.clone()],
         &[cur_a.clone(), moved_b]
     ));
-    assert!(!layout_matches_current(
-        &[cur_a.clone(), cur_b],
-        &[cur_a]
-    ));
+    assert!(!layout_matches_current(&[cur_a.clone(), cur_b], &[cur_a]));
 }
 #[test]
 fn a_layout_without_a_display_on_its_way_out_is_not_saved_under_its_entry() {
