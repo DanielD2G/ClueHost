@@ -479,14 +479,29 @@ impl AudioRenderer for NdlAudio {
                             if let Ok(ndl) = ndl::ndl() {
                                 let generation = self.shared.load_gen.load(Ordering::Acquire);
                                 let pcm_ch = if ndl.supports_pcm_6ch() { channels } else { 2 };
-                                if let Ok(true) = ndl.ensure_audio_mode_then(
+                                match ndl.ensure_audio_mode_then(
                                     generation,
                                     ndl::AudioMode::Pcm { channels: pcm_ch },
                                     || self.shared.need_idr.store(true, Ordering::Release),
                                 ) {
-                                    self.shared.reapply_pending_hdr(ndl, generation);
+                                    Ok(true) => self.shared.reapply_pending_hdr(ndl, generation),
+                                    Ok(false) => {}
+                                    Err(reload_err) => {
+                                        self.shared.fail(reload_err);
+                                        return Err(-1);
+                                    }
                                 }
-                                target_channels = ndl.audio_mode().channels();
+                                match ndl.audio_mode() {
+                                    ndl::AudioMode::Pcm { channels: active_ch } => {
+                                        target_channels = active_ch;
+                                    }
+                                    other => {
+                                        self.shared.fail(format!(
+                                            "NDL stayed in {other:?} after requesting PCM fallback"
+                                        ));
+                                        return Err(-1);
+                                    }
+                                }
                             }
                             let decoder = opus::Decoder::new(&setup.opus, setup.samples_per_frame as usize)
                                 .map_err(|err| {

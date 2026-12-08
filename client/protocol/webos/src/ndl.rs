@@ -147,6 +147,7 @@ struct State {
     /// a newer stream.
     load_gen: u64,
     video: VideoInfo,
+    requested_channels: u8,
     audio_mode: AudioMode,
     /// Active HDR10 metadata behind its own mutex so metadata updates run under the shared read
     /// lock without stalling concurrent `play_video`/`play_audio` calls.
@@ -239,6 +240,7 @@ impl Ndl {
                 loaded: false,
                 load_gen: 0,
                 video: VideoInfo::default(),
+                requested_channels: 2,
                 audio_mode: AudioMode::Pcm { channels: 2 },
                 hdr: Mutex::new(None),
             }),
@@ -349,6 +351,7 @@ impl Ndl {
             kind: codec,
             unknown1: 0,
         };
+        state.requested_channels = channels;
         state.audio_mode = Self::preferred_audio_mode(channels);
         state.load_gen = state.load_gen.wrapping_add(1).max(1);
         let generation = state.load_gen;
@@ -416,16 +419,40 @@ impl Ndl {
         }
         let mut info = Self::build_data_info(state.video, state.audio_mode);
         if let Err(err) = self.try_load(state, &mut info) {
-            if let AudioMode::Opus { channels } = state.audio_mode {
-                let fallback_ch = if self.api.has_register_callback { channels } else { 2 };
+            let mut fallbacks: [Option<AudioMode>; 2] = [None, None];
+            match state.audio_mode {
+                AudioMode::Opus { channels } => {
+                    if self.api.has_register_callback && channels == 6 {
+                        fallbacks[0] = Some(AudioMode::Pcm { channels: 6 });
+                        fallbacks[1] = Some(AudioMode::Pcm { channels: 2 });
+                    } else {
+                        fallbacks[0] = Some(AudioMode::Pcm { channels: 2 });
+                    }
+                }
+                AudioMode::Pcm { channels } if channels > 2 => {
+                    fallbacks[0] = Some(AudioMode::Pcm { channels: 2 });
+                }
+                AudioMode::Pcm { .. } => return Err(err),
+            }
+            let mut last_err = err;
+            let mut loaded = false;
+            for fallback in fallbacks.into_iter().flatten() {
                 logf!(
-                    "ndl: 5.1 Opus load failed ({err}); falling back to {fallback_ch}-channel PCM"
+                    "ndl: audio load {:?} failed ({last_err}); falling back to {fallback:?}",
+                    state.audio_mode
                 );
-                state.audio_mode = AudioMode::Pcm { channels: fallback_ch };
+                state.audio_mode = fallback;
                 let mut fallback_info = Self::build_data_info(state.video, state.audio_mode);
-                self.try_load(state, &mut fallback_info)?;
-            } else {
-                return Err(err);
+                match self.try_load(state, &mut fallback_info) {
+                    Ok(()) => {
+                        loaded = true;
+                        break;
+                    }
+                    Err(next_err) => last_err = next_err,
+                }
+            }
+            if !loaded {
+                return Err(last_err);
             }
         }
         state.loaded = true;
@@ -467,7 +494,19 @@ impl Ndl {
         channels: u8,
         on_reloaded: impl FnOnce(),
     ) -> Result<bool, String> {
-        self.ensure_audio_mode_then(generation, Self::preferred_audio_mode(channels), on_reloaded)
+        let mut state = self.write();
+        if !state.loaded
+            || generation == 0
+            || state.load_gen != generation
+            || state.requested_channels == channels
+        {
+            return Ok(false);
+        }
+        state.requested_channels = channels;
+        state.audio_mode = Self::preferred_audio_mode(channels);
+        self.reload(&mut state)?;
+        on_reloaded();
+        Ok(true)
     }
 
     /// Reloads into an explicit [`AudioMode`] (for example when falling back from Opus to PCM)
@@ -661,6 +700,7 @@ pub(crate) mod test_support {
     pub static LOAD_CALLS: AtomicUsize = AtomicUsize::new(0);
     pub static LAST_AUDIO_TYPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     pub static REJECT_OPUS_LOAD: AtomicBool = AtomicBool::new(false);
+    pub static REJECT_PCM_6CH_LOAD: AtomicBool = AtomicBool::new(false);
     pub static UNLOAD_CALLS: AtomicUsize = AtomicUsize::new(0);
     pub static QUIT_CALLS: AtomicUsize = AtomicUsize::new(0);
     pub static HDR_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -690,6 +730,16 @@ pub(crate) mod test_support {
         LAST_AUDIO_TYPE.store(audio_kind, Ordering::SeqCst);
         if REJECT_OPUS_LOAD.load(Ordering::SeqCst) && audio_kind == AUDIO_OPUS {
             return -1;
+        }
+        if REJECT_PCM_6CH_LOAD.load(Ordering::SeqCst) && audio_kind == AUDIO_PCM {
+            // SAFETY: `audio_kind == AUDIO_PCM` selects the `pcm` union variant.
+            let mode_ptr = unsafe { (*info).audio.pcm.channel_mode };
+            if !mode_ptr.is_null() {
+                // SAFETY: `channel_mode` is a static C string from `build_data_info`.
+                if unsafe { CStr::from_ptr(mode_ptr) } == MODE_6CH {
+                    return -1;
+                }
+            }
         }
         0
     }
@@ -726,6 +776,7 @@ pub(crate) mod test_support {
         LOAD_CALLS.store(0, Ordering::SeqCst);
         LAST_AUDIO_TYPE.store(0, Ordering::SeqCst);
         REJECT_OPUS_LOAD.store(false, Ordering::SeqCst);
+        REJECT_PCM_6CH_LOAD.store(false, Ordering::SeqCst);
         UNLOAD_CALLS.store(0, Ordering::SeqCst);
         QUIT_CALLS.store(0, Ordering::SeqCst);
         HDR_CALLS.store(0, Ordering::SeqCst);
@@ -936,6 +987,18 @@ mod tests {
         let gen2 = ndl.load(3840, 2160, VIDEO_H265, 6).expect("fallback to pcm");
         assert!(gen2 > gen1);
         assert_eq!(ndl.audio_mode(), AudioMode::Pcm { channels: 6 });
+        assert_eq!(LAST_AUDIO_TYPE.load(Ordering::SeqCst), AUDIO_PCM);
+
+        // Calling ensure_channels(gen2, 6) after load already fell back must NOT restart NDL again.
+        let loads_before = LOAD_CALLS.load(Ordering::SeqCst);
+        assert_eq!(ndl.ensure_channels(gen2, 6), Ok(false));
+        assert_eq!(LOAD_CALLS.load(Ordering::SeqCst), loads_before);
+
+        // If webOS 7+ firmware refuses BOTH 5.1 Opus and 6ch PCM, NDL falls all the way back to 2ch PCM.
+        REJECT_PCM_6CH_LOAD.store(true, Ordering::SeqCst);
+        let gen3 = ndl.load(3840, 2160, VIDEO_H265, 6).expect("fallback to stereo pcm");
+        assert!(gen3 > gen2);
+        assert_eq!(ndl.audio_mode(), AudioMode::Pcm { channels: 2 });
         assert_eq!(LAST_AUDIO_TYPE.load(Ordering::SeqCst), AUDIO_PCM);
     }
 }

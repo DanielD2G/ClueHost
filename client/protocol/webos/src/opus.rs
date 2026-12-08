@@ -21,7 +21,8 @@ pub const NDL_51_MAPPING: [u8; 6] = [0, 1, 4, 5, 2, 3];
 /// Whether a host's 5.1 Opus stream already uses the exact coupled layout that webOS NDL decodes
 /// natively without repacking.
 pub fn is_ndl_51_passthrough(config: &OpusConfig) -> bool {
-    config.channel_count == 6
+    config.sample_rate == 48_000
+        && config.channel_count == 6
         && config.streams == NDL_51_STREAMS
         && config.coupled_streams == NDL_51_COUPLED
         && config.mapping[..6] == NDL_51_MAPPING
@@ -108,6 +109,12 @@ unsafe impl Send for Decoder {}
 
 impl Decoder {
     pub fn new(config: &OpusConfig, samples_per_frame: usize) -> Result<Self, String> {
+        if config.channel_count != 6 || config.sample_rate != 48_000 {
+            return Err(format!(
+                "opus 5.1 repacker requires 6 channels at 48 kHz (got {}ch at {} Hz)",
+                config.channel_count, config.sample_rate
+            ));
+        }
         let api = api()?;
         let mut error = 0;
         // SAFETY: the mapping array holds `channel_count` entries (MAX_CHANNELS is larger).
@@ -182,6 +189,12 @@ unsafe impl Send for Repacker {}
 
 impl Repacker {
     pub fn new(config: &OpusConfig, samples_per_frame: usize) -> Result<Self, String> {
+        if config.channel_count != 6 || config.sample_rate != 48_000 {
+            return Err(format!(
+                "opus 5.1 repacker requires 6 channels at 48 kHz (got {}ch at {} Hz)",
+                config.channel_count, config.sample_rate
+            ));
+        }
         let api = api()?;
         let (Some(enc_create), Some(_), Some(_)) = (api.enc_create, api.enc_encode, api.enc_destroy)
         else {
@@ -269,5 +282,10 @@ mod tests {
             mapping: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         };
         assert!(!is_ndl_51_passthrough(&stereo));
+
+        let wrong_rate = OpusConfig { sample_rate: 44_100, ..standard };
+        assert!(!is_ndl_51_passthrough(&wrong_rate));
+        assert!(Repacker::new(&stereo, 240).is_err());
+        assert!(Repacker::new(&wrong_rate, 240).is_err());
     }
 }

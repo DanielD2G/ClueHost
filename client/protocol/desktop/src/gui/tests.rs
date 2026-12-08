@@ -664,3 +664,68 @@ fn numpad_digits_map_to_egui_digit_keys() {
         assert_eq!(key_of(sdl_key), Some(egui_key), "keypad {}", sdl_key.0);
     }
 }
+
+#[test]
+fn real_sdl3_touch_event_order_scrolls_smoothly_without_jumping_or_duplicate_pointer_gone() {
+    let scale = Scale { pixels_per_point: 1.0, density: 1.0, size: Vec2::new(400.0, 300.0) };
+    let mut gui = Gui::new();
+    gui.prime_touch(true);
+    scroll_page(&mut gui, 0.0);
+
+    // Simulate a real mouse hover near the top first.
+    // SAFETY: zeroed SDL_Event populated for non-touch mouse motion.
+    let mut mouse: SDL_Event = unsafe { std::mem::zeroed() };
+    mouse.r#type = SDL_EVENT_MOUSE_MOTION.0;
+    mouse.motion.which = SDL_MouseID(1);
+    mouse.motion.x = 200.0;
+    mouse.motion.y = 20.0;
+    gui.handle(&mouse, scale);
+    scroll_page(&mut gui, 0.05);
+
+    // Real SDL3 touch-down order (`SDL_touch.c`): MOUSE_MOTION(TOUCH) -> MOUSE_BUTTON_DOWN(TOUCH) -> FINGER_DOWN.
+    gui.handle(&touch_mouse(SDL_EVENT_MOUSE_MOTION, 200.0, 260.0, false), scale);
+    gui.handle(&touch_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 200.0, 260.0, true), scale);
+    gui.handle(&finger_event(SDL_EVENT_FINGER_DOWN, 1, 0.5, 260.0 / 300.0), scale);
+    let (clamped_clear, raw_clear, _) = scroll_page_raw(&mut gui, 0.10);
+    assert_eq!(clamped_clear, 0.0);
+    assert!(raw_clear >= -1.0, "clear pass must not rubber-band past top (raw={raw_clear})");
+    let (clamped_press, raw_press, _) = scroll_page_raw(&mut gui, 0.11);
+    assert_eq!(clamped_press, 0.0);
+    assert!(raw_press >= -1.0, "touch-down pass must not rubber-band past top (raw={raw_press})");
+
+    // Drag upward by 140px in real SDL3 order: MOUSE_MOTION(TOUCH) -> FINGER_MOTION.
+    gui.handle(&touch_mouse(SDL_EVENT_MOUSE_MOTION, 200.0, 120.0, false), scale);
+    gui.handle(&finger_event(SDL_EVENT_FINGER_MOTION, 1, 0.5, 120.0 / 300.0), scale);
+    let (after_drag, _) = scroll_page(&mut gui, 0.16);
+    assert!(after_drag > 100.0, "real SDL3 drag should scroll down cleanly (offset={after_drag})");
+
+    // Real SDL3 touch-up order: MOUSE_BUTTON_UP(TOUCH) -> FINGER_UP.
+    gui.handle(&touch_mouse(SDL_EVENT_MOUSE_BUTTON_UP, 200.0, 120.0, false), scale);
+    gui.handle(&finger_event(SDL_EVENT_FINGER_UP, 1, 0.5, 120.0 / 300.0), scale);
+    let release_events = gui.take_events();
+    let gone_count = release_events.iter().filter(|e| matches!(e, Event::PointerGone)).count();
+    assert_eq!(gone_count, 1, "must emit exactly one PointerGone in real SDL3 release order: {release_events:?}");
+}
+
+#[test]
+fn real_mouse_still_works_after_stranded_finger_down() {
+    let scale = Scale { pixels_per_point: 1.0, density: 1.0, size: Vec2::new(400.0, 300.0) };
+    let mut gui = Gui::new();
+    // Simulate a finger press whose release was routed away by a mode switch.
+    gui.handle(&finger_event(SDL_EVENT_FINGER_DOWN, 9, 0.5, 0.5), scale);
+    let _ = gui.take_events();
+
+    // Real hardware mouse motion must never stay blocked.
+    // SAFETY: zeroed SDL_Event populated for non-touch mouse motion.
+    let mut mouse: SDL_Event = unsafe { std::mem::zeroed() };
+    mouse.r#type = SDL_EVENT_MOUSE_MOTION.0;
+    mouse.motion.which = SDL_MouseID(1);
+    mouse.motion.x = 123.0;
+    mouse.motion.y = 45.0;
+    assert!(gui.handle(&mouse, scale));
+    let events = gui.take_events();
+    assert!(
+        events.iter().any(|e| matches!(e, Event::PointerMoved(p) if *p == Pos2::new(123.0, 45.0))),
+        "real mouse motion must recover after stranded finger: {events:?}"
+    );
+}

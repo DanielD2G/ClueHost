@@ -458,7 +458,24 @@ async fn connection(
                         &mut negotiated,
                         &launch.warnings,
                     );
-                    negotiated.validate()?;
+                    if let Err(err) = negotiated.validate() {
+                        if negotiated.chroma_packing != 0
+                            && format!("{err:#}").to_ascii_lowercase().contains("packed")
+                        {
+                            let detail = format!("{err:#}");
+                            code = 400;
+                            reason = "Packed 4:4:4 unavailable";
+                            body = reason.as_bytes().to_vec();
+                            tracing::warn!(
+                                client = %launch.client.name,
+                                %detail,
+                                "refusing stream: packed 4:4:4 unavailable"
+                            );
+                            h.record_launch_failure(&launch.client.uuid, &detail);
+                            return Ok(());
+                        }
+                        return Err(err);
+                    }
                     negotiated.mic = mics.lock().unwrap().contains(&launch.id);
                     if negotiated.mic
                         && negotiated.encryption & butterpollo_session::mic::ENCRYPTION == 0

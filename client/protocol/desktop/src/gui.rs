@@ -52,8 +52,14 @@ pub struct Gui {
     overlay: OverlayShown,
     /// SDL touch finger IDs currently pressed on the touchscreen.
     active_fingers: Vec<u64>,
-    /// Set when the last finger lifts so `PointerGone` is appended if no `SDL_TOUCH_MOUSEID`
-    /// button-up arrives in the same frame.
+    /// True while SDL's synthetic touch-mouse primary button (`SDL_TOUCH_MOUSEID`) is held.
+    touch_button_down: bool,
+    /// True after `SDL_EVENT_MOUSE_BUTTON_UP(SDL_TOUCH_MOUSEID)` already emitted `PointerGone`
+    /// in the current event batch, so a trailing `SDL_EVENT_FINGER_UP` (real SDL3 ordering)
+    /// does not emit a duplicate `PointerGone`.
+    touch_cleared_this_release: bool,
+    /// Set when the last finger lifts without a preceding `SDL_TOUCH_MOUSEID` button-up so
+    /// `PointerGone` is appended when draining events.
     touch_release_pending: bool,
     /// Touch-start events deferred by one pass after emitting `PointerGone` to clear a stale
     /// prior pointer position before a touch press begins (nightjar#333).
@@ -326,6 +332,8 @@ impl Gui {
             on_screen: None,
             overlay: OverlayShown::default(),
             active_fingers: Vec::new(),
+            touch_button_down: false,
+            touch_cleared_this_release: false,
             touch_release_pending: false,
             deferred_events: Vec::new(),
             deferring_touch_frame: false,
@@ -369,6 +377,7 @@ impl Gui {
     pub fn set_over_video(&mut self, over_video: bool) {
         if self.glass.set_over_video(over_video) {
             self.chain.release();
+            self.clear_touch_state();
         }
         // The stream menu and overlay keep the night look in every theme.
         crate::theme::set_over_video(&self.ctx, over_video);
@@ -434,6 +443,13 @@ impl Gui {
         }
     }
 
+    pub(crate) fn clear_touch_state(&mut self) {
+        self.active_fingers.clear();
+        self.touch_button_down = false;
+        self.touch_cleared_this_release = false;
+        self.touch_release_pending = false;
+    }
+
     /// Drains queued events for one egui pass, appending `PointerGone` if a touch ended without
     /// a matching `SDL_TOUCH_MOUSEID` button release.
     pub(crate) fn take_events(&mut self) -> Vec<Event> {
@@ -442,6 +458,7 @@ impl Gui {
             events.push(Event::PointerGone);
             self.touch_release_pending = false;
         }
+        self.touch_cleared_this_release = false;
         self.deferring_touch_frame = false;
         events
     }
@@ -479,6 +496,7 @@ impl Gui {
     /// Clears egui pointer hover/tooltip state (for example when pointer routing leaves the
     /// floating Control Center orb during an active stream).
     pub fn pointer_gone(&mut self) {
+        self.clear_touch_state();
         self.events.push(Event::PointerGone);
     }
 
@@ -497,12 +515,27 @@ impl Gui {
                 SDL_EVENT_MOUSE_MOTION => {
                     let m = event.motion;
                     if m.which == SDL_TOUCH_MOUSEID {
-                        if self.active_fingers.is_empty() {
+                        // In real SDL3 (`SDL_touch.c`), touch-down emits `MOUSE_MOTION(TOUCH)`
+                        // right BEFORE `MOUSE_BUTTON_DOWN(TOUCH)` and `FINGER_DOWN`, while
+                        // touch-up emits `MOUSE_BUTTON_UP(TOUCH)` BEFORE `FINGER_UP`. Drop only
+                        // stray post-release touch motion; allow touch-down positioning through
+                        // the `PointerGone` clear guard so the press frame has zero delta.
+                        if self.touch_cleared_this_release
+                            && !self.touch_button_down
+                            && self.active_fingers.is_empty()
+                        {
                             return false;
                         }
-                    } else if !self.active_fingers.is_empty() {
-                        // Suppress stray OS/virtual mouse cursor jitter while a finger is down.
+                        if !self.touch_button_down && self.active_fingers.is_empty() {
+                            self.begin_touch_clear_if_needed();
+                        }
+                    } else if self.touch_button_down && !self.active_fingers.is_empty() {
+                        // Suppress stray OS/virtual mouse cursor jitter while an active touch
+                        // drag is underway. Real mouse clicks, focus loss, and mode switches
+                        // always clear touch state so mouse input can never get stuck.
                         return false;
+                    } else {
+                        self.clear_touch_state();
                     }
                     self.push_event(Event::PointerMoved(point(m.x, m.y)));
                 }
@@ -514,8 +547,17 @@ impl Gui {
                         SDL_BUTTON_MIDDLE => PointerButton::Middle,
                         _ => return false,
                     };
-                    if b.down && b.which == SDL_TOUCH_MOUSEID {
-                        self.begin_touch_clear_if_needed();
+                    if b.which == SDL_TOUCH_MOUSEID {
+                        if b.down {
+                            self.touch_button_down = true;
+                            self.touch_cleared_this_release = false;
+                            self.touch_release_pending = false;
+                            self.begin_touch_clear_if_needed();
+                        } else {
+                            self.touch_button_down = false;
+                        }
+                    } else {
+                        self.clear_touch_state();
                     }
                     self.push_event(Event::PointerButton {
                         pos: point(b.x, b.y),
@@ -529,6 +571,7 @@ impl Gui {
                     if !b.down && b.which == SDL_TOUCH_MOUSEID {
                         self.push_event(Event::PointerGone);
                         self.touch_release_pending = false;
+                        self.touch_cleared_this_release = true;
                     }
                 }
                 SDL_EVENT_MOUSE_WHEEL => {
@@ -559,8 +602,9 @@ impl Gui {
                             if !self.active_fingers.contains(&id) {
                                 self.active_fingers.push(id);
                             }
+                            self.touch_cleared_this_release = false;
                             self.touch_release_pending = false;
-                            if self.active_fingers.len() == 1 {
+                            if self.active_fingers.len() == 1 && !self.touch_button_down {
                                 self.begin_touch_clear_if_needed();
                             }
                             egui::TouchPhase::Start
@@ -578,10 +622,13 @@ impl Gui {
                     });
                     if matches!(kind, SDL_EVENT_FINGER_UP | SDL_EVENT_FINGER_CANCELED) {
                         self.active_fingers.retain(|&fid| fid != f.fingerID.0);
-                        if self.active_fingers.is_empty() {
-                            if kind == SDL_EVENT_FINGER_CANCELED {
+                        if self.active_fingers.is_empty() && !self.touch_button_down {
+                            if self.touch_cleared_this_release {
+                                // `MOUSE_BUTTON_UP(SDL_TOUCH_MOUSEID)` already emitted `PointerGone`.
+                            } else if kind == SDL_EVENT_FINGER_CANCELED {
                                 self.push_event(Event::PointerGone);
                                 self.touch_release_pending = false;
+                                self.touch_cleared_this_release = true;
                             } else {
                                 self.touch_release_pending = true;
                             }
@@ -641,8 +688,7 @@ impl Gui {
                 }
                 SDL_EVENT_WINDOW_FOCUS_LOST => {
                     self.focused = false;
-                    self.active_fingers.clear();
-                    self.touch_release_pending = false;
+                    self.clear_touch_state();
                     self.deferred_events.clear();
                     self.deferring_touch_frame = false;
                     if let Some(a11y) = &mut self.a11y { a11y.focus(false); }

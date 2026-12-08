@@ -454,3 +454,29 @@ fn pipeline_depth_scales_only_for_high_throughput_or_high_refresh_streams() {
     assert_eq!(pipeline_depth(&uhd120, false, true), MAX_DEPTH);
     assert_eq!(pipeline_depth(&uhd120, true, true), 1);
 }
+
+#[test]
+fn pyrowave_queue_realtime_is_amd_only() {
+    assert_eq!(
+        pyrowave_queue_priorities(0x1002),
+        &[
+            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_REALTIME,
+            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
+            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
+        ]
+    );
+    assert_eq!(
+        pyrowave_queue_priorities(0x10de),
+        &[
+            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
+            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
+        ]
+    );
+    assert_eq!(
+        pyrowave_queue_priorities(0x8086),
+        &[
+            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
+            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
+        ]
+    );
+}

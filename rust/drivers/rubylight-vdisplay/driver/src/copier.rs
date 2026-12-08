@@ -94,7 +94,7 @@ impl Copier {
                 }
             }
         } else {
-            dbglog!("[rlvd] copy queue: high priority (RLVD_NO_RT_GPU)");
+            dbglog!("[rlvd] copy queue: high priority");
             queue(high)?
         };
         // SAFETY: a plain fence creation on the live device.

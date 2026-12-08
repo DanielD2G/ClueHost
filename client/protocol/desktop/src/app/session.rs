@@ -1137,6 +1137,9 @@ impl App {
         ) {
             streaming.display_changed(self.renderer);
         }
+        if kind == SDL_EVENT_WINDOW_FOCUS_LOST {
+            self.gui.clear_touch_state();
+        }
         if streaming.menu_visible && self.dispatch_stream_menu(event, kind, key_action, repeat) {
             return;
         }

@@ -242,16 +242,13 @@ impl Encoder {
         // SAFETY: `luid` and `info` are live locals, and `s` owns the device and encoder, which
         // Drop destroys.
         unsafe {
-            // Prefer global real-time Vulkan compute priority so wavelet encoding
-            // preempts 99% 3D game shaders (matching D3D12 compute GLOBAL_REALTIME),
-            // falling back cleanly to high and then medium when a driver refuses it.
-            let wanted = p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_REALTIME;
+            // Prefer global real-time Vulkan compute priority on AMD (matching D3D12 compute
+            // GLOBAL_REALTIME); keep NVIDIA/Intel at HIGH so wavelet encoding does not preempt
+            // 3D game rendering under Windows HAGS (#249).
+            let priorities = pyrowave_queue_priorities(desc.VendorId);
+            let wanted = priorities[0];
             let mut result = p::pyrowave_result_PYROWAVE_ERROR_GENERIC;
-            for priority in [
-                wanted,
-                p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
-                p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
-            ] {
+            for &priority in priorities {
                 result = (s.api.create_device_by_compat)(
                     0,
                     0,
@@ -268,6 +265,7 @@ impl Encoder {
             check(result)?;
             let granted = (s.api.device_get_global_priority)(s.device);
             tracing::info!(
+                vendor = format!("{:#x}", desc.VendorId),
                 requested = wanted,
                 granted,
                 "PyroWave encode queue priority"
@@ -503,6 +501,25 @@ impl Drop for Encoder {
                 (self.api.device_destroy)(self.device);
             }
         }
+    }
+}
+
+/// Vulkan queue global priorities to request in order for `vendor`. Global realtime is AMD-only;
+/// NVIDIA/Intel start at `HIGH` to avoid starving 3D game rendering under Windows HAGS (#249).
+pub(super) fn pyrowave_queue_priorities(vendor: u32) -> &'static [p::VkQueueGlobalPriority] {
+    const AMD: [p::VkQueueGlobalPriority; 3] = [
+        p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_REALTIME,
+        p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
+        p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
+    ];
+    const DEFAULT: [p::VkQueueGlobalPriority; 2] = [
+        p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
+        p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
+    ];
+    if butterpollo_media_policy::encoder_gpu::is_amd(vendor) {
+        &AMD
+    } else {
+        &DEFAULT
     }
 }
 
