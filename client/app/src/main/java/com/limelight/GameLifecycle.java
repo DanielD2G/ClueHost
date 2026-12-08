@@ -563,6 +563,7 @@ final class GameLifecycle {
 
         if (game.modernController != null) {
             game.modernController.finishEditing(false);
+            game.modernController.clearTransientPreset();
             game.modernController.hide();
         }
         if (game.micButton != null) game.micButton.setSuppressed(true);

@@ -57,6 +57,7 @@ final class PadEditor extends FrameLayout {
     private final PadLayout draft;
     private final boolean gameAvailable;
     private boolean perGame;
+    private boolean autoHideDesktop;
     /** The connected controller the Only with switch names, or null without one; and whether the switch is on. */
     private final String controllerName;
     private boolean forController;
@@ -102,6 +103,7 @@ final class PadEditor extends FrameLayout {
         this.draft = draft;
         this.perGame = perGame && gameAvailable;
         this.gameAvailable = gameAvailable;
+        this.autoHideDesktop = controller.isAutoHideDesktop();
         this.controllerName = controllerName;
         this.forController = forController && controllerName != null;
         density = context.getResources().getDisplayMetrics().density;
@@ -150,6 +152,57 @@ final class PadEditor extends FrameLayout {
 
     void setPerGame(boolean checked) {
         perGame = checked;
+    }
+
+    boolean gameAvailable() {
+        return gameAvailable;
+    }
+
+    boolean autoHideDesktop() {
+        return autoHideDesktop;
+    }
+
+    void setAutoHideDesktop(boolean checked) {
+        autoHideDesktop = checked;
+    }
+
+    android.content.SharedPreferences store() {
+        return controller.store();
+    }
+
+    boolean isLandscape() {
+        return controller.isLandscape();
+    }
+
+    String boundGamePresetId() {
+        return controller.boundPresetForThisGame();
+    }
+
+    void toggleGamePresetBinding(String presetId) {
+        if (!gameAvailable || presetId == null) return;
+        if (presetId.equals(controller.boundPresetForThisGame())) {
+            controller.unbindPresetForThisGame();
+        } else if (controller.bindPresetForThisGame(presetId)) {
+            applyNamedPreset(presetId);
+        }
+    }
+
+    void applyNamedPreset(String presetId) {
+        PadLayout loaded = PadNamedPresets.readLayout(controller.store(), presetId, controller.isLandscape());
+        if (loaded == null) return;
+        checkpoint(null);
+        draft.copyFrom(loaded);
+        painter.setGlyph(draft.glyph());
+        painter.setFacesSwapped(draft.facesSwapped());
+        select(null);
+        changed();
+    }
+
+    void setSelectedControlHaptic(PadHapticStyle style) {
+        if (selected == null) return;
+        checkpoint(null);
+        draft.setHaptic(selected, style);
+        changed();
     }
 
     /** Whether Done keeps the layout for the connected controller alone (#154). */
@@ -701,11 +754,9 @@ final class PadEditor extends FrameLayout {
         super.onDetachedFromWindow();
     }
 
-    /** A preset replaces the layout with its selection of controls; Done keeps it, Cancel drops it. */
+    /** Opens the upgraded Presets manager (Built-in + Saved reusable presets, Nightjar #302). */
     void choosePreset() {
-        showSubDialog(new NavigationDialogBuilder(getContext()).setTitle(R.string.pad_edit_preset)
-                .setItems(R.array.pad_preset_names, (dialog, which) -> applyPresetChoice(which))
-                .setNegativeButton(android.R.string.cancel, null).create());
+        showSubDialog(PadPresetDialog.createEditorDialog(getContext(), this));
     }
 
     void applyPresetChoice(int which) {
