@@ -6,8 +6,8 @@
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Condvar, Mutex, OnceLock,
-        atomic::{AtomicUsize, Ordering},
+        Condvar, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
 };
@@ -16,23 +16,22 @@ struct Job {
     func: *const (dyn Fn(usize) + Sync),
     count: usize,
     next: AtomicUsize,
-    remaining: AtomicUsize,
-    panicked: std::sync::atomic::AtomicBool,
-    done_lock: Mutex<()>,
-    done_cvar: Condvar,
+    panicked: AtomicBool,
 }
 
 // SAFETY: `Job` is only shared with pool workers while the submitting thread
-// blocks in `for_each` until `remaining == 0`, guaranteeing `func` outlives
-// every worker access. `func` itself is `Sync`.
+// blocks in `for_each_with` until `Pool::remaining == 0`, guaranteeing `func`
+// outlives every worker access. `func` itself is `Sync`.
 unsafe impl Send for Job {}
-// SAFETY: Concurrent worker access to `Job` uses atomics (`next`, `remaining`,
-// `panicked`), a `Mutex`/`Condvar` pair, and immutable reads of `count`/`func`.
+// SAFETY: Concurrent worker access to `Job` uses atomics (`next`, `panicked`)
+// and immutable reads of `count`/`func`.
 unsafe impl Sync for Job {}
 
 struct PoolState {
     generation: u64,
     job: *const Job,
+    #[cfg(test)]
+    shutdown: bool,
 }
 
 // SAFETY: Access to `PoolState` is serialized by `Pool::lock`, and `job` is
@@ -40,12 +39,20 @@ struct PoolState {
 unsafe impl Send for PoolState {}
 
 struct Pool {
-    /// Number of background worker threads (calling thread participates too).
-    workers: usize,
+    /// Target number of background worker threads (calling thread participates too).
+    target_workers: usize,
+    /// Actual count of successfully spawned background worker threads.
+    spawned: OnceLock<usize>,
     /// Serializes concurrent callers so only one scoped job runs at a time.
     submit: Mutex<()>,
     lock: Mutex<PoolState>,
     wake: Condvar,
+    /// Background workers still executing the active job. Stored on `&'static Pool`
+    /// (never on the caller's stack `Job`) so the last worker can safely acquire
+    /// `done_lock` and notify `done_cvar` after decrementing `remaining` to 0.
+    remaining: AtomicUsize,
+    done_lock: Mutex<()>,
+    done_cvar: Condvar,
 }
 
 impl Pool {
@@ -54,44 +61,172 @@ impl Pool {
         // Total concurrency 2..=4 (1 caller + 1..=3 persistent workers): enough to
         // saturate L2/L3 FEC + AES-GCM/ChaCha20 without competing with game threads.
         let total = (cores / 2).clamp(2, 4);
-        let workers = total - 1;
+        Self::with_target(total - 1)
+    }
+
+    fn with_target(target_workers: usize) -> Self {
         Self {
-            workers,
+            target_workers,
+            spawned: OnceLock::new(),
             submit: Mutex::new(()),
             lock: Mutex::new(PoolState {
                 generation: 0,
                 job: std::ptr::null(),
+                #[cfg(test)]
+                shutdown: false,
             }),
             wake: Condvar::new(),
+            remaining: AtomicUsize::new(0),
+            done_lock: Mutex::new(()),
+            done_cvar: Condvar::new(),
         }
+    }
+
+    fn ensure_workers(&'static self) -> usize {
+        *self.spawned.get_or_init(|| {
+            let mut started = 0usize;
+            for i in 0..self.target_workers {
+                if thread::Builder::new()
+                    .name(format!("packet-worker-{i}"))
+                    .spawn(move || self.worker_loop())
+                    .is_ok()
+                {
+                    started += 1;
+                }
+            }
+            started
+        })
     }
 
     fn worker_loop(&'static self) {
         let mut seen = 0u64;
         loop {
             let job_ptr = {
-                let mut state = self.lock.lock().unwrap();
-                while state.generation == seen || state.job.is_null() {
-                    state = self.wake.wait(state).unwrap();
+                let mut state = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+                loop {
+                    #[cfg(test)]
+                    if state.shutdown {
+                        return;
+                    }
+                    if state.generation != seen && !state.job.is_null() {
+                        break;
+                    }
+                    state = self
+                        .wake
+                        .wait(state)
+                        .unwrap_or_else(PoisonError::into_inner);
                 }
                 seen = state.generation;
                 state.job
             };
             // SAFETY: The submitting thread keeps `Job` alive on its stack until
-            // `remaining` reaches 0 (after we finish `run_job`).
-            let job = unsafe { &*job_ptr };
-            run_job(job);
-            if job.remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
-                let _guard = job.done_lock.lock().unwrap();
-                job.done_cvar.notify_one();
+            // `self.remaining` reaches 0. Every access to `job` finishes before we
+            // decrement `self.remaining`.
+            {
+                let job = unsafe { &*job_ptr };
+                run_job(job);
+            }
+            // Never dereference `job_ptr` after decrementing `remaining`: the caller
+            // may return and destroy `Job` on its stack immediately upon seeing 0.
+            if self.remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+                let _guard = self
+                    .done_lock
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                self.done_cvar.notify_one();
             }
         }
+    }
+
+    fn for_each_with<F: Fn(usize) + Sync>(&'static self, workers: usize, count: usize, f: F) {
+        if count == 0 {
+            return;
+        }
+        if count == 1 {
+            f(0);
+            return;
+        }
+        if workers == 0 {
+            for i in 0..count {
+                f(i);
+            }
+            return;
+        }
+        // Non-blocking try_lock: if another session thread is already using the pool,
+        // fall back cleanly to inline execution instead of queueing behind it.
+        let Ok(_submit) = self.submit.try_lock() else {
+            for i in 0..count {
+                f(i);
+            }
+            return;
+        };
+
+        let func_obj: &(dyn Fn(usize) + Sync) = &f;
+        // SAFETY: Lifetime erasure is strictly bounded by `self.remaining == 0` wait below.
+        let func_ptr: *const (dyn Fn(usize) + Sync) = unsafe {
+            std::mem::transmute::<*const (dyn Fn(usize) + Sync), *const (dyn Fn(usize) + Sync)>(
+                func_obj,
+            )
+        };
+
+        let job = Job {
+            func: func_ptr,
+            count,
+            next: AtomicUsize::new(0),
+            panicked: AtomicBool::new(false),
+        };
+
+        self.remaining.store(workers, Ordering::Relaxed);
+        {
+            let mut state = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            state.job = &job as *const Job;
+            state.generation = state.generation.wrapping_add(1);
+            self.wake.notify_all();
+        }
+
+        // Calling thread executes chunks alongside workers.
+        run_job(&job);
+
+        // Wait for all workers to finish before clearing `state.job` and dropping `job`.
+        // Brief spin avoids a kernel park when workers finish within a few microseconds.
+        let mut spins = 0u32;
+        while self.remaining.load(Ordering::Acquire) != 0 {
+            if spins < 256 {
+                std::hint::spin_loop();
+                spins += 1;
+            } else {
+                let mut guard = self
+                    .done_lock
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                while self.remaining.load(Ordering::Acquire) != 0 {
+                    guard = self
+                        .done_cvar
+                        .wait(guard)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                break;
+            }
+        }
+
+        {
+            let mut state = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            state.job = std::ptr::null();
+        }
+
+        let panicked = job.panicked.load(Ordering::Acquire);
+        // Release `_submit` before potentially panicking so `self.submit` is never poisoned.
+        drop(_submit);
+        assert!(
+            !panicked,
+            "packet worker panicked during parallel FEC/AEAD execution"
+        );
     }
 }
 
 #[inline]
 fn run_job(job: &Job) {
-    // SAFETY: `job.func` is valid for the duration of `for_each`.
+    // SAFETY: `job.func` is valid for the duration of `for_each_with`.
     let func = unsafe { &*job.func };
     loop {
         let idx = job.next.fetch_add(1, Ordering::Relaxed);
@@ -106,31 +241,20 @@ fn run_job(job: &Job) {
 
 fn pool() -> &'static Pool {
     static POOL: OnceLock<Pool> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let pool = Pool::new();
-        // Spawn background workers once the `OnceLock` value is in place? Wait:
-        // we cannot borrow `&'static Pool` inside `get_or_init`, so spawn lazily
-        // via a second `OnceLock` below.
-        pool
-    })
-}
-
-fn ensure_workers() -> &'static Pool {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    let p = pool();
-    STARTED.get_or_init(|| {
-        for i in 0..p.workers {
-            let _ = thread::Builder::new()
-                .name(format!("packet-worker-{i}"))
-                .spawn(move || p.worker_loop());
-        }
-    });
-    p
+    POOL.get_or_init(Pool::new)
 }
 
 /// Total concurrency available to [`for_each`] (calling thread + persistent workers).
+/// Always at least 2 so callers clamping chunk counts to `2..=concurrency()` never panic
+/// even if background thread creation failed.
 pub(crate) fn concurrency() -> usize {
-    pool().workers + 1
+    let p = pool();
+    p.spawned
+        .get()
+        .copied()
+        .unwrap_or(p.target_workers)
+        .saturating_add(1)
+        .max(2)
 }
 
 /// Runs `f(0..count)` across the calling thread and persistent packet workers.
@@ -144,73 +268,147 @@ pub(crate) fn for_each<F: Fn(usize) + Sync>(count: usize, f: F) {
         f(0);
         return;
     }
-    let p = ensure_workers();
-    if p.workers == 0 {
-        for i in 0..count {
-            f(i);
+    let p = pool();
+    let workers = p.ensure_workers();
+    p.for_each_with(workers, count, f);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    impl Pool {
+        fn shutdown_for_test(&self) {
+            let mut state = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            state.shutdown = true;
+            self.wake.notify_all();
         }
-        return;
-    }
-    // Non-blocking try_lock: if another session thread is already using the pool,
-    // fall back cleanly to inline execution instead of queueing behind it.
-    let Ok(_submit) = p.submit.try_lock() else {
-        for i in 0..count {
-            f(i);
-        }
-        return;
-    };
-
-    let func_obj: &(dyn Fn(usize) + Sync) = &f;
-    // SAFETY: Lifetime erasure is strictly bounded by `remaining == 0` wait below.
-    let func_ptr: *const (dyn Fn(usize) + Sync) = unsafe {
-        std::mem::transmute::<*const (dyn Fn(usize) + Sync), *const (dyn Fn(usize) + Sync)>(
-            func_obj,
-        )
-    };
-
-    let job = Job {
-        func: func_ptr,
-        count,
-        next: AtomicUsize::new(0),
-        remaining: AtomicUsize::new(p.workers),
-        panicked: std::sync::atomic::AtomicBool::new(false),
-        done_lock: Mutex::new(()),
-        done_cvar: Condvar::new(),
-    };
-
-    {
-        let mut state = p.lock.lock().unwrap();
-        state.job = &job as *const Job;
-        state.generation = state.generation.wrapping_add(1);
-        p.wake.notify_all();
     }
 
-    // Calling thread executes chunks alongside workers.
-    run_job(&job);
-
-    // Wait for all workers to finish before returning (and dropping `job`).
-    // Brief spin avoids a kernel park when workers finish within a few microseconds.
-    let mut spins = 0u32;
-    while job.remaining.load(Ordering::Acquire) != 0 {
-        if spins < 256 {
-            std::hint::spin_loop();
-            spins += 1;
-        } else {
-            let mut guard = job.done_lock.lock().unwrap();
-            while job.remaining.load(Ordering::Acquire) != 0 {
-                guard = job.done_cvar.wait(guard).unwrap();
+    #[test]
+    fn for_each_handles_edge_counts_and_visits_every_index_once() {
+        for count in [0, 1, 2, 3, 4, 5, 17, 64, 129] {
+            let hits: Vec<AtomicUsize> = (0..count).map(|_| AtomicUsize::new(0)).collect();
+            for_each(count, |idx| {
+                hits[idx].fetch_add(1, Ordering::Relaxed);
+            });
+            for (idx, hit) in hits.iter().enumerate() {
+                assert_eq!(hit.load(Ordering::Relaxed), 1, "count={count} idx={idx}");
             }
-            break;
         }
     }
 
-    {
-        let mut state = p.lock.lock().unwrap();
-        state.job = std::ptr::null();
+    #[test]
+    fn for_each_stress_loop_has_no_races_or_hangs() {
+        // High-iteration sequential stress loop exercising rapid stack `Job` teardown
+        // right as the final worker decrements `remaining` and signals `done_cvar`.
+        for round in 0..4_000usize {
+            let count = 2 + (round % 31);
+            let sum = AtomicUsize::new(0);
+            for_each(count, |idx| {
+                sum.fetch_add(idx + 1, Ordering::Relaxed);
+            });
+            assert_eq!(sum.load(Ordering::Relaxed), count * (count + 1) / 2);
+        }
+
+        // Concurrent callers exercise both the worker pool and the `try_lock` inline fallback.
+        thread::scope(|scope| {
+            for tid in 0..4usize {
+                scope.spawn(move || {
+                    for round in 0..500usize {
+                        let count = 2 + ((tid * 7 + round) % 24);
+                        let hits: Vec<AtomicUsize> =
+                            (0..count).map(|_| AtomicUsize::new(0)).collect();
+                        for_each(count, |idx| {
+                            hits[idx].fetch_add(1, Ordering::Relaxed);
+                        });
+                        assert!(hits.iter().all(|h| h.load(Ordering::Relaxed) == 1));
+                    }
+                });
+            }
+        });
     }
 
-    assert!(
-        !job.panicked.load(Ordering::Acquire),
-        "packet worker panicked during parallel FEC/AEAD execution"
-    );
+    #[test]
+    fn pool_with_zero_spawned_workers_falls_back_inline_without_deadlock() {
+        let test_pool: &'static Pool = Box::leak(Box::new(Pool::with_target(3)));
+        let _ = test_pool.spawned.set(0);
+        let workers = test_pool.ensure_workers();
+        assert_eq!(workers, 0);
+        for count in [0, 1, 2, 16, 33] {
+            let sum = AtomicUsize::new(0);
+            test_pool.for_each_with(workers, count, |idx| {
+                sum.fetch_add(idx + 1, Ordering::Relaxed);
+            });
+            assert_eq!(sum.load(Ordering::Relaxed), count * (count + 1) / 2);
+        }
+    }
+
+    #[test]
+    fn pool_with_partial_spawned_workers_completes_without_deadlock() {
+        let test_pool: &'static Pool = Box::leak(Box::new(Pool::with_target(3)));
+        // Simulate 2 of 3 worker spawns failing: only 1 worker actually starts.
+        let handle = thread::Builder::new()
+            .name("packet-worker-partial-test".into())
+            .spawn(move || test_pool.worker_loop())
+            .unwrap();
+        let _ = test_pool.spawned.set(1);
+        let workers = test_pool.ensure_workers();
+        assert_eq!(workers, 1);
+
+        for round in 0..400usize {
+            let count = 2 + (round % 19);
+            let hits: Vec<AtomicUsize> = (0..count).map(|_| AtomicUsize::new(0)).collect();
+            test_pool.for_each_with(workers, count, |idx| {
+                // Occasionally force the caller past the 256-iteration spin into `done_cvar.wait`.
+                if round.is_multiple_of(50) && idx == count - 1 {
+                    thread::sleep(Duration::from_micros(200));
+                }
+                hits[idx].fetch_add(1, Ordering::Relaxed);
+            });
+            assert!(hits.iter().all(|h| h.load(Ordering::Relaxed) == 1));
+        }
+
+        test_pool.shutdown_for_test();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn panic_in_worker_propagates_without_poisoning_pool() {
+        let test_pool: &'static Pool = Box::leak(Box::new(Pool::with_target(2)));
+        let handles: Vec<_> = (0..2)
+            .map(|i| {
+                thread::Builder::new()
+                    .name(format!("packet-worker-panic-test-{i}"))
+                    .spawn(move || test_pool.worker_loop())
+                    .unwrap()
+            })
+            .collect();
+        let _ = test_pool.spawned.set(handles.len());
+
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            test_pool.for_each_with(handles.len(), 8, |idx| {
+                if idx == 5 {
+                    panic!("injected parallel worker panic");
+                }
+            });
+        }));
+        assert!(panicked.is_err());
+        assert!(
+            test_pool.submit.try_lock().is_ok(),
+            "submit mutex must not be poisoned after a worker panic"
+        );
+
+        let sum = AtomicUsize::new(0);
+        test_pool.for_each_with(handles.len(), 16, |idx| {
+            sum.fetch_add(idx + 1, Ordering::Relaxed);
+        });
+        assert_eq!(sum.load(Ordering::Relaxed), 16 * 17 / 2);
+
+        test_pool.shutdown_for_test();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+    }
 }
