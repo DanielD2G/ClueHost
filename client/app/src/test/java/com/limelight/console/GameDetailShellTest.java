@@ -494,4 +494,34 @@ public class GameDetailShellTest {
             controller.pause().stop().destroy();
         }
     }
+
+    /** Regression (Bug #8): touch-only portrait detail hides controller glyph ("· B") on back pill; gamepad shows it. */
+    @Test
+    public void phoneBackPillOmitsControllerBadgeOnTouchAndShowsItWithGamepad() throws Exception {
+        com.limelight.ui.InputSource.remember(com.limelight.ui.InputSource.NONE);
+        ActivityController<Detail> controller = detail();
+        try {
+            Detail page = loaded(controller);
+            android.widget.TextView back = page.findViewById(R.id.detail_back);
+            assertEquals("touch-only phone shows clean circular back glyph without '· B'", "", back.getText().toString());
+            assertFalse(back.getText().toString().contains("·"));
+
+            // Simulate gamepad input activating the controller glyph on the back pill.
+            android.view.KeyEvent padKey = new android.view.KeyEvent(0L, 0L, android.view.KeyEvent.ACTION_DOWN,
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN, 0, 0, -1, 0, 0, android.view.InputDevice.SOURCE_GAMEPAD);
+            page.dispatchKeyEvent(padKey);
+            assertTrue("gamepad mode shows Back · B hint: " + back.getText(), back.getText().toString().contains("·"));
+
+            // Returning to touch strips the controller badge cleanly.
+            android.view.MotionEvent touch = android.view.MotionEvent.obtain(0L, 0L, android.view.MotionEvent.ACTION_DOWN,
+                    10f, 10f, 0);
+            touch.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            page.dispatchTouchEvent(touch);
+            touch.recycle();
+            assertEquals("returning to touch removes '· B'", "", back.getText().toString());
+        } finally {
+            com.limelight.ui.InputSource.remember(null);
+            controller.pause().stop().destroy();
+        }
+    }
 }

@@ -3,6 +3,7 @@ package com.limelight.preferences;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -25,14 +26,16 @@ import com.limelight.ui.NightSkyView;
  */
 public final class GroupedListView extends ListView {
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hairline = new Paint();
     private final RectF box = new RectF();
+    private final Matrix shaderMatrix = new Matrix();
+    private final LinearGradient rimShader;
+    private final LinearGradient sheenShader;
     private final float radius;
     private final float inset;
     private final boolean highContrast;
-    private final int rimTopColor;
-    private final int rimBottomColor;
     private boolean bottomFade;
 
     GroupedListView(Context context) {
@@ -47,10 +50,16 @@ public final class GroupedListView extends ListView {
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, highContrast ? 2 : 1, getResources().getDisplayMetrics()));
         rim.setColor(MaterialColors.getColor(this, R.attr.glassGroupRim));
-        rimTopColor = ResourcesCompat.getColor(getResources(),
+        int rimTopColor = ResourcesCompat.getColor(getResources(),
                 day ? R.color.nj_day_detail_card_rim : R.color.nj_detail_card_rim, null);
-        rimBottomColor = ResourcesCompat.getColor(getResources(),
+        int rimBottomColor = ResourcesCompat.getColor(getResources(),
                 day ? R.color.nj_day_tint_group_rim_bottom : R.color.nj_tint_group_rim_bottom, null);
+        // Unit [0..1] vertical shaders scaled per group via Matrix so dispatchDraw() allocates zero objects per frame.
+        rimShader = highContrast ? null : new LinearGradient(0f, 0f, 0f, 1f, rimTopColor, rimBottomColor, Shader.TileMode.CLAMP);
+        sheenShader = highContrast ? null : new LinearGradient(0f, 0f, 0f, 1f,
+                new int[] {day ? 0x18FFFFFF : 0x14FFFFFF, 0x00FFFFFF}, new float[] {0f, 0.28f}, Shader.TileMode.CLAMP);
+        rim.setShader(rimShader);
+        sheen.setShader(sheenShader);
         hairline.setColor(NightSkyView.separator(context));
         // Scrolled, the rows fade out at the top as they do into the page's foot, not cut off under the title (#61).
         setVerticalFadingEdgeEnabled(true);
@@ -120,12 +129,18 @@ public final class GroupedListView extends ListView {
         float y1 = grouped(first + to + 1) ? Math.max(bottom.getBottom(), getHeight()) + radius * 2 : bottom.getBottom();
         box.set(top.getLeft(), y0, top.getRight(), y1);
         canvas.drawRoundRect(box, radius, radius, fill);
+        if (sheenShader != null && y1 > y0) {
+            shaderMatrix.setScale(1f, y1 - y0);
+            shaderMatrix.postTranslate(0f, y0);
+            sheenShader.setLocalMatrix(shaderMatrix);
+            canvas.drawRoundRect(box, radius, radius, sheen);
+        }
         float half = rim.getStrokeWidth() / 2;
         box.inset(half, half);
-        if (!highContrast && y1 > y0) {
-            rim.setShader(new LinearGradient(0, y0, 0, y1, rimTopColor, rimBottomColor, Shader.TileMode.CLAMP));
-        } else {
-            rim.setShader(null);
+        if (rimShader != null && y1 > y0) {
+            shaderMatrix.setScale(1f, y1 - y0);
+            shaderMatrix.postTranslate(0f, y0);
+            rimShader.setLocalMatrix(shaderMatrix);
         }
         canvas.drawRoundRect(box, radius, radius, rim);
         for (int i = from + 1; i <= to; i++) {

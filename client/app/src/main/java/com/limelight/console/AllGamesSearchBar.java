@@ -111,8 +111,19 @@ final class AllGamesSearchBar {
         query = "";
         searchField.setText("");
         searchClear.setVisibility(View.GONE);
-        topRow.setVisibility(View.INVISIBLE);
+        View padBadge = activity.findViewById(R.id.home_search_pad_badge);
+        if (padBadge != null) {
+            boolean pad = com.limelight.ui.InputSource.last() == com.limelight.ui.InputSource.PAD
+                    || com.limelight.ui.StreamMenuHint.hasGamepad();
+            padBadge.setVisibility(pad ? View.VISIBLE : View.GONE);
+        }
+        if (topRow.getVisibility() == View.VISIBLE) topRow.setVisibility(View.INVISIBLE);
         tools.setVisibility(View.INVISIBLE);
+        View phoneOverlay = activity.findViewById(R.id.all_games_phone_overlay);
+        if (phoneOverlay != null && phoneOverlay.getVisibility() == View.VISIBLE) {
+            View dropdown = activity.findViewById(R.id.all_games_dropdown_scroll);
+            if (dropdown != null) dropdown.setVisibility(View.GONE);
+        }
         if (searchSky != null) {
             if (com.limelight.ui.AppTheme.isHighContrast(activity)) searchSky.setBackgroundColor(android.graphics.Color.BLACK);
             searchSky.setVisibility(View.VISIBLE);
@@ -132,7 +143,12 @@ final class AllGamesSearchBar {
         closeSearchOnBack.setEnabled(false);
         searchBar.setVisibility(View.GONE);
         if (searchSky != null) searchSky.setVisibility(View.GONE);
-        topRow.setVisibility(View.VISIBLE);
+        if (com.limelight.ui.GlassForm.of(activity) != com.limelight.ui.GlassForm.PHONE) {
+            topRow.setVisibility(View.VISIBLE);
+        } else {
+            View dropdown = activity.findViewById(R.id.all_games_dropdown_scroll);
+            if (dropdown != null) dropdown.setVisibility(View.VISIBLE);
+        }
         tools.setVisibility(View.VISIBLE);
         query = "";
         bindGrid.accept(true);

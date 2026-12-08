@@ -169,9 +169,20 @@ public abstract class NightjarActivity extends AppCompatActivity {
     private ShellBar.Destination shellDestination;
     /** L1/R1 or L2/R2 has opened another destination and this screen has not come back since: a second press waits. */
     private boolean shoulderStepping;
-    /** Trigger state across digital key (L2/R2) and analog axes (LTRIGGER/BRAKE, RTRIGGER/GAS): one pull steps once. */
+    /** Coalesce window for controllers that report both digital L2/R2 and analog axis for the same pull. */
+    private static final long TRIGGER_DEDUP_MS = 220L;
+    /**
+     * Cross-activity held-analog-trigger latch: set only when an analog trigger actually steps across a
+     * {@link ShellBar#step} transition so the destination screen ignores the held trigger until released (<= 0.25f),
+     * while a fresh first pull after launch or {@link #onResume()} steps immediately without needing a prior zero event.
+     */
+    private static final boolean[] HELD_AXIS_LATCH = new boolean[2];
+    private static final long[] LAST_TRIGGER_STEP_MS = new long[2];
+    /** Local per-screen digital key and analog axis state: one pull steps once. */
     private final boolean[] triggerKey = new boolean[2];
-    private final Boolean[] triggerAxis = new Boolean[2];
+    private final boolean[] triggerAxis = new boolean[2];
+    /** Active modal popover overlays that trap focus and suspend shoulder/trigger tab switching while open. */
+    private int blockingOverlays;
 
     void setShellDestination(ShellBar.Destination destination) {
         shellDestination = destination;
@@ -179,9 +190,21 @@ public abstract class NightjarActivity extends AppCompatActivity {
         resetTriggers();
     }
 
+    /** Marks a modal in-window popover (such as {@link GlassFilterPopover}) open or closed for tab-switch gating. */
+    void setBlockingOverlay(boolean open) {
+        blockingOverlays = Math.max(0, blockingOverlays + (open ? 1 : -1));
+    }
+
+    /** Clears cross-activity trigger latch state (for tests). */
+    public static void clearTriggerLatchForTest() {
+        HELD_AXIS_LATCH[0] = HELD_AXIS_LATCH[1] = false;
+        LAST_TRIGGER_STEP_MS[0] = LAST_TRIGGER_STEP_MS[1] = 0L;
+    }
+
     private void resetTriggers() {
         triggerKey[0] = triggerKey[1] = false;
-        triggerAxis[0] = triggerAxis[1] = null;
+        triggerAxis[0] = HELD_AXIS_LATCH[0];
+        triggerAxis[1] = HELD_AXIS_LATCH[1];
     }
 
     /** A pad that reports its D-pad as keys and as a hat must not move the focus twice. */
@@ -193,7 +216,8 @@ public abstract class NightjarActivity extends AppCompatActivity {
     /** Analog LT/RT triggers switch top-level main menu tabs with edge-trigger hysteresis (nightjar#330). */
     @Override
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
-        if (shellDestination != null && !(getCurrentFocus() instanceof android.widget.EditText)
+        if (shellDestination != null && blockingOverlays == 0
+                && !(getCurrentFocus() instanceof android.widget.EditText)
                 && (event.getSource() & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK
                 && event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
             stepTriggerAxis(0, Math.max(
@@ -207,30 +231,53 @@ public abstract class NightjarActivity extends AppCompatActivity {
     }
 
     private void stepTriggerAxis(int side, float value) {
-        if (triggerAxis[side] == null) {
-            triggerAxis[side] = value >= 0.5f;
+        if (value <= 0.25f) {
+            HELD_AXIS_LATCH[side] = false;
+            LAST_TRIGGER_STEP_MS[side] = 0L;
+            if (triggerAxis[side]) {
+                pullTrigger(side, false, false);
+            }
         } else if (value >= 0.5f && !triggerAxis[side]) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (LAST_TRIGGER_STEP_MS[side] != 0L && now - LAST_TRIGGER_STEP_MS[side] < TRIGGER_DEDUP_MS) {
+                // Same physical pull already stepped via digital L2/R2: latch analog axis without double-stepping.
+                triggerAxis[side] = true;
+                HELD_AXIS_LATCH[side] = true;
+                return;
+            }
             pullTrigger(side, false, true);
-        } else if (value <= 0.25f && triggerAxis[side]) {
-            pullTrigger(side, false, false);
         }
     }
 
     private void pullTrigger(int side, boolean fromKey, boolean pressed) {
-        boolean was = triggerKey[side] || Boolean.TRUE.equals(triggerAxis[side]);
+        boolean was = triggerKey[side] || triggerAxis[side] || HELD_AXIS_LATCH[side];
         if (fromKey) triggerKey[side] = pressed;
         else triggerAxis[side] = pressed;
-        if (pressed && !was && !shoulderStepping && shellDestination != null) {
-            shoulderStepping = ShellBar.step(this, shellDestination, side == 1);
+        if (!pressed) {
+            HELD_AXIS_LATCH[side] = false;
+            LAST_TRIGGER_STEP_MS[side] = 0L;
+            return;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        if (fromKey && LAST_TRIGGER_STEP_MS[side] != 0L && now - LAST_TRIGGER_STEP_MS[side] < TRIGGER_DEDUP_MS) {
+            return;
+        }
+        if (!was && !shoulderStepping && shellDestination != null && blockingOverlays == 0) {
+            boolean stepped = ShellBar.step(this, shellDestination, side == 1);
+            shoulderStepping = stepped;
+            if (stepped) {
+                LAST_TRIGGER_STEP_MS[side] = now;
+                if (!fromKey) HELD_AXIS_LATCH[side] = true;
+            }
         }
     }
 
     /**
      * L1/R1 (LB/RB) and L2/R2 (LT/RT, nightjar#330) switch to the shell bar's destination left or right of this one,
-     * wrapping at the ends. A dialog has its own window, so its keys never come here; a text field keeps them.
+     * wrapping at the ends. A dialog or open filter popover blocks switching; a text field keeps keys.
      */
     private boolean shoulderStep(android.view.KeyEvent event) {
-        if (shellDestination == null || getCurrentFocus() instanceof android.widget.EditText) {
+        if (shellDestination == null || blockingOverlays > 0 || getCurrentFocus() instanceof android.widget.EditText) {
             return false;
         }
         int code = event.getKeyCode();

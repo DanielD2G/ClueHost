@@ -13,17 +13,24 @@ import java.util.EnumMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Subtle synthesized UI soundscape paired with {@link Haptics#feedback(android.view.View, Haptics.Event)}.
- * Generates warm short PCM chimes in memory (zero bundled audio assets) and plays them non-blocking on a
- * single low-priority daemon thread. Strictly silent whenever a stream is on screen ({@link Haptics#streamOnScreen}),
- * respects {@link PreferenceConfiguration#UI_SOUNDS_PREF_STRING} (default on), and safely no-ops in unit tests.
+ * Generates warm short PCM chimes in memory (zero bundled audio assets) and plays them non-blocking via a
+ * single-slot latest-wins worker on a low-priority daemon thread. Strictly silent whenever a stream is active
+ * ({@link #suspendForStream()} or {@link Haptics#streamOnScreen}), respects
+ * {@link PreferenceConfiguration#UI_SOUNDS_PREF_STRING} (default on), and safely no-ops in unit tests.
  */
 public final class UiSoundscape {
     static final int SAMPLE_RATE = 44_100;
 
     private static final Map<Haptics.Event, short[]> CACHE = new EnumMap<>(Haptics.Event.class);
+    private static final AtomicReference<Haptics.Event> PENDING = new AtomicReference<>();
+    private static final AtomicBoolean DRAINING = new AtomicBoolean(false);
+    private static final AtomicBoolean STREAM_ACTIVE = new AtomicBoolean(false);
+    private static volatile AudioTrack activeTrack;
     private static final ExecutorService PLAYER = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "nightjar-ui-sound");
         t.setDaemon(true);
@@ -33,18 +40,89 @@ public final class UiSoundscape {
 
     private UiSoundscape() { }
 
+    /** Hard-gates UI sounds silent while a live game stream is active, clearing any pending chime immediately. */
+    public static void suspendForStream() {
+        STREAM_ACTIVE.set(true);
+        PENDING.set(null);
+        AudioTrack running = activeTrack;
+        if (running != null) {
+            try {
+                running.pause();
+                running.flush();
+            } catch (IllegalStateException ignored) { }
+        }
+    }
+
+    /** Re-enables UI sounds after the stream ends or finishes. */
+    public static void resumeAfterStream() {
+        STREAM_ACTIVE.set(false);
+    }
+
+    /** True while UI sounds are hard-suspended by an active stream. */
+    static boolean isStreamSuspended() {
+        return STREAM_ACTIVE.get();
+    }
+
+    /** For tests: inspects the single-slot pending chime without draining it. */
+    static Haptics.Event pendingForTest() {
+        return PENDING.get();
+    }
+
+    /** For tests: clears any queued pending chime and resumes from stream suspension. */
+    static void resetForTest() {
+        PENDING.set(null);
+        STREAM_ACTIVE.set(false);
+    }
+
+    /** Enqueues {@code event} into the single-slot latest-wins buffer (dropping stale rapid events). */
+    static boolean enqueueLatest(Haptics.Event event) {
+        if (event == null || STREAM_ACTIVE.get()) return false;
+        PENDING.set(event);
+        if (STREAM_ACTIVE.get()) {
+            PENDING.set(null);
+            return false;
+        }
+        return true;
+    }
+
     /** Plays the synthesized chime for {@code event} unless streaming, opted out, or running in a unit test. */
     public static void play(Context context, Haptics.Event event) {
         if (context == null || event == null) return;
         if (!shouldPlay(context)) return;
         if (isTestEnvironment()) return;
-        PLAYER.execute(() -> playPcm(pcmFor(event)));
+        if (!enqueueLatest(event)) return;
+        scheduleDrain();
+    }
+
+    private static void scheduleDrain() {
+        if (!DRAINING.compareAndSet(false, true)) return;
+        PLAYER.execute(UiSoundscape::drainLoop);
+    }
+
+    private static void drainLoop() {
+        try {
+            while (true) {
+                if (STREAM_ACTIVE.get()) {
+                    PENDING.set(null);
+                    return;
+                }
+                Haptics.Event next = PENDING.getAndSet(null);
+                if (next == null) return;
+                if (STREAM_ACTIVE.get()) return;
+                playPcm(pcmFor(next));
+            }
+        } finally {
+            DRAINING.set(false);
+            if (!STREAM_ACTIVE.get() && PENDING.get() != null) {
+                scheduleDrain();
+            }
+        }
     }
 
     /** Whether UI sounds are allowed for {@code context}: never while streaming, else follows {@code checkbox_ui_sounds}. */
     static boolean shouldPlay(Context context) {
         if (context == null) return false;
-        if (Haptics.streamOnScreen(context)) return false;
+        if (STREAM_ACTIVE.get() || Haptics.streamOnScreen(context)) return false;
         try {
             return PreferenceManager.getDefaultSharedPreferences(context)
                     .getBoolean(PreferenceConfiguration.UI_SOUNDS_PREF_STRING, true);
@@ -173,7 +251,7 @@ public final class UiSoundscape {
     }
 
     private static void playPcm(short[] pcm) {
-        if (pcm == null || pcm.length == 0) return;
+        if (pcm == null || pcm.length == 0 || STREAM_ACTIVE.get()) return;
         AudioTrack track = null;
         try {
             int bytes = pcm.length * 2;
@@ -186,20 +264,24 @@ public final class UiSoundscape {
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build();
+            if (STREAM_ACTIVE.get()) return;
             track = new AudioTrack.Builder()
                     .setAudioAttributes(attrs)
                     .setAudioFormat(format)
                     .setBufferSizeInBytes(bytes)
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build();
-            if (track.getState() != AudioTrack.STATE_INITIALIZED) return;
+            if (track.getState() != AudioTrack.STATE_INITIALIZED || STREAM_ACTIVE.get()) return;
+            activeTrack = track;
             track.write(pcm, 0, pcm.length);
+            if (STREAM_ACTIVE.get()) return;
             track.play();
             long waitMs = Math.max(10L, (pcm.length * 1000L) / SAMPLE_RATE + 15L);
             Thread.sleep(waitMs);
         } catch (Throwable ignored) {
             // Audio device unavailable or interrupted; UI feedback must never crash.
         } finally {
+            activeTrack = null;
             if (track != null) {
                 try {
                     track.stop();

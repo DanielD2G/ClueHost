@@ -178,16 +178,24 @@ public class GlassSurface extends FrameLayout {
             innerBevelShape.addRoundRect(bevelInset, bevelInset, w - bevelInset, h - bevelInset,
                     Math.max(0f, r - bevelInset), Math.max(0f, r - bevelInset), Path.Direction.CW);
         }
+        if (!spec.solid && !day && "chrome".equals(material)) {
+            fillPaint.setShader(new LinearGradient(0, 0, 0, h,
+                    new int[] {0xD4232838, 0xD8151924, 0xDE10131C}, new float[] {0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        } else {
+            fillPaint.setShader(null);
+        }
         if (spec.sheenEnd > 0f) {
-            sheenPaint.setShader(new LinearGradient(0, 0, 0, h, new int[] {spec.sheenTop, spec.sheenTop & 0xFFFFFF, spec.sheenTop & 0xFFFFFF},
-                    new float[] {0f, spec.sheenEnd, 1f}, Shader.TileMode.CLAMP));
+            int sheenColor = !spec.solid && !day ? 0x26FFFFFF : spec.sheenTop;
+            float sheenStop = !spec.solid && !day ? 0.34f : spec.sheenEnd;
+            sheenPaint.setShader(new LinearGradient(0, 0, 0, h, new int[] {sheenColor, sheenColor & 0xFFFFFF, sheenColor & 0xFFFFFF},
+                    new float[] {0f, sheenStop, 1f}, Shader.TileMode.CLAMP));
         } else {
             sheenPaint.setShader(null);
         }
         if (!spec.solid) {
-            int topSpec = day ? 0x55FFFFFF : 0x22FFFFFF;
-            specularPaint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density * 0.75f));
-            specularPaint.setShader(new LinearGradient(0, 0, 0, Math.max(1f, h * 0.35f),
+            int topSpec = day ? 0x66FFFFFF : 0x42FFFFFF;
+            specularPaint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density));
+            specularPaint.setShader(new LinearGradient(0, 0, 0, Math.max(1f, h * 0.28f),
                     new int[] {topSpec, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
         } else {
             specularPaint.setShader(null);
@@ -199,8 +207,11 @@ public class GlassSurface extends FrameLayout {
         float length = Math.abs(w * dx) + Math.abs(h * dy);
         float cx = w / 2f;
         float cy = h / 2f;
+        int rTop = !spec.solid && !day ? 0x52FFFFFF : spec.rimTop;
+        int rMid = !spec.solid && !day ? 0x1AFFFFFF : spec.rimMid;
+        int rBot = !spec.solid && !day ? 0x24FFFFFF : spec.rimBottom;
         rimPaint.setShader(new LinearGradient(cx - dx * length / 2f, cy - dy * length / 2f, cx + dx * length / 2f, cy + dy * length / 2f,
-                new int[] {spec.rimTop, spec.rimMid, spec.rimMid, spec.rimBottom}, new float[] {0f, 0.34f, 0.62f, 1f}, Shader.TileMode.CLAMP));
+                new int[] {rTop, rMid, rMid, rBot}, new float[] {0f, 0.32f, 0.68f, 1f}, Shader.TileMode.CLAMP));
         nodesStale = true;
         invalidate();
     }

@@ -145,8 +145,8 @@ final class GlassControlDrawable extends Drawable {
         rim.setShader(new LinearGradient(0, b.top, 0, b.bottom, new int[] {top, rimMid, rimBottom},
                 new float[] {0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
         if (!highContrast && (kind == Kind.CONTROL || kind == Kind.GROUP)) {
-            sheen.setShader(new LinearGradient(0, b.top, 0, b.top + Math.max(1f, b.height() * 0.32f),
-                    new int[] {0x12FFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
+            sheen.setShader(new LinearGradient(0, b.top, 0, b.top + Math.max(1f, b.height() * 0.34f),
+                    new int[] {0x1EFFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
         } else {
             sheen.setShader(null);
         }

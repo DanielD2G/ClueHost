@@ -135,9 +135,18 @@ public class GlassButton extends MaterialButton {
             setTextColor(enabledTextColor);
             setIconTint(ColorStateList.valueOf(enabledTextColor));
         } else {
-            shape.setColor(MaterialColors.getColor(getContext(), overArt ? R.attr.glassControlOverArt : R.attr.glassControlFill, 0));
-            shape.setStroke(strokePx, MaterialColors.getColor(getContext(),
-                    highContrast ? com.google.android.material.R.attr.colorOnSurface : R.attr.glassControlRim, 0));
+            if (highContrast) {
+                shape.setColor(MaterialColors.getColor(getContext(), overArt ? R.attr.glassControlOverArt : R.attr.glassControlFill, 0));
+                shape.setStroke(strokePx, MaterialColors.getColor(getContext(),
+                        com.google.android.material.R.attr.colorOnSurface, 0));
+            } else if (day) {
+                shape.setColor(overArt ? 0xECFFFFFF : 0xE2EEF2F8);
+                shape.setStroke(strokePx, MaterialColors.getColor(getContext(), R.attr.glassControlRim, 0));
+            } else {
+                // Sculpted translucent liquid-glass control pill: dense base fill paired with specular top sheen & bevel rim.
+                shape.setColor(overArt ? 0xDC222738 : 0xCC1E2333);
+                shape.setStroke(0, Color.TRANSPARENT);
+            }
             setTextColor(enabledTextColor);
             setIconTint(ColorStateList.valueOf(enabledTextColor));
         }
@@ -174,16 +183,17 @@ public class GlassButton extends MaterialButton {
             int rimTop = ResourcesCompat.getColor(res, R.color.nj_play_rim_top, null);
             int rimBottom = ResourcesCompat.getColor(res, day ? R.color.nj_day_play_rim_bottom : R.color.nj_play_rim_bottom, null);
             specularRim.setShader(new LinearGradient(0, 0, 0, h,
-                    new int[] {rimTop, 0x00FFFFFF, rimBottom}, new float[] {0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+                    new int[] {rimTop, 0x10FFFFFF, rimBottom}, new float[] {0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
             topSheen.setShader(new LinearGradient(0, 0, 0, h * 0.45f,
-                    new int[] {0x22FFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
+                    new int[] {0x2BFFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
         } else if (!danger && isEnabled()) {
-            int top = day ? 0xCCFFFFFF : 0x38FFFFFF;
-            int bottom = day ? 0x260F172A : 0x16FFFFFF;
+            int top = day ? 0xCCFFFFFF : 0x4AFFFFFF;
+            int mid = day ? 0x1C0F172A : 0x16FFFFFF;
+            int bottom = day ? 0x260F172A : 0x20FFFFFF;
             specularRim.setShader(new LinearGradient(0, 0, 0, h,
-                    new int[] {top, 0x12FFFFFF, bottom}, new float[] {0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-            topSheen.setShader(new LinearGradient(0, 0, 0, h * 0.36f,
-                    new int[] {day ? 0x26FFFFFF : 0x14FFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
+                    new int[] {top, mid, bottom}, new float[] {0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
+            topSheen.setShader(new LinearGradient(0, 0, 0, h * 0.38f,
+                    new int[] {day ? 0x33FFFFFF : 0x24FFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
         } else {
             specularRim.setShader(null);
             topSheen.setShader(null);

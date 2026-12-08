@@ -40,6 +40,9 @@ final class HomeSearch {
     private final ShelfAdapter adapter;
     private final Supplier<HomeModel> model;
     private final View bar;
+    private final View header;
+    private final View closeButton;
+    private final View padBadge;
     private final EditText field;
     private final View clear;
     private final View searchSky;
@@ -66,6 +69,10 @@ final class HomeSearch {
     private View opener;
     private int restBottom;
     private int firstRowGap;
+    private int lastLeft;
+    private int lastFieldFoot;
+    private int lastRight;
+    private boolean placed;
 
     /** Null on a layout without the field (a TV's). */
     static HomeSearch of(ComponentActivity activity, ShelfAdapter.Env env, Supplier<HomeModel> model, Runnable onOpen, Runnable onClose) {
@@ -79,7 +86,13 @@ final class HomeSearch {
         this.onOpen = onOpen;
         this.onClose = onClose;
         bar = activity.findViewById(R.id.home_search_bar);
+        header = activity.findViewById(R.id.home_search_header);
+        closeButton = activity.findViewById(R.id.home_search_close);
+        padBadge = activity.findViewById(R.id.home_search_pad_badge);
         field = activity.findViewById(R.id.home_search_field);
+        if (closeButton != null) {
+            closeButton.setOnClickListener(v -> close());
+        }
         clear = activity.findViewById(R.id.home_search_clear);
         searchSky = activity.findViewById(R.id.home_search_sky);
         filtersScroll = activity.findViewById(R.id.home_search_filters_scroll);
@@ -150,12 +163,21 @@ final class HomeSearch {
             if (com.limelight.ui.AppTheme.isHighContrast(activity)) searchSky.setBackgroundColor(android.graphics.Color.BLACK);
             searchSky.setVisibility(View.VISIBLE);
         }
+        boolean tv = com.limelight.ui.GlassForm.of(activity) == com.limelight.ui.GlassForm.TELEVISION;
+        if (header != null) header.setVisibility(tv ? View.GONE : View.VISIBLE);
+        if (padBadge != null) {
+            boolean pad = com.limelight.ui.InputSource.last() == com.limelight.ui.InputSource.PAD
+                    || com.limelight.ui.StreamMenuHint.hasGamepad();
+            padBadge.setVisibility(pad ? View.VISIBLE : View.GONE);
+        }
         rebuildQuickFilters();
+        if (placed) applyPlacement();
         bar.setVisibility(View.VISIBLE);
         results.setVisibility(View.VISIBLE);
         back.setEnabled(true);
         showMatches();
         comeIn(bar);
+        if (header != null) comeIn(header);
         if (searchSky != null) comeIn(searchSky);
         if (filtersScroll != null && filtersScroll.getVisibility() == View.VISIBLE) comeIn(filtersScroll);
         comeIn(results);
@@ -172,6 +194,7 @@ final class HomeSearch {
         results.getViewTreeObserver().removeOnGlobalLayoutListener(keyboard);
         back.setEnabled(false);
         bar.setVisibility(View.GONE);
+        if (header != null) header.setVisibility(View.GONE);
         if (searchSky != null) searchSky.setVisibility(View.GONE);
         if (filtersScroll != null) filtersScroll.setVisibility(View.GONE);
         results.setVisibility(View.GONE);
@@ -194,27 +217,49 @@ final class HomeSearch {
      * there, and none passes behind the field. The safe area stays free at the bottom.
      */
     void place(int left, int fieldFoot, int gap, int right, int bottom) {
+        lastLeft = left;
+        lastFieldFoot = fieldFoot;
+        firstRowGap = gap;
+        lastRight = right;
         restBottom = bottom;
+        placed = true;
+        applyPlacement();
+    }
+
+    private void applyPlacement() {
+        float density = activity.getResources().getDisplayMetrics().density;
+        int headerExtra = 0;
+        boolean showHeader = header != null && com.limelight.ui.GlassForm.of(activity) != com.limelight.ui.GlassForm.TELEVISION;
+        if (showHeader) {
+            ViewGroup.MarginLayoutParams hlp = (ViewGroup.MarginLayoutParams) header.getLayoutParams();
+            ViewGroup.MarginLayoutParams blp = (ViewGroup.MarginLayoutParams) bar.getLayoutParams();
+            int baseTop = Math.max(Math.round(12f * density), lastFieldFoot - Math.round(54f * density));
+            hlp.setMargins(blp.leftMargin, baseTop, blp.rightMargin, 0);
+            header.setLayoutParams(hlp);
+            headerExtra = Math.round(58f * density);
+            blp.topMargin = baseTop + headerExtra;
+            bar.setLayoutParams(blp);
+        }
+        int barFoot = showHeader ? lastFieldFoot + headerExtra + Math.round(6f * density) : lastFieldFoot;
         int filtersExtra = 0;
         if (filtersScroll != null) {
             ViewGroup.MarginLayoutParams flp = (ViewGroup.MarginLayoutParams) filtersScroll.getLayoutParams();
-            int fTop = fieldFoot + Math.round(10f * activity.getResources().getDisplayMetrics().density);
+            int fTop = barFoot + Math.round(12f * density);
             if (flp.topMargin != fTop) {
                 flp.topMargin = fTop;
                 filtersScroll.setLayoutParams(flp);
             }
             if (filtersScroll.getVisibility() == View.VISIBLE) {
-                filtersExtra = Math.round(48f * activity.getResources().getDisplayMetrics().density);
+                filtersExtra = Math.round(50f * density);
             }
         }
         ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) results.getLayoutParams();
-        int top = fieldFoot + filtersExtra;
+        int top = barFoot + filtersExtra;
         if (params.topMargin != top) {
             params.topMargin = top;
             results.setLayoutParams(params);
         }
-        firstRowGap = gap;
-        results.setPadding(left, 0, right, bottom);
+        results.setPadding(lastLeft, 0, lastRight, restBottom);
         results.invalidateItemDecorations();
     }
 

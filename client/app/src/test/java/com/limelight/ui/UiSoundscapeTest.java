@@ -1,6 +1,8 @@
 package com.limelight.ui;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -28,6 +30,7 @@ public class UiSoundscapeTest {
 
     @After
     public void resetPrefs() {
+        UiSoundscape.resetForTest();
         PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication())
                 .edit().clear().apply();
     }
@@ -61,5 +64,36 @@ public class UiSoundscapeTest {
     public void robolectricEnvironmentSafelyNoOpsPlayback() {
         assertTrue(UiSoundscape.isTestEnvironment());
         UiSoundscape.play(RuntimeEnvironment.getApplication(), Haptics.Event.CONFIRM);
+    }
+
+    /** Regression (Bug #3): suspendForStream() hard-gates UI sounds & drops queued events; resumeAfterStream() restores them. */
+    @Test
+    public void suspendForStreamHardGatesPlaybackAndDropsPendingEvents() {
+        Context app = RuntimeEnvironment.getApplication();
+        assertFalse(UiSoundscape.isStreamSuspended());
+        assertTrue(UiSoundscape.shouldPlay(app));
+
+        assertTrue(UiSoundscape.enqueueLatest(Haptics.Event.FOCUS_TICK));
+        assertEquals(Haptics.Event.FOCUS_TICK, UiSoundscape.pendingForTest());
+
+        UiSoundscape.suspendForStream();
+        assertTrue(UiSoundscape.isStreamSuspended());
+        assertFalse("suspended stream hard-gates playback", UiSoundscape.shouldPlay(app));
+        assertNull("suspending clears any pending sound", UiSoundscape.pendingForTest());
+        assertFalse("events enqueued during active stream are dropped", UiSoundscape.enqueueLatest(Haptics.Event.CONFIRM));
+        assertNull(UiSoundscape.pendingForTest());
+
+        UiSoundscape.resumeAfterStream();
+        assertFalse(UiSoundscape.isStreamSuspended());
+        assertTrue("resuming after stream restores playback", UiSoundscape.shouldPlay(app));
+    }
+
+    /** Regression (Bug #3): single-slot latest-wins queue drops stale rapid focus ticks instead of growing unboundedly. */
+    @Test
+    public void singleSlotLatestWinsCoalescesRapidBurst() {
+        assertTrue(UiSoundscape.enqueueLatest(Haptics.Event.FOCUS_TICK));
+        assertTrue(UiSoundscape.enqueueLatest(Haptics.Event.BACK));
+        assertTrue(UiSoundscape.enqueueLatest(Haptics.Event.CONFIRM));
+        assertEquals("only latest event is retained in single slot", Haptics.Event.CONFIRM, UiSoundscape.pendingForTest());
     }
 }

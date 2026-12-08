@@ -69,11 +69,13 @@ public class CoverCard extends LinearLayout {
     private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint focusScrim = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint focusTitlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final android.text.TextPaint focusTitlePaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint focusCuePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path playTriangle = new Path();
     private final Path focusClip = new Path();
     private CharSequence focusTitle;
+    private float focusScrimTop = Float.NaN;
+    private float focusScrimBottom = Float.NaN;
     private float shadowBlur;
     private float shadowY;
     private final float dimAlpha;
@@ -353,14 +355,19 @@ public class CoverCard extends LinearLayout {
         if (w <= 0f || h <= 0f) return;
         float density = getResources().getDisplayMetrics().density;
         float band = Math.min(h * 0.44f, 68f * density);
-        focusScrim.setShader(new LinearGradient(0f, b - band, 0f, b,
-                new int[] {0x00090A0D, 0xC8090A0D, 0xF0090A0D}, new float[] {0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        float scrimTop = b - band;
+        if (scrimTop != focusScrimTop || b != focusScrimBottom || focusScrim.getShader() == null) {
+            focusScrimTop = scrimTop;
+            focusScrimBottom = b;
+            focusScrim.setShader(new LinearGradient(0f, scrimTop, 0f, b,
+                    new int[] {0x00090A0D, 0xC8090A0D, 0xF0090A0D}, new float[] {0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        }
         int save = canvas.save();
         focusClip.rewind();
         softRect.set(l, t, r, b);
         focusClip.addRoundRect(softRect, radius, radius, Path.Direction.CW);
         canvas.clipPath(focusClip);
-        canvas.drawRect(l, b - band, r, b, focusScrim);
+        canvas.drawRect(l, scrimTop, r, b, focusScrim);
         float padX = 10f * density;
         float padBottom = 10f * density;
         float tri = 8f * density;
@@ -377,7 +384,7 @@ public class CoverCard extends LinearLayout {
         float avail = Math.max(0f, (r - 34f * density) - textStart);
         if (avail > 16f * density) {
             CharSequence ellipsized = android.text.TextUtils.ellipsize(focusTitle,
-                    new android.text.TextPaint(focusTitlePaint), avail, android.text.TextUtils.TruncateAt.END);
+                    focusTitlePaint, avail, android.text.TextUtils.TruncateAt.END);
             canvas.drawText(ellipsized, 0, ellipsized.length(), textStart, baseline, focusTitlePaint);
         }
         canvas.restoreToCount(save);

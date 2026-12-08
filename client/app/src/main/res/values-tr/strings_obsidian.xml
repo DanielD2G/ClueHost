@@ -8,4 +8,6 @@
     <string name="game_info_critics">Eleştirmenler</string>
     <string name="game_info_released">Çıkış</string>
     <string name="game_info_publisher">Yayıncı</string>
+    <string name="game_info_ratings_count">%1$s oy</string>
+    <string name="search_title">Ara</string>
 </resources>

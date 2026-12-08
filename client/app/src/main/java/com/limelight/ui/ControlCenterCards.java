@@ -89,6 +89,9 @@ final class ControlCenterCards {
         private final Paint cardSheen = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
         private boolean on, focused, active;
+        private int sheenTop = Integer.MIN_VALUE;
+        private int sheenHeight = -1;
+        private boolean sheenForOn;
 
         Tint(Context context, Kind kind, float radius) {
             this.kind = kind;
@@ -152,11 +155,38 @@ final class ControlCenterCards {
                 else if (state == android.R.attr.state_pressed || state == android.R.attr.state_hovered) nowActive = true;
             }
             if (nowOn == on && nowFocused == focused && nowActive == active) return false;
+            boolean onChanged = nowOn != on;
             on = nowOn;
             focused = nowFocused;
             active = nowActive;
+            if (onChanged) rebuildSheen();
             invalidateSelf();
             return true;
+        }
+
+        @Override
+        protected void onBoundsChange(android.graphics.Rect bounds) {
+            super.onBoundsChange(bounds);
+            rebuildSheen();
+        }
+
+        private void rebuildSheen() {
+            if (highContrast || kind != Kind.CARD) {
+                cardSheen.setShader(null);
+                return;
+            }
+            android.graphics.Rect b = getBounds();
+            int h = b.height();
+            if (h <= 0) {
+                cardSheen.setShader(null);
+                return;
+            }
+            if (b.top == sheenTop && h == sheenHeight && on == sheenForOn && cardSheen.getShader() != null) return;
+            sheenTop = b.top;
+            sheenHeight = h;
+            sheenForOn = on;
+            cardSheen.setShader(new LinearGradient(0f, b.top, 0f, b.top + h * 0.34f,
+                    new int[] {on ? 0x1AFFFFFF : 0x10FFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
         }
 
         private float corner(float inset) {
@@ -171,9 +201,7 @@ final class ControlCenterCards {
             if (fill() != 0) {
                 paint.setColor(fill());
                 canvas.drawRoundRect(rect, corner(0), corner(0), paint);
-                if (!highContrast && kind == Kind.CARD && rect.height() > 0f) {
-                    cardSheen.setShader(new LinearGradient(0f, rect.top, 0f, rect.top + rect.height() * 0.34f,
-                            new int[] {on ? 0x1AFFFFFF : 0x10FFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
+                if (!highContrast && kind == Kind.CARD && cardSheen.getShader() != null) {
                     canvas.drawRoundRect(rect, corner(0), corner(0), cardSheen);
                 }
             }

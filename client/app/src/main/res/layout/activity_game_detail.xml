@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Portrait Game Detail: full-bleed sharp top hero art, floating < (B) back & quick-action pills,
-     crisp mini-cover above the obsidian sheet, bold Figtree-700 title, full-width Ruby Play CTA,
-     50/50 liquid-glass secondary action pills, and modular More details cards. -->
+<!-- Editorial Portrait Game Detail: top ~44-46% pure unobstructed sharp hero art dissolving seamlessly into obsidian
+     (zero floating center poster, zero sheet border), floating translucent < (gamepad-only B) & star pills,
+     compact 56x84dp mini-cover beside bold 26sp Figtree-700 title + single-line metadata, full-width Ruby Play CTA,
+     exact 50/50 frosted glass secondary pills, and compact modular More details cards. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/detail_root"
@@ -24,55 +25,66 @@
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
             android:clipChildren="false" android:clipToPadding="false">
 
-            <!-- Crisp rounded mini-cover sitting cleanly over the sharp full-bleed top hero art. -->
-            <com.google.android.material.card.MaterialCardView android:id="@+id/detail_poster" style="@style/LibraryPoster"
-                android:layout_width="96dp" android:layout_height="144dp"
-                android:layout_gravity="center_horizontal"
-                android:layout_marginTop="56dp" android:layout_marginBottom="@dimen/space_m"
-                app:cardCornerRadius="14dp" app:strokeWidth="1dp" app:strokeColor="@color/nj_cover_rim_top"
-                app:cardPreventCornerOverlap="false" app:cardBackgroundColor="@android:color/transparent"
-                android:clipToOutline="true">
-                <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent"
-                    android:background="?attr/colorSurfaceContainerHigh">
-                    <com.limelight.ui.PosterImageView android:id="@+id/detail_cover" android:layout_width="match_parent"
-                        android:layout_height="match_parent" android:scaleType="centerCrop"
-                        android:importantForAccessibility="no" />
-                    <com.limelight.ui.NoArtTile android:id="@+id/detail_cover_text" android:layout_width="match_parent"
-                        android:layout_height="match_parent" android:importantForAccessibility="no" />
-                </FrameLayout>
-            </com.google.android.material.card.MaterialCardView>
+            <!-- Pure unobstructed sharp full-bleed top hero window; GameDetailView scales height to ~42-46% on tall phones. -->
+            <View android:id="@+id/detail_hero_spacer"
+                android:layout_width="match_parent" android:layout_height="220dp"
+                android:importantForAccessibility="no" />
 
-            <!-- The obsidian sheet below the hero cover, filling to the bottom of the viewport. -->
+            <!-- Seamless obsidian content flow directly over the hero dissolve: zero dialog curve or grey sheet outline. -->
             <LinearLayout android:id="@+id/detail_sheet" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_weight="1" android:orientation="vertical" android:background="@drawable/glass_sheet"
+                android:layout_weight="1" android:orientation="vertical" android:background="@android:color/transparent"
                 android:clipChildren="false" android:clipToPadding="false"
                 android:paddingStart="@dimen/space_xl" android:paddingEnd="@dimen/space_xl"
-                android:paddingTop="@dimen/space_l" android:paddingBottom="@dimen/space_xl">
+                android:paddingTop="@dimen/space_xs" android:paddingBottom="@dimen/space_xl">
 
-                <LinearLayout android:id="@+id/detail_chips" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:orientation="horizontal" android:layout_marginBottom="@dimen/space_xs"
-                    android:visibility="gone" android:importantForAccessibility="yes">
-                    <TextView android:id="@+id/detail_status" style="@style/Widget.Nightjar.DetailChip"
-                        android:layout_marginEnd="6dp" android:visibility="gone" />
-                    <TextView android:id="@+id/detail_store" style="@style/Widget.Nightjar.DetailChip"
-                        android:layout_marginEnd="6dp" android:visibility="gone" />
-                    <TextView android:id="@+id/detail_installed" style="@style/Widget.Nightjar.DetailChip"
-                        android:layout_marginEnd="6dp" android:visibility="gone" />
-                    <TextView android:id="@+id/detail_hdr" style="@style/Widget.Nightjar.DetailChip"
-                        android:text="@string/host_profile_hdr" android:visibility="gone" />
+                <!-- Editorial mini-cover (56x84dp) beside bold 26sp title + single-line metadata. -->
+                <LinearLayout android:id="@+id/detail_header_row"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="horizontal" android:gravity="center_vertical"
+                    android:clipChildren="false" android:clipToPadding="false">
+                    <com.google.android.material.card.MaterialCardView android:id="@+id/detail_poster" style="@style/LibraryPoster"
+                        android:layout_width="56dp" android:layout_height="84dp"
+                        app:cardCornerRadius="10dp" app:strokeWidth="1dp" app:strokeColor="@color/nj_cover_rim_top"
+                        app:cardPreventCornerOverlap="false" app:cardBackgroundColor="@android:color/transparent"
+                        android:clipToOutline="true">
+                        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent"
+                            android:background="?attr/colorSurfaceContainerHigh">
+                            <com.limelight.ui.PosterImageView android:id="@+id/detail_cover" android:layout_width="match_parent"
+                                android:layout_height="match_parent" android:scaleType="centerCrop"
+                                android:importantForAccessibility="no" />
+                            <com.limelight.ui.NoArtTile android:id="@+id/detail_cover_text" android:layout_width="match_parent"
+                                android:layout_height="match_parent" android:importantForAccessibility="no" />
+                        </FrameLayout>
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                        android:layout_marginStart="14dp" android:orientation="vertical">
+                        <TextView android:id="@+id/detail_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:textAppearance="@style/TextAppearance.Nightjar.Glass.SheetTitle"
+                            android:textColor="?attr/colorOnSurface"
+                            android:shadowColor="#80000000" android:shadowRadius="8" android:shadowDy="2"
+                            android:maxLines="3" android:ellipsize="end" android:accessibilityHeading="true" />
+
+                        <TextView android:id="@+id/detail_host" android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center_vertical"
+                            android:textAppearance="@style/TextAppearance.Nightjar.Supporting" android:textColor="?attr/colorOnSurfaceVariant"
+                            android:maxLines="1" android:ellipsize="end" />
+
+                        <LinearLayout android:id="@+id/detail_chips" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:orientation="horizontal" android:layout_marginTop="5dp"
+                            android:visibility="gone" android:importantForAccessibility="yes">
+                            <TextView android:id="@+id/detail_status" style="@style/Widget.Nightjar.DetailChip"
+                                android:layout_marginEnd="6dp" android:visibility="gone" />
+                            <TextView android:id="@+id/detail_store" style="@style/Widget.Nightjar.DetailChip"
+                                android:layout_marginEnd="6dp" android:visibility="gone" />
+                            <TextView android:id="@+id/detail_installed" style="@style/Widget.Nightjar.DetailChip"
+                                android:layout_marginEnd="6dp" android:visibility="gone" />
+                            <TextView android:id="@+id/detail_hdr" style="@style/Widget.Nightjar.DetailChip"
+                                android:text="@string/host_profile_hdr" android:visibility="gone" />
+                        </LinearLayout>
+                    </LinearLayout>
                 </LinearLayout>
-
-                <TextView android:id="@+id/detail_title" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:textAppearance="@style/TextAppearance.Nightjar.Glass.SheetTitle"
-                    android:textColor="?attr/colorOnSurface"
-                    android:maxLines="3" android:ellipsize="end" android:accessibilityHeading="true" />
-
-                <TextView android:id="@+id/detail_host" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/space_xs"
-                    android:drawableStart="@drawable/tv_ic_host_line" android:drawablePadding="@dimen/space_s"
-                    app:drawableTint="?attr/colorOnSurfaceVariant" android:gravity="center_vertical"
-                    android:textAppearance="@style/TextAppearance.Nightjar.Supporting" android:textColor="?attr/colorOnSurfaceVariant"
-                    android:maxLines="2" android:ellipsize="end" />
 
                 <TextView android:id="@+id/detail_note" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/space_s"
@@ -81,32 +93,41 @@
 
                 <com.limelight.ui.GlassButton android:id="@+id/detail_play" style="@style/Widget.Nightjar.Glass.Play"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/space_m" android:minHeight="52dp"
+                    android:layout_marginTop="16dp" android:minHeight="52dp"
                     android:text="@string/library_play"
                     android:nextFocusDown="@+id/detail_favourite" />
 
-                <!-- 50/50 side-by-side frosted liquid-glass secondary action pills. -->
+                <!-- Exact 50/50 split frosted liquid-glass secondary action pills. -->
                 <LinearLayout android:id="@+id/detail_actions"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="horizontal" android:layout_marginTop="@dimen/space_s"
+                    android:orientation="horizontal" android:layout_marginTop="10dp"
                     android:clipChildren="false" android:clipToPadding="false">
                     <com.limelight.ui.GlassButton android:id="@+id/detail_favourite" style="@style/Widget.Nightjar.Glass.Control"
                         android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                        android:minHeight="50dp" android:singleLine="true" android:maxLines="1" android:ellipsize="end"
-                        android:text="@string/console_favourite_add" app:icon="@drawable/ic_star"
+                        android:minHeight="48dp" android:paddingStart="10dp" android:paddingEnd="10dp"
+                        android:singleLine="true" android:maxLines="1" android:ellipsize="end"
+                        android:text="@string/console_favourite_description" app:icon="@drawable/ic_star"
                         android:nextFocusUp="@id/detail_play" />
                     <com.limelight.ui.GlassButton android:id="@+id/detail_end" style="@style/Widget.Nightjar.Glass.Control"
                         android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                        android:layout_marginStart="@dimen/space_s" android:minHeight="50dp"
+                        android:layout_marginStart="10dp" android:minHeight="48dp"
+                        android:paddingStart="10dp" android:paddingEnd="10dp"
                         android:singleLine="true" android:maxLines="1" android:ellipsize="end"
                         android:text="@string/applist_menu_quit" app:icon="@drawable/ic_glass_power" android:visibility="gone"
                         android:nextFocusUp="@id/detail_play" />
+                    <com.limelight.ui.GlassButton android:id="@+id/detail_stream_options" style="@style/Widget.Nightjar.Glass.Control"
+                        android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                        android:layout_marginStart="10dp" android:minHeight="48dp"
+                        android:paddingStart="10dp" android:paddingEnd="10dp"
+                        android:singleLine="true" android:maxLines="1" android:ellipsize="end"
+                        android:text="@string/console_hint_options" app:icon="@drawable/ic_tune"
+                        android:nextFocusUp="@id/detail_play" />
                 </LinearLayout>
 
-                <!-- Modular More details cards (Synopsis, IGDB circular rating rings, Metadata). -->
+                <!-- Modular More details cards (Compact Horizontal IGDB Ratings, Editorial Synopsis, Metadata). -->
                 <include layout="@layout/view_detail_more_cards" />
 
-                <!-- Modular Stream / Profile / Quit-on-leave / Controller Studio card. -->
+                <!-- Modular Stream & controls card. -->
                 <LinearLayout android:id="@+id/detail_studio_card" android:layout_width="match_parent"
                     android:layout_height="wrap_content" android:layout_marginTop="@dimen/space_xs"
                     android:orientation="vertical" android:background="@drawable/bg_detail_card"
@@ -144,7 +165,7 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- Floating liquid-glass top bar over the sharp hero banner: combined < (B) back pill + quick star pill. -->
+    <!-- Floating translucent liquid-glass top bar: clean circular < pill (plus · B only with gamepad) & circular star pill. -->
     <LinearLayout android:id="@+id/detail_top_bar" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal" android:gravity="center_vertical"
         android:paddingStart="@dimen/screen_gutter" android:paddingEnd="@dimen/screen_gutter"
@@ -153,9 +174,10 @@
         <com.limelight.ui.GlassButton android:id="@+id/detail_back" style="@style/Widget.Nightjar.Glass.Control"
             android:layout_width="wrap_content" android:layout_height="48dp"
             android:minWidth="48dp" android:minHeight="48dp"
-            android:paddingStart="14dp" android:paddingEnd="14dp"
+            android:paddingStart="0dp" android:paddingEnd="0dp"
             android:singleLine="true" android:maxLines="1"
-            android:text="@string/sheet_back" app:icon="@drawable/ic_arrow_back"
+            app:icon="@drawable/ic_arrow_back" app:iconGravity="textStart" app:iconPadding="0dp"
+            android:contentDescription="@string/sheet_back"
             android:nextFocusDown="@+id/detail_play" />
         <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
         <com.limelight.ui.GlassButton android:id="@+id/detail_top_fav_pill" style="@style/Widget.Nightjar.Glass.Control"
@@ -163,6 +185,7 @@
             android:minWidth="48dp" android:minHeight="48dp"
             android:paddingStart="0dp" android:paddingEnd="0dp"
             app:icon="@drawable/ic_star" app:iconGravity="textStart" app:iconPadding="0dp"
+            android:visibility="gone"
             android:contentDescription="@string/console_favourite_add" />
     </LinearLayout>
 

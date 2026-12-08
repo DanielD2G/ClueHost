@@ -17,12 +17,17 @@ import com.limelight.utils.ServerHelper;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -32,10 +37,11 @@ import java.util.function.Consumer;
  * Wide hero artwork loader with bounded memory cache and disk cache under {@code cacheDir/heroart}.
  * Resolves wide hero art in priority order: in-memory cache, SteamGridDB cached hero file, disk-cached host hero,
  * then async {@link NvHTTP#getHeroArt(NvApp)} when the host source advertises {@code heroPath != null}.
- * Callers fall back seamlessly to focal-cropped box cover art while loading or when no wide hero exists.
+ * Coalesces concurrent callbacks per key, only caches 404 ({@link FileNotFoundException}) misses, closes
+ * {@link NvHTTP} deterministically, and bounds decoded dimensions on both axes.
  */
 final class HeroArtLoader {
-    private static final int MAX_HERO_WIDTH_PX = 1280;
+    static final int MAX_HERO_SIDE_PX = 1280;
     private static final int CACHE_MAX_BYTES = 24 * 1024 * 1024;
 
     private static final LruCache<String, Bitmap> MEMORY = new LruCache<String, Bitmap>(CACHE_MAX_BYTES) {
@@ -45,23 +51,49 @@ final class HeroArtLoader {
         }
     };
 
-    private static final ExecutorService WORKER = new ThreadPoolExecutor(0, 2, 30, TimeUnit.SECONDS,
-            new LinkedBlockingQueue<>(), task -> {
-                Thread t = new Thread(task, "hero-art-io");
-                t.setDaemon(true);
-                t.setPriority(Thread.NORM_PRIORITY - 1);
-                return t;
-            });
+    private static final ThreadPoolExecutor WORKER = createWorker();
+
+    private static ThreadPoolExecutor createWorker() {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), task -> {
+                    Thread t = new Thread(task, "hero-art-io");
+                    t.setDaemon(true);
+                    t.setPriority(Thread.NORM_PRIORITY - 1);
+                    return t;
+                });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
+
+    /** Host fetch strategy (replaceable in unit tests). */
+    interface HostFetcher {
+        /** Returns encoded hero bytes from host, or throws {@link FileNotFoundException} on 404 or {@link IOException} on transient errors. */
+        byte[] fetch(ComputerDetails host, NvApp app) throws IOException;
+    }
 
     private final Context context;
     private final String uniqueId;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+    private final Map<String, List<Consumer<Bitmap>>> inFlight = new HashMap<>();
     private final Set<String> missing = ConcurrentHashMap.newKeySet();
+    private Executor worker = WORKER;
+    private HostFetcher fetcher;
 
     HeroArtLoader(Context context, String uniqueId) {
         this.context = context.getApplicationContext();
         this.uniqueId = uniqueId;
+        this.fetcher = this::defaultFetchHostHeroBytes;
+    }
+
+    /** For tests: overrides worker executor and host network fetcher. */
+    void setTestHooks(Executor worker, HostFetcher fetcher) {
+        if (worker != null) this.worker = worker;
+        if (fetcher != null) this.fetcher = fetcher;
+    }
+
+    /** For tests: inspects whether {@code key} has been marked definitively missing (404). */
+    boolean isMarkedMissingForTest(String key) {
+        return missing.contains(key);
     }
 
     /** Clears the shared decoded hero bitmap cache (for tests). */
@@ -86,8 +118,8 @@ final class HeroArtLoader {
 
     /**
      * Resolves wide hero art asynchronously (SteamGridDB cached hero first, then host {@code artwork.hero}
-     * gated strictly on {@code source.heroPath != null}). Invokes {@code onReady} on the main thread only
-     * if a crisp wide hero bitmap was loaded.
+     * gated strictly on {@code source.heroPath != null}). Invokes every queued {@code onReady} callback on
+     * the main thread if a crisp wide hero bitmap was loaded.
      */
     void load(ComputerDetails host, NvApp app, ConsoleSnapshot.Source source, Consumer<Bitmap> onReady) {
         if (app == null || onReady == null) return;
@@ -100,10 +132,22 @@ final class HeroArtLoader {
         boolean hasHostHero = host != null && source != null && source.heroPath != null && !source.heroPath.isEmpty();
         boolean checkInfoHero = GameInfo.coverWanted(context);
         if (!hasHostHero && !checkInfoHero) return;
-        if (missing.contains(key) || !inFlight.add(key)) return;
+        if (missing.contains(key)) return;
 
-        WORKER.execute(() -> {
+        synchronized (inFlight) {
+            List<Consumer<Bitmap>> existing = inFlight.get(key);
+            if (existing != null) {
+                existing.add(onReady);
+                return;
+            }
+            List<Consumer<Bitmap>> callbacks = new ArrayList<>(2);
+            callbacks.add(onReady);
+            inFlight.put(key, callbacks);
+        }
+
+        worker.execute(() -> {
             Bitmap loaded = null;
+            boolean definitiveNotFound = false;
             try {
                 if (checkInfoHero) {
                     File infoHero = GameInfo.get(context).cachedHero(GameInfo.Game.of(app));
@@ -115,22 +159,41 @@ final class HeroArtLoader {
                         loaded = decodeBounded(disk);
                     }
                     if (loaded == null) {
-                        loaded = fetchHostHero(host, app, disk);
+                        try {
+                            loaded = fetchHostHero(host, app, disk);
+                        } catch (FileNotFoundException notFound) {
+                            definitiveNotFound = true;
+                        } catch (IOException transientError) {
+                            // Transient network/timeout error: never poison missing cache so next navigation retries.
+                            LimeLog.warning("Hero art transient fetch error: " + transientError.getClass().getSimpleName());
+                        }
                     }
                 }
                 if (loaded != null) {
                     MEMORY.put(key, loaded);
-                } else {
+                } else if (definitiveNotFound) {
                     missing.add(key);
                 }
             } catch (RuntimeException | OutOfMemoryError e) {
                 LimeLog.warning("Hero art load failed: " + e.getClass().getSimpleName());
             } finally {
-                inFlight.remove(key);
-            }
-            if (loaded != null) {
-                final Bitmap ready = loaded;
-                main.post(() -> onReady.accept(ready));
+                List<Consumer<Bitmap>> callbacks;
+                synchronized (inFlight) {
+                    callbacks = inFlight.remove(key);
+                }
+                if (loaded != null && callbacks != null && !callbacks.isEmpty()) {
+                    final Bitmap ready = loaded;
+                    Runnable deliver = () -> {
+                        for (Consumer<Bitmap> cb : callbacks) {
+                            cb.accept(ready);
+                        }
+                    };
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        deliver.run();
+                    } else {
+                        main.post(deliver);
+                    }
+                }
             }
         });
     }
@@ -141,20 +204,24 @@ final class HeroArtLoader {
         return new File(new File(new File(context.getCacheDir(), "heroart"), hostDir), hash + ".img");
     }
 
-    private Bitmap fetchHostHero(ComputerDetails host, NvApp app, File target) {
+    private Bitmap fetchHostHero(ComputerDetails host, NvApp app, File target) throws IOException {
         if (host.activeAddress == null) return null;
         try {
-            NvHTTP http = new NvHTTP(ServerHelper.getCurrentAddressFromComputer(host),
-                    host.httpsPort, uniqueId, host.serverCert,
-                    PlatformBinding.getCryptoProvider(context));
-            try (InputStream in = http.getHeroArt(app)) {
-                byte[] bytes = readBytes(in);
-                if (bytes.length == 0) return null;
-                writeAtomic(bytes, target);
-                return decodeBounded(bytes);
-            }
-        } catch (IOException | RuntimeException | UnsatisfiedLinkError ignored) {
+            byte[] bytes = fetcher.fetch(host, app);
+            if (bytes == null || bytes.length == 0) return null;
+            writeAtomic(bytes, target);
+            return decodeBounded(bytes);
+        } catch (UnsatisfiedLinkError ignored) {
             return null;
+        }
+    }
+
+    private byte[] defaultFetchHostHeroBytes(ComputerDetails host, NvApp app) throws IOException {
+        try (NvHTTP http = new NvHTTP(ServerHelper.getCurrentAddressFromComputer(host),
+                host.httpsPort, uniqueId, host.serverCert,
+                PlatformBinding.getCryptoProvider(context));
+             InputStream in = http.getHeroArt(app)) {
+            return readBytes(in);
         }
     }
 
@@ -164,7 +231,7 @@ final class HeroArtLoader {
         BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
         BitmapFactory.Options opts = new BitmapFactory.Options();
-        opts.inSampleSize = sampleSize(bounds.outWidth);
+        opts.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight);
         return BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
     }
 
@@ -174,13 +241,15 @@ final class HeroArtLoader {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
         BitmapFactory.Options opts = new BitmapFactory.Options();
-        opts.inSampleSize = sampleSize(bounds.outWidth);
+        opts.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight);
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
     }
 
-    private static int sampleSize(int width) {
+    /** Power-of-two downsample factor bounding the larger of width and height to {@link #MAX_HERO_SIDE_PX}. */
+    static int sampleSize(int width, int height) {
+        int maxDim = Math.max(width, height);
         int sample = 1;
-        while (width / (sample * 2) >= MAX_HERO_WIDTH_PX) {
+        while (maxDim / (sample * 2) >= MAX_HERO_SIDE_PX) {
             sample *= 2;
         }
         return sample;

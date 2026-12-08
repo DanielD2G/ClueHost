@@ -46,6 +46,7 @@ public class ShellNavigationTest {
 
     @Before
     public void setUp() {
+        NightjarActivity.clearTriggerLatchForTest();
         context = RuntimeEnvironment.getApplication();
         PreferenceManager.getDefaultSharedPreferences(context).edit().clear().commit();
         GlPreferences gl = GlPreferences.readPreferences(context);
@@ -785,48 +786,63 @@ public class ShellNavigationTest {
             controller.pause().stop().destroy();
         }
 
-        // Analog AXIS_RTRIGGER with edge hysteresis: already-held first sample does not step; release then pull steps once.
+        // Analog AXIS_RTRIGGER: first pull on a fresh screen steps immediately (Bug #4), while holding across a tab
+        // transition latches so the next activity does not double-step until released (<= 0.25f) and pulled again.
+        NightjarActivity.clearTriggerLatchForTest();
         controller = pcs();
         try {
             PcViewLifecycleTest.Library screen = controller.get();
-            android.view.MotionEvent held = triggerMotion(android.view.MotionEvent.AXIS_RTRIGGER, 0.9f);
-            screen.dispatchGenericMotionEvent(held);
-            held.recycle();
-            assertNull("already-held trigger on open must not step", nextStarted(screen));
+            android.view.MotionEvent firstPull = triggerMotion(android.view.MotionEvent.AXIS_RTRIGGER, 0.8f);
+            screen.dispatchGenericMotionEvent(firstPull);
+            firstPull.recycle();
+            Intent opened = nextStarted(screen);
+            assertNotNull("first analog RT pull immediately opens Settings without prior zero sample", opened);
+            assertEquals(StreamSettings.class.getName(), opened.getComponent().getClassName());
+        } finally {
+            controller.pause().stop().destroy();
+        }
+
+        // Next screen opened while RT is still held: continued 0.9f does not double-step until released and re-pulled.
+        controller = pcs();
+        try {
+            PcViewLifecycleTest.Library screen = controller.get();
+            android.view.MotionEvent stillHeld = triggerMotion(android.view.MotionEvent.AXIS_RTRIGGER, 0.9f);
+            screen.dispatchGenericMotionEvent(stillHeld);
+            stillHeld.recycle();
+            assertNull("trigger held across tab transition must not double-step", nextStarted(screen));
 
             android.view.MotionEvent release = triggerMotion(android.view.MotionEvent.AXIS_RTRIGGER, 0.1f);
             screen.dispatchGenericMotionEvent(release);
             release.recycle();
             assertNull("releasing does not step", nextStarted(screen));
 
-            android.view.MotionEvent pull = triggerMotion(android.view.MotionEvent.AXIS_RTRIGGER, 0.8f);
-            screen.dispatchGenericMotionEvent(pull);
-            pull.recycle();
+            android.view.MotionEvent pullAgain = triggerMotion(android.view.MotionEvent.AXIS_RTRIGGER, 0.8f);
+            screen.dispatchGenericMotionEvent(pullAgain);
+            pullAgain.recycle();
             Intent opened = nextStarted(screen);
-            assertNotNull("fresh analog RT pull opens Settings", opened);
+            assertNotNull("re-pulling after release opens Settings", opened);
             assertEquals(StreamSettings.class.getName(), opened.getComponent().getClassName());
         } finally {
             controller.pause().stop().destroy();
         }
 
-        // Analog AXIS_LTRIGGER / AXIS_BRAKE steps backward (PCs -> Home) and LB/RB continue working.
+        // Analog AXIS_LTRIGGER / AXIS_BRAKE steps backward immediately on first pull without needing a prior rest sample.
+        NightjarActivity.clearTriggerLatchForTest();
         controller = pcs();
         try {
             PcViewLifecycleTest.Library screen = controller.get();
-            android.view.MotionEvent rest = triggerMotion(android.view.MotionEvent.AXIS_BRAKE, 0f);
-            screen.dispatchGenericMotionEvent(rest);
-            rest.recycle();
             android.view.MotionEvent pull = triggerMotion(android.view.MotionEvent.AXIS_BRAKE, 0.7f);
             screen.dispatchGenericMotionEvent(pull);
             pull.recycle();
             Intent opened = nextStarted(screen);
-            assertNotNull("analog LT/BRAKE pull opens Home", opened);
+            assertNotNull("first analog LT/BRAKE pull opens Home immediately", opened);
             assertEquals(com.limelight.console.ConsoleHomeActivity.class.getName(), opened.getComponent().getClassName());
         } finally {
             controller.pause().stop().destroy();
         }
 
         // LB/RB still work identically.
+        NightjarActivity.clearTriggerLatchForTest();
         controller = pcs();
         try {
             PcViewLifecycleTest.Library screen = controller.get();

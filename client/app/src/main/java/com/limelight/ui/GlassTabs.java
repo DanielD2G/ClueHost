@@ -60,10 +60,12 @@ public class GlassTabs extends LinearLayout {
         trackRim.setStyle(Paint.Style.STROKE);
         trackRim.setStrokeWidth(Math.max(1f, context.getResources().getDisplayMetrics().density));
         trackRim.setColor(MaterialColors.getColor(context, R.attr.glassControlRim, 0));
-        pill.setColor(MaterialColors.getColor(context, R.attr.glassSelectedFill, 0));
+        // Luminous frosted inner active capsule in Night/OLED (matching translucent liquid-glass dock), while keeping
+        // High Contrast and Day tokens intact. Active tab icon/label retain Rubylight Ruby accent.
+        pill.setColor(highContrast || day ? MaterialColors.getColor(context, R.attr.glassSelectedFill, 0) : 0x29FFFFFF);
         pillRim.setStyle(Paint.Style.STROKE);
-        pillRim.setStrokeWidth(Math.max(1f, context.getResources().getDisplayMetrics().density * 0.85f));
-        pillRim.setColor(MaterialColors.getColor(context, R.attr.glassSelectedRim, 0));
+        pillRim.setStrokeWidth(Math.max(1f, context.getResources().getDisplayMetrics().density));
+        pillRim.setColor(highContrast || day ? MaterialColors.getColor(context, R.attr.glassSelectedRim, 0) : 0x4CFFFFFF);
         pillAlpha = pill.getAlpha();
         pillRimAlpha = pillRim.getAlpha();
     }
@@ -73,22 +75,24 @@ public class GlassTabs extends LinearLayout {
         super.onSizeChanged(w, h, oldw, oldh);
         if (w <= 0 || h <= 0) return;
         if (!highContrast) {
-            int topRim = ResourcesCompat.getColor(getResources(),
-                    day ? R.color.nj_day_glass_chrome_live_rim_top : R.color.nj_glass_chrome_live_rim_top, null);
-            int midRim = ResourcesCompat.getColor(getResources(),
-                    day ? R.color.nj_day_glass_chrome_live_rim_mid : R.color.nj_glass_chrome_live_rim_mid, null);
-            int botRim = ResourcesCompat.getColor(getResources(),
-                    day ? R.color.nj_day_glass_chrome_live_rim_bottom : R.color.nj_glass_chrome_live_rim_bottom, null);
+            int topRim = day ? ResourcesCompat.getColor(getResources(), R.color.nj_day_glass_chrome_live_rim_top, null) : 0x4AFFFFFF;
+            int midRim = day ? ResourcesCompat.getColor(getResources(), R.color.nj_day_glass_chrome_live_rim_mid, null) : 0x1AFFFFFF;
+            int botRim = day ? ResourcesCompat.getColor(getResources(), R.color.nj_day_glass_chrome_live_rim_bottom, null) : 0x22FFFFFF;
             trackRim.setShader(new LinearGradient(0, 0, 0, h,
-                    new int[] {topRim, midRim, botRim}, new float[] {0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+                    new int[] {topRim, midRim, botRim}, new float[] {0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
             float top = inset;
             float pillHeight = Math.max(1f, h - inset * 2f);
-            // Frosted upper highlight fades to zero well above the vertical midline so pill contrast stays exact.
+            // Frosted upper catchlight fades cleanly above the vertical midline so pill contrast & focus dimming stay exact.
             pillSheen.setShader(new LinearGradient(0, top, 0, top + pillHeight * 0.36f,
-                    new int[] {day ? 0x40FFFFFF : 0x26FFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
+                    new int[] {day ? 0x44FFFFFF : 0x38FFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
+            if (!day) {
+                pillRim.setShader(new LinearGradient(0, top, 0, top + pillHeight,
+                        new int[] {0x52FFFFFF, 0x18FFFFFF, 0x24FFFFFF}, new float[] {0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+            }
         } else {
             trackRim.setShader(null);
             pillSheen.setShader(null);
+            pillRim.setShader(null);
         }
     }
 

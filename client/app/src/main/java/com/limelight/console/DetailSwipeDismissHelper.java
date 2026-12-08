@@ -13,8 +13,8 @@ import com.limelight.ui.Springs;
 /**
  * Interactive swipe-down-to-dismiss helper for portrait Game Detail screens.
  * Engages only when the vertical {@link ScrollView} rests at {@code scrollY == 0} and the user drags downward
- * past touch slop; tracks finger movement smoothly and either dismisses the activity or springs back via
- * {@link Springs.Kind#SHEET}, respecting {@link Motion#reduced(android.content.Context)}.
+ * past touch slop; tracks finger movement smoothly in screen coordinates and either dismisses the activity or
+ * springs back via {@link Springs.Kind#SHEET}, respecting {@link Motion#reduced(android.content.Context)}.
  */
 final class DetailSwipeDismissHelper implements View.OnTouchListener {
     private static final float DISMISS_DISTANCE_DP = 112f;
@@ -31,9 +31,10 @@ final class DetailSwipeDismissHelper implements View.OnTouchListener {
     private VelocityTracker velocity;
     private float startX;
     private float startY;
+    private boolean tracking;
     private boolean dragging;
 
-    private DetailSwipeDismissHelper(Activity activity, ScrollView scroll, View target) {
+    DetailSwipeDismissHelper(Activity activity, ScrollView scroll, View target) {
         this.activity = activity;
         this.scroll = scroll;
         this.target = target;
@@ -52,22 +53,25 @@ final class DetailSwipeDismissHelper implements View.OnTouchListener {
     @Override
     public boolean onTouch(View v, MotionEvent event) {
         if (scroll.getScrollY() > 0 && !dragging) {
+            tracking = false;
+            recycleVelocity();
             return false;
         }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                startX = event.getRawX();
-                startY = event.getRawY();
-                dragging = false;
-                recycleVelocity();
-                velocity = VelocityTracker.obtain();
-                velocity.addMovement(event);
+                beginTracking(event);
                 return false;
             case MotionEvent.ACTION_MOVE: {
-                if (velocity != null) velocity.addMovement(event);
-                float dx = event.getRawX() - startX;
-                float dy = event.getRawY() - startY;
                 if (!dragging) {
+                    if (!tracking) {
+                        // Intercepted mid-gesture from a clickable child (Play/Favourite/Synopsis) or just reached scrollY == 0:
+                        // anchor start coordinates cleanly on this event instead of trapping downward scrolling.
+                        beginTracking(event);
+                        return false;
+                    }
+                    addScreenMovement(event);
+                    float dx = event.getRawX() - startX;
+                    float dy = event.getRawY() - startY;
                     if (scroll.getScrollY() == 0 && dy > touchSlop && dy > Math.abs(dx) * 1.25f) {
                         dragging = true;
                         Springs.cancelTranslationY(target);
@@ -75,6 +79,8 @@ final class DetailSwipeDismissHelper implements View.OnTouchListener {
                     } else {
                         return false;
                     }
+                } else {
+                    addScreenMovement(event);
                 }
                 float pull = Math.max(0f, (event.getRawY() - startY) * DRAG_RESISTANCE);
                 target.setTranslationY(pull);
@@ -84,11 +90,13 @@ final class DetailSwipeDismissHelper implements View.OnTouchListener {
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
+                tracking = false;
                 if (!dragging) {
                     recycleVelocity();
                     return false;
                 }
                 dragging = false;
+                addScreenMovement(event);
                 float vy = 0f;
                 if (velocity != null) {
                     velocity.computeCurrentVelocity(1000);
@@ -116,6 +124,28 @@ final class DetailSwipeDismissHelper implements View.OnTouchListener {
             }
             default:
                 return false;
+        }
+    }
+
+    private void beginTracking(MotionEvent event) {
+        startX = event.getRawX();
+        startY = event.getRawY();
+        tracking = true;
+        dragging = false;
+        recycleVelocity();
+        velocity = VelocityTracker.obtain();
+        addScreenMovement(event);
+    }
+
+    /** Feeds screen-space coordinates into VelocityTracker so translating {@code target} never attenuates flick speed. */
+    private void addScreenMovement(MotionEvent event) {
+        if (velocity == null) return;
+        MotionEvent screenEvent = MotionEvent.obtain(event);
+        try {
+            screenEvent.offsetLocation(event.getRawX() - event.getX(), event.getRawY() - event.getY());
+            velocity.addMovement(screenEvent);
+        } finally {
+            screenEvent.recycle();
         }
     }
 

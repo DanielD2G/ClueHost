@@ -78,7 +78,22 @@
                 android:src="@drawable/ic_glass_search" android:importantForAccessibility="no" />
         </com.limelight.ui.GlassSurface>
     </LinearLayout>
-    <!-- Search on the page: takes the top row's place while it is open. -->
+    <!-- Search on the page: midnight-indigo stage with floating close + bold Search heading above the magnified liquid-glass pill. -->
+    <LinearLayout android:id="@+id/home_search_header" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:visibility="gone"
+        android:clipChildren="false" android:clipToPadding="false">
+        <com.limelight.ui.GlassSurface android:id="@+id/home_search_close"
+            android:layout_width="44dp" android:layout_height="44dp"
+            android:focusable="true" android:clickable="true" android:defaultFocusHighlightEnabled="false"
+            android:contentDescription="@string/sheet_back">
+            <ImageView android:layout_width="20dp" android:layout_height="20dp" android:layout_gravity="center"
+                android:src="@drawable/ic_close" app:tint="?attr/colorOnSurface" android:importantForAccessibility="no" />
+        </com.limelight.ui.GlassSurface>
+        <TextView android:id="@+id/home_search_title" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="14dp" android:text="@string/search_title"
+            android:textAppearance="@style/TextAppearance.Nightjar.Glass.LargeTitle" android:textColor="?attr/colorOnSurface"
+            android:accessibilityHeading="true" />
+    </LinearLayout>
     <include layout="@layout/view_home_search_bar" />
     <HorizontalScrollView android:id="@+id/home_search_filters_scroll" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:visibility="gone" android:scrollbars="none"

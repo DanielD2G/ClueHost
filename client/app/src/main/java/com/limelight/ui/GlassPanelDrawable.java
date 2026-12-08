@@ -253,11 +253,13 @@ public final class GlassPanelDrawable extends Drawable {
         }
         int h = bounds.height();
         if (h == 0) return;
+        boolean darkGlass = !spec.solid && spec.hairline == 0;
         sheen.setShader(spec.sheenEnd <= 0f ? null : new LinearGradient(0, bounds.top, 0, bounds.bottom,
-                new int[] {spec.sheenTop, spec.sheenTop & 0xFFFFFF, spec.sheenTop & 0xFFFFFF}, new float[] {0f, spec.sheenEnd, 1f},
+                new int[] {darkGlass ? 0x22FFFFFF : spec.sheenTop, spec.sheenTop & 0xFFFFFF, spec.sheenTop & 0xFFFFFF},
+                new float[] {0f, darkGlass ? Math.max(0.28f, spec.sheenEnd) : spec.sheenEnd, 1f},
                 Shader.TileMode.CLAMP));
-        topHighlight.setShader(spec.solid ? null : new LinearGradient(0, bounds.top, 0, bounds.top + Math.max(1f, h * 0.25f),
-                new int[] {0x1AFFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
+        topHighlight.setShader(spec.solid ? null : new LinearGradient(0, bounds.top, 0, bounds.top + Math.max(1f, h * 0.24f),
+                new int[] {darkGlass ? 0x38FFFFFF : 0x55FFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
         // Lit from above and slightly from the left, as the glass surfaces are.
         double angle = Math.toRadians(168);
         float dx = (float) Math.sin(angle);
@@ -265,8 +267,11 @@ public final class GlassPanelDrawable extends Drawable {
         float length = Math.abs(bounds.width() * dx) + Math.abs(h * dy);
         float cx = bounds.exactCenterX();
         float cy = bounds.exactCenterY();
+        int rTop = darkGlass ? 0x42FFFFFF : spec.rimTop;
+        int rMid = darkGlass ? 0x16FFFFFF : spec.rimMid;
+        int rBot = darkGlass ? 0x1EFFFFFF : spec.rimBottom;
         rim.setShader(new LinearGradient(cx - dx * length / 2f, cy - dy * length / 2f, cx + dx * length / 2f, cy + dy * length / 2f,
-                new int[] {spec.rimTop, spec.rimMid, spec.rimMid, spec.rimBottom}, new float[] {0f, 0.34f, 0.62f, 1f}, Shader.TileMode.CLAMP));
+                new int[] {rTop, rMid, rMid, rBot}, new float[] {0f, 0.32f, 0.66f, 1f}, Shader.TileMode.CLAMP));
     }
 
     @Override

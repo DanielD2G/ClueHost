@@ -92,6 +92,10 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
         Function<HomeModel.GameCard, CharSequence> line;
         /** On a handheld covers go without a caption: their art carries the title, as in the app grid. */
         final boolean captions;
+        /** Active key in Portrait Home's Recently Played row (reveals inline title + Ruby quick-play button). */
+        String activeHeroKey;
+        /** Quick-play tap handler on the active Portrait Home hero card. */
+        java.util.function.Consumer<HomeModel.GameCard> onQuickPlay;
 
         Env(Context context, CoverLoaders covers, Function<String, ComputerDetails> hosts, ConsoleHomeAdapter.Listener listener) {
             this.context = context;
@@ -170,7 +174,7 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
         if (type == ROW_GAME) return new CardHolder(env, view, true, false);
         if (type == HERO_COVER) {
             float density = view.getResources().getDisplayMetrics().density;
-            ((com.limelight.ui.CoverCard) view).setShadow(60 * density, 26 * density);
+            ((com.limelight.ui.CoverCard) view).setShadow(18 * density, 8 * density);
         }
         int width = type != HOST && env.cardWidthPx > 0 ? env.cardWidthPx
                 : view.getResources().getDimensionPixelSize(type == HOST ? R.dimen.shelf_host_width : R.dimen.shelf_card_width);
@@ -262,6 +266,10 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
         final ImageView star;
         final ImageView storeBadge;
         final TextView store;
+        /** Portrait Home active card inline bottom scrim, title, and circular Ruby quick-play CTA. */
+        final View heroScrim;
+        final TextView heroTitle;
+        final View heroPlay;
         /** An "All N" tile's count, the row's name and the store's glyph. */
         final TextView allCount;
         final TextView allName;
@@ -288,6 +296,9 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
             star = view.findViewById(R.id.console_star);
             storeBadge = view.findViewById(R.id.console_store_badge);
             store = view.findViewById(R.id.console_store);
+            heroScrim = view.findViewById(R.id.hero_card_scrim);
+            heroTitle = view.findViewById(R.id.hero_card_title);
+            heroPlay = view.findViewById(R.id.hero_card_play);
             allCount = view.findViewById(R.id.console_all_count);
             allName = view.findViewById(R.id.console_all_name);
             allGlyph = view.findViewById(R.id.console_all_glyph);
@@ -393,9 +404,26 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
                 star.setVisibility(card.favourite ? View.VISIBLE : View.GONE);
             }
             if (storeBadge != null) {
-                int glyph = Stores.badgeGlyph(card.source == null ? null : card.source.storeSource);
+                String storeKey = card.source == null ? null : card.source.storeSource;
+                int glyph = Stores.badgeGlyph(storeKey);
                 storeBadge.setImageResource(glyph);
+                storeBadge.setBackground(Stores.badgeBackground(context, storeKey));
+                storeBadge.setImageTintList(ColorStateList.valueOf(android.graphics.Color.WHITE));
                 storeBadge.setVisibility(View.VISIBLE);
+            }
+            if (heroScrim != null) {
+                boolean active = card.key.equals(env.activeHeroKey);
+                heroScrim.setVisibility(active ? View.VISIBLE : View.GONE);
+                if (active && heroTitle != null) {
+                    heroTitle.setText(card.title);
+                }
+                if (heroPlay != null) {
+                    heroPlay.setContentDescription(context.getString(HomeHero.playLabel(card)) + ", " + card.title);
+                    heroPlay.setOnClickListener(active ? v -> {
+                        com.limelight.ui.Haptics.feedback(v, com.limelight.ui.Haptics.Event.LAUNCH_START);
+                        if (env.onQuickPlay != null) env.onQuickPlay.accept(card);
+                    } : null);
+                }
             }
             if (store != null) bindStore(context, card);
             itemView.setContentDescription(describe(context, card, where, state));

@@ -61,4 +61,10 @@
     <attr name="glassGap" format="color" />
     <attr name="glassHalo" format="color" />
     <attr name="glassOk" format="color" />
+    <attr name="glassDetailCardFill" format="color" />
+    <attr name="glassDetailCardRim" format="color" />
+    <attr name="glassSearchSkyTop" format="color" />
+    <attr name="glassSearchSkyBottom" format="color" />
+    <attr name="glassSettingsSearchFill" format="color" />
+    <attr name="glassSettingsSearchRim" format="color" />
 </resources>

@@ -8,4 +8,6 @@
     <string name="game_info_critics">평론가</string>
     <string name="game_info_released">출시</string>
     <string name="game_info_publisher">퍼블리셔</string>
+    <string name="game_info_ratings_count">평가 %1$s개</string>
+    <string name="search_title">검색</string>
 </resources>

@@ -6,19 +6,22 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.view.View;
 
 import androidx.core.content.res.ResourcesCompat;
+import androidx.core.os.ConfigurationCompat;
 
 import com.limelight.R;
 
 import java.util.Locale;
 
 /**
- * Circular arc rating ring gauge for IGDB Members and Critics scores (0-100).
- * Draws a crisp 360-degree track, a score-colored rounded-cap progress arc, a bold numeric center score,
- * and caption + formatted review count below. Adapts cleanly to Night, OLED, Day, and High Contrast themes.
+ * Compact horizontal editorial rating row for IGDB Members and Critics scores (0-100).
+ * Draws a crisp 38dp circular progress arc on the left, bold numeric score stacked over the caption label beside it,
+ * and right-aligned tabular review count on the trailing edge. Respects {@link AppTheme#figtreeCovers(Locale)} so
+ * non-Latin-1 scripts never mix typefaces, and adapts cleanly to Night, OLED, Day, and High Contrast themes.
  */
 public class IgdbRatingRingView extends View {
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -31,6 +34,7 @@ public class IgdbRatingRingView extends View {
     private final float density;
     private final float ringDiameter;
     private final float strokeWidth;
+    private final float gapAfterRing;
     private final boolean day;
     private final boolean highContrast;
 
@@ -51,8 +55,9 @@ public class IgdbRatingRingView extends View {
         day = look == AppTheme.Look.DAY;
         highContrast = look == AppTheme.Look.HIGH_CONTRAST;
 
-        ringDiameter = 68f * density;
-        strokeWidth = 6f * density;
+        ringDiameter = 38f * density;
+        strokeWidth = 3.5f * density;
+        gapAfterRing = 12f * density;
 
         trackPaint.setStyle(Paint.Style.STROKE);
         trackPaint.setStrokeWidth(strokeWidth);
@@ -64,35 +69,44 @@ public class IgdbRatingRingView extends View {
         arcPaint.setStrokeCap(Paint.Cap.ROUND);
 
         Typeface bold = loadBoldFace(context);
-        scorePaint.setTextAlign(Paint.Align.CENTER);
-        scorePaint.setTextSize(21f * scaled);
+        scorePaint.setTextAlign(Paint.Align.LEFT);
+        scorePaint.setTextSize(17f * scaled);
         scorePaint.setTypeface(bold);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            scorePaint.setFontFeatureSettings("tnum");
+        }
         scorePaint.setColor(ResourcesCompat.getColor(res,
                 highContrast ? R.color.nj_hc_color_label
                         : day ? R.color.nj_day_color_label : R.color.nj_color_label, null));
 
-        labelPaint.setTextAlign(Paint.Align.CENTER);
-        labelPaint.setTextSize(13f * scaled);
-        labelPaint.setTypeface(bold);
+        labelPaint.setTextAlign(Paint.Align.LEFT);
+        labelPaint.setTextSize(12.5f * scaled);
         labelPaint.setColor(ResourcesCompat.getColor(res,
                 highContrast ? R.color.nj_hc_color_label
-                        : day ? R.color.nj_day_color_label : R.color.nj_color_label, null));
+                        : day ? R.color.nj_day_color_label_secondary : R.color.nj_color_label_secondary, null));
 
-        countPaint.setTextAlign(Paint.Align.CENTER);
-        countPaint.setTextSize(12f * scaled);
+        countPaint.setTextAlign(Paint.Align.RIGHT);
+        countPaint.setTextSize(12.5f * scaled);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            countPaint.setFontFeatureSettings("tnum");
+        }
         countPaint.setColor(ResourcesCompat.getColor(res,
-                highContrast ? R.color.nj_hc_color_label_secondary
+                highContrast ? R.color.nj_hc_color_label
                         : day ? R.color.nj_day_color_label_secondary : R.color.nj_color_label_secondary, null));
     }
 
-    private static Typeface loadBoldFace(Context context) {
+    /** Loads Figtree-700 only when the current locale is covered and not running under Robolectric. */
+    static Typeface loadBoldFace(Context context) {
+        Typeface fallback = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
+        if (context == null || "robolectric".equals(Build.FINGERPRINT)) return fallback;
+        Locale locale = ConfigurationCompat.getLocales(context.getResources().getConfiguration()).get(0);
+        if (!AppTheme.figtreeCovers(locale)) return fallback;
         try {
             Typeface tf = ResourcesCompat.getFont(context, R.font.figtree_700);
-            if (tf != null) return tf;
+            return tf != null ? tf : fallback;
         } catch (RuntimeException ignored) {
-            // Fall back to system bold typeface.
+            return fallback;
         }
-        return Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
     }
 
     /** Binds an IGDB score (0..100), optional review count, and caption label (e.g. Members or Critics). */
@@ -100,7 +114,11 @@ public class IgdbRatingRingView extends View {
         int clamped = Math.max(0, Math.min(100, (int) Math.round(rawScore)));
         this.score = clamped;
         this.label = caption == null ? "" : caption;
-        this.countText = count != null && count > 0 ? formatCount(count) : "";
+        if (count != null && count > 0) {
+            this.countText = getContext().getString(R.string.game_info_ratings_count, formatCount(count));
+        } else {
+            this.countText = "";
+        }
         arcPaint.setColor(arcColorFor(clamped));
         StringBuilder desc = new StringBuilder();
         if (this.label.length() > 0) desc.append(this.label).append(": ");
@@ -137,10 +155,10 @@ public class IgdbRatingRingView extends View {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        int desiredW = Math.round(ringDiameter + 40f * density);
-        float textH = (labelPaint.descent() - labelPaint.ascent())
-                + (countPaint.descent() - countPaint.ascent()) + 20f * density;
-        int desiredH = Math.round(ringDiameter + textH + 8f * density);
+        int desiredW = Math.round(240f * density);
+        float textStackH = (scorePaint.descent() - scorePaint.ascent())
+                + (labelPaint.descent() - labelPaint.ascent()) + 2f * density;
+        int desiredH = Math.round(Math.max(ringDiameter, textStackH) + 4f * density);
         setMeasuredDimension(resolveSize(desiredW, widthMeasureSpec), resolveSize(desiredH, heightMeasureSpec));
     }
 
@@ -148,11 +166,14 @@ public class IgdbRatingRingView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (score < 0) return;
-        float cx = getWidth() / 2f;
-        float top = 4f * density;
-        float half = ringDiameter / 2f;
+        float w = getWidth();
+        float h = getHeight();
+        boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+
+        float ringTop = (h - ringDiameter) / 2f;
+        float ringLeft = rtl ? w - ringDiameter : 0f;
         float inset = strokeWidth / 2f;
-        arcBounds.set(cx - half + inset, top + inset, cx + half - inset, top + ringDiameter - inset);
+        arcBounds.set(ringLeft + inset, ringTop + inset, ringLeft + ringDiameter - inset, ringTop + ringDiameter - inset);
 
         canvas.drawOval(arcBounds, trackPaint);
         float sweep = 360f * (score / 100f);
@@ -160,17 +181,24 @@ public class IgdbRatingRingView extends View {
             canvas.drawArc(arcBounds, -90f, sweep, false, arcPaint);
         }
 
-        float cy = top + half;
-        float baseline = cy - (scorePaint.ascent() + scorePaint.descent()) / 2f;
-        canvas.drawText(String.valueOf(score), cx, baseline, scorePaint);
+        float scoreH = scorePaint.descent() - scorePaint.ascent();
+        float labelH = labelPaint.descent() - labelPaint.ascent();
+        float gapV = 1.5f * density;
+        float stackTop = (h - (scoreH + labelH + gapV)) / 2f;
+        float scoreBaseline = stackTop - scorePaint.ascent();
+        float labelBaseline = stackTop + scoreH + gapV - labelPaint.ascent();
 
-        float labelY = top + ringDiameter + 14f * density - labelPaint.ascent();
+        float textX = rtl ? ringLeft - gapAfterRing : ringDiameter + gapAfterRing;
+        scorePaint.setTextAlign(rtl ? Paint.Align.RIGHT : Paint.Align.LEFT);
+        labelPaint.setTextAlign(rtl ? Paint.Align.RIGHT : Paint.Align.LEFT);
+        canvas.drawText(String.valueOf(score), textX, scoreBaseline, scorePaint);
         if (label.length() > 0) {
-            canvas.drawText(label, 0, label.length(), cx, labelY, labelPaint);
+            canvas.drawText(label, 0, label.length(), textX, labelBaseline, labelPaint);
         }
         if (!countText.isEmpty()) {
-            float countY = labelY + (labelPaint.descent() - countPaint.ascent()) + 2f * density;
-            canvas.drawText(countText, cx, countY, countPaint);
+            countPaint.setTextAlign(rtl ? Paint.Align.LEFT : Paint.Align.RIGHT);
+            float countX = rtl ? 0f : w;
+            canvas.drawText(countText, countX, labelBaseline, countPaint);
         }
     }
 }

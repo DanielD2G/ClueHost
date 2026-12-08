@@ -52,9 +52,9 @@ public class HeroStageView extends View {
     private static final float[] VERT_ALPHAS_WIDE_NIGHT = {0.26f, 0.00f, 0.10f, 0.62f, 0.92f, 1.00f};
     private static final float[] VERT_ALPHAS_WIDE_DAY = {0.28f, 0.00f, 0.14f, 0.68f, 0.94f, 1.00f};
 
-    private static final float[] VERT_STOPS_TALL = {0f, 0.14f, 0.42f, 0.62f, 0.76f, 0.90f, 1f};
-    private static final float[] VERT_ALPHAS_TALL_NIGHT = {0.34f, 0.00f, 0.08f, 0.60f, 0.86f, 0.96f, 1.00f};
-    private static final float[] VERT_ALPHAS_TALL_DAY = {0.36f, 0.00f, 0.12f, 0.68f, 0.90f, 0.97f, 1.00f};
+    private static final float[] VERT_STOPS_TALL = {0f, 0.14f, 0.44f, 0.64f, 0.77f, 0.90f, 1f};
+    private static final float[] VERT_ALPHAS_TALL_NIGHT = {0.26f, 0.00f, 0.04f, 0.56f, 0.86f, 0.96f, 1.00f};
+    private static final float[] VERT_ALPHAS_TALL_DAY = {0.30f, 0.00f, 0.08f, 0.64f, 0.90f, 0.97f, 1.00f};
 
     /** Directional horizontal text-zone scrim on wide layouts (mirrored in RTL): guarantees >= 7:1 on left, clear on right. */
     private static final float[] HORIZ_STOPS_WIDE = {0f, 0.34f, 0.54f, 0.74f, 1f};

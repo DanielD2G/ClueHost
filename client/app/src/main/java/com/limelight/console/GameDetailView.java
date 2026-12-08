@@ -44,10 +44,14 @@ final class GameDetailView {
     private TextView note;
     private MaterialButton play;
     private MaterialButton end;
+    private MaterialButton streamOptions;
     private MaterialButton favourite;
     private MaterialButton topFavPill;
+    private GlassButton backButton;
+    private View heroSpacer;
     private HeroStageView heroStage;
     private GameDetailFactsBinder factsBinder;
+    private GameInfoModel.Details lastDetails;
     private View profileRow;
     private TextView profileValues;
     private TextView profileLayers;
@@ -77,9 +81,11 @@ final class GameDetailView {
         View back = activity.findViewById(R.id.detail_back);
         if (back != null) {
             if (back instanceof GlassButton) {
-                GlassButton backBtn = (GlassButton) back;
-                backBtn.setOverArt();
-                backBtn.setText(activity.getString(R.string.sheet_back) + " · B");
+                backButton = (GlassButton) back;
+                backButton.setOverArt();
+                boolean padActive = com.limelight.ui.InputSource.last() == com.limelight.ui.InputSource.PAD
+                        || com.limelight.ui.StreamMenuHint.hasGamepad();
+                updateBackBadge(padActive, 0);
             }
             back.setOnClickListener(v -> {
                 v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
@@ -92,6 +98,7 @@ final class GameDetailView {
             if (topFavPill instanceof GlassButton) ((GlassButton) topFavPill).setOverArt();
             topFavPill.setOnClickListener(v -> onFavourite.run());
         }
+        heroSpacer = activity.findViewById(R.id.detail_hero_spacer);
         heroStage = activity.findViewById(R.id.detail_hero_stage);
         factsBinder = new GameDetailFactsBinder(activity);
         if (activity.findViewById(R.id.detail_sheet) != null) {
@@ -116,6 +123,10 @@ final class GameDetailView {
         play = activity.findViewById(R.id.detail_play);
         end = activity.findViewById(R.id.detail_end);
         if (end instanceof com.limelight.ui.GlassButton) ((com.limelight.ui.GlassButton) end).setDanger();
+        streamOptions = activity.findViewById(R.id.detail_stream_options);
+        if (streamOptions != null) {
+            streamOptions.setOnClickListener(v -> openStreamOptions());
+        }
         favourite = activity.findViewById(R.id.detail_favourite);
         profileRow = activity.findViewById(R.id.detail_profile);
         profileValues = activity.findViewById(R.id.detail_profile_values);
@@ -194,23 +205,16 @@ final class GameDetailView {
         backdrop.adopt(HomeAmbience.gameKey(hostUuid, appId, titleExtra));
         if (heroStage != null) {
             heroStage.setCanvasColor(canvas);
-            heroStage.setHeroShare(tv || sideways ? 0.56f : 0.34f);
+            heroStage.setHeroShare(tv || sideways ? 0.56f : 0.48f);
             if (tv) heroStage.setInk(ContextCompat.getColor(activity, R.color.nj_color_label));
-            View sheet = activity.findViewById(R.id.detail_sheet);
-            if (sheet != null && !tv && !sideways) {
-                sheet.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-                    int stageH = heroStage.getHeight();
-                    if (stageH <= 0) return;
-                    int[] sheetAt = new int[2];
-                    int[] stageAt = new int[2];
-                    v.getLocationInWindow(sheetAt);
-                    heroStage.getLocationInWindow(stageAt);
-                    // Dissolve the sharp top hero cleanly into the obsidian sheet's top edge so no sharp art cuts behind the title.
-                    int targetBottom = (sheetAt[1] - stageAt[1])
-                            + Math.round(32f * activity.getResources().getDisplayMetrics().density);
-                    float share = Math.max(0.22f, Math.min(0.46f, targetBottom / (float) stageH));
-                    heroStage.setHeroShare(share);
-                });
+            if (heroSpacer != null && !tv && !sideways) {
+                View root = activity.findViewById(R.id.detail_root);
+                if (root != null) {
+                    root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                        if (b - t != ob - ot) fitPortraitHeroSpacer(b - t, true);
+                    });
+                }
+                fitPortraitHeroSpacer(activity.getResources().getDisplayMetrics().heightPixels, false);
             }
         }
     }
@@ -241,13 +245,88 @@ final class GameDetailView {
         }
     }
 
+    /**
+     * Sizes the portrait unobstructed sharp hero window: ~38-42% of tall viewports (letting the top ~44-46% hero art
+     * dissolve seamlessly right behind the mini-cover and title), scaling down cleanly on short 640dp phones or large
+     * accessibility font scales so Play stays above the fold without scrolling.
+     */
+    private void fitPortraitHeroSpacer(int viewportHeightPx, boolean deferLayout) {
+        if (heroSpacer == null || viewportHeightPx <= 0) return;
+        float density = activity.getResources().getDisplayMetrics().density;
+        float fontScale = activity.getResources().getConfiguration().fontScale;
+        float heightDp = viewportHeightPx / density;
+        // Reserve room for header (~96dp * fontScale) + Play (68dp) + padding (~36dp) so Play stays visible on first screen.
+        float neededBelowDp = 128f * Math.max(1f, fontScale) + 124f;
+        float targetDp = Math.min(heightDp * 0.40f, Math.max(116f, heightDp - neededBelowDp));
+        int px = Math.round(Math.max(96f, targetDp) * density);
+        ViewGroup.LayoutParams lp = heroSpacer.getLayoutParams();
+        if (lp != null && Math.abs(lp.height - px) > 2) {
+            if (deferLayout) {
+                heroSpacer.post(() -> {
+                    ViewGroup.LayoutParams p = heroSpacer.getLayoutParams();
+                    if (p != null && Math.abs(p.height - px) > 2) {
+                        p.height = px;
+                        heroSpacer.setLayoutParams(p);
+                    }
+                });
+            } else {
+                lp.height = px;
+                heroSpacer.setLayoutParams(lp);
+            }
+        }
+        if (heroStage != null) {
+            float share = Math.max(0.32f, Math.min(0.50f, (px + Math.round(76f * density)) / (float) viewportHeightPx));
+            heroStage.setHeroShare(share);
+        }
+    }
+
+    /** Shows "Back · B" (or vendor back glyph) only when a gamepad is active; clean circular < on touch-only phones. */
+    void updateBackBadge(boolean padActive, int padVendor) {
+        if (backButton == null) return;
+        float density = activity.getResources().getDisplayMetrics().density;
+        if (padActive) {
+            String glyph = com.limelight.ui.InputSource.PAD.backKey(activity, padVendor);
+            if (glyph == null || glyph.isEmpty()) glyph = "B";
+            backButton.setText(activity.getString(R.string.sheet_back) + " · " + glyph);
+            int padH = Math.round(14f * density);
+            backButton.setPaddingRelative(padH, 0, padH, 0);
+            backButton.setIconPadding(Math.round(6f * density));
+        } else {
+            backButton.setText("");
+            backButton.setPaddingRelative(0, 0, 0, 0);
+            backButton.setIconPadding(0);
+        }
+        backButton.setContentDescription(activity.getString(R.string.sheet_back));
+    }
+
+    /** Updates the back pill when input switches between touch and gamepad. */
+    void onInput(com.limelight.ui.InputSource source, int vendor) {
+        if (source == null) return;
+        com.limelight.ui.InputSource.remember(source);
+        updateBackBadge(source == com.limelight.ui.InputSource.PAD, vendor);
+    }
+
+    private void openStreamOptions() {
+        if (StreamProfilePicker.inUse(activity) != null) {
+            chooseProfile();
+            return;
+        }
+        ScrollView scroller = activity.findViewById(R.id.detail_scroll);
+        View studio = activity.findViewById(R.id.detail_studio_card);
+        if (scroller != null && studio != null) {
+            scroller.smoothScrollTo(0, studio.getTop());
+        }
+    }
+
     HeroStageView heroStage() {
         return heroStage;
     }
 
     /** Directly binds an IGDB facts JSON object into the modular detail cards (used by async lookup & tests). */
     void applyFacts(org.json.JSONObject facts) {
+        lastDetails = GameInfoModel.details(facts);
         if (factsBinder != null) factsBinder.bind(facts);
+        updateEditorialMetaLine(activity.model);
         if (factsView != null) {
             if (factsBinder != null) {
                 // Modular cards replace the legacy inline facts text block.
@@ -262,9 +341,36 @@ final class GameDetailView {
         }
     }
 
+    /** Enriches the compact single-line metadata beside the portrait mini-cover (e.g. 2020 · CD PROJEKT RED · Gaming Rig). */
+    private void updateEditorialMetaLine(GameDetailModel m) {
+        if (host == null || m == null) return;
+        if (activity.findViewById(R.id.detail_header_row) == null) {
+            host.setText(m.hostName);
+            return;
+        }
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        if (lastDetails != null) {
+            if (lastDetails.releaseYear != null && lastDetails.releaseYear > 0) {
+                parts.add(String.valueOf(lastDetails.releaseYear));
+            }
+            if (lastDetails.publisher != null && !lastDetails.publisher.isEmpty()) {
+                parts.add(lastDetails.publisher);
+            }
+        }
+        // Only include store name here if no store chip sits directly below, avoiding duplicate "Steam".
+        if (parts.isEmpty() && (store == null || store.getVisibility() != View.VISIBLE)) {
+            String storeName = m.source == null ? null : Stores.name(m.source.storeSource, m.source.storeName);
+            if (storeName != null && !storeName.isEmpty()) parts.add(storeName);
+        }
+        if (m.hostName != null && !m.hostName.isEmpty()) {
+            parts.add(m.hostName);
+        }
+        host.setText(android.text.TextUtils.join(" · ", parts));
+    }
+
     void render(GameDetailModel m, ComputerDetails computer) {
         title.setText(m.title);
-        host.setText(m.hostName);
+        updateEditorialMetaLine(m);
         activity.setTitle(m.title);
         activity.covers.bind(CoverLoaders.coverHost(computer, m.source), CoverLoaders.appOf(m.title, m.appId, m.source), cover, coverText);
         renderFacts(m);
@@ -309,9 +415,11 @@ final class GameDetailView {
             case QUIT:
                 end.setText(R.string.applist_menu_quit);
                 end.setVisibility(View.VISIBLE);
+                if (streamOptions != null) streamOptions.setVisibility(View.GONE);
                 break;
             default:
                 end.setVisibility(View.GONE);
+                if (streamOptions != null) streamOptions.setVisibility(View.VISIBLE);
                 break;
         }
 
@@ -383,6 +491,7 @@ final class GameDetailView {
         String id = game.name + "\n" + game.gameId + "\n" + game.storeSource + "\n" + game.storeId;
         if (id.equals(factsShownFor)) return;
         factsShownFor = id;
+        lastDetails = null;
         factsView.setVisibility(View.GONE);
         if (factsBinder != null) factsBinder.clear();
         java.util.function.Consumer<org.json.JSONObject> show = facts -> {
@@ -468,7 +577,15 @@ final class GameDetailView {
     }
 
     void renderFavourite(boolean favouriteCache) {
-        favourite.setText(favouriteCache ? R.string.console_favourite_remove : R.string.console_favourite_add);
+        boolean portraitEditorial = activity.findViewById(R.id.detail_header_row) != null;
+        if (portraitEditorial) {
+            favourite.setText(R.string.console_favourite_description);
+            favourite.setSelected(favouriteCache);
+            favourite.setContentDescription(activity.getString(
+                    favouriteCache ? R.string.console_favourite_remove : R.string.console_favourite_add));
+        } else {
+            favourite.setText(favouriteCache ? R.string.console_favourite_remove : R.string.console_favourite_add);
+        }
         favourite.setIconResource(favouriteCache ? R.drawable.ic_star_filled : R.drawable.ic_star);
         if (topFavPill != null) {
             topFavPill.setIconResource(favouriteCache ? R.drawable.ic_star_filled : R.drawable.ic_star);

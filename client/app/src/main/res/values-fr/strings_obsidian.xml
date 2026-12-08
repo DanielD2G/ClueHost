@@ -8,4 +8,6 @@
     <string name="game_info_critics">Critiques</string>
     <string name="game_info_released">Sortie</string>
     <string name="game_info_publisher">Éditeur</string>
+    <string name="game_info_ratings_count">%1$s notes</string>
+    <string name="search_title">Rechercher</string>
 </resources>
