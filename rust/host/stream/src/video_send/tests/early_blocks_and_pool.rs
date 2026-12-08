@@ -253,7 +253,7 @@ fn a_whole_frame_given_up_part_way_queues_no_more_blocks() {
     };
     let template = wire.clone();
     let now = Instant::now();
-    let make = |blocks, counts, block, part, frame_wire_bytes| Prepared {
+    let make = |blocks, counts, block, part, planned: Option<(usize, usize)>| Prepared {
         blocks,
         counts,
         layout: InlineBlocks::one(block),
@@ -280,7 +280,8 @@ fn a_whole_frame_given_up_part_way_queues_no_more_blocks() {
         timestamp: 0,
         stream: Some(part),
         whole: true,
-        frame_wire_bytes,
+        frame_wire_bytes: planned.map(|(_, wire_bytes)| wire_bytes),
+        planned_frame: planned,
     };
     let dropped = std::thread::scope(|scope| {
         let send = scope.spawn(|| {
@@ -406,4 +407,163 @@ fn block_pool_trims_oversized_gf16_burst_blocks_and_clears_on_finish() {
     };
     slot.finish(Ok(()));
     assert!(slot.state.lock().unwrap().recycled.is_empty());
+}
+
+#[test]
+fn gf16_frame_past_four_blocks_sends_early_blocks_without_panic_and_prerecords_link_rate() {
+    let fixture = crate::state::test_support::Fixture::new();
+    let negotiated = butterpollo_media_policy::rtsp::Negotiated {
+        fec_gf16: true,
+        packet_size: 256,
+        ..Default::default()
+    };
+    let session = Session::new(
+        fixture.launch(
+            fixture.client(0),
+            butterpollo_session::session::Role::Stream,
+        ),
+        negotiated,
+    );
+    let slice = butterpollo_media_policy::fec_gf16::slice_bytes(256).unwrap();
+    let payload_len = 2050 * slice - 8;
+    let fec_percent = session.video_fec_percent(true, payload_len);
+    let gf_blocks = butterpollo_media_policy::fec_gf16::plan(
+        2050,
+        butterpollo_media_policy::fec_gf16::Gf16Fec {
+            percentage: fec_percent,
+            minimum: 2,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        gf_blocks.len(),
+        5,
+        "2050 shards split into 5 GF(2^16) blocks"
+    );
+    let total_packets: usize = gf_blocks.iter().map(|b| b.data + b.parity).sum();
+    let total_wire = total_packets
+        * (256 + 16 + butterpollo_media_policy::network_pacing::overhead(false));
+    let make_picture = || Encoded {
+        framing: None,
+        bytes: vec![0x5Au8; payload_len],
+        unit: butterpollo_win_graphics::encoder::Unit::Whole,
+        idr: true,
+        after_invalidation: false,
+        ltr_marked: false,
+        frame_cap_bytes: None,
+        reencoded: false,
+        frame_cap_target: None,
+        latency: None,
+        presentation: None,
+    };
+
+    // Part 1: packetizer produces 5 early-block parts (first carries `planned_frame`)
+    // and, when busy, a single 5-block whole `Prepared` without squashing blocks.
+    let mut wire = packetizer(None);
+    wire.packet_size = 256;
+    let sender = Sender::packetizer_with(
+        session.clone(),
+        Instant::now(),
+        handoff(wire.clone()),
+        false,
+        true,
+    )
+    .unwrap();
+    submit_units(&sender, vec![make_picture()]);
+    for (index, block) in gf_blocks.iter().enumerate() {
+        let part = take_prepared(&sender);
+        assert_eq!(
+            part.stream,
+            Some(Part {
+                first: index == 0,
+                last: index + 1 == gf_blocks.len(),
+            })
+        );
+        assert_eq!(part.layout, InlineBlocks::one((block.data, block.parity)));
+        assert_eq!(
+            part.planned_frame,
+            (index == 0).then_some((total_packets, total_wire))
+        );
+        assert_eq!(part.frame_wire_bytes, (index == 0).then_some(total_wire));
+    }
+    assert_eq!(sender.next_wire_frame().unwrap(), 2);
+
+    sender.slot.state.lock().unwrap().transmitting = true;
+    submit_units(&sender, vec![make_picture()]);
+    let whole = take_prepared(&sender);
+    assert_eq!(whole.stream, None);
+    assert_eq!(whole.blocks.len(), 5);
+    assert_eq!(whole.counts.len(), 5);
+    assert_eq!(whole.layout.len(), 5);
+    assert_eq!(whole.planned_frame, Some((total_packets, total_wire)));
+    assert_eq!(whole.frame_wire_bytes, None);
+    sender.slot.state.lock().unwrap().transmitting = false;
+    drop(sender);
+
+    // Part 2: full `Sender::new` with `video_send_early_blocks = true` transmits all 5 blocks
+    // through `SendLoss::push_block` without panicking and pre-records `LinkRate` before block 0.
+    session.link_sent.set_live(true);
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    let recv_addr = receiver.local_addr().unwrap();
+    let done = Arc::new(AtomicBool::new(false));
+    let drain_done = done.clone();
+    let drain = thread::spawn(move || {
+        let mut buf = [0u8; 2048];
+        let mut received = 0usize;
+        while !drain_done.load(Ordering::Acquire) {
+            if receiver.recv(&mut buf).is_ok() {
+                received += 1;
+            }
+        }
+        while receiver.recv(&mut buf).is_ok() {
+            received += 1;
+        }
+        received
+    });
+
+    let mut config = fixture.host.config.read().unwrap().clone();
+    config
+        .values
+        .insert("video_send_early_blocks".into(), "true".into());
+    config
+        .values
+        .insert("packet_pacing".into(), "400000".into());
+    let sender = Sender::new(
+        Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap()),
+        session.clone(),
+        config,
+        fixture.host.clone(),
+        Instant::now() - Duration::from_millis(200),
+        handoff(wire),
+    )
+    .unwrap();
+    sender
+        .submit(
+            vec![make_picture()],
+            recv_addr,
+            Duration::ZERO,
+            &mut Claims::default(),
+        )
+        .unwrap();
+    assert_eq!(sender.next_wire_frame().unwrap(), 2);
+    drop(sender);
+    done.store(true, Ordering::Release);
+    let received = drain.join().unwrap();
+    assert!(received > 0);
+
+    let mut recorded = Vec::new();
+    session.link_sent.drain(&mut 0, |wire_frame, packets, bytes, _| {
+        recorded.push((wire_frame, packets, bytes));
+    });
+    assert_eq!(
+        recorded.len(),
+        2,
+        "expected LinkRate pre-record on first early block plus final reconcile: {recorded:?}"
+    );
+    assert_eq!(recorded[0], (1, total_packets as u32, total_wire as u32));
+    assert_eq!(recorded[1].0, 1);
+    assert!(recorded[1].1 > 0);
 }

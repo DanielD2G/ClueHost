@@ -457,6 +457,31 @@ fn sent_with_route_separates_route_unavailable_from_fec_parity_loss() {
 }
 
 #[test]
+fn send_loss_tracks_per_block_parity_across_all_sixteen_gf16_blocks() {
+    let layout: Vec<(usize, usize)> = (0..16).map(|_| (512, 20)).collect();
+    let mut whole = SendLoss::new(layout.clone());
+    let mut streamed = SendLoss::streamed();
+    for (block_idx, &(data, parity)) in layout.iter().enumerate() {
+        streamed.push_block(data, parity);
+        // Blocks 0..=10 lose exactly their parity (recoverable); block 11 loses parity + 1.
+        let drops = if block_idx < 11 {
+            parity
+        } else if block_idx == 11 {
+            parity + 1
+        } else {
+            0
+        };
+        let whole_unrec = whole.sent(data + parity, drops);
+        let streamed_unrec = streamed.sent(data + parity, drops);
+        assert_eq!(whole_unrec, block_idx >= 11, "block {block_idx}");
+        assert_eq!(streamed_unrec, whole_unrec, "block {block_idx}");
+        assert_eq!(whole.reached_socket(), streamed.reached_socket());
+    }
+    assert!(whole.unrecoverable());
+    assert!(streamed.unrecoverable());
+}
+
+#[test]
 fn test_send_loss_is_seeded_per_datagram_and_rejects_bad_values() {
     let mut loss = SendDrop::parse(" 1 : 42 ").unwrap();
     assert!(!loss.in_air());

@@ -12,7 +12,7 @@ pub use crate::fec_gf16::FecScheme;
 mod audio;
 mod inline_blocks;
 pub use audio::AudioPacketizer;
-pub use inline_blocks::InlineBlocks;
+pub use inline_blocks::{InlineBlocks, MAX_INLINE_BLOCKS};
 pub use rubylight_wire::crypto::CbcKey;
 pub use rubylight_wire::mic::open_into as mic_open_into;
 pub use rubylight_wire::mic::open_single_into as mic_open_single_into;

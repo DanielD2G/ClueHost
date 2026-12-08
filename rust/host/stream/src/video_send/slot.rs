@@ -61,6 +61,10 @@ pub(super) struct Prepared {
     /// On the first part of a whole frame sent block by block: the frame's
     /// wire bytes, which the keyframe recovery estimate counts from the start.
     pub(super) frame_wire_bytes: Option<usize>,
+    /// Total planned `(packets, wire_bytes)` for a whole frame or the `first`
+    /// part of an early-block whole frame, pre-recorded in `LinkRate` before
+    /// block 0 leaves so early-block `0x5502` FEC reports are not dropped.
+    pub(super) planned_frame: Option<(usize, usize)>,
 }
 
 impl Prepared {
@@ -229,10 +233,46 @@ pub(super) struct Slot {
     pub(super) stream_id: String,
 }
 
+/// Panic-safe RAII guard ensuring `video-packetize` and `video-send` threads
+/// always call [`Slot::finish`] and wake all blocked waiters even if they unwind.
+pub(super) struct FinishOnDrop<'a> {
+    slot: Option<&'a Slot>,
+    thread: &'static str,
+}
+
+impl<'a> FinishOnDrop<'a> {
+    pub(super) fn new(slot: &'a Slot, thread: &'static str) -> Self {
+        Self {
+            slot: Some(slot),
+            thread,
+        }
+    }
+
+    pub(super) fn finish(&mut self, result: Result<()>) {
+        if let Some(slot) = self.slot.take() {
+            slot.finish(result);
+        }
+    }
+}
+
+impl Drop for FinishOnDrop<'_> {
+    fn drop(&mut self) {
+        if let Some(slot) = self.slot.take() {
+            slot.finish(Err(anyhow::anyhow!(
+                "{} thread panicked unexpectedly",
+                self.thread
+            )));
+        }
+    }
+}
+
 impl Slot {
     pub(super) fn finish(&self, result: Result<()>) {
         let recycled = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Err(error) = result {
                 state.error.get_or_insert_with(|| format!("{error:#}"));
             }
@@ -311,7 +351,10 @@ impl Slot {
     }
 
     pub(super) fn stop(&self) {
-        let _state = self.state.lock().unwrap();
+        let _state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.stop.store(true, Ordering::Release);
         self.changed.notify_all();
         self.ready_changed.notify_all();

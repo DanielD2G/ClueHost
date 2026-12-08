@@ -473,6 +473,50 @@ pub(super) fn rebuild_encoder_now(
     })
 }
 
+/// Computes `(frame_cap_bytes, cut_limit_bytes)` from the pace-sized recovery cap.
+///
+/// Legacy GF(2^8) framing holds both the VBV frame cap and the scene-cut re-encode
+/// threshold to `fec_whole_gf8` (the largest payload that keeps full parity within
+/// Moonlight's 4 FEC blocks). GF(2^16) framing keeps full parity up to
+/// `FecScheme::Gf16.max_frame_bytes_for_header(...)`, so it bypasses the 4-block
+/// clamp and scene-cut re-encode threshold while still bounding `cap` to the
+/// GF(2^16) wire frame limit.
+pub(super) fn resolve_frame_cap(
+    cap: u64,
+    fec_gf16: bool,
+    capture_timing: bool,
+    fec_whole_gf8: usize,
+    packet_size: usize,
+    bitrate: u32,
+    period: Duration,
+) -> (u64, u64) {
+    if fec_gf16 {
+        let header_bytes = butterpollo_media_policy::pyrowave::frame_header_bytes(capture_timing);
+        let gf16_limit = butterpollo_media_policy::fec_gf16::FecScheme::Gf16
+            .max_frame_bytes_for_header(packet_size, header_bytes);
+        let capped = if gf16_limit > 0 {
+            cap.min(gf16_limit as u64)
+        } else {
+            cap
+        };
+        (capped, 0)
+    } else {
+        let capped = butterpollo_media_policy::network_pacing::fec_whole_frame_cap(
+            cap,
+            fec_whole_gf8,
+            bitrate,
+            period,
+        );
+        let cut_limit = butterpollo_media_policy::network_pacing::fec_whole_frame_limit(
+            fec_whole_gf8,
+            bitrate,
+            period,
+        )
+        .unwrap_or(0);
+        (capped, cut_limit)
+    }
+}
+
 /// Computes and sets the recovery frame cap and scene-cut limit on `active` for non-PyroWave
 /// streams, updating `frame_checks` with the route lookup cost.
 #[allow(clippy::too_many_arguments)]
@@ -530,44 +574,52 @@ pub(super) fn apply_frame_cap(
         recovery_packetizer.packet_size,
         peer.ip().to_canonical().is_ipv6(),
     );
-    // Moonlight takes four FEC blocks a frame: a recovery keyframe
-    // past them leaves with less parity or none, and one lost
-    // packet costs it. Without FEC the cap is the four-block packet
-    // limit, so a cut exposes as few packets as it can. Statistical
-    // FEC picks parity by frame size; its search runs once a second.
-    let statistical = s.statistical_fec();
-    let key = (
-        recovery_packetizer.fec_percent,
-        recovery_packetizer.packet_size,
-        statistical,
-    );
-    if fec_whole.0 != key || (statistical && now >= *fec_whole_due) {
-        let whole = s
-            .statistical_fec_whole_payload(now)
-            .unwrap_or_else(|| recovery_packetizer.fec_whole_payload_limit());
-        *fec_whole = (key, whole);
-        *fec_whole_due = now + Duration::from_secs(1);
-    }
-    let cap = butterpollo_media_policy::network_pacing::fec_whole_frame_cap(
-        cap,
-        fec_whole.1,
-        bitrate,
-        period,
-    );
+    let (cap, cut_limit) = if s.config.fec_gf16 {
+        resolve_frame_cap(
+            cap,
+            true,
+            s.config.capture_timing,
+            0,
+            recovery_packetizer.packet_size,
+            bitrate,
+            period,
+        )
+    } else {
+        // Moonlight takes four FEC blocks a frame: a recovery keyframe
+        // past them leaves with less parity or none, and one lost
+        // packet costs it. Without FEC the cap is the four-block packet
+        // limit, so a cut exposes as few packets as it can. Statistical
+        // FEC picks parity by frame size; its search runs once a second.
+        let statistical = s.statistical_fec();
+        let key = (
+            recovery_packetizer.fec_percent,
+            recovery_packetizer.packet_size,
+            statistical,
+        );
+        if fec_whole.0 != key || (statistical && now >= *fec_whole_due) {
+            let whole = s
+                .statistical_fec_whole_payload(now)
+                .unwrap_or_else(|| recovery_packetizer.fec_whole_payload_limit());
+            *fec_whole = (key, whole);
+            *fec_whole_due = now + Duration::from_secs(1);
+        }
+        resolve_frame_cap(
+            cap,
+            false,
+            s.config.capture_timing,
+            fec_whole.1,
+            recovery_packetizer.packet_size,
+            bitrate,
+            period,
+        )
+    };
     let _ = active.set_frame_cap(
         cap,
         butterpollo_media_policy::network_pacing::two_frames(bitrate, period),
     );
     // AMF does not hold a scene cut's inter frame to the cap: one
     // past this bound is encoded again as a keyframe, on NVENC too.
-    active.set_cut_limit(
-        butterpollo_media_policy::network_pacing::fec_whole_frame_limit(
-            fec_whole.1,
-            bitrate,
-            period,
-        )
-        .unwrap_or(0),
-    );
+    active.set_cut_limit(cut_limit);
 }
 
 #[cfg(test)]
@@ -703,5 +755,59 @@ mod runtime_config_tests {
             fn_body.contains("recovery.take_compute_fell_back()"),
             "rebuild_encoder_now must consume recovery's latched compute_fell_back flag when *encoder is already None"
         );
+    }
+
+    #[test]
+    fn gf16_frame_cap_bypasses_legacy_four_block_clamp_and_cut_limit() {
+        let period = Duration::from_secs_f64(1. / 60.);
+        let bitrate = 200_000u32;
+        let packet_size = 1392usize;
+        let packetizer = VideoPacketizer {
+            sequence: 0,
+            iv_counter: 0,
+            frame: 1,
+            packet_size,
+            fec_percent: 20,
+            min_fec: 2,
+            key: Some([0; 16]),
+        };
+        let fec_whole_gf8 = packetizer.fec_whole_payload_limit();
+        // 200 Mbps at 60 fps on an 800 Mbps route: ~2.4 MB pace-sized cap (> 1.17 MB GF(2^8) limit).
+        let cap = butterpollo_media_policy::network_pacing::recovery_frame_cap(
+            800_000_000,
+            bitrate,
+            period,
+            20,
+            packet_size,
+            false,
+        );
+        assert!(cap > fec_whole_gf8 as u64);
+
+        // Legacy GF(2^8): clamps both VBV cap and scene-cut re-encode limit to 4-block limit.
+        let (gf8_cap, gf8_cut) =
+            resolve_frame_cap(cap, false, false, fec_whole_gf8, packet_size, bitrate, period);
+        assert_eq!(gf8_cap, fec_whole_gf8 as u64);
+        assert_eq!(gf8_cut, fec_whole_gf8 as u64);
+
+        // GF(2^16): keeps full pace-sized VBV cap and disables unnecessary scene-cut re-encodes.
+        let (gf16_cap, gf16_cut) =
+            resolve_frame_cap(cap, true, false, fec_whole_gf8, packet_size, bitrate, period);
+        assert_eq!(gf16_cap, cap);
+        assert_eq!(gf16_cut, 0);
+
+        // GF(2^16) still bounds gigantic caps to the GF(2^16) wire frame limit.
+        let gf16_max = butterpollo_media_policy::fec_gf16::FecScheme::Gf16
+            .max_frame_bytes_for_header(packet_size, 8) as u64;
+        let (clamped_cap, clamped_cut) = resolve_frame_cap(
+            gf16_max + 1_000_000,
+            true,
+            false,
+            fec_whole_gf8,
+            packet_size,
+            bitrate,
+            period,
+        );
+        assert_eq!(clamped_cap, gf16_max);
+        assert_eq!(clamped_cut, 0);
     }
 }

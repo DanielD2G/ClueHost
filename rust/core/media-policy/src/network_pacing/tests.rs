@@ -403,7 +403,8 @@ fn large_frames_need_the_sender_even_when_average_traffic_fits_inline() {
                 let bps = rate_bps(0, bitrate, 1_000_000_000, false, average);
                 assert!(!paced(bps, average));
                 let payload = recovery_frame_cap(bps, bitrate, period, 20, 1392, ipv6);
-                let needed = video_frame_wire_rate_bps(&packetizer, payload as usize, period, ipv6);
+                let needed =
+                    video_frame_wire_rate_bps(&packetizer, payload as usize, period, ipv6, false);
                 assert!(paced(bps, needed));
                 let packets = packetizer
                     .encode(&vec![0; payload as usize], true, 0, 0)
@@ -417,9 +418,46 @@ fn large_frames_need_the_sender_even_when_average_traffic_fits_inline() {
                 assert!(wire_time > period);
                 assert!(!paced(
                     bps,
-                    video_frame_wire_rate_bps(&packetizer, 0, period, ipv6)
+                    video_frame_wire_rate_bps(&packetizer, 0, period, ipv6, false)
                 ));
             }
+        }
+    }
+}
+
+#[test]
+fn gf16_video_frame_wire_rate_tracks_full_parity_past_four_block_limit() {
+    let period = Duration::from_secs_f64(1. / 60.);
+    for ipv6 in [false, true] {
+        for key in [None, Some([3; 16])] {
+            let mut packetizer = crate::packet::VideoPacketizer {
+                sequence: 0,
+                iv_counter: 0,
+                frame: 1,
+                packet_size: 1392,
+                fec_percent: 20,
+                min_fec: 2,
+                key,
+            };
+            // 3.1 MB keyframe: >2200 shards -> 5 GF(2^16) blocks with full 20% parity,
+            // whereas legacy GF(2^8) drops parity to 0% past 1020 shards.
+            let payload = 3_100_000usize;
+            let gf16_bps = video_frame_wire_rate_bps(&packetizer, payload, period, ipv6, true);
+            let gf8_bps = video_frame_wire_rate_bps(&packetizer, payload, period, ipv6, false);
+            assert!(
+                gf16_bps > gf8_bps * 118 / 100,
+                "GF(2^16) must not underestimate large-frame wire demand: gf16={gf16_bps} gf8={gf8_bps}"
+            );
+            let fec = crate::fec_gf16::Gf16Fec::of(&packetizer);
+            let packets = packetizer
+                .encode_gf16(&vec![0; payload], true, false, 0, 0, fec)
+                .unwrap();
+            let wire_bytes: usize = packets.iter().map(|p| p.len() + overhead(ipv6)).sum();
+            assert_eq!(
+                gf16_bps,
+                (wire_bytes as f64 * 8. / period.as_secs_f64()).ceil() as u64
+            );
+            assert_eq!(video_frame_wire_rate_bps(&packetizer, 0, period, ipv6, true), 0);
         }
     }
 }

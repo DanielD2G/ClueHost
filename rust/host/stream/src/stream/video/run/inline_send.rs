@@ -244,6 +244,7 @@ impl InlineSender {
                 frame.bytes.len(),
                 ctx.stream_period,
                 peer.ip().to_canonical().is_ipv6(),
+                ctx.s.config.fec_gf16,
             );
             butterpollo_media_policy::network_pacing::paced(bps, wire)
         });

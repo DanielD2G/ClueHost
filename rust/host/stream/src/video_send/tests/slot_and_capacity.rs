@@ -590,3 +590,123 @@ fn shutdown_interrupts_sending_and_releases_pending_output() {
     ));
     assert_eq!(slot.state.lock().unwrap().backlog().unwrap(), 0);
 }
+
+#[test]
+fn worker_panic_wakes_blocked_submit_and_next_wire_frame() {
+    let (entered, sending) = mpsc::channel();
+    let (go, trigger) = mpsc::channel();
+    let sender = Sender::spawn("panic-worker".into(), 1, move |slot| {
+        slot.run(|_| {
+            entered.send(()).unwrap();
+            trigger.recv_timeout(WAIT)?;
+            panic!("injected packetizer panic");
+        })
+    })
+    .unwrap();
+    sender
+        .submit(
+            vec![frame(1)],
+            peer(),
+            Duration::ZERO,
+            &mut Claims::default(),
+        )
+        .unwrap();
+    sending.recv_timeout(WAIT).unwrap();
+    thread::scope(|scope| {
+        let producer = scope.spawn(|| {
+            sender.submit(
+                vec![frame(2), frame(3)],
+                peer(),
+                Duration::ZERO,
+                &mut Claims::default(),
+            )
+        });
+        let recreation = scope.spawn(|| sender.next_wire_frame());
+        let state = sender.slot.state.lock().unwrap();
+        let (state, timeout) = sender
+            .slot
+            .changed
+            .wait_timeout_while(state, WAIT, |s| s.pending.is_none())
+            .unwrap();
+        assert!(!timeout.timed_out());
+        drop(state);
+        go.send(()).unwrap();
+        for error in [
+            producer.join().unwrap().unwrap_err(),
+            recreation.join().unwrap().unwrap_err(),
+            sender.backlog().unwrap_err(),
+        ] {
+            assert!(
+                error
+                    .to_string()
+                    .contains("video-packetize thread panicked unexpectedly"),
+                "{error:#}"
+            );
+        }
+    });
+}
+
+#[test]
+fn finish_on_drop_wakes_blocked_enqueue_when_transport_panics() {
+    let make_prepared = || {
+        let now = Instant::now();
+        Prepared {
+            blocks: InlineBlocks::new(),
+            counts: InlineBlocks::new(),
+            layout: InlineBlocks::new(),
+            packetizer: packetizer(None),
+            wire_frame: 1,
+            idr: false,
+            after_invalidation: false,
+            frame_cap_bytes: None,
+            cap_target_bytes: None,
+            reencoded: false,
+            fec_limited: false,
+            payload_bytes: 0,
+            peer: peer(),
+            claimed: now,
+            polled: now,
+            last_polled: now,
+            early_blocks: 0,
+            packetized: now,
+            prepared: now,
+            latency: 0,
+            processing: 0,
+            age: 0,
+            claim: None,
+            timestamp: 0,
+            stream: None,
+            whole: true,
+            frame_wire_bytes: None,
+            planned_frame: None,
+        }
+    };
+    let slot = Arc::new(Slot {
+        state: Mutex::new(empty_state()),
+        changed: Condvar::new(),
+        ready_changed: Condvar::new(),
+        stop: AtomicBool::new(false),
+        stream_id: "panic-transport".into(),
+    });
+    // Fill the single prepared slot so the next `enqueue` blocks on `ready_changed`.
+    slot.enqueue(make_prepared()).unwrap();
+    let (go, trigger) = mpsc::channel::<()>();
+    let slot_transport = slot.clone();
+    let transport = thread::spawn(move || {
+        let _guard = slot::FinishOnDrop::new(&slot_transport, "video-send");
+        let _ = trigger.recv_timeout(WAIT);
+        panic!("injected transport panic");
+    });
+    let slot_producer = slot.clone();
+    let enqueuer = thread::spawn(move || slot_producer.enqueue(make_prepared()));
+    thread::sleep(Duration::from_millis(20));
+    go.send(()).unwrap();
+    assert!(transport.join().is_err());
+    let err = enqueuer.join().unwrap().unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("video-send thread panicked unexpectedly"),
+        "{err:#}"
+    );
+    assert!(slot.stop.load(Ordering::Acquire));
+}

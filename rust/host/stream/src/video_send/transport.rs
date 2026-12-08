@@ -236,13 +236,11 @@ impl Transport<'_> {
         // Pre-record planned whole-frame counts before block 0 leaves so early-block
         // `0x5502` FEC reports arriving while later blocks still pace are not dropped by
         // `LinkRate::on_status`; `finish()` reconciles final actual sent counts.
-        if frame.stream.is_none()
-            && let Some(planned_wire_bytes) = frame.frame_wire_bytes
+        if frame.stream.is_none_or(|part| part.first)
+            && let Some((planned_packets, planned_wire_bytes)) = frame.planned_frame
+            && planned_packets > 0
         {
-            let planned_packets: usize = frame.layout.iter().map(|&(d, p)| d + p).sum();
-            if planned_packets > 0 {
-                s.record_link_sent(frame.wire_frame, planned_packets, planned_wire_bytes as u64);
-            }
+            s.record_link_sent(frame.wire_frame, planned_packets, planned_wire_bytes as u64);
         }
         // A full socket is waited on for about one picture period, shared by
         // every batch of this frame; transient ENOBUFS gets a separate recovery

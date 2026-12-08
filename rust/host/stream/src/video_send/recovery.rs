@@ -341,11 +341,12 @@ fn select(
     adapt: impl FnOnce(u64, u64) -> u64,
 ) -> Pace {
     let bitrate = session.bitrate.load(std::sync::atomic::Ordering::Acquire);
-    let needed = network_pacing::video_wire_rate_bps(
+    let needed = network_pacing::video_wire_rate_bps_for(
         packetizer,
         bitrate,
         period,
         peer.ip().to_canonical().is_ipv6(),
+        session.config.fec_gf16,
     );
     // The client's own port, when it says so (Nightjar, for wired links).
     let client_link = u64::from(session.client_link_mbps()) * 1_000_000;

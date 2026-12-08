@@ -11,9 +11,9 @@ use butterpollo_media_policy::network_pacing;
 
 /// Packetize `frame` and enqueue its blocks as they are built. `part` makes
 /// a block's [`Prepared`] from its buffers, packet count, layout, place in
-/// the frame and, for the first, the frame's wire bytes. Returns the error
-/// that dropped the frame, possibly after its first blocks left; fails when
-/// the sender stopped.
+/// the frame and, for the first, the frame's planned `(packets, wire_bytes)`.
+/// Returns the error that dropped the frame, possibly after its first blocks
+/// left; fails when the sender stopped.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn send(
     shared: &Slot,
@@ -30,7 +30,7 @@ pub(super) fn send(
         InlineBlocks<usize>,
         (usize, usize),
         Part,
-        Option<usize>,
+        Option<(usize, usize)>,
     ) -> Prepared,
 ) -> Result<Option<anyhow::Error>> {
     let packets: usize = layout.iter().map(|(data, parity)| data + parity).sum();
@@ -69,7 +69,7 @@ pub(super) fn send(
             InlineBlocks::one(count),
             block,
             place,
-            place.first.then_some(frame_wire),
+            place.first.then_some((packets, frame_wire)),
         ))?;
     }
     Ok(None)
@@ -92,7 +92,7 @@ pub(super) fn send_gf16(
         InlineBlocks<usize>,
         (usize, usize),
         Part,
-        Option<usize>,
+        Option<(usize, usize)>,
     ) -> Prepared,
 ) -> Result<Option<anyhow::Error>> {
     let wire_per_packet =
@@ -132,7 +132,7 @@ pub(super) fn send_gf16(
             InlineBlocks::one(count),
             (block.data, block.parity),
             place,
-            place.first.then_some(frame_wire),
+            place.first.then_some((packets, frame_wire)),
         ))?;
     }
     Ok(None)

@@ -221,6 +221,7 @@ impl Streams {
                         }),
                         whole: false,
                         frame_wire_bytes: None,
+                        planned_frame: None,
                     };
                     if let Err(error) = shared.enqueue(prepared) {
                         fatal = Some(error);

@@ -1,12 +1,15 @@
-//! Fixed-capacity (at most 4) stack-allocated block list for Moonlight FEC frames.
-//! Moonlight's 2-bit block-count wire field limits every frame to 1..=4 FEC blocks,
+//! Fixed-capacity (at most [`MAX_INLINE_BLOCKS`]) stack-allocated block list for video FEC frames.
+//! Moonlight GF(2^8) frames use 1..=4 FEC blocks and GF(2^16) frames use 1..=16 FEC blocks,
 //! so keeping them inline avoids per-frame heap allocations on the hot path.
 use std::ops::{Deref, DerefMut};
 
-/// Up to 4 FEC blocks stored inline on the stack.
+/// Maximum FEC blocks stored inline on the stack (4 for GF(2^8), 16 for GF(2^16)).
+pub const MAX_INLINE_BLOCKS: usize = crate::fec_gf16::MAX_BLOCKS;
+
+/// Up to [`MAX_INLINE_BLOCKS`] FEC blocks stored inline on the stack.
 #[derive(Clone, Debug)]
 pub struct InlineBlocks<T> {
-    items: [T; 4],
+    items: [T; MAX_INLINE_BLOCKS],
     len: u8,
 }
 
@@ -32,9 +35,12 @@ impl<T: Default> InlineBlocks<T> {
         out
     }
 
-    /// `len` default-initialized elements (at most 4).
+    /// `len` default-initialized elements (at most [`MAX_INLINE_BLOCKS`]).
     pub fn zeros(len: usize) -> Self {
-        assert!(len <= 4, "Moonlight supports at most 4 FEC blocks");
+        assert!(
+            len <= MAX_INLINE_BLOCKS,
+            "FEC frames support at most {MAX_INLINE_BLOCKS} blocks"
+        );
         let mut out = Self::new();
         out.len = len as u8;
         out
@@ -56,7 +62,10 @@ impl<T: Default> InlineBlocks<T> {
 impl<T> InlineBlocks<T> {
     pub fn push(&mut self, item: T) {
         let len = self.len as usize;
-        assert!(len < 4, "Moonlight supports at most 4 FEC blocks");
+        assert!(
+            len < MAX_INLINE_BLOCKS,
+            "FEC frames support at most {MAX_INLINE_BLOCKS} blocks"
+        );
         self.items[len] = item;
         self.len = (len + 1) as u8;
     }
@@ -127,7 +136,7 @@ impl<T: Default> FromIterator<T> for InlineBlocks<T> {
 
 impl<T> IntoIterator for InlineBlocks<T> {
     type Item = T;
-    type IntoIter = std::iter::Take<std::array::IntoIter<T, 4>>;
+    type IntoIter = std::iter::Take<std::array::IntoIter<T, MAX_INLINE_BLOCKS>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.items.into_iter().take(self.len as usize)
@@ -149,5 +158,41 @@ impl<'a, T> IntoIterator for &'a mut InlineBlocks<T> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.as_mut_slice().iter_mut()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_blocks_holds_all_sixteen_gf16_blocks() {
+        assert_eq!(MAX_INLINE_BLOCKS, 16);
+        let mut blocks: InlineBlocks<(usize, usize)> = (0..MAX_INLINE_BLOCKS)
+            .map(|i| (512 + i, 103))
+            .collect();
+        assert_eq!(blocks.len(), MAX_INLINE_BLOCKS);
+        assert_eq!(blocks[0], (512, 103));
+        assert_eq!(blocks[15], (527, 103));
+
+        let tail = blocks.split_off(5);
+        assert_eq!(blocks.len(), 5);
+        assert_eq!(tail.len(), 11);
+        assert_eq!(tail[0], (517, 103));
+        assert_eq!(tail[10], (527, 103));
+
+        let zeros = InlineBlocks::<usize>::zeros(MAX_INLINE_BLOCKS);
+        assert_eq!(zeros.len(), MAX_INLINE_BLOCKS);
+        assert!(zeros.iter().all(|&v| v == 0));
+
+        let collected: Vec<_> = tail.into_iter().collect();
+        assert_eq!(collected.len(), 11);
+    }
+
+    #[test]
+    #[should_panic(expected = "FEC frames support at most 16 blocks")]
+    fn inline_blocks_panics_past_sixteen() {
+        let mut blocks = InlineBlocks::<usize>::zeros(MAX_INLINE_BLOCKS);
+        blocks.push(99);
     }
 }

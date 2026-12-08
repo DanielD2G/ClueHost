@@ -105,3 +105,28 @@ fn wire_budget_encoder_kbps_crosses_the_four_block_fec_off_cliff() {
     );
     assert!(budget.video_bps(chosen, 20, period) + budget.audio_bps <= total);
 }
+
+#[test]
+fn wire_budget_with_gf16_stays_monotonic_past_four_block_threshold() {
+    let stream = Negotiated {
+        codec: 1,
+        packet_size: 1392,
+        min_fec: 2,
+        fps: 60,
+        rate_millihz: 60_000,
+        bitrate_kbps: 800_000,
+        fec_gf16: true,
+        ..Default::default()
+    };
+    let budget = WireBudget::of(&stream);
+    let period = Duration::from_secs_f64(1. / 60.);
+    let at_560 = budget.video_bps(560_000, 20, period);
+    let at_670 = budget.video_bps(670_000, 20, period);
+    assert!(
+        at_670 > at_560,
+        "GF(2^16) keeps full 20% parity past the GF(2^8) 4-block cutoff: 670={at_670} 560={at_560}"
+    );
+    let total = budget.total_bps(670_000, 20, period);
+    let chosen = budget.encoder_kbps(total, 800_000, 20, period);
+    assert_eq!(chosen, 670_000);
+}

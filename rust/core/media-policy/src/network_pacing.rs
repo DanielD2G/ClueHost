@@ -510,8 +510,47 @@ pub fn video_wire_rate_bps(
     period: Duration,
     ipv6: bool,
 ) -> u64 {
+    video_wire_rate_bps_for(packetizer, stream_kbps, period, ipv6, false)
+}
+
+/// [`video_wire_rate_bps`] accounting for GF(2^16) framing when `fec_gf16` is true.
+pub fn video_wire_rate_bps_for(
+    packetizer: &crate::packet::VideoPacketizer,
+    stream_kbps: u32,
+    period: Duration,
+    ipv6: bool,
+    fec_gf16: bool,
+) -> u64 {
     let payload = (f64::from(stream_kbps) * 125. * period.as_secs_f64()).ceil() as usize;
-    video_frame_wire_rate_bps(packetizer, payload, period, ipv6)
+    video_frame_wire_rate_bps(packetizer, payload, period, ipv6, fec_gf16)
+}
+
+fn gf16_frame_packets(
+    packetizer: &crate::packet::VideoPacketizer,
+    payload: usize,
+) -> Option<usize> {
+    let slice = crate::fec_gf16::slice_bytes(packetizer.packet_size)?;
+    if !crate::fec_gf16::shard_bytes_ok(slice) {
+        return None;
+    }
+    let total_shards = (payload + crate::pyrowave::BASE_FRAME_HEADER_BYTES).div_ceil(slice);
+    let fec = crate::fec_gf16::Gf16Fec {
+        percentage: packetizer.fec_percent.min(100),
+        minimum: packetizer.min_fec,
+    };
+    match crate::fec_gf16::plan(total_shards, fec) {
+        Ok(blocks) => Some(blocks.iter().map(|b| b.data + b.parity).sum()),
+        Err(_) => {
+            let parity = if fec.percentage == 0 {
+                0
+            } else {
+                (total_shards.saturating_mul(fec.percentage))
+                    .div_ceil(100)
+                    .max(fec.minimum.min(total_shards))
+            };
+            Some(total_shards.saturating_add(parity))
+        }
+    }
 }
 
 /// Wire demand for one encoded frame per period. Sender selection must also
@@ -521,16 +560,24 @@ pub fn video_frame_wire_rate_bps(
     payload: usize,
     period: Duration,
     ipv6: bool,
+    fec_gf16: bool,
 ) -> u64 {
     if payload == 0 {
         return 0;
     }
-    let packets: usize = packetizer
-        .conventional_plan(payload)
-        .layout
-        .iter()
-        .map(|(data, fec)| data + fec)
-        .sum();
+    let packets: usize = if fec_gf16 {
+        gf16_frame_packets(packetizer, payload)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| {
+        packetizer
+            .conventional_plan(payload)
+            .layout
+            .iter()
+            .map(|(data, fec)| data + fec)
+            .sum()
+    });
     let datagram = packetizer.packet_size + 16 + if packetizer.key.is_some() { 32 } else { 0 };
     (packets as f64 * (datagram + overhead(ipv6)) as f64 * 8. / period.as_secs_f64()).ceil() as u64
 }

@@ -15,6 +15,8 @@ pub struct WireBudget {
     pub audio_bps: u64,
     /// Records already budget wire bytes; legacy PyroWave budgets image bytes.
     pub pyrowave_records: Option<bool>,
+    /// Negotiated GF(2^16) FEC framing (full parity without the 4-block GF(2^8) cliff).
+    pub fec_gf16: bool,
 }
 
 impl WireBudget {
@@ -53,6 +55,7 @@ impl WireBudget {
             encrypted: stream.encryption & 2 != 0,
             audio_bps: audio_kbps * 1500 + 500_000,
             pyrowave_records: (stream.codec == 3).then_some(stream.pyrowave_records),
+            fec_gf16: stream.fec_gf16,
         }
     }
 
@@ -75,7 +78,13 @@ impl WireBudget {
             key: self.encrypted.then_some([0; 16]),
         };
         // IPv6 overhead is a conservative bound for both address families.
-        crate::network_pacing::video_wire_rate_bps(&packetizer, kbps, period, true)
+        crate::network_pacing::video_wire_rate_bps_for(
+            &packetizer,
+            kbps,
+            period,
+            true,
+            self.fec_gf16,
+        )
     }
 
     pub fn encoder_kbps(&self, total_bps: u64, ceiling: u32, fec: usize, period: Duration) -> u32 {
@@ -98,7 +107,7 @@ impl WireBudget {
             }
             Some(lo)
         };
-        if self.pyrowave_records.is_some() || fec == 0 {
+        if self.pyrowave_records.is_some() || self.fec_gf16 || fec == 0 {
             return highest(1, top).unwrap_or(1);
         }
         // Conventional Moonlight video drops parity to 0 once a frame outgrows four

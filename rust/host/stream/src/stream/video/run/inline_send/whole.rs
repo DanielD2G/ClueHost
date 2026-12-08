@@ -11,11 +11,7 @@ const SLOW_SEND: Duration = Duration::from_millis(100);
 /// across GF(2^8) and pooled GF(2^16) whole-frame sends.
 enum WholeBlockIter<G8, G16> {
     Gf8(G8),
-    Gf16 {
-        next: G16,
-        combine_all: bool,
-        done: bool,
-    },
+    Gf16(G16),
 }
 
 impl<G8, G16> WholeBlockIter<G8, G16>
@@ -26,31 +22,7 @@ where
     fn next_block(&mut self, out: &mut Vec<Vec<u8>>) -> Result<usize> {
         match self {
             Self::Gf8(next) => next(out),
-            Self::Gf16 {
-                next,
-                combine_all: false,
-                ..
-            } => next(out),
-            Self::Gf16 {
-                next,
-                combine_all: true,
-                done,
-            } => {
-                if *done {
-                    return Ok(0);
-                }
-                *done = true;
-                out.clear();
-                let mut scratch = Vec::new();
-                loop {
-                    let count = next(&mut scratch)?;
-                    if count == 0 {
-                        break;
-                    }
-                    out.extend(scratch.drain(..count));
-                }
-                Ok(out.len())
-            }
+            Self::Gf16(next) => next(out),
         }
     }
 }
@@ -181,25 +153,11 @@ impl InlineSender {
             }
             let (total_packets, gf_blocks, next) = built?;
             let mut layout = butterpollo_media_policy::packet::InlineBlocks::new();
-            let combine_all = gf_blocks.len() > 4;
-            if !combine_all {
-                for block in gf_blocks {
-                    layout.push((block.data, block.parity));
-                }
-            } else {
-                let total_data = gf_blocks.iter().map(|b| b.data).sum();
-                let total_parity = gf_blocks.iter().map(|b| b.parity).sum();
-                layout.push((total_data, total_parity));
+            for block in gf_blocks {
+                layout.push((block.data, block.parity));
             }
             send_layout = layout;
-            (
-                total_packets,
-                WholeBlockIter::Gf16 {
-                    next,
-                    combine_all,
-                    done: false,
-                },
-            )
+            (total_packets, WholeBlockIter::Gf16(next))
         } else {
             let plan = self
                 .packetizer

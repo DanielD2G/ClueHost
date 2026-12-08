@@ -94,10 +94,11 @@ impl Sender {
         sender.transport = Some(thread::Builder::new().name("video-send".into()).spawn(
             move || {
                 let _priority = send_priority(mmcss_only);
+                let mut guard = slot::FinishOnDrop::new(&shared, "video-send");
                 let result = transport::run(
                     &shared, socket, s, c, h, start, pacing_due, send_loss, jitter, link,
                 );
-                shared.finish(result);
+                guard.finish(result);
             },
         )?);
         Ok(sender)
@@ -226,16 +227,17 @@ impl Sender {
                     .with_capture_start(capture_start_us);
                 if s.config.fec_gf16 {
                     let fec = butterpollo_media_policy::fec_gf16::Gf16Fec::of(&packetizer);
-                    let gf16_details = |blocks, counts, layout, stream, frame_wire_bytes| Prepared {
-                        blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr: frame.idr,
-                        after_invalidation: frame.after_invalidation, frame_cap_bytes: frame.frame_cap_bytes,
-                        cap_target_bytes: frame.frame_cap_target, reencoded: frame.reencoded,
-                        fec_limited: false, payload_bytes: frame.bytes.len(), peer, claimed, polled,
-                        last_polled: polled, early_blocks: 0, packetized,
-                        prepared: Instant::now(), latency: micros(encode), processing,
-                        age: micros(claimed.saturating_duration_since(captured)), claim, timestamp,
-                        stream, whole: true, frame_wire_bytes,
-                    };
+                    let gf16_details =
+                        |blocks, counts, layout, stream, frame_wire_bytes, planned_frame| Prepared {
+                            blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr: frame.idr,
+                            after_invalidation: frame.after_invalidation, frame_cap_bytes: frame.frame_cap_bytes,
+                            cap_target_bytes: frame.frame_cap_target, reencoded: frame.reencoded,
+                            fec_limited: false, payload_bytes: frame.bytes.len(), peer, claimed, polled,
+                            last_polled: polled, early_blocks: 0, packetized,
+                            prepared: Instant::now(), latency: micros(encode), processing,
+                            age: micros(claimed.saturating_duration_since(captured)), claim, timestamp,
+                            stream, whole: true, frame_wire_bytes, planned_frame,
+                        };
                     let early = early_blocks && {
                         let mut state = shared.state.lock().unwrap();
                         state.whole_open = state.ready.is_none() && !state.transmitting;
@@ -244,8 +246,15 @@ impl Sender {
                     if early {
                         let dropped = early::send_gf16(
                             shared, &mut packetizer, &frame, timestamp, processing, fec, options, peer,
-                            |blocks, counts, block, part, frame_wire_bytes| {
-                                gf16_details(blocks, counts, InlineBlocks::one(block), Some(part), frame_wire_bytes)
+                            |blocks, counts, block, part, planned| {
+                                gf16_details(
+                                    blocks,
+                                    counts,
+                                    InlineBlocks::one(block),
+                                    Some(part),
+                                    planned.map(|(_, wire_bytes)| wire_bytes),
+                                    planned,
+                                )
                             },
                         );
                         if let Some(error) = dropped? {
@@ -272,46 +281,16 @@ impl Sender {
                             fec,
                             options,
                         )?;
-                        if gf_blocks.len() <= 4 {
-                            {
-                                let mut state = shared.state.lock().unwrap();
-                                for _ in 0..gf_blocks.len() {
-                                    blocks.push(state.take_block());
-                                }
+                        {
+                            let mut state = shared.state.lock().unwrap();
+                            for _ in 0..gf_blocks.len() {
+                                blocks.push(state.take_block());
                             }
-                            for (dst, block) in blocks.iter_mut().zip(&gf_blocks) {
-                                let count = next(dst)?;
-                                counts.push(count);
-                                layout.push((block.data, block.parity));
-                            }
-                        } else {
-                            let total_packets: usize =
-                                gf_blocks.iter().map(|b| b.data + b.parity).sum();
-                            let total_data = gf_blocks.iter().map(|b| b.data).sum();
-                            let total_parity = gf_blocks.iter().map(|b| b.parity).sum();
-                            let mut combined = Vec::with_capacity(total_packets);
-                            let mut scratch = shared.state.lock().unwrap().take_block();
-                            let fill_result = (|| -> Result<()> {
-                                for _ in 0..gf_blocks.len() {
-                                    let count = next(&mut scratch)?;
-                                    if count == 0 {
-                                        break;
-                                    }
-                                    combined.extend(scratch.drain(..count));
-                                }
-                                Ok(())
-                            })();
-                            let mut spill = Vec::new();
-                            shared
-                                .state
-                                .lock()
-                                .unwrap()
-                                .recycle(std::iter::once(scratch), &mut spill);
-                            drop(spill);
-                            fill_result?;
-                            counts.push(combined.len());
-                            blocks.push(combined);
-                            layout.push((total_data, total_parity));
+                        }
+                        for (dst, block) in blocks.iter_mut().zip(&gf_blocks) {
+                            let count = next(dst)?;
+                            counts.push(count);
+                            layout.push((block.data, block.parity));
                         }
                         Ok(())
                     })();
@@ -322,24 +301,31 @@ impl Sender {
                         shared.state.lock().unwrap().recycle(blocks, &mut spill);
                         return Ok(packetizer.frame);
                     }
+                    let wire_per_packet = early::datagram(&wire)
+                        + butterpollo_media_policy::network_pacing::overhead(
+                            peer.ip().to_canonical().is_ipv6(),
+                        );
+                    let planned_packets: usize = counts.iter().sum();
+                    let planned = Some((planned_packets, planned_packets * wire_per_packet));
                     tracing::trace!(target: "pacing", stream_id = %s.launch.id,
                         frame = wire_frame, presentation = ?frame.presentation,
                         "packetized picture with GF(2^16) FEC");
-                    shared.enqueue(gf16_details(blocks, counts, layout, None, None))?;
+                    shared.enqueue(gf16_details(blocks, counts, layout, None, None, planned))?;
                     return Ok(packetizer.frame);
                 }
                 let plan = packetizer.conventional_plan_for_header(frame.bytes.len(), header_bytes);
                 let fec_limited = plan.limited(packetizer.fec_percent);
-                let details = |blocks, counts, layout, stream, frame_wire_bytes| Prepared {
-                    blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr: frame.idr,
-                    after_invalidation: frame.after_invalidation, frame_cap_bytes: frame.frame_cap_bytes,
-                    cap_target_bytes: frame.frame_cap_target, reencoded: frame.reencoded, fec_limited,
-                    payload_bytes: frame.bytes.len(), peer, claimed, polled, last_polled: polled,
-                    early_blocks: 0, packetized,
-                    prepared: Instant::now(), latency: micros(encode), processing,
-                    age: micros(claimed.saturating_duration_since(captured)), claim, timestamp,
-                    stream, whole: true, frame_wire_bytes,
-                };
+                let details =
+                    |blocks, counts, layout, stream, frame_wire_bytes, planned_frame| Prepared {
+                        blocks, counts, layout, packetizer: wire.clone(), wire_frame, idr: frame.idr,
+                        after_invalidation: frame.after_invalidation, frame_cap_bytes: frame.frame_cap_bytes,
+                        cap_target_bytes: frame.frame_cap_target, reencoded: frame.reencoded, fec_limited,
+                        payload_bytes: frame.bytes.len(), peer, claimed, polled, last_polled: polled,
+                        early_blocks: 0, packetized,
+                        prepared: Instant::now(), latency: micros(encode), processing,
+                        age: micros(claimed.saturating_duration_since(captured)), claim, timestamp,
+                        stream, whole: true, frame_wire_bytes, planned_frame,
+                    };
                 // An idle paced sender takes each block as it is built, as before the
                 // sender had its own thread (6772d4019); a busy one gets the whole frame,
                 // which a keyframe can still skip.
@@ -349,8 +335,15 @@ impl Sender {
                     state.whole_open
                 };
                 if early {
-                    let dropped = early::send(shared, &mut packetizer, &frame, timestamp, processing, &plan.layout, &plan, options, peer, |blocks, counts, block, part, frame_wire_bytes| {
-                        details(blocks, counts, InlineBlocks::one(block), Some(part), frame_wire_bytes)
+                    let dropped = early::send(shared, &mut packetizer, &frame, timestamp, processing, &plan.layout, &plan, options, peer, |blocks, counts, block, part, planned| {
+                        details(
+                            blocks,
+                            counts,
+                            InlineBlocks::one(block),
+                            Some(part),
+                            planned.map(|(_, wire_bytes)| wire_bytes),
+                            planned,
+                        )
                     });
                     if let Some(error) = dropped? {
                         shared.abandon_whole();
@@ -405,10 +398,16 @@ impl Sender {
                     fec_reported = Some(Instant::now());
                     s.launch.warnings.event("network_fec", "FEC was reduced or omitted for large video frames because they exceed Moonlight's four-block limit. Packet loss in those frames is harder to recover; lower bitrate or resolution to keep full FEC protection.", butterpollo_session::session::EVENT_PERIOD);
                 }
+                let wire_per_packet = early::datagram(&wire)
+                    + butterpollo_media_policy::network_pacing::overhead(
+                        peer.ip().to_canonical().is_ipv6(),
+                    );
+                let planned_packets: usize = counts.iter().sum();
+                let planned = Some((planned_packets, planned_packets * wire_per_packet));
                 tracing::trace!(target: "pacing", stream_id = %s.launch.id,
                     frame = wire_frame, presentation = ?frame.presentation,
                     "packetized picture");
-                shared.enqueue(details(blocks, counts, plan.layout, None, None))?;
+                shared.enqueue(details(blocks, counts, plan.layout, None, None, planned))?;
                 Ok(packetizer.frame)
             })
         })?;
@@ -454,8 +453,9 @@ impl Sender {
         let worker = thread::Builder::new()
             .name("video-packetize".into())
             .spawn(move || {
+                let mut guard = slot::FinishOnDrop::new(&shared, "video-packetize");
                 let result = run(&shared);
-                shared.finish(result);
+                guard.finish(result);
             })?;
         Ok(Self {
             slot,
@@ -511,6 +511,7 @@ impl Sender {
                 state = self.slot.changed.wait(state).unwrap();
                 state.backlog()?;
             }
+            state.backlog()?;
             if self.slot.stop.load(Ordering::Acquire) {
                 return Ok(());
             }
