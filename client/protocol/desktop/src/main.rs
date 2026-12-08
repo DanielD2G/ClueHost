@@ -371,6 +371,7 @@ mod ios_main {
             SDL_EVENT_WILL_ENTER_FOREGROUND => SDL_APP_CONTINUE,
             SDL_EVENT_DID_ENTER_FOREGROUND => {
                 state.backgrounded.store(false, Ordering::SeqCst);
+                state.need_suspend.store(false, Ordering::SeqCst);
                 state.need_resume.store(true, Ordering::SeqCst);
                 SDL_APP_CONTINUE
             }
@@ -440,7 +441,22 @@ mod ios_main {
             app.pending_ios_events.append(&mut q);
         }
         app.step();
-        if app.running {
+        let keep_running = app.running;
+        drop(app);
+        // Drain any background suspend deferred while `app.step()` held the `RefCell` borrow,
+        // since UIKit pauses `app_iterate` immediately upon entering the background.
+        if state.backgrounded.load(Ordering::SeqCst)
+            && state.need_suspend.swap(false, Ordering::SeqCst)
+            && let Ok(mut app) = state.app.try_borrow_mut()
+        {
+            let app = &mut *app;
+            let window = app.window;
+            if let Some((streaming, _)) = app.streaming.as_mut() {
+                streaming.suspend_for_background(window, &mut app.pads);
+            }
+            app.save_for_next_run();
+        }
+        if keep_running {
             SDL_APP_CONTINUE
         } else {
             SDL_APP_SUCCESS

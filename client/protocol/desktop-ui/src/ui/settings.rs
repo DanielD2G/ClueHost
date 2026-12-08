@@ -149,7 +149,7 @@ pub(super) fn system_keys_note_for_test() -> &'static str {
 }
 
 pub use choices::{pick_display_choice, FullscreenMode, DISPLAY_CHOICES};
-pub use tv::{fall_behind_warning, stream_may_fall_behind};
+pub use tv::{decoder_falling_behind_warning, fall_behind_warning, stream_may_fall_behind};
 #[cfg(test)]
 pub(crate) use choices::closest_fullscreen_mode;
 pub(crate) use view::{

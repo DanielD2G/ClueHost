@@ -7,7 +7,7 @@
 //! `NDL_DirectMediaInit`'s single argument). The library is opened at run time.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use libloading::Library;
 
@@ -123,7 +123,9 @@ struct State {
     load_gen: u64,
     video: VideoInfo,
     channels: u8,
-    hdr: Option<HdrInfo>,
+    /// Active HDR10 metadata behind its own mutex so metadata updates run under the shared read
+    /// lock without stalling concurrent `play_video`/`play_audio` calls.
+    hdr: Mutex<Option<HdrInfo>>,
 }
 
 pub struct Ndl {
@@ -213,7 +215,7 @@ impl Ndl {
                 load_gen: 0,
                 video: VideoInfo::default(),
                 channels: 2,
-                hdr: None,
+                hdr: Mutex::new(None),
             }),
         }
     }
@@ -289,7 +291,7 @@ impl Ndl {
     pub fn load(&self, width: i32, height: i32, codec: i32, channels: u8) -> Result<u64, String> {
         let mut state = self.write();
         // Clear any HDR10 metadata left over from a previous stream before reloading.
-        state.hdr = None;
+        *state.hdr.get_mut().unwrap_or_else(|p| p.into_inner()) = None;
         state.video = VideoInfo {
             width,
             height,
@@ -344,7 +346,10 @@ impl Ndl {
         let mut silence = vec![0u8; usize::from(state.channels) * 2];
         // SAFETY: a buffer of the stated size.
         unsafe { (self.api.audio_play)(silence.as_mut_ptr().cast(), silence.len() as u32, 0) };
-        if let (Some(hdr), Some(set)) = (state.hdr, self.api.set_hdr_info) {
+        if let (Some(hdr), Some(set)) = (
+            *state.hdr.get_mut().unwrap_or_else(|p| p.into_inner()),
+            self.api.set_hdr_info,
+        ) {
             // SAFETY: after a load, as the header asks.
             unsafe { set(hdr) };
         }
@@ -353,19 +358,46 @@ impl Ndl {
 
     /// Reloads with another audio channel count when the stream's differs from the load's.
     pub fn ensure_channels(&self, generation: u64, channels: u8) -> Result<bool, String> {
+        self.ensure_channels_then(generation, channels, || {})
+    }
+
+    /// Reloads with another audio channel count and runs `on_reloaded` while still holding the
+    /// exclusive write lock so the video decoder sees `need_idr` before it can feed a P-frame.
+    pub fn ensure_channels_then(
+        &self,
+        generation: u64,
+        channels: u8,
+        on_reloaded: impl FnOnce(),
+    ) -> Result<bool, String> {
         let mut state = self.write();
         if !state.loaded || generation == 0 || state.load_gen != generation || state.channels == channels {
             return Ok(false);
         }
         state.channels = channels;
-        self.reload(&mut state).map(|()| true)
+        self.reload(&mut state)?;
+        on_reloaded();
+        Ok(true)
     }
 
     pub fn play_video(&self, data: &[u8]) -> Result<(), String> {
+        self.play_video_checked(data, || true).map(|_| ())
+    }
+
+    /// Submits a video frame while holding the shared read lock, checking `allow` under the lock
+    /// so a concurrent reload's `need_idr` flag cannot be bypassed by an in-flight P-frame.
+    /// Returns `Ok(false)` when `allow` declines submission without touching NDL.
+    pub fn play_video_checked(
+        &self,
+        data: &[u8],
+        allow: impl FnOnce() -> bool,
+    ) -> Result<bool, String> {
         // Hold the read lock across NDL_DirectVideoPlay so unload/reload cannot tear down NDL mid-call.
         let state = self.read();
         if !state.loaded {
             return Err("not loaded".into());
+        }
+        if !allow() {
+            return Ok(false);
         }
         // Pass pts = 0 (free-run immediate playback, as ss4s/ndl-webos5 does) so webOS uMediaServer
         // does not engage A/V sync buffering (40–120 ms of hidden queue lag at 4K120).
@@ -374,7 +406,7 @@ impl Ndl {
         if rc != 0 {
             return Err(self.error());
         }
-        Ok(())
+        Ok(true)
     }
 
     /// The pictures waiting in NDL's render buffer, where this NDL tells.
@@ -408,28 +440,52 @@ impl Ndl {
     /// HDR10 metadata for the picture, or `None` when the stream leaves HDR (which reloads).
     /// Ignored if `generation` does not match the currently loaded stream generation.
     pub fn set_hdr_generation(&self, generation: u64, hdr: Option<HdrInfo>) {
-        let mut state = self.write();
-        if !state.loaded || generation == 0 || state.load_gen != generation {
-            return;
-        }
-        if state.hdr == hdr {
-            return;
-        }
-        let had = state.hdr.is_some();
-        state.hdr = hdr;
-        match (hdr, self.api.set_hdr_info) {
-            (Some(info), Some(set)) => {
-                // SAFETY: after a load.
+        self.set_hdr_generation_then(generation, hdr, || {});
+    }
+
+    /// Applies HDR10 metadata (`Some`) under the shared read lock so `play_video`/`play_audio`
+    /// never stall behind metadata updates. Leaving HDR (`None`) reloads NDL under the write lock
+    /// and invokes `on_reloaded` before unlocking so `need_idr` is published atomically.
+    pub fn set_hdr_generation_then(
+        &self,
+        generation: u64,
+        hdr: Option<HdrInfo>,
+        on_reloaded: impl FnOnce(),
+    ) {
+        if let Some(info) = hdr {
+            let state = self.read();
+            if !state.loaded || generation == 0 || state.load_gen != generation {
+                return;
+            }
+            let mut current = state.hdr.lock().unwrap_or_else(|p| p.into_inner());
+            if *current == Some(info) {
+                return;
+            }
+            *current = Some(info);
+            if let Some(set) = self.api.set_hdr_info {
+                // SAFETY: after a load, pinned by the shared read lock.
                 if unsafe { set(info) } != 0 {
                     logf!("ndl: the TV refused the HDR metadata: {}", self.error());
                 }
             }
-            (None, _) if had => {
-                if let Err(e) = self.reload(&mut state) {
-                    logf!("ndl: reload after HDR: {e}");
-                }
+            return;
+        }
+        let mut state = self.write();
+        if !state.loaded || generation == 0 || state.load_gen != generation {
+            return;
+        }
+        let had = state
+            .hdr
+            .get_mut()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+            .is_some();
+        if had {
+            if let Err(e) = self.reload(&mut state) {
+                logf!("ndl: reload after HDR: {e}");
+            } else {
+                on_reloaded();
             }
-            _ => {}
         }
     }
 
@@ -440,7 +496,7 @@ impl Ndl {
         if generation == 0 || state.load_gen != generation {
             return false;
         }
-        state.hdr = None;
+        *state.hdr.get_mut().unwrap_or_else(|p| p.into_inner()) = None;
         if state.loaded {
             // SAFETY: plain call.
             unsafe { (self.api.unload)() };
@@ -453,7 +509,7 @@ impl Ndl {
     /// Unloads any active media load and calls `NDL_DirectMediaQuit` if NDL was initialised.
     pub fn quit(&self) {
         let mut state = self.write();
-        state.hdr = None;
+        *state.hdr.get_mut().unwrap_or_else(|p| p.into_inner()) = None;
         if state.loaded {
             // SAFETY: plain call; unload before quitting NDL.
             unsafe { (self.api.unload)() };
@@ -624,11 +680,11 @@ mod tests {
         let gen2 = ndl.load(1920, 1080, VIDEO_H264, 2).expect("load SDR stream");
         assert!(gen2 > gen1);
         assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 1, "stale HDR must not be re-applied on new load");
-        assert!(ndl.read().hdr.is_none());
+        assert!(ndl.read().hdr.lock().unwrap().is_none());
     }
 
     #[test]
-    fn play_video_read_lock_blocks_concurrent_unload_while_allowing_audio_and_render_buffer() {
+    fn play_video_read_lock_blocks_concurrent_unload_while_allowing_audio_hdr_and_render_buffer() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let ndl = Arc::new(fake_ndl());
         let generation = ndl.load(1920, 1080, VIDEO_H265, 2).expect("load");
@@ -647,9 +703,18 @@ mod tests {
             std::thread::yield_now();
         }
 
-        // Concurrent read-lock callers (play_audio and render_buffer) proceed without blocking on play_video.
+        // Concurrent read-lock callers (play_audio, HDR metadata update, and render_buffer)
+        // proceed without blocking on an in-flight play_video call.
         assert!(ndl.play_audio(&[0i16; 8]).is_ok());
         assert_eq!(ndl.render_buffer(), Some(2));
+        ndl.set_hdr_generation(
+            generation,
+            Some(HdrInfo {
+                transfer_characteristics: 16,
+                ..Default::default()
+            }),
+        );
+        assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 1);
 
         // Unload (write lock) must wait until play_video finishes.
         let ndl_unload = Arc::clone(&ndl);
@@ -684,7 +749,7 @@ mod tests {
         // generation == 0 must NOT act as a wildcard for HDR or channel reload.
         ndl.set_hdr_generation(0, Some(hdr));
         assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 0);
-        assert!(ndl.read().hdr.is_none());
+        assert!(ndl.read().hdr.lock().unwrap().is_none());
 
         assert_eq!(ndl.ensure_channels(0, 6), Ok(false));
         assert_eq!(LOAD_CALLS.load(Ordering::SeqCst), loads_after_open);
@@ -693,10 +758,10 @@ mod tests {
         // Valid generation applies HDR; generation == 0 must not clear it or reload.
         ndl.set_hdr_generation(gen1, Some(hdr));
         assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 1);
-        assert!(ndl.read().hdr.is_some());
+        assert!(ndl.read().hdr.lock().unwrap().is_some());
 
         ndl.set_hdr_generation(0, None);
-        assert!(ndl.read().hdr.is_some());
+        assert!(ndl.read().hdr.lock().unwrap().is_some());
         assert_eq!(LOAD_CALLS.load(Ordering::SeqCst), loads_after_open);
 
         // Valid generation reloads audio channels as expected.

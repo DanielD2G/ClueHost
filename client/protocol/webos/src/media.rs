@@ -45,6 +45,8 @@ pub struct Summary {
     pub arrive: (f32, f32),
     /// Nightjar's queue and the hand-off to NDL together: average and most.
     pub handoff: (f32, f32),
+    /// Average time `NDL_DirectVideoPlay` blocked accepting a frame, in milliseconds.
+    pub submit_avg_ms: f32,
     /// The frames' size: average and most.
     pub kb: (f32, f32),
 }
@@ -70,6 +72,7 @@ impl Timing {
                 ms(self.queue_us + self.submit_us) / n,
                 ms(self.queue_max_us.max(self.submit_max_us)),
             ),
+            submit_avg_ms: ms(self.submit_us) / n,
             kb: (self.bytes as f32 / 1024.0 / n, self.bytes_max as f32 / 1024.0),
         })
     }
@@ -182,9 +185,11 @@ impl MediaShared {
         if let Some(info) = next {
             ndl.set_hdr_generation(generation, Some(info));
         } else if was {
-            ndl.set_hdr_generation(generation, None);
-            // Leaving HDR reloads the decoder: the next picture must be a key frame.
-            self.need_idr.store(true, Ordering::Release);
+            // Leaving HDR reloads the decoder: publish `need_idr` before releasing NDL's write
+            // lock so `NdlVideo::submit` cannot feed a P-frame ahead of the recovery IDR.
+            ndl.set_hdr_generation_then(generation, None, || {
+                self.need_idr.store(true, Ordering::Release);
+            });
         }
     }
 
@@ -324,22 +329,28 @@ impl VideoDecoder for NdlVideo {
 
 impl NdlVideo {
     fn submit_with(&self, ndl: &ndl::Ndl, frame: &Frame) -> DecodeStatus {
-        let waiting_idr = self.shared.need_idr.load(Ordering::Acquire);
-        if waiting_idr {
-            if frame.frame_type != FrameType::Idr {
-                return DecodeStatus::NeedIdr;
-            }
-            let _ = self.shared.need_idr.compare_exchange(
-                true,
-                false,
-                Ordering::AcqRel,
-                Ordering::Relaxed,
-            );
+        let is_idr = frame.frame_type == FrameType::Idr;
+        if !is_idr && self.shared.need_idr.load(Ordering::Acquire) {
+            return DecodeStatus::NeedIdr;
         }
         let data = frame.data();
         let start = nightjar_core::session::now_us();
-        match ndl.play_video(data) {
-            Ok(()) => {
+        let mut cleared_idr = false;
+        match ndl.play_video_checked(data, || {
+            if self.shared.need_idr.load(Ordering::Acquire) {
+                if !is_idr {
+                    return false;
+                }
+                cleared_idr = self
+                    .shared
+                    .need_idr
+                    .compare_exchange(true, false, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok();
+            }
+            true
+        }) {
+            Ok(false) => DecodeStatus::NeedIdr,
+            Ok(true) => {
                 let end = nightjar_core::session::now_us();
                 let frame_count = self.shared.frames.fetch_add(1, Ordering::Relaxed) + 1;
                 {
@@ -372,7 +383,7 @@ impl NdlVideo {
                 DecodeStatus::Ok
             }
             Err(e) => {
-                if waiting_idr {
+                if cleared_idr {
                     self.shared.need_idr.store(true, Ordering::Release);
                 }
                 if self.shared.video_errors.fetch_add(1, Ordering::Relaxed) < 10 {
@@ -399,11 +410,14 @@ impl AudioRenderer for NdlAudio {
         let channels = setup.opus.channel_count;
         if let Ok(ndl) = ndl::ndl() {
             let generation = self.shared.load_gen.load(Ordering::Acquire);
-            match ndl.ensure_channels(generation, channels) {
+            match ndl.ensure_channels_then(generation, channels, || {
+                // Set `need_idr` before dropping NDL's write lock so `NdlVideo::submit` cannot
+                // feed a P-frame into the freshly reloaded decoder before the recovery IDR.
+                self.shared.need_idr.store(true, Ordering::Release);
+            }) {
                 Ok(true) => {
                     logf!("audio: reloaded for {channels} channels");
                     self.shared.reapply_pending_hdr(ndl, generation);
-                    self.shared.need_idr.store(true, Ordering::Release);
                 }
                 Ok(false) => {}
                 Err(e) => {
@@ -519,5 +533,29 @@ mod tests {
         // Subsequent P-frame decodes normally.
         assert_eq!(video.submit_with(&ndl, &p_frame), DecodeStatus::Ok);
         assert_eq!(VIDEO_PLAY_CALLS.load(Ordering::SeqCst), 3);
+
+        // Channel reload sets `need_idr` atomically before releasing NDL's write lock.
+        assert_eq!(
+            ndl.ensure_channels_then(generation, 6, || {
+                shared.need_idr.store(true, Ordering::Release);
+            }),
+            Ok(true)
+        );
+        assert_eq!(video.submit_with(&ndl, &p_frame), DecodeStatus::NeedIdr);
+        assert_eq!(VIDEO_PLAY_CALLS.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn timing_summary_exposes_submit_avg_ms() {
+        let timing = Timing {
+            frames: 4,
+            queue_us: 2_000,
+            submit_us: 60_000,
+            submit_max_us: 20_000,
+            ..Timing::default()
+        };
+        let summary = timing.summary().expect("non-empty timing");
+        assert!((summary.submit_avg_ms - 15.0).abs() < 0.01);
+        assert!((summary.handoff.0 - 15.5).abs() < 0.01);
     }
 }

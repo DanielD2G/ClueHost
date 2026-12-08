@@ -197,12 +197,16 @@ impl DrawTime {
 
     /// The 90th percentile of the last `DRAW_TIMES` draws, None before the first.
     pub fn p90_us(&self) -> Option<u64> {
-        if self.times.is_empty() {
+        let len = self.times.len().min(DRAW_TIMES);
+        if len == 0 {
             return None;
         }
-        let mut sorted: Vec<u64> = self.times.iter().copied().collect();
-        sorted.sort_unstable();
-        Some(sorted[(sorted.len() * 9).div_ceil(10) - 1])
+        let mut sorted = [0u64; DRAW_TIMES];
+        for (dst, &src) in sorted[..len].iter_mut().zip(self.times.iter()) {
+            *dst = src;
+        }
+        sorted[..len].sort_unstable();
+        Some(sorted[(len * 9).div_ceil(10) - 1])
     }
 
     pub fn reset(&mut self) {
