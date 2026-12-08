@@ -391,7 +391,7 @@ impl SwapChainProcessor {
                 break;
             }
         }
-        rings.teardown(d3d12, &copier);
+        rings.teardown(d3d12, &mut copier);
         drop(worker_guard);
     }
 
@@ -644,6 +644,7 @@ impl Retained12 {
     fn texture(
         &mut self,
         d3d12: &ID3D12Device,
+        copier: &mut Copier,
         width: u32,
         height: u32,
         format: DXGI_FORMAT,
@@ -653,6 +654,9 @@ impl Retained12 {
             .as_ref()
             .is_some_and(|(_, d)| shape12(d) == (width, height, format.0 as u32))
         {
+            if self.texture.is_some() {
+                copier.drain_gpu(d3d12);
+            }
             self.texture = None;
             self.pending.clear();
             self.last_retained = None;
@@ -737,7 +741,7 @@ impl Retained12 {
             return;
         }
         let (width, height, _) = shape12(desc);
-        let Some(texture) = self.texture(d3d12, width, height, desc.Format) else {
+        let Some(texture) = self.texture(d3d12, copier, width, height, desc.Format) else {
             return;
         };
         match copier.copy(&[(texture, surface)], None) {
@@ -804,7 +808,7 @@ impl Retained12 {
 }
 
 impl RingState12 {
-    fn close_open_ring(&mut self, d3d12: &ID3D12Device, copier: &Copier) {
+    fn close_open_ring(&mut self, d3d12: &ID3D12Device, copier: &mut Copier) {
         if self.open.is_some() {
             copier.drain_gpu(d3d12);
         }
@@ -812,8 +816,12 @@ impl RingState12 {
         self.handles = None;
     }
 
-    fn teardown(&mut self, d3d12: &ID3D12Device, copier: &Copier) {
-        self.close_open_ring(d3d12, copier);
+    fn teardown(&mut self, d3d12: &ID3D12Device, copier: &mut Copier) {
+        // Always drain in-flight copies (including `Retained12::keep` copies submitted
+        // while no ring was open) before teardown drops retained textures and `copier`.
+        copier.drain_gpu(d3d12);
+        self.open = None;
+        self.handles = None;
     }
 
     fn is_open(&self) -> bool {

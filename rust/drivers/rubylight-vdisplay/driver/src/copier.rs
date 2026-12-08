@@ -36,6 +36,8 @@ struct List {
     list: ID3D12GraphicsCommandList,
     /// The copy queue's own fence value this list's last submission signals.
     done: u64,
+    /// Source and destination resources kept alive until `done` completes on the GPU.
+    retained: Vec<ID3D12Resource>,
 }
 
 pub struct Copier {
@@ -112,6 +114,7 @@ impl Copier {
                     allocator,
                     list,
                     done: 0,
+                    retained: Vec::with_capacity(2),
                 }
             };
             lists.push(list);
@@ -131,15 +134,23 @@ impl Copier {
     }
 
     /// Copy each `(destination, source)` pair (same size and format) on the queue, then
-    /// signal `signal` on it. Nothing is submitted on `Err`.
+    /// signal `signal` on it. Nothing is submitted on [`CopyError::Busy`] or command-list
+    /// recording failure; if fence signaling fails after submission, the list and its
+    /// retained resources stay pinned until completion or teardown.
     pub fn copy(
         &mut self,
         pairs: &[(&ID3D12Resource, &ID3D12Resource)],
         signal: Option<(&ID3D12Fence, u64)>,
     ) -> Result<(), CopyError> {
-        let entry = &mut self.lists[self.next];
         // SAFETY: a plain read of this queue's own fence.
-        if unsafe { self.fence.GetCompletedValue() } < entry.done {
+        let completed = unsafe { self.fence.GetCompletedValue() };
+        for slot in &mut self.lists {
+            if completed >= slot.done {
+                slot.retained.clear();
+            }
+        }
+        let entry = &mut self.lists[self.next];
+        if completed < entry.done {
             return Err(CopyError::Busy);
         }
         // SAFETY: the allocator's last submission finished (checked above), and only this
@@ -148,49 +159,84 @@ impl Copier {
         unsafe {
             entry.allocator.Reset()?;
             entry.list.Reset(&entry.allocator, None)?;
-            for (destination, source) in pairs {
-                entry.list.CopyResource(*destination, *source);
+            for &(destination, source) in pairs {
+                entry.list.CopyResource(destination, source);
             }
             entry.list.Close()?;
             self.queue
                 .ExecuteCommandLists(&[Some(entry.list.cast::<ID3D12CommandList>()?)]);
         }
-        // The list counts as in flight from here on, even if a signal below fails: it was
-        // submitted, so its allocator is never reset under it.
-        self.value += 1;
-        entry.done = self.value;
-        self.next = (self.next + 1) % LISTS;
+        // Keep every source and destination resource alive until this list's fence completes.
+        for &(destination, source) in pairs {
+            entry.retained.push(ID3D12Resource::clone(destination));
+            entry.retained.push(ID3D12Resource::clone(source));
+        }
+        // Always signal our own fence even if the external ring fence fails, so `entry.done`
+        // and `drain_gpu()` never stall waiting on an unsignaled fence value.
+        let target = self.value + 1;
         // SAFETY: plain signals on this queue, of a fence the caller opened on the same device
         // and of its own fence.
-        unsafe {
-            if let Some((fence, value)) = signal {
-                self.queue.Signal(fence, value)?;
+        let external = unsafe {
+            match signal {
+                Some((fence, value)) => self.queue.Signal(fence, value),
+                None => Ok(()),
             }
-            self.queue.Signal(&self.fence, self.value)?;
+        };
+        // SAFETY: plain signal of this queue's own fence.
+        let internal = unsafe { self.queue.Signal(&self.fence, target) };
+        if internal.is_ok() {
+            self.value = target;
+            entry.done = target;
+        } else {
+            // Our own fence was not signaled: keep `self.value` at the last signaled value
+            // so `drain_gpu()` does not stall 1500 ms on an unsignaled value, while pinning
+            // this list so its allocator and retained resources are never reset in flight.
+            entry.done = u64::MAX;
         }
+        self.next = (self.next + 1) % LISTS;
+        external?;
+        internal?;
         Ok(())
     }
 
+    fn release_completed(&mut self) {
+        // SAFETY: a plain read of this queue's own fence.
+        let completed = unsafe { self.fence.GetCompletedValue() };
+        for entry in &mut self.lists {
+            if completed >= entry.done {
+                entry.retained.clear();
+            }
+        }
+    }
+
     /// Wait (bounded by `GPU_DRAIN_MS`) until every submitted copy on this queue has completed,
-    /// so shared ring textures and fences can be safely released on ring close or teardown.
-    pub fn drain_gpu(&self, device: &ID3D12Device) {
+    /// releasing retained resource references so shared ring textures, retained snapshots,
+    /// and fences can be safely dropped on ring close, resize, or teardown.
+    pub fn drain_gpu(&mut self, device: &ID3D12Device) {
         if self.value == 0 {
+            self.release_completed();
             return;
         }
         // SAFETY: plain status queries on live D3D12 objects.
         if unsafe { device.GetDeviceRemovedReason() }.is_err() {
+            for entry in &mut self.lists {
+                entry.retained.clear();
+            }
             return;
         }
         // SAFETY: a plain read of this queue's own fence.
         if unsafe { self.fence.GetCompletedValue() } >= self.value {
+            self.release_completed();
             return;
         }
         let Some(event) = &self.drain_event else {
+            self.release_completed();
             return;
         };
         // SAFETY: `event` is our owned auto-reset event alive for the duration of the wait.
         if let Err(e) = unsafe { self.fence.SetEventOnCompletion(self.value, event.as_raw()) } {
             dbglog!("[rlvd] D3D12 drain SetEventOnCompletion failed: {e:?}");
+            self.release_completed();
             return;
         }
         // SAFETY: `event` is live and waited synchronously.
@@ -202,5 +248,6 @@ impl Copier {
                 self.value
             );
         }
+        self.release_completed();
     }
 }
