@@ -124,6 +124,7 @@ public final class PadCustomButton {
     public PadHapticStyle haptic = PadHapticStyle.INHERIT;
     /** Optional secondary action fired simultaneously (or deferred on UP when {@code SWITCH_LAYOUT}) (#294). */
     public PadButtonAction secondary;
+    private String cachedDefaultLabel;
 
     public PadCustomButton() {
         this("kbm1");
@@ -186,11 +187,13 @@ public final class PadCustomButton {
     public void setKey(int vk) {
         bindingKind = BindingKind.KEY;
         keys = new int[] {clampVk(vk)};
+        cachedDefaultLabel = null;
     }
 
     public void setChord(int[] vks) {
         bindingKind = BindingKind.KEY_CHORD;
         keys = normalizeChord(vks);
+        cachedDefaultLabel = null;
     }
 
     static int[] normalizeChord(int[] vks) {
@@ -227,22 +230,26 @@ public final class PadCustomButton {
     public void setMouseButton(int button) {
         bindingKind = BindingKind.MOUSE_BUTTON;
         mouseButton = clampMouseButton(button);
+        cachedDefaultLabel = null;
     }
 
     public void setScrollDirection(int direction) {
         bindingKind = BindingKind.MOUSE_SCROLL;
         scrollDirection = direction < 0 ? -1 : 1;
+        cachedDefaultLabel = null;
     }
 
     public void setGamepadInput(GamepadInput input) {
         bindingKind = BindingKind.GAMEPAD_BUTTON;
         gamepadInput = input == null ? GamepadInput.LB : input;
+        cachedDefaultLabel = null;
     }
 
     public void setSwitchLayout(String presetId, boolean toggleBack) {
         bindingKind = BindingKind.SWITCH_LAYOUT;
         switchPresetId = PadNamedPresets.sanitizeId(presetId);
         switchToggleBack = toggleBack;
+        cachedDefaultLabel = null;
     }
 
     public void setIcon(Icon icon) {
@@ -300,7 +307,12 @@ public final class PadCustomButton {
 
     public String effectiveLabel() {
         if (label != null && !label.isEmpty()) return label;
-        return defaultBindingLabel();
+        String cached = cachedDefaultLabel;
+        if (cached == null) {
+            cached = defaultBindingLabel();
+            cachedDefaultLabel = cached;
+        }
+        return cached;
     }
 
     public String defaultBindingLabel() {
@@ -430,6 +442,7 @@ public final class PadCustomButton {
         icon = other.icon == null ? Icon.NONE : other.icon;
         haptic = other.haptic == null ? PadHapticStyle.INHERIT : other.haptic;
         secondary = other.secondary == null ? null : other.secondary.copy();
+        cachedDefaultLabel = null;
     }
 
     public static float baseWidthDp(Shape shape) {

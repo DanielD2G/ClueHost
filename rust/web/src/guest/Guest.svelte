@@ -222,13 +222,15 @@
     syncPointerLock();
   }
 
-  function togglePointerLock() {
+  function togglePointerLock(event?: MouseEvent) {
     if (!typing) return;
     if (pointerLockPref) {
       pointerLockPref = false;
       exitPointerLock();
       return;
     }
+    const pointerType = (event as PointerEvent | undefined)?.pointerType;
+    if (pointerType === 'touch' || pointerType === 'pen') return;
     pointerLockPref = true;
     barShown = false;
     barHeld = false;
@@ -255,7 +257,7 @@
   // A view-only guest gets the bar on any move, like a video player. While playing or typing,
   // mouse and touch only wake `.bar` when starting or hovering inside the top wake band.
   function stagePointerDown(event: PointerEvent) {
-    if (pointerLocked) return;
+    if (pointerLocked && event.pointerType === 'mouse') return;
     touchStartedInWakeBand = inWakeBand(event);
     if (!playing || touchStartedInWakeBand) wake();
   }

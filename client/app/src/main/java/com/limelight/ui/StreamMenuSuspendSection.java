@@ -187,11 +187,12 @@ public final class StreamMenuSuspendSection {
 
     /**
      * Like {@link #suspendForSleep(Runnable)}, also running {@code onRefused} on the UI thread when the host
-     * explicitly refuses to pause the game (for example anti-cheat or a protected process).
+     * explicitly refuses to pause the game (for example anti-cheat or a protected process). Queues FIFO on the
+     * single-threaded native menu executor so a quick wake followed immediately by sleep never drops the suspend.
      */
     public boolean suspendForSleep(Runnable onComplete, Runnable onRefused) {
         NativeApiClient client = host.client();
-        if (inFlight > 0 || client == null) return false;
+        if (client == null) return false;
         final long session = sessionSeq;
         inFlight++;
         boolean queued = host.background(() -> {

@@ -306,11 +306,18 @@ final class PadCustomButtonView extends View {
         if (pendingSwitch) {
             long heldMs = Math.max(0L, eventTimeMs - downEventTimeMs);
             long delayMs = hasHoldableNonSwitchAction() ? Math.max(0L, MIN_SWITCH_PRESS_MS - heldMs) : 0L;
+            pendingSwitchScheduled = true;
+            removeCallbacks(pendingSwitchCommit);
             if (delayMs == 0L) {
-                commitPendingSwitch();
+                // Release paired inputs immediately, but post the layout switch so ViewGroup.dispatchTouchEvent
+                // finishes iterating active touch targets before overlay.sync() removes sibling views.
+                if (pressed) {
+                    pressed = false;
+                    applyAllNonSwitch(false);
+                }
+                startEase();
+                post(pendingSwitchCommit);
             } else {
-                pendingSwitchScheduled = true;
-                removeCallbacks(pendingSwitchCommit);
                 postDelayed(pendingSwitchCommit, delayMs);
             }
             return;
@@ -547,7 +554,6 @@ final class PadCustomButtonView extends View {
                     : Math.min(skin.inner.width(), skin.inner.height()) * 0.22f;
             skin.slab(canvas, skin.inner, radius, pressLevel);
         }
-        String text = button.effectiveLabel();
         float sunk = skin.sink(pressLevel);
         float innerMin = Math.max(8f * skin.density, minSide - 2f * edge - 2f * sunk);
         float innerWidth = Math.max(8f * skin.density, width - 2f * edge - 2f * sunk);
@@ -555,6 +561,7 @@ final class PadCustomButtonView extends View {
         if (hasIcon) {
             boolean hasCaption = button.label != null && !button.label.isEmpty();
             if (hasCaption) {
+                String text = button.effectiveLabel();
                 float iconCy = button.toggle ? cy - innerMin * 0.16f : cy - innerMin * 0.12f;
                 PadCustomIcons.draw(canvas, skin, button.icon, cx, iconCy, innerMin * 0.23f);
                 float captionSize = innerMin * 0.20f;
@@ -567,6 +574,7 @@ final class PadCustomButtonView extends View {
                 PadCustomIcons.draw(canvas, skin, button.icon, cx, iconCy, innerMin * 0.30f);
             }
         } else {
+            String text = button.effectiveLabel();
             float baseTextSize = innerMin * (text.length() <= 2 ? 0.40f : 0.32f);
             float measured = Math.max(1f, skin.textWidth(text, baseTextSize));
             float fit = Math.min(1f, (innerWidth * 0.78f) / measured);

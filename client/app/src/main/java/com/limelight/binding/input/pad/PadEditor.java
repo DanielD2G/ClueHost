@@ -58,6 +58,10 @@ final class PadEditor extends FrameLayout {
     private final boolean gameAvailable;
     private boolean perGame;
     private boolean autoHideDesktop;
+    private final String initialGamePresetId;
+    private final String initialDraftSnapshot;
+    private String pendingGamePresetId;
+    private String boundPresetSnapshot;
     /** The connected controller the Only with switch names, or null without one; and whether the switch is on. */
     private final String controllerName;
     private boolean forController;
@@ -104,6 +108,10 @@ final class PadEditor extends FrameLayout {
         this.perGame = perGame && gameAvailable;
         this.gameAvailable = gameAvailable;
         this.autoHideDesktop = controller.isAutoHideDesktop();
+        this.initialDraftSnapshot = draft.serialize();
+        this.initialGamePresetId = gameAvailable && !forController ? controller.boundPresetForThisGame() : null;
+        this.pendingGamePresetId = this.initialGamePresetId;
+        this.boundPresetSnapshot = this.initialGamePresetId != null ? this.initialDraftSnapshot : null;
         this.controllerName = controllerName;
         this.forController = forController && controllerName != null;
         density = context.getResources().getDisplayMetrics().density;
@@ -152,6 +160,10 @@ final class PadEditor extends FrameLayout {
 
     void setPerGame(boolean checked) {
         perGame = checked;
+        if (!checked) {
+            pendingGamePresetId = null;
+            boundPresetSnapshot = null;
+        }
     }
 
     boolean gameAvailable() {
@@ -175,15 +187,42 @@ final class PadEditor extends FrameLayout {
     }
 
     String boundGamePresetId() {
-        return controller.boundPresetForThisGame();
+        return pendingGamePresetId();
+    }
+
+    /**
+     * Named preset to persist as this game's binding on Done, or null if unbound, edited away from the bound
+     * preset, scoped to a controller, or switched to all games.
+     */
+    String pendingGamePresetId() {
+        if (!gameAvailable || pendingGamePresetId == null || !perGame || forController()) return null;
+        if (boundPresetSnapshot != null && !boundPresetSnapshot.equals(draft.serialize())) return null;
+        return PadNamedPresets.exists(controller.store(), pendingGamePresetId) ? pendingGamePresetId : null;
+    }
+
+    /** True when the user explicitly unbound a previously bound game preset without editing the draft. */
+    boolean shouldUnbindGamePresetOnSave() {
+        return gameAvailable
+                && initialGamePresetId != null
+                && pendingGamePresetId() == null
+                && !forController()
+                && initialDraftSnapshot.equals(draft.serialize());
     }
 
     void toggleGamePresetBinding(String presetId) {
         if (!gameAvailable || presetId == null) return;
-        if (presetId.equals(controller.boundPresetForThisGame())) {
-            controller.unbindPresetForThisGame();
-        } else if (controller.bindPresetForThisGame(presetId)) {
-            applyNamedPreset(presetId);
+        String cleanId = PadNamedPresets.sanitizeId(presetId);
+        if (cleanId.equals(pendingGamePresetId())) {
+            pendingGamePresetId = null;
+            boundPresetSnapshot = null;
+            changed();
+        } else if (PadNamedPresets.exists(controller.store(), cleanId)) {
+            perGame = true;
+            forController = false;
+            applyNamedPreset(cleanId);
+            pendingGamePresetId = cleanId;
+            boundPresetSnapshot = draft.serialize();
+            changed();
         }
     }
 
@@ -212,6 +251,10 @@ final class PadEditor extends FrameLayout {
 
     void setForController(boolean checked) {
         forController = checked;
+        if (checked) {
+            pendingGamePresetId = null;
+            boundPresetSnapshot = null;
+        }
     }
 
     PadLayout.Control selected() {
@@ -280,6 +323,11 @@ final class PadEditor extends FrameLayout {
         String now = draft.serialize();
         while (!history.isEmpty() && history.peekLast().serialize().equals(now)) history.removeLast();
         return !history.isEmpty();
+    }
+
+    /** Whether closing with Cancel would discard either layout edits or a staged game-preset binding change. */
+    boolean hasUnsavedChanges() {
+        return canUndo() || !java.util.Objects.equals(initialGamePresetId, pendingGamePresetId());
     }
 
     /** Takes the latest change back, a control and the twin it carried together. */
@@ -728,7 +776,7 @@ final class PadEditor extends FrameLayout {
     }
 
     void confirmDiscard() {
-        if (!canUndo()) {
+        if (!hasUnsavedChanges()) {
             finishEditing(false);
             return;
         }

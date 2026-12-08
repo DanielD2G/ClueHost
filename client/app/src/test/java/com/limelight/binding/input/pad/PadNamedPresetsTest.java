@@ -208,4 +208,95 @@ public class PadNamedPresetsTest extends ModernControllerHarness {
         assertNull(mc.activePresetId());
         mc.destroy();
     }
+
+    private PadEditor findEditor() {
+        for (int i = 0; i < frame.getChildCount(); i++) {
+            android.view.View child = frame.getChildAt(i);
+            if (child instanceof PadEditor) return (PadEditor) child;
+        }
+        fail("Expected active PadEditor in frame");
+        return null;
+    }
+
+    @Test public void editorGamePresetBindingIsDeferredUntilDoneAndSurvivesDoneOrCancel() {
+        SharedPreferences prefsStore = store();
+        PadNamedPresets.Entry racing = PadNamedPresets.create(prefsStore, "Racing", true, scaledFace(1.40f));
+        assertNotNull(racing);
+
+        // Seed distinct shared all-games layout and per-game layout so we can detect unintended overwrites.
+        ModernController mc = controller(GAME);
+        mc.save(scaledFace(0.85f), false);
+        mc.save(scaledFace(1.05f), true);
+        assertEquals(1.05f, mc.layout().spec(PadLayout.Control.FACE).scale(), 1e-3);
+
+        // 1. Bind in editor, then Cancel -> SharedPreferences and old per-game layout stay untouched.
+        mc.startEditing();
+        PadEditor ed1 = findEditor();
+        ed1.toggleGamePresetBinding(racing.id);
+        assertEquals(racing.id, ed1.boundGamePresetId());
+        assertNull("Binding must not touch SharedPreferences before Done",
+                PadNamedPresets.boundPresetForGame(prefsStore, GAME));
+        assertTrue(ed1.hasUnsavedChanges());
+        mc.finishEditing(false);
+        assertNull(PadNamedPresets.boundPresetForGame(prefsStore, GAME));
+        assertEquals(1.05f, mc.layout().spec(PadLayout.Control.FACE).scale(), 1e-3);
+
+        // 2. Bind in editor, then tap Done -> persists gamepreset without clobbering shared all-games layout.
+        mc.startEditing();
+        findEditor().toggleGamePresetBinding(racing.id);
+        mc.finishEditing(true);
+        assertEquals(racing.id, PadNamedPresets.boundPresetForGame(prefsStore, GAME));
+        assertEquals(1.40f, mc.layout().spec(PadLayout.Control.FACE).scale(), 1e-3);
+        ModernController otherGame = controller(GAME_OTHER);
+        assertEquals("Shared all-games layout must stay intact",
+                0.85f, otherGame.layout().spec(PadLayout.Control.FACE).scale(), 1e-3);
+        otherGame.destroy();
+
+        // 3. Re-open editor on bound game, toggle auto-hide Desktop only, tap Done -> binding stays intact.
+        mc.startEditing();
+        findEditor().setAutoHideDesktop(true);
+        mc.finishEditing(true);
+        assertEquals(racing.id, PadNamedPresets.boundPresetForGame(prefsStore, GAME));
+        assertTrue(mc.isAutoHideDesktop());
+
+        // 4. Unbind in editor without editing layout, tap Done -> removes binding and restores shared layout.
+        mc.startEditing();
+        PadEditor ed4 = findEditor();
+        ed4.toggleGamePresetBinding(racing.id);
+        assertNull(ed4.boundGamePresetId());
+        mc.finishEditing(true);
+        assertNull(PadNamedPresets.boundPresetForGame(prefsStore, GAME));
+        assertEquals(0.85f, mc.layout().spec(PadLayout.Control.FACE).scale(), 1e-3);
+        mc.destroy();
+    }
+
+    @Test public void forgetControllerLayoutAndSaveUncheckedRemovePadGamePresetBinding() {
+        SharedPreferences prefsStore = store();
+        PadNamedPresets.Entry padPreset = PadNamedPresets.create(prefsStore, "Pad Preset", true, scaledFace(1.35f));
+        assertNotNull(padPreset);
+
+        ModernController mc = controller(GAME);
+        mc.save(scaledFace(0.85f), false);
+        assertTrue(PadNamedPresets.bindToGameController(prefsStore, GAME, XBOX[0], padPreset.id));
+        mc.setControllers(connected(XBOX));
+        assertEquals(padPreset.id, mc.activePresetId());
+
+        // Forget controller layout clears padgamepreset and falls back to shared layout.
+        mc.startEditing();
+        mc.forgetControllerLayout();
+        assertNull(PadNamedPresets.boundPresetForGameController(prefsStore, GAME, XBOX[0]));
+        assertEquals(0.85f, mc.layout().spec(PadLayout.Control.FACE).scale(), 1e-3);
+
+        // Re-bind and uncheck "Only with <controller>" on Done -> also clears padgamepreset.
+        assertTrue(PadNamedPresets.bindToGameController(prefsStore, GAME, XBOX[0], padPreset.id));
+        mc.refreshLayout();
+        assertEquals(padPreset.id, mc.activePresetId());
+        mc.startEditing();
+        PadEditor ed = findEditor();
+        ed.setForController(false);
+        ed.setPerGame(false);
+        mc.finishEditing(true);
+        assertNull(PadNamedPresets.boundPresetForGameController(prefsStore, GAME, XBOX[0]));
+        mc.destroy();
+    }
 }

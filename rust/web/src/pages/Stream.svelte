@@ -326,12 +326,14 @@
     syncPointerLock();
   }
 
-  function togglePointerLock() {
+  function togglePointerLock(event?: MouseEvent) {
     if (pointerLockPref) {
       pointerLockPref = false;
       exitPointerLock();
       return;
     }
+    const pointerType = (event as PointerEvent | undefined)?.pointerType;
+    if (pointerType === 'touch' || pointerType === 'pen') return;
     pointerLockPref = true;
     surface?.focus();
     if (surface) void requestPointerLock(surface);

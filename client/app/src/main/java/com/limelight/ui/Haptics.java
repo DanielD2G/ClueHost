@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.os.Build;
 import android.os.SystemClock;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -242,7 +243,11 @@ public final class Haptics {
                 int amp = hasAmp ? style.resolvedAmplitude() : VibrationEffect.DEFAULT_AMPLITUDE;
                 effect = VibrationEffect.createOneShot(style.durationMs(), amp);
             }
-            vibrator.vibrate(effect);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH));
+            } else {
+                vibrator.vibrate(effect);
+            }
             return true;
         } catch (RuntimeException ignored) {
             return false;

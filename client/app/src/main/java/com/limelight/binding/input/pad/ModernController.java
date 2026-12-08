@@ -753,7 +753,7 @@ public final class ModernController {
     /** Leaves the layout editor on Back, prompting to confirm when unsaved edits exist. */
     public void requestCancelEditing() {
         if (editor == null) return;
-        if (editor.canUndo()) {
+        if (editor.hasUnsavedChanges()) {
             editor.confirmDiscard();
         } else {
             finishEditing(false);
@@ -789,7 +789,28 @@ public final class ModernController {
         frame.removeView(closing);
         if (save) {
             setAutoHideDesktop(closing.autoHideDesktop());
-            save(closing.draft(), closing.perGame(), closing.forController() ? editTarget : null);
+            String pendingPresetId = closing.pendingGamePresetId();
+            if (pendingPresetId != null && !closing.forController()) {
+                if (controllerModel != null) {
+                    SharedPreferences.Editor edit = store.edit();
+                    if (controllerPerGame && gameKey != null) {
+                        PadControllerLayouts.removeForGame(edit, store, controllerModel, gameKey);
+                        edit.remove(PadNamedPresets.padGamePresetKey(gameKey, controllerModel));
+                    } else {
+                        PadControllerLayouts.removeAllGames(edit, store, controllerModel);
+                    }
+                    edit.apply();
+                    controllerModel = null;
+                    controllerPerGame = false;
+                }
+                bindPresetForThisGame(pendingPresetId);
+                load();
+            } else if (closing.shouldUnbindGamePresetOnSave()) {
+                unbindPresetForThisGame();
+                load();
+            } else {
+                save(closing.draft(), closing.perGame(), closing.forController() ? editTarget : null);
+            }
         } else load(); // Cancel after a rotation shows the new orientation's saved layout, not the old one.
         // Cancel also restores the glyphs and pointer mode the editor previewed.
         overlay.sync(layout, shown, false, prefs.oscOpacity / 100f);
@@ -809,6 +830,7 @@ public final class ModernController {
         SharedPreferences.Editor edit = store.edit();
         if (controllerPerGame && gameKey != null) {
             PadControllerLayouts.removeForGame(edit, store, controllerModel, gameKey);
+            edit.remove(PadNamedPresets.padGamePresetKey(gameKey, controllerModel));
         } else {
             PadControllerLayouts.removeAllGames(edit, store, controllerModel);
         }
@@ -871,6 +893,7 @@ public final class ModernController {
         if (controllerModel != null) {
             if (controllerPerGame && gameKey != null) {
                 PadControllerLayouts.removeForGame(edit, store, controllerModel, gameKey);
+                edit.remove(PadNamedPresets.padGamePresetKey(gameKey, controllerModel));
             } else {
                 PadControllerLayouts.removeAllGames(edit, store, controllerModel);
             }

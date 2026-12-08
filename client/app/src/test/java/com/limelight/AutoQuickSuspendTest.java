@@ -370,4 +370,63 @@ public class AutoQuickSuspendTest {
             }
         }
     }
+
+    @Test
+    public void rapidWakeThenResleepQueuesSecondSuspendBehindInFlightResume() throws Exception {
+        Game game = establishedGame();
+        PreferenceConfiguration prefs = ReflectionHelpers.getField(game, "prefConfig");
+        prefs.autoQuickSuspend = true;
+        prefs.autoReconnect = false;
+
+        CountDownLatch resumeStarted = new CountDownLatch(1);
+        CountDownLatch allowResumeFinish = new CountDownLatch(1);
+        List<String> calls = Collections.synchronizedList(new ArrayList<>());
+        NativeApiClient client = nativeClient((host, op, argument) -> {
+            calls.add(op);
+            if ("quick_suspend.resume".equals(op)) {
+                resumeStarted.countDown();
+                try {
+                    allowResumeFinish.await(HANG_GUARD_MS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return READY;
+            }
+            return SUSPENDED;
+        });
+
+        ReflectionHelpers.setField(game, "conn", new MuteConnection() {
+            @Override public boolean offersQuickSuspend() { return true; }
+            @Override public NativeApiClient nativeApiClient() { return client; }
+        });
+
+        game.lifecycle.registerScreenStateReceiver();
+        try {
+            // 1. Sleep once (completes).
+            setInteractive(game, false);
+            game.screenStateReceiver.onReceive(game, new Intent(Intent.ACTION_SCREEN_OFF));
+            awaitOnUi(() -> calls.size() == 1);
+
+            // 2. Unlock -> resumeGame() starts and stays in-flight (inFlight == 1).
+            setInteractive(game, true);
+            setKeyguardLocked(game, false);
+            game.screenStateReceiver.onReceive(game, new Intent(Intent.ACTION_USER_PRESENT));
+            assertTrue("resumeGame started", resumeStarted.await(HANG_GUARD_MS, TimeUnit.MILLISECONDS));
+
+            // 3. User presses Power again while resumeGame() is still in-flight -> second suspend must queue FIFO.
+            setInteractive(game, false);
+            game.screenStateReceiver.onReceive(game, new Intent(Intent.ACTION_SCREEN_OFF));
+            assertTrue("second sleep suspend queued despite in-flight resume", game.autoSuspendedForSleep);
+
+            allowResumeFinish.countDown();
+            awaitOnUi(() -> calls.size() == 3);
+            assertEquals(java.util.Arrays.asList(
+                    "quick_suspend.suspend", "quick_suspend.resume", "quick_suspend.suspend"), calls);
+        } finally {
+            allowResumeFinish.countDown();
+            game.lifecycle.unregisterScreenStateReceiver();
+            if (game.nativeMenuThread != null) game.nativeMenuThread.shutdownNow();
+            cleanupRecovery(game);
+        }
+    }
 }

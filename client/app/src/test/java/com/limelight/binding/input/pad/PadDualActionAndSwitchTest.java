@@ -211,7 +211,10 @@ public class PadDualActionAndSwitchTest extends ModernControllerHarness {
             assertTrue(mc.hasTransientPreset());
 
             exitBtn.onTouchEvent(longUp);
-            assertEquals(List.of("+F", "-F"), keys);
+            assertEquals("Paired key must release immediately on ACTION_UP", List.of("+F", "-F"), keys);
+            assertTrue("Layout swap must be posted out of onTouchEvent to avoid ViewGroup touch-target mutation",
+                    mc.hasTransientPreset());
+            ShadowLooper.idleMainLooper();
             assertFalse("Second press with toggleBack=true must restore base layout", mc.hasTransientPreset());
             assertEquals(0.90f, mc.layout().spec(PadLayout.Control.FACE).scale(), 1e-3);
         } finally {
