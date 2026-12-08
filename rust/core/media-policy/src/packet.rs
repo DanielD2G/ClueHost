@@ -29,7 +29,7 @@ thread_local! {
     static VIDEO_SEALER: RefCell<Option<([u8; 16], Arc<crypto::PacketSealer>)>> =
         const { RefCell::new(None) };
     /// Cached per-thread ChaCha20-Poly1305 video packet sealer keyed by the 256-bit derived key.
-    static CHACHA_VIDEO_SEALER: RefCell<Option<([u8; 32], Arc<butterpollo_crypto::aead_media::ChaChaKey>)>> =
+    static CHACHA_VIDEO_SEALER: RefCell<Option<([u8; 32], Arc<crypto::ChaChaPacketSealer>)>> =
         const { RefCell::new(None) };
 }
 
@@ -47,7 +47,7 @@ fn cached_sealer(key: &[u8; 16]) -> Arc<crypto::PacketSealer> {
     })
 }
 
-fn cached_chacha_sealer(key: &[u8; 32]) -> Arc<butterpollo_crypto::aead_media::ChaChaKey> {
+fn cached_chacha_sealer(key: &[u8; 32]) -> Arc<crypto::ChaChaPacketSealer> {
     CHACHA_VIDEO_SEALER.with(|cell| {
         let mut cache = cell.borrow_mut();
         if let Some((k, s)) = cache.as_ref()
@@ -55,7 +55,7 @@ fn cached_chacha_sealer(key: &[u8; 32]) -> Arc<butterpollo_crypto::aead_media::C
         {
             return Arc::clone(s);
         }
-        let sealer = Arc::new(butterpollo_crypto::aead_media::ChaChaKey::new(key));
+        let sealer = Arc::new(crypto::ChaChaPacketSealer::new(key));
         *cache = Some((*key, Arc::clone(&sealer)));
         sealer
     })
@@ -65,14 +65,14 @@ fn cached_chacha_sealer(key: &[u8; 32]) -> Arc<butterpollo_crypto::aead_media::C
 #[derive(Clone)]
 pub(crate) enum VideoSealer {
     Aes(Arc<crypto::PacketSealer>),
-    ChaCha(Arc<butterpollo_crypto::aead_media::ChaChaKey>),
+    ChaCha(Arc<crypto::ChaChaPacketSealer>),
 }
 
 impl VideoSealer {
     pub(crate) fn seal(&self, iv: &[u8; 12], payload: &mut [u8]) -> Result<[u8; 16]> {
         match self {
             Self::Aes(s) => s.seal(iv, payload),
-            Self::ChaCha(k) => k.seal_in_place(iv, &[], payload),
+            Self::ChaCha(k) => k.seal(iv, payload),
         }
     }
 }

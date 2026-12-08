@@ -293,6 +293,26 @@ pub(crate) fn pace_with(
 
 /// Encoder admission previews the next rate without restarting the sender's
 /// adaptation window when recovery FEC differs from ordinary-frame FEC.
+pub(crate) fn preview_pace_with(
+    session: &Session,
+    pacing: PacingConfig,
+    packetizer: &VideoPacketizer,
+    period: Duration,
+    peer: SocketAddr,
+    route: Link,
+) -> Pace {
+    select(
+        session,
+        pacing,
+        packetizer,
+        period,
+        peer,
+        route,
+        |base, needed| session.preview_video_pacing_bps(base, needed),
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn preview_pace(
     session: &Session,
     config: &Config,
@@ -301,14 +321,13 @@ pub(crate) fn preview_pace(
     peer: SocketAddr,
     route: Link,
 ) -> Pace {
-    select(
+    preview_pace_with(
         session,
         PacingConfig::from_config(config, false),
         packetizer,
         period,
         peer,
         route,
-        |base, needed| session.preview_video_pacing_bps(base, needed),
     )
 }
 

@@ -120,7 +120,9 @@ unsafe fn extract_and_release(
             (v.Release.unwrap())(buffer);
             return Err(AMF_RESULT_AMF_INVALID_POINTER);
         }
-        let mut bytes = crate::frame_pool::take(size);
+        // Reserve 128 bytes of headroom so dynamic HDR metadata splicing or
+        // HEVC header rewriting avoids reallocating on the session thread.
+        let mut bytes = crate::frame_pool::take(size.saturating_add(128));
         bytes.extend_from_slice(std::slice::from_raw_parts(raw, size));
         (v.Release.unwrap())(buffer);
         Ok(ExtractedOutput {
@@ -183,7 +185,10 @@ impl OutputThread {
         let thread = std::thread::Builder::new()
             .name("amf-output".into())
             .spawn(move || {
-                let _priority = crate::capture::Priority::new();
+                // `amf-output` blocks in AMF's QueryOutput / parks when idle and
+                // never spin-waits, so MMCSS Games+HIGH (priority 18) keeps output
+                // harvesting responsive under 99% CPU game load without starving DWM.
+                let _priority = crate::capture::Priority::input();
                 let timer = crate::timing::Timer::new().ok();
                 while !worker.stop.load(Ordering::SeqCst) {
                     if !worker.wanted.load(Ordering::SeqCst) {

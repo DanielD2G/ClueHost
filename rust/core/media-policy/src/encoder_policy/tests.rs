@@ -199,15 +199,15 @@ fn amf_default_policy_bytes_are_unchanged_for_sdr_hdr_and_ten_bit_sdr() {
     for (codec, expected) in [
         (
             0,
-            "Usage=Integer(1):true\nQualityPreset=Integer(1):true\nRateControlMethod=Integer(3):false\nEnablePreAnalysis=Boolean(false):false\nEnableVBAQ=Boolean(false):true\nEnforceHRD=Boolean(false):false\nRateControlSkipFrameEnable=Boolean(false):false\nLowLatencyInternal=Boolean(true):false\nProfile=Integer(100):true\nBPicturesPattern=Integer(0):false\n",
+            "Usage=Integer(1):true\nQualityPreset=Integer(1):true\nRateControlMethod=Integer(3):false\nEnablePreAnalysis=Boolean(false):false\nEnableVBAQ=Boolean(false):true\nEnforceHRD=Boolean(false):false\nRateControlSkipFrameEnable=Boolean(false):false\nProfile=Integer(100):true\nBPicturesPattern=Integer(0):false\n",
         ),
         (
             1,
-            "HevcUsage=Integer(1):true\nHevcQualityPreset=Integer(10):true\nHevcRateControlMethod=Integer(1):false\nHevcEnablePreAnalysis=Boolean(false):false\nHevcEnableVBAQ=Boolean(true):true\nHevcEnforceHRD=Boolean(false):false\nHevcRateControlSkipFrameEnable=Boolean(false):false\nLowLatencyInternal=Boolean(true):false\n",
+            "HevcUsage=Integer(1):true\nHevcQualityPreset=Integer(10):true\nHevcRateControlMethod=Integer(1):false\nHevcEnablePreAnalysis=Boolean(false):false\nHevcEnableVBAQ=Boolean(true):true\nHevcEnforceHRD=Boolean(false):false\nHevcRateControlSkipFrameEnable=Boolean(false):false\n",
         ),
         (
             2,
-            "Av1Usage=Integer(2):true\nAv1QualityPreset=Integer(100):true\nAv1RateControlMethod=Integer(1):false\nAv1EnablePreAnalysis=Boolean(false):false\nAv1AQMode=Integer(1):true\nAv1EnforceHRD=Boolean(false):false\nAv1RateControlSkipFrameEnable=Boolean(false):false\nAv1EncodingLatencyMode=Integer(3):false\nAv1BPicturesPattern=Integer(0):false\n",
+            "Av1Usage=Integer(2):true\nAv1QualityPreset=Integer(100):true\nAv1RateControlMethod=Integer(1):false\nAv1EnablePreAnalysis=Boolean(false):false\nAv1AQMode=Integer(1):true\nAv1EnforceHRD=Boolean(false):false\nAv1RateControlSkipFrameEnable=Boolean(false):false\nAv1BPicturesPattern=Integer(0):false\n",
         ),
     ] {
         for (hdr, sdr_10bit) in [(false, false), (true, false), (false, true)] {
@@ -413,8 +413,8 @@ fn amf_quality_and_optimal_defaults_apply_per_codec() {
             .any(|p| p.name == "Av1AQMode" && p.value == Value::Integer(1))
     );
     assert!(
-        av1.iter()
-            .any(|p| p.name == "Av1EncodingLatencyMode" && p.value == Value::Integer(3))
+        !h264.iter().any(|p| p.name == "LowLatencyInternal")
+            && !av1.iter().any(|p| p.name == "Av1EncodingLatencyMode")
     );
     // Adaptive quantization defaults on for HEVC and AV1, off for H.264.
     for (codec, name, on) in [(0, "EnableVBAQ", false), (1, "HevcEnableVBAQ", true)] {

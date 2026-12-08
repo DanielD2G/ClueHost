@@ -283,6 +283,12 @@ pub struct Session<P = (), A = ()> {
     pub phase_sync: std::sync::Mutex<butterpollo_media_policy::phase_sync::PhaseSync>,
     /// The stream's current mode and the client's 0x5532 requests to change it.
     pub reconfigure: std::sync::Mutex<butterpollo_media_policy::reconfigure::Reconfiguration>,
+    /// Packed lock-free mirror of `reconfigure.applied()` (`(w<<48)|(h<<32)|fps_millihz`;
+    /// `0` if width/height exceed `u16::MAX`, in which case `stream_mode()` falls back to the lock).
+    applied_mode: AtomicU64,
+    /// Pre-derived 32-byte ChaCha20-Poly1305 session key (`None` for AES-128-GCM) so
+    /// per-frame packetization never re-runs HKDF-SHA256.
+    chacha20_key: Option<[u8; 32]>,
     /// Bitrate and rate changes for a client that launched with `rlRateChange=1` (0x553C):
     /// their switches and answers, sent by the control loop. Take after `reconfigure`.
     pub rate_changes: butterpollo_media_policy::rate_change::RateChanges,
@@ -367,6 +373,24 @@ struct Roam {
     /// No video ping has come from the path the client roamed to yet.
     new_path: bool,
 }
+fn pack_stream_mode(mode: butterpollo_media_policy::reconfigure::Mode) -> u64 {
+    match (u16::try_from(mode.width), u16::try_from(mode.height)) {
+        (Ok(w), Ok(h)) if w > 0 && h > 0 => {
+            (u64::from(w) << 48) | (u64::from(h) << 32) | u64::from(mode.fps_millihz)
+        }
+        _ => 0,
+    }
+}
+fn unpack_stream_mode(packed: u64) -> Option<butterpollo_media_policy::reconfigure::Mode> {
+    if packed == 0 {
+        return None;
+    }
+    Some(butterpollo_media_policy::reconfigure::Mode {
+        width: ((packed >> 48) & 0xffff) as u32,
+        height: ((packed >> 32) & 0xffff) as u32,
+        fps_millihz: (packed & 0xffff_ffff) as u32,
+    })
+}
 impl<P, A> Session<P, A> {
     pub fn new(launch: Launch<P, A>, config: Negotiated) -> Arc<Self> {
         let launch_peer = launch.peer.to_canonical();
@@ -378,6 +402,10 @@ impl<P, A> Session<P, A> {
             u16::try_from(config.height).unwrap_or(u16::MAX),
         );
         let reconfigure = butterpollo_media_policy::reconfigure::Reconfiguration::of(&config);
+        let applied_mode = pack_stream_mode(reconfigure.applied());
+        let chacha20_key = config.uses_chacha20().then(|| {
+            *butterpollo_crypto::aead_media::derive_chacha20_session_key(&launch.key, launch.key_id)
+        });
         let hdr = config.hdr;
         let audio_kbps =
             butterpollo_media_policy::audio_passthrough::negotiated_audio_kbps(&config);
@@ -433,6 +461,8 @@ impl<P, A> Session<P, A> {
             fec_split_full: AtomicU32::new(0),
             phase_sync: Default::default(),
             reconfigure: std::sync::Mutex::new(reconfigure),
+            applied_mode: AtomicU64::new(applied_mode),
+            chacha20_key,
             rate_changes: Default::default(),
             stats: Stats::default(),
             doctor: Default::default(),
@@ -477,12 +507,7 @@ impl<P, A> Session<P, A> {
     /// Derived 32-byte ChaCha20-Poly1305 session key when the client negotiated
     /// `x-rl-cipher.choice:2`; `None` keeps stock AES-128-GCM.
     pub fn chacha20_session_key(&self) -> Option<[u8; 32]> {
-        self.config.uses_chacha20().then(|| {
-            *butterpollo_crypto::aead_media::derive_chacha20_session_key(
-                &self.launch.key,
-                self.launch.key_id,
-            )
-        })
+        self.chacha20_key
     }
     /// Whether the host marks LTR anchor frames with `EXTRA_FLAG_LTR_FRAME` (`0x01`)
     /// during post-loss `ACKED_HOLD` for `0x0350` (`SS_LTR_FRAME_ACK`) confirmations.
@@ -609,7 +634,31 @@ impl<P, A> Session<P, A> {
     /// The size and rate the stream runs at now: the negotiated ones until the
     /// client asks for others (0x5532), coded no larger than the host's cap.
     pub fn stream_mode(&self) -> butterpollo_media_policy::reconfigure::Mode {
+        let packed = self.applied_mode.load(Ordering::Acquire);
+        if let Some(mode) = unpack_stream_mode(packed) {
+            return mode;
+        }
         self.reconfigure.lock().unwrap().applied()
+    }
+    /// Record a newly applied encoder mode and refresh the lock-free `stream_mode()` mirror.
+    pub fn set_applied_mode(&self, applied: butterpollo_media_policy::reconfigure::Mode) {
+        let mut reconfigure = self.reconfigure.lock().unwrap();
+        reconfigure.applied_now(applied);
+        self.applied_mode
+            .store(pack_stream_mode(applied), Ordering::Release);
+    }
+    /// Roll back a refused mode switch and refresh the lock-free `stream_mode()` mirror.
+    pub fn refuse_reconfigure(
+        &self,
+        from: butterpollo_media_policy::reconfigure::Mode,
+        applied: butterpollo_media_policy::reconfigure::Mode,
+        reason: butterpollo_media_policy::rate_change::Reason,
+    ) {
+        let mut reconfigure = self.reconfigure.lock().unwrap();
+        reconfigure.refused(from, applied);
+        self.applied_mode
+            .store(pack_stream_mode(applied), Ordering::Release);
+        self.rate_changes.switched(from, Some(reason));
     }
     /// The size and rate the client asked for, which its display keeps; the
     /// coded picture is [`Self::stream_mode`] under the host's cap.

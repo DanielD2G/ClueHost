@@ -64,10 +64,7 @@ pub(super) fn apply_pending_reconfigure(
                 max_bitrate_kbps(s, runtime_config),
             );
             rebuild_congestion(s, stream, runtime_config);
-            s.reconfigure
-                .lock()
-                .unwrap()
-                .applied_now(butterpollo_media_policy::reconfigure::Mode::applied(stream));
+            s.set_applied_mode(butterpollo_media_policy::reconfigure::Mode::applied(stream));
             switching.get_or_insert((from, Instant::now()));
             *rebuild_encoder = true;
         }
@@ -481,7 +478,7 @@ pub(super) fn rebuild_encoder_now(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_frame_cap(
     s: &Session,
-    c: &Config,
+    pacing_config: crate::video_send::recovery::PacingConfig,
     active: &mut Encoder,
     peer: SocketAddr,
     period: Duration,
@@ -501,9 +498,9 @@ pub(super) fn apply_frame_cap(
     // Budget for the parity a recovery picture uses,
     // even while ordinary frames use adaptive FEC.
     recovery_packetizer.fec_percent = s.recovery_fec_percent();
-    let pace = crate::video_send::recovery::preview_pace(
+    let pace = crate::video_send::recovery::preview_pace_with(
         s,
-        c,
+        pacing_config,
         recovery_packetizer,
         period,
         peer,
@@ -519,7 +516,7 @@ pub(super) fn apply_frame_cap(
     let recovery_bps = butterpollo_media_policy::network_pacing::recovery_pace_bps(
         pace.bps,
         safe,
-        c.manual_pacing_kbps().unwrap_or(0),
+        pacing_config.manual_pacing_kbps,
         butterpollo_media_policy::network_pacing::route_is_wireless(
             encode_route.wireless,
             s.config.client_wireless,

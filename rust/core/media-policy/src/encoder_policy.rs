@@ -421,16 +421,15 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
         Value::Boolean(false),
         false,
     );
-    if codec == 0 || codec == 1 {
-        // Engage VCN's internal low-latency scheduling on ultra-low-latency usage,
-        // matching punktfunk's AMF setup; optional so older drivers keep working.
-        add("LowLatencyInternal".into(), Value::Boolean(true), false);
-    }
+    // Leave `LowLatencyInternal` (H.264/HEVC) and `Av1EncodingLatencyMode` (AV1) at
+    // their driver defaults on `Usage = UltraLowLatency`: RX 7900 XT measurements
+    // (PERFORMANCE.md, Oct 7) confirmed ULL already applies both identically (0.00 ms
+    // delta), whereas explicitly writing `LowLatencyInternal` freezes HEVC on RDNA 4
+    // / Adrenalin 26.5 (foundation-sunshine#666).
     if codec == 0 {
         add("Profile".into(), Value::Integer(100), true);
     }
     if codec == 2 {
-        add("Av1EncodingLatencyMode".into(), Value::Integer(3), false);
         if stream.slices > 1 {
             add(
                 "Av1NumTilesPerFrame".into(),

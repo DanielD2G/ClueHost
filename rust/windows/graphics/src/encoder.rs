@@ -371,11 +371,9 @@ impl Encoder {
     pub fn backlog_limit(&self) -> usize {
         match self {
             Self::Amf(e) => e.backlog_limit(),
-            // PyroWave holds at most two frames in flight, the default limit:
-            // PyroWave encodes one frame at a time, so its backlog stays empty.
-            Self::Nvenc(_) | Self::Pyrowave(_) => {
-                butterpollo_media_policy::encoder_backlog::DEFAULT_LIMIT
-            }
+            Self::Nvenc(e) => e.backlog_limit(),
+            // PyroWave holds at most two frames in flight, the default limit.
+            Self::Pyrowave(_) => butterpollo_media_policy::encoder_backlog::DEFAULT_LIMIT,
         }
     }
     pub fn recovery_backlog_limit(&self) -> usize {

@@ -523,84 +523,96 @@ impl Encoder {
                 repeat::shift_sequence(&mut bytes, frame.seq_offset)?;
             }
             let scheme = self.config.fec_scheme();
-            let payload = pyrowave::aligned_payload_for_header_and_scheme(
-                self.config.packet_size,
-                header_bytes,
-                scheme,
-            );
-            let framing = pyrowave::Framing::records_with_header(
-                &bytes,
-                payload,
-                limit,
-                self.config.pyrowave_row_order,
-                header_bytes,
-            )?;
-            let chosen = if framing.len() <= budget {
-                Some(framing)
+            // Whole-frame GF(2^16) FEC protects every shard uniformly, so without beam-raced
+            // row ordering there is no reason to run per-record segment-tree bin packing on the
+            // session thread (sending the raw codec record buffer directly eliminates both the
+            // O(N log B) framing pass and piece-by-piece shard copies at 1–8 Gbps).
+            if scheme == butterpollo_media_policy::fec_gf16::FecScheme::Gf16
+                && !self.config.pyrowave_row_order
+            {
+                None
             } else {
-                let minimum = self.config.min_fec.max(pyrowave::MIN_PARITY_SHARDS);
-                let packets = if scheme == butterpollo_media_policy::fec_gf16::FecScheme::Gf16 {
-                    let slice =
-                        butterpollo_media_policy::fec_gf16::slice_bytes(self.config.packet_size)
-                            .unwrap_or(1);
-                    let data = (framing.len() + header_bytes).div_ceil(slice);
-                    let pct = pyrowave::gf16_whole_frame_fec_percentage(
-                        self.critical_fec_percentage as usize,
-                    );
-                    let parity = butterpollo_media_policy::fec_gf16::Gf16Fec {
-                        percentage: pct,
-                        minimum,
-                    }
-                    .parity(data);
-                    data + parity
-                } else {
-                    // The framing pass left the layout; a picture that goes out
-                    // whole is parsed.
-                    let critical_shards = match framing.layout_for_header(payload, header_bytes) {
-                        Some(stored) => stored.critical_shards,
-                        None => {
-                            pyrowave::layout_with_header(
-                                framing.view(&bytes)?,
-                                payload,
-                                header_bytes,
-                            )?
-                            .critical_shards
-                        }
-                    };
-                    (framing.len() + header_bytes).div_ceil(self.config.packet_size - 16)
-                        + pyrowave::critical_parity_bound(
-                            critical_shards,
-                            self.critical_fec_percentage as usize,
-                            minimum,
-                        )
-                };
-                let allowance = (f64::from(kbps) * 125. * interval.as_secs_f64()) as usize;
-                if packets * (self.config.packet_size + pyrowave::WIRE_OVERHEAD) <= allowance {
+                let payload = pyrowave::aligned_payload_for_header_and_scheme(
+                    self.config.packet_size,
+                    header_bytes,
+                    scheme,
+                );
+                let framing = pyrowave::Framing::records_with_header(
+                    &bytes,
+                    payload,
+                    limit,
+                    self.config.pyrowave_row_order,
+                    header_bytes,
+                )?;
+                let chosen = if framing.len() <= budget {
                     Some(framing)
                 } else {
-                    if self.config.pyrowave_row_order {
-                        self.warnings.event(
-                            "pyrowave_row_order",
-                            &row_order_dropped_message(self.config.packet_size),
-                            butterpollo_media_policy::EVENT_PERIOD,
+                    let minimum = self.config.min_fec.max(pyrowave::MIN_PARITY_SHARDS);
+                    let packets = if scheme == butterpollo_media_policy::fec_gf16::FecScheme::Gf16 {
+                        let slice = butterpollo_media_policy::fec_gf16::slice_bytes(
+                            self.config.packet_size,
+                        )
+                        .unwrap_or(1);
+                        let data = (framing.len() + header_bytes).div_ceil(slice);
+                        let pct = pyrowave::gf16_whole_frame_fec_percentage(
+                            self.critical_fec_percentage as usize,
                         );
-                        if self
-                            .row_order_notice
-                            .due(Instant::now(), butterpollo_media_policy::EVENT_PERIOD)
-                        {
-                            tracing::warn!(
-                                "PyroWave row order dropped: {} bytes framed ({} unframed) against a budget of {budget} bytes and a wire allowance of {allowance} bytes",
-                                framing.len(),
-                                bytes.len()
-                            );
+                        let parity = butterpollo_media_policy::fec_gf16::Gf16Fec {
+                            percentage: pct,
+                            minimum,
                         }
+                        .parity(data);
+                        data + parity
+                    } else {
+                        // The framing pass left the layout; a picture that goes out
+                        // whole is parsed.
+                        let critical_shards = match framing.layout_for_header(payload, header_bytes)
+                        {
+                            Some(stored) => stored.critical_shards,
+                            None => {
+                                pyrowave::layout_with_header(
+                                    framing.view(&bytes)?,
+                                    payload,
+                                    header_bytes,
+                                )?
+                                .critical_shards
+                            }
+                        };
+                        (framing.len() + header_bytes).div_ceil(self.config.packet_size - 16)
+                            + pyrowave::critical_parity_bound(
+                                critical_shards,
+                                self.critical_fec_percentage as usize,
+                                minimum,
+                            )
+                    };
+                    let allowance = (f64::from(kbps) * 125. * interval.as_secs_f64()) as usize;
+                    if packets * (self.config.packet_size + pyrowave::WIRE_OVERHEAD) <= allowance {
+                        Some(framing)
+                    } else {
+                        if self.config.pyrowave_row_order {
+                            self.warnings.event(
+                                "pyrowave_row_order",
+                                &row_order_dropped_message(self.config.packet_size),
+                                butterpollo_media_policy::EVENT_PERIOD,
+                            );
+                            if self
+                                .row_order_notice
+                                .due(Instant::now(), butterpollo_media_policy::EVENT_PERIOD)
+                            {
+                                tracing::warn!(
+                                    "PyroWave row order dropped: {} bytes framed ({} unframed) against a budget of {budget} bytes and a wire allowance of {allowance} bytes",
+                                    framing.len(),
+                                    bytes.len()
+                                );
+                            }
+                        }
+                        // The codec's packet as it is.
+                        None
                     }
-                    // The codec's packet as it is.
-                    None
-                }
-            };
-            // Framing that leaves the packet whole sends it as it is.
-            chosen.filter(|framing| !framing.is_whole(&bytes))
+                };
+                // Framing that leaves the packet whole sends it as it is.
+                chosen.filter(|framing| !framing.is_whole(&bytes))
+            }
         } else {
             Some(pyrowave::Framing::container(
                 &bytes,

@@ -11,13 +11,14 @@
 use std::sync::{Mutex, PoisonError};
 
 /// Smaller buffers come from the heap as ever: it serves them from its own
-/// segments without mapping them.
-pub const POOLED: usize = 512 * 1024;
-/// More than one frame encoding, one waiting and one being sent.
-const KEPT: usize = 4;
-/// A buffer past this is freed rather than kept: an exceptional frame must
-/// not hold its memory for the rest of the process.
-const LARGEST: usize = 16 * 1024 * 1024;
+/// segments without mapping them. At 150–500 Mbps / 120–360 fps, P-frames and
+/// 4K slices land in the 64–450 KiB range, so pooling starts at 64 KiB.
+pub const POOLED: usize = 64 * 1024;
+/// Enough slots for simultaneous slices, overlapped encodes, packetization, and send.
+const KEPT: usize = 8;
+/// A buffer past this is freed rather than kept: covers 8 Gbps PyroWave frames
+/// (up to ~17–33 MiB at 60 fps) without per-frame VirtualAlloc/page-fault storms.
+const LARGEST: usize = 64 * 1024 * 1024;
 
 static POOL: Mutex<Pool> = Mutex::new(Pool(Vec::new()));
 
@@ -191,7 +192,17 @@ mod tests {
     #[test]
     fn the_smallest_fitting_buffer_is_taken_and_a_full_pool_keeps_its_largest() {
         let mut pool = Pool(Vec::new());
-        let sizes = [POOLED * 4, POOLED, POOLED * 2, POOLED * 3, POOLED * 5];
+        let sizes = [
+            POOLED * 4,
+            POOLED,
+            POOLED * 2,
+            POOLED * 3,
+            POOLED * 5,
+            POOLED * 6,
+            POOLED * 7,
+            POOLED * 8,
+            POOLED * 9,
+        ];
         for size in sizes {
             pool.give(Vec::with_capacity(size));
         }
@@ -199,7 +210,7 @@ mod tests {
         assert!(pool.0.iter().all(|kept| kept.capacity() >= POOLED * 2));
         assert_eq!(pool.take(POOLED * 2 + 1).unwrap().capacity(), POOLED * 3);
         // A full pool frees a buffer smaller than all it keeps.
-        pool.give(Vec::with_capacity(POOLED * 6));
+        pool.give(Vec::with_capacity(POOLED * 10));
         let refused = pool.give(Vec::with_capacity(POOLED)).unwrap();
         assert_eq!(refused.capacity(), POOLED);
     }

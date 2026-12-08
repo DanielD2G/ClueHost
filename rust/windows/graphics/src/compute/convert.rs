@@ -372,6 +372,7 @@ impl Converter {
         image: &crate::capture::GpuImage,
     ) -> Result<Converted> {
         self.compute.ensure_active()?;
+        self.release_completed();
         validate_colour_input(&self.values)?;
         let ready = image.ready.as_ref();
         let index = self.target()?;

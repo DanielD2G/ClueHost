@@ -365,6 +365,15 @@ impl Encoder {
     pub fn backlog(&self) -> usize {
         self.session.pending.len()
     }
+    /// Maximum frames admitted into NVENC concurrently. On D3D12 sessions this
+    /// matches the session's `max_in_flight` (`1` in `lowest_latency`, `2` by
+    /// default) so admission back-pressures cleanly instead of stalling inside
+    /// `encode_gpu`; on D3D11/CUDA sessions it keeps `DEFAULT_LIMIT`.
+    pub fn backlog_limit(&self) -> usize {
+        self.session
+            .d3d12_max_in_flight()
+            .min(butterpollo_media_policy::encoder_backlog::DEFAULT_LIMIT)
+    }
     /// When NVENC accepted the last submitted picture.
     pub fn last_submitted(&self) -> Option<Instant> {
         self.last_submitted

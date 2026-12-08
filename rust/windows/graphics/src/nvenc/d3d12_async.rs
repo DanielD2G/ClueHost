@@ -10,7 +10,7 @@
 //! - `NV_ENC_OUTPUT_RESOURCE_D3D12` / `NV_ENC_OUTPUT_RESOURCE_D3D12_VER` (lines 2809-2820)
 //! - `NV_ENC_ERR_DEVICE_NOT_EXIST` (line 535)
 
-use super::{DRAIN_TIMEOUT, MAX_PENDING, Session, drain, runtime};
+use super::{COMPLETION_TIMEOUT, MAX_PENDING, Session, drain, runtime};
 use anyhow::{Result, bail};
 use butterpollo_media_policy::{
     WarningSink as Warnings,
@@ -289,8 +289,12 @@ impl Session {
     /// before queuing another picture that would exceed `max_in_flight`, drain
     /// the oldest in-flight frame so GPU submission depth stays bounded while
     /// preserving overlap when `max_in_flight == 2`.
+    ///
+    /// Uses `COMPLETION_TIMEOUT` (3 s) rather than `DRAIN_TIMEOUT` (100 ms) so
+    /// transient >100 ms 99%-GPU-load game spikes do not stickily demote D3D12
+    /// compute encoding onto the D3D11 graphics queue.
     pub(super) fn ensure_d3d12_overlap(&mut self) -> Result<()> {
-        self.ensure_d3d12_overlap_within(DRAIN_TIMEOUT)
+        self.ensure_d3d12_overlap_within(COMPLETION_TIMEOUT)
     }
 
     pub(super) fn ensure_d3d12_overlap_within(&mut self, budget: Duration) -> Result<()> {

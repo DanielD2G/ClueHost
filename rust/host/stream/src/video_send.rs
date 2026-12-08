@@ -134,7 +134,11 @@ impl Sender {
         } = handoff;
         let next_wire_frame = packetizer.frame;
         let sender = Self::spawn(s.launch.id.clone(), next_wire_frame, move |shared| {
-            let _priority = send_priority(mmcss_only);
+            // `video-packetize` never spin-waits (it blocks on a Condvar when idle),
+            // so MMCSS Games+HIGH (priority 18) keeps FEC+AEAD responsive under 99% CPU
+            // game load without starving DWM.
+            let _priority = butterpollo_win_graphics::capture::Priority::input();
+            let _ = mmcss_only;
             let mut fec_reported = None;
             let mut streams = streamed::Streams::new(slices);
             // Frames skipped while a streamed frame was open, owed to the next one.

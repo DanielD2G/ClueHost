@@ -127,6 +127,28 @@ impl PacketSealer {
             .map_err(|_| anyhow::anyhow!("AES-GCM encryption failed"))
     }
 }
+/// Hardware-accelerated (AVX2/AVX-512 BoringSSL ASM via `ring`) ChaCha20-Poly1305
+/// video packet sealer for clients negotiating `x-rl-cipher.choice:2`.
+pub struct ChaChaPacketSealer(ring::aead::LessSafeKey);
+impl ChaChaPacketSealer {
+    #[inline]
+    pub fn new(key: &[u8; 32]) -> Self {
+        Self(ring::aead::LessSafeKey::new(
+            ring::aead::UnboundKey::new(&ring::aead::CHACHA20_POLY1305, key).unwrap(),
+        ))
+    }
+    #[inline]
+    pub fn seal(&self, nonce: &[u8; 12], bytes: &mut [u8]) -> Result<[u8; 16]> {
+        self.0
+            .seal_in_place_separate_tag(
+                ring::aead::Nonce::assume_unique_for_key(*nonce),
+                ring::aead::Aad::empty(),
+                bytes,
+            )
+            .map(|tag| tag.as_ref().try_into().unwrap())
+            .map_err(|_| anyhow::anyhow!("ChaCha20-Poly1305 encryption failed"))
+    }
+}
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let parent = path.parent().context("identity path has no parent")?;
@@ -702,5 +724,23 @@ mod tests {
                 .chain_pem,
             loaded2.chain_pem
         );
+    }
+
+    #[test]
+    fn chacha_packet_sealer_matches_wire_chacha_key_byte_for_byte() {
+        let key: [u8; 32] = std::array::from_fn(|i| (i as u8).wrapping_mul(13).wrapping_add(7));
+        let nonce: [u8; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, b'V'];
+        let mut ring_buf: Vec<u8> = (0..1408).map(|i| ((i * 37) & 0xff) as u8).collect();
+        let mut wire_buf = ring_buf.clone();
+
+        let ring_tag = ChaChaPacketSealer::new(&key)
+            .seal(&nonce, &mut ring_buf)
+            .unwrap();
+        let wire_tag = crate::aead_media::ChaChaKey::new(&key)
+            .seal_in_place(&nonce, &[], &mut wire_buf)
+            .unwrap();
+
+        assert_eq!(ring_tag, wire_tag);
+        assert_eq!(ring_buf, wire_buf);
     }
 }

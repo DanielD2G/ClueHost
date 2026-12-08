@@ -478,18 +478,35 @@ fn d3d12_async_ring_reuses_slots_and_enforces_bounded_overlap_across_apis() -> R
             Some(fence),
         )?;
         assert_eq!(lo.d3d12_max_in_flight(), 1);
+        assert_eq!(
+            lo.d3d12_max_in_flight()
+                .min(butterpollo_media_policy::encoder_backlog::DEFAULT_LIMIT),
+            1
+        );
         let s0 = add_slot(&mut lo, 0x201, true)?;
+        lo.submit(s0, d3d12_kept(20), true, Instant::now())?;
+        // A transient >100 ms game spike completes well inside COMPLETION_TIMEOUT (3 s)
+        // and must NOT demote D3D12 NVENC to the D3D11 graphics queue.
+        let done_delayed = done.clone();
+        let waker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            done_delayed.store(1, Ordering::Release);
+        });
+        lo.ensure_d3d12_overlap()?;
+        waker.join().unwrap();
+        assert!(!lo.d3d12_ring_stats().unwrap().demoted);
+        // Short explicit budget still triggers deterministic FenceTimeout demotion.
         lo.submit(s0, d3d12_kept(20), true, Instant::now())?;
         let err = lo
             .ensure_d3d12_overlap_within(Duration::from_millis(5))
             .unwrap_err();
         assert!(d3d12_async::is_d3d12_demote_error(&err), "{err:#}");
-        assert_eq!(lo.d3d12_ring_stats().unwrap().overlap_drains, 1);
-        done.store(1, Ordering::Release);
+        assert_eq!(lo.d3d12_ring_stats().unwrap().overlap_drains, 2);
+        done.store(2, Ordering::Release);
         lo.submit(s0, d3d12_kept(21), false, Instant::now())?;
         assert_eq!(lo.pending.len(), 1);
-        done.store(2, Ordering::Release);
-        assert_eq!(lo.poll()?.len(), 2);
+        done.store(3, Ordering::Release);
+        assert_eq!(lo.poll()?.len(), 3);
     }
     Ok(())
 }

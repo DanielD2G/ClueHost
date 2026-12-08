@@ -637,9 +637,7 @@ fn refuse_switch(
     applied: butterpollo_media_policy::reconfigure::Mode,
     reason: butterpollo_media_policy::rate_change::Reason,
 ) {
-    let mut reconfigure = s.reconfigure.lock().unwrap();
-    reconfigure.refused(from, applied);
-    s.rate_changes.switched(from, Some(reason));
+    s.refuse_reconfigure(from, applied, reason);
 }
 
 /// What every phase of a session thread reads: the media sockets, the host and the session.

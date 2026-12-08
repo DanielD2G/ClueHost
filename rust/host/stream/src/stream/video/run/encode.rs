@@ -340,7 +340,7 @@ pub(super) fn encode_frame(
     let bitrate = s.encoder_bitrate(idr || rebuilt);
     apply_frame_cap(
         s,
-        c,
+        inline_sender.pacing_config,
         active,
         peer,
         period,
