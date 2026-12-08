@@ -10,7 +10,7 @@ use crate::control::messages::{ClientMessage, FrameFecStatus};
 use crate::control::wire::ptype;
 use crate::video::FecBlock;
 
-pub(super) const REFERENCE_FRAME_QUEUE_BOUND: usize = 20;
+pub(super) const REFERENCE_FRAME_QUEUE_BOUND: usize = 64;
 pub(super) const FEC_STATUS_QUEUE_BOUND: usize = 8;
 const CONN_IMMEDIATE_POOR_LOSS_RATE: u32 = 30;
 const CONN_CONSECUTIVE_POOR_LOSS_RATE: u32 = 15;

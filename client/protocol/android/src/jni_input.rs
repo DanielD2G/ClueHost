@@ -149,21 +149,21 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_touchpadFrame
         return -2;
     };
     let count = count.clamp(0, 16) as usize;
-    let mut id = vec![0i32; count];
-    let mut x = vec![0f32; count];
-    let mut y = vec![0f32; count];
-    let mut pressure = vec![0f32; count];
+    let mut id = [0i32; 16];
+    let mut x = [0f32; 16];
+    let mut y = [0f32; 16];
+    let mut pressure = [0f32; 16];
     if count > 0
-        && (env.get_int_array_region(&ids, 0, &mut id).is_err()
-            || env.get_float_array_region(&xs, 0, &mut x).is_err()
-            || env.get_float_array_region(&ys, 0, &mut y).is_err()
+        && (env.get_int_array_region(&ids, 0, &mut id[..count]).is_err()
+            || env.get_float_array_region(&xs, 0, &mut x[..count]).is_err()
+            || env.get_float_array_region(&ys, 0, &mut y[..count]).is_err()
             || env
-                .get_float_array_region(&pressures, 0, &mut pressure)
+                .get_float_array_region(&pressures, 0, &mut pressure[..count])
                 .is_err())
     {
         return -3;
     }
-    let contacts = touchpad::contacts(&id, &x, &y, &pressure);
+    let contacts = touchpad::contacts(&id[..count], &x[..count], &y[..count], &pressure[..count]);
     let outs = touchpad::frame(
         session,
         device,

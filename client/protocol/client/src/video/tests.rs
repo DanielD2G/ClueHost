@@ -500,12 +500,12 @@ fn jumbo_pyrowave_packets_build_a_frame() {
 
 #[test]
 fn receive_buffer_size() {
-    assert_eq!(recv_buffer_size(20_000, 1392), 2048 * 1408);
-    assert_eq!(recv_buffer_size(2_000_000, 1392), 15_000_000);
+    assert_eq!(recv_buffer_size(20_000, 1392), 4096 * 1408);
+    assert_eq!(recv_buffer_size(2_000_000, 1392), 30_000_000);
     assert_eq!(recv_buffer_size(u32::MAX, 1392), 64 * 1024 * 1024);
-    // A jumbo 8192-byte stream asks for 8160 bytes a packet after encryption: about 16.7 MB.
-    assert_eq!(recv_buffer_size(20_000, 8160), 2048 * 8176);
-    assert_eq!(recv_buffer_size(2_000_000, 8160), 2048 * 8176);
+    // A jumbo 8192-byte stream asks for 8160 bytes a packet after encryption: about 33.5 MB.
+    assert_eq!(recv_buffer_size(20_000, 8160), 4096 * 8176);
+    assert_eq!(recv_buffer_size(2_000_000, 8160), 4096 * 8176);
     assert_eq!(recv_buffer_size(u32::MAX, 8160), 64 * 1024 * 1024);
 }
 

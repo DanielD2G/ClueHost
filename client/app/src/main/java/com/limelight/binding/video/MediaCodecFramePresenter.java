@@ -299,8 +299,10 @@ final class MediaCodecFramePresenter {
                         r.streamFrameRateMilliHz) &&
                 wantsCatchUp(lastIndex, drained, scheduled) &&
                 (outIndex = dequeueOutputNonBlocking(info)) >= 0) {
-            noteDecoderOutput(outIndex, info.presentationTimeUs, r.nowNs());
-            r.frameLatencyStats.onOutputDropped(lastIndex, catchUpReason, r.nowNs(), reportsRenderTimes());
+            long nowNs = r.nowNs();
+            long outNs = r.asyncMode.isActive() ? r.asyncMode.outputNsForPolled(outIndex, nowNs) : nowNs;
+            noteDecoderOutput(outIndex, info.presentationTimeUs, outNs);
+            r.frameLatencyStats.onOutputDropped(lastIndex, catchUpReason, nowNs, reportsRenderTimes());
             r.videoDecoder.releaseOutputBuffer(lastIndex, false);
             if (scheduled && "governor".equals(catchUpReason)) {
                 r.residency.onDropped();
@@ -369,7 +371,8 @@ final class MediaCodecFramePresenter {
                             r.videoDecoder.dequeueOutputBuffer(info, DecoderQueuePolicy.Debt.WAIT_US);
                     if (newer >= 0) {
                         long nowNs = r.nowNs();
-                        noteDecoderOutput(newer, info.presentationTimeUs, nowNs);
+                        long newerOutNs = async ? r.asyncMode.outputNsForPolled(newer, nowNs) : nowNs;
+                        noteDecoderOutput(newer, info.presentationTimeUs, newerOutNs);
                         r.frameLatencyStats.onOutputDropped(lastIndex, "debt", nowNs, reportsRenderTimes());
                         r.videoDecoder.releaseOutputBuffer(lastIndex, false);
                         r.debt.onDropped();

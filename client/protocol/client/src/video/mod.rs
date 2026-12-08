@@ -36,12 +36,12 @@ pub const MAX_RTP_HEADER_SIZE: usize = 16;
 /// `ENC_VIDEO_HEADER`: IV, frame number and GCM tag before each encrypted packet.
 pub const ENC_VIDEO_HEADER_SIZE: usize = 32;
 
-/// The video socket's receive buffer size: 2048 packets, or about 60 ms at the stream's
-/// bitrate when that is more, capped at 64 MiB (Nightjar's `videoRecvBufferSize`). The OS
-/// may grant less.
+/// The video socket's receive buffer size: 4096 packets (~5.6 MiB at 1392 B), or about 120 ms at
+/// the stream's bitrate when that is more, capped at 64 MiB (Nightjar's `videoRecvBufferSize`).
+/// Gives 200–500+ Mbps 4K IDR bursts headroom against brief OS/decoder stalls; the OS may grant less.
 pub fn recv_buffer_size(bitrate_kbps: u32, packet_size: usize) -> usize {
-    let packets = 2048 * (packet_size + MAX_RTP_HEADER_SIZE) as u64;
-    let burst = u64::from(bitrate_kbps) * 1000 / 8 * 60 / 1000;
+    let packets = 4096 * (packet_size + MAX_RTP_HEADER_SIZE) as u64;
+    let burst = u64::from(bitrate_kbps) * 1000 / 8 * 120 / 1000;
     packets.max(burst).min(64 * 1024 * 1024) as usize
 }
 
@@ -640,6 +640,10 @@ impl VideoReceiver {
             {
                 return;
             }
+        }
+        if self.decryptor.is_none() && self.gf16.is_some() && Self::is_gf16_packet(datagram) {
+            self.receive_gf16(datagram, now_us, sink);
+            return;
         }
         let mut buf = self.pools.packet();
         let len = if let Some(decryptor) = &self.decryptor {

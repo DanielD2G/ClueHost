@@ -216,6 +216,19 @@ fn poll_readable(socket: &UdpSocket, timeout: Duration) -> io::Result<()> {
         events: POLLRDNORM,
         revents: 0,
     };
+    // Sub-ms timers (e.g. FAST_MOUSE_FLOOR = 500 us) would round up to 1-2 ms in WSAPoll;
+    // check readiness non-blockingly first, then sleep the exact sub-ms duration.
+    if !timeout.is_zero() && timeout < Duration::from_millis(1) {
+        // SAFETY: one valid WSAPOLLFD for a socket that outlives the call.
+        let ready = unsafe { WSAPoll(&mut fd, 1, 0) };
+        if ready < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if ready == 0 {
+            std::thread::sleep(timeout);
+        }
+        return Ok(());
+    }
     // SAFETY: one valid WSAPOLLFD for a socket that outlives the call.
     if unsafe { WSAPoll(&mut fd, 1, poll_millis(timeout)) } < 0 {
         return Err(io::Error::last_os_error());
@@ -233,6 +246,18 @@ fn poll_readable(socket: &UdpSocket, timeout: Duration) -> io::Result<()> {
         events: libc::POLLIN,
         revents: 0,
     };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if !timeout.is_zero() && timeout < Duration::from_millis(1) {
+        let ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: timeout.subsec_nanos() as libc::c_long,
+        };
+        // SAFETY: one valid pollfd and timespec for a socket that outlives the call.
+        if unsafe { libc::ppoll(&mut fd, 1, &ts, std::ptr::null()) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        return Ok(());
+    }
     // SAFETY: one valid pollfd for a socket that outlives the call.
     if unsafe { libc::poll(&mut fd, 1, poll_millis(timeout)) } < 0 {
         return Err(io::Error::last_os_error());

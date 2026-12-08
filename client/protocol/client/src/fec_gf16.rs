@@ -86,6 +86,68 @@ impl Gf16Decoder {
         }
         Ok(())
     }
+
+    /// Flat-buffer variant of [`Self::reconstruct`] used by [`Block::finish`]: operates directly on
+    /// contiguous `data` and `parity` slabs with zero per-recovery `Vec` allocations.
+    pub(crate) fn reconstruct_flat(
+        &mut self,
+        shard_bytes: usize,
+        data: &mut [u8],
+        have: &[bool],
+        parity: &[u8],
+        parity_have: &[bool],
+    ) -> Result<(), FecError> {
+        let data_shards = have.len();
+        let parity_shards = parity_have.len();
+        if data_shards == 0
+            || !fec_gf16::shard_bytes_ok(shard_bytes)
+            || data.len() != data_shards * shard_bytes
+            || parity.len() != parity_shards * shard_bytes
+        {
+            return Err(FecError::BadShards);
+        }
+        let missing = have.iter().filter(|present| !**present).count();
+        if missing == 0 {
+            return Ok(());
+        }
+        let parity_present = parity_have.iter().filter(|present| **present).count();
+        if missing > parity_present {
+            return Err(FecError::TooFewShards);
+        }
+        let failed = |_| FecError::BadShards;
+        let decoder = match self.decoder.as_mut() {
+            Some(decoder) => {
+                decoder
+                    .reset(data_shards, parity_shards, shard_bytes)
+                    .map_err(failed)?;
+                decoder
+            }
+            None => self.decoder.insert(
+                ReedSolomonDecoder::new(data_shards, parity_shards, shard_bytes).map_err(failed)?,
+            ),
+        };
+        for (index, shard) in data.chunks_exact(shard_bytes).enumerate() {
+            if have[index] {
+                decoder.add_original_shard(index, shard).map_err(failed)?;
+            }
+        }
+        for (index, shard) in parity.chunks_exact(shard_bytes).enumerate() {
+            if parity_have[index] {
+                decoder.add_recovery_shard(index, shard).map_err(failed)?;
+            }
+        }
+        let restored = decoder.decode().map_err(|_| FecError::TooFewShards)?;
+        for (index, shard) in data.chunks_exact_mut(shard_bytes).enumerate() {
+            if !have[index] {
+                shard.copy_from_slice(
+                    restored
+                        .restored_original(index)
+                        .ok_or(FecError::TooFewShards)?,
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One block's shards as they arrive: data in place in one buffer, parity in a flat reusable buffer.
@@ -188,17 +250,13 @@ impl Block {
         if missing == 0 {
             return Ok(0);
         }
-        let shard_bytes = self.shard_bytes;
-        let parity = &self.parity_data[..self.parity_len];
-        let recovery: Vec<(usize, &[u8])> = self
-            .parity_have
-            .iter()
-            .enumerate()
-            .filter(|&(_, &present)| present)
-            .map(|(j, _)| (j, &parity[j * shard_bytes..(j + 1) * shard_bytes]))
-            .collect();
-        let mut slots: Vec<&mut [u8]> = self.data[..self.data_len].chunks_mut(shard_bytes).collect();
-        decoder.reconstruct(self.parity_shards, &mut slots, &self.have, &recovery)?;
+        decoder.reconstruct_flat(
+            self.shard_bytes,
+            &mut self.data[..self.data_len],
+            &self.have,
+            &self.parity_data[..self.parity_len],
+            &self.parity_have,
+        )?;
         Ok(missing)
     }
 }

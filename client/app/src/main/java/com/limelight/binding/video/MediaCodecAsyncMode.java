@@ -283,6 +283,9 @@ final class MediaCodecAsyncMode {
         }
     }
 
+    private int lastPolledOutputIndex = -1;
+    private long lastPolledOutputNs;
+
     /**
      * Polls the next already-decoded output coalesced on {@code drainThread} without invoking
      * synchronous {@code dequeueOutputBuffer}. Called only on {@code drainThread}.
@@ -298,10 +301,18 @@ final class MediaCodecAsyncMode {
             }
             pendingOutputs.pollFirst();
             int index = next.index;
+            lastPolledOutputIndex = index;
+            lastPolledOutputNs = next.outputNs;
             outInfo.set(0, 0, next.ptsUs, 0);
             recycleOutputLocked(next);
             return index;
         }
+    }
+
+    /** Returns the callback-arrival timestamp for {@code index} if it was just popped by {@link #pollPendingOutput}. */
+    long outputNsForPolled(int index, long fallbackNs) {
+        return index >= 0 && index == lastPolledOutputIndex && lastPolledOutputNs != 0
+                ? lastPolledOutputNs : fallbackNs;
     }
 
     /** Clears invalidated async buffers during codec recovery (called with threads quiesced). */

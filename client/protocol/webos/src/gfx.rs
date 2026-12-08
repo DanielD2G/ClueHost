@@ -175,8 +175,13 @@ impl Gfx {
             &primitives,
             &mut output.textures_delta,
         );
+        // Disable 60 Hz UI VSync while streaming (transparent overlay plane) so HUD/toast
+        // repaints never block the main/input thread for up to 16.7 ms on 120 Hz OLED TVs.
         // SAFETY: the window owns the current context.
-        unsafe { (sdl.gl_swap_window)(self.window) };
+        unsafe {
+            (sdl.gl_set_swap_interval)(if transparent { 0 } else { 1 });
+            (sdl.gl_swap_window)(self.window);
+        }
         // A focused text field reports where its text goes (egui's IME output).
         let text_field = output
             .platform_output
