@@ -698,21 +698,23 @@ public class GameMouseInputTest {
         assertTrue(connection.mouseButtons.isEmpty());
         assertEquals(0, game.backs);
 
-        // Composite gaming mouse secondary KEYBOARD_TYPE_ALPHABETIC interface sharing the attached
-        // mouse VID:PID is allowed for side buttons (nightjar#317), while KEY_ESC (scanCode=1),
-        // standalone keyboards, TV remotes, gamepads, built-in keys, virtual hard keys, and
-        // unrelated VID:PID devices must NOT match.
+        // Separate KEYBOARD_TYPE_ALPHABETIC devices sharing a VID:PID with a mouse (e.g., wireless
+        // keyboard+mouse combo dongles) must NOT be hijacked as mouse side buttons, and KEY_ESC
+        // (scanCode=1) must never be misclassified even on a SOURCE_MOUSE composite device.
         InputDevice comboAlphabetic = inputDevice(
-                22, "YJX-CHIP EWEADN E11 PRO Keyboard", 0xa8a5, 0x2255, true,
+                22, "Logitech Wireless Keyboard", 0xa8a5, 0x2255, true,
                 InputDevice.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_ALPHABETIC);
-        assertTrue("Composite mouse alphabetic interface sharing mouse VID:PID must match side button nav keys",
+        assertFalse("Wireless combo alphabetic keyboard sharing mouse VID:PID must not be hijacked as mouse X1",
                 GameKeyboardInput.isMouseConsumerNavigationKeyEvent(
                         keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0, 158,
                                 InputDevice.SOURCE_KEYBOARD, 0, comboAlphabetic)));
-        assertFalse("Keyboard KEY_ESC (scanCode=1) must never be misclassified as a mouse side button",
-                GameKeyboardInput.isMouseConsumerNavigationKeyEvent(
+        assertFalse("Keyboard KEY_ESC (scanCode=1) on composite mouse must never be misclassified as a side button",
+                GameKeyboardInput.isMouseNavigationKeyEvent(
                         keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0, 1,
-                                InputDevice.SOURCE_KEYBOARD, 0, comboAlphabetic)));
+                                InputDevice.SOURCE_MOUSE | InputDevice.SOURCE_KEYBOARD, 0,
+                                inputDevice(30, "YJX-CHIP EWEADN E11 PRO", 0xa8a5, 0x2255, true,
+                                        InputDevice.SOURCE_MOUSE | InputDevice.SOURCE_KEYBOARD,
+                                        InputDevice.KEYBOARD_TYPE_ALPHABETIC))));
 
         InputDevice standaloneKeyboard = inputDevice(
                 29, "USB Mechanical Keyboard", 0x1234, 0x5678, true,

@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use nightjar_policy::hosts::{
-    EndpointSlot, HostReachState, filter_probe_plan_for_vpn,
+    EndpointSlot, HostReachState, filter_probe_plan_for_vpn, has_non_wan_candidate,
     is_wan_candidate, probe_plan_with_extras, punches_now,
 };
 
@@ -601,6 +601,7 @@ impl HostManager {
             vpn_active,
             active_online_address,
         );
+        let has_non_wan = has_non_wan_candidate(&probes);
         let expected_uuid = (!uuid.is_empty()).then_some(uuid.as_str());
         let likely_online = initial_state == HostReachState::Online;
         let direct = parallel_poll_direct_cancellable(
@@ -618,8 +619,7 @@ impl HostManager {
         if winner.is_none()
             && slots.pinned.is_none()
             && crate::internet::enabled()
-            && !vpn_active
-            && !self.inner.vpn_active.load(Ordering::Acquire)
+            && (!has_non_wan || (!vpn_active && !self.inner.vpn_active.load(Ordering::Acquire)))
             && let Some(reply_json) = candidate.shared.internet_play.as_deref()
         {
             let active_is_tunnel = active_endpoint

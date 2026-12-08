@@ -63,23 +63,32 @@ fn stats<'a>(
         None => graphics.map(HdrStatsBox::as_dyn_mut),
     }
 }
-/// Minimum and maximum per-slot D3D12 READBACK buffer size for encoded bitstreams.
+/// Minimum, maximum, and alignment of per-slot D3D12 READBACK buffers for encoded bitstreams.
 const READBACK_MIN_BYTES: u64 = 2 * 1024 * 1024;
 const READBACK_MAX_BYTES: u64 = 8 * 1024 * 1024;
+const READBACK_ALIGN_BYTES: u64 = 64 * 1024;
 
-/// A D3D12 session's READBACK buffer: sized to 8x the one-frame VBV budget
-/// (clamped to 2–8 MiB), giving headroom for IDR and scene-cut spikes without
-/// pinning 16 MiB per conversion slot at 4K.
-pub(super) fn readback_size(stream: &Negotiated) -> u32 {
+/// A D3D12 session's READBACK buffer: sized to `max(8x one-frame VBV, 2x configured VBV)`
+/// (clamped to 2–8 MiB and 64 KiB aligned), giving headroom for IDR spikes and `"reference"`
+/// preset VBV expansion without pinning 16 MiB per conversion slot at 4K.
+pub(super) fn readback_size(stream: &Negotiated, vbv_increase: u32) -> u32 {
     let one_frame_vbv_bytes = u64::from(Tuning::vbv_bits(
         stream.bitrate_kbps,
         stream.fps_millihz(),
         0,
     ))
     .div_ceil(8);
-    one_frame_vbv_bytes
+    let configured_vbv_bytes = u64::from(Tuning::vbv_bits(
+        stream.bitrate_kbps,
+        stream.fps_millihz(),
+        vbv_increase,
+    ))
+    .div_ceil(8);
+    let target = one_frame_vbv_bytes
         .saturating_mul(8)
-        .clamp(READBACK_MIN_BYTES, READBACK_MAX_BYTES) as u32
+        .max(configured_vbv_bytes.saturating_mul(2))
+        .clamp(READBACK_MIN_BYTES, READBACK_MAX_BYTES);
+    target.next_multiple_of(READBACK_ALIGN_BYTES) as u32
 }
 /// Extra buffer headroom reserved for static HDR10 SEI/OBU fallback when
 /// dynamic HDR metadata is disabled (64 bytes comfortably covers Mastering
@@ -722,7 +731,7 @@ impl Encoder {
                 pointer.as_ref(),
                 image,
             )?;
-            let size = readback_size(&self.session.stream);
+            let size = readback_size(&self.session.stream, self.session.vbv_increase);
             let slot_key = converted.texture.as_raw() as usize;
             let slot = self.session.resource_slot(
                 &converted.texture,

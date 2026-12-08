@@ -58,12 +58,26 @@ struct StreamFences {
     /// Last reliable `(active_mask, buttons)` per controller slot. Any direct-UDP controller
     /// update whose mask or buttons disagree came from before the latest ENet transition.
     controller_state: [Option<(u16, u32)>; 16],
+    /// Bitmask of axes (`lt=0, rt=1, ls=2, rs=3`) last seen non-zero for each controller slot,
+    /// so only axes that actually transitioned non-zero -> zero on reliable ENet get fenced.
+    controller_nonzero_axes: [u8; 16],
     /// Brief fence on axes that returned to neutral via reliable ENet `(zero_axes_mask, until)`.
     controller_zero_fence: [Option<(u8, Instant)>; 16],
     /// Brief fence after a reliable ENet gyro park `(0, 0, 0)` per controller slot.
     gyro_park_until: [Option<Instant>; 16],
     /// Brief fence after a reliable ENet touch UP/CANCEL/HOVER_LEAVE per `(controller, bucket)`.
     touch_end_until: [[Option<Instant>; 4]; 16],
+}
+
+fn controller_payload_nonzero_axes(payload: &[u8]) -> u8 {
+    let lt = payload[18];
+    let rt = payload[19];
+    let ls = u32::from_le_bytes([payload[20], payload[21], payload[22], payload[23]]);
+    let rs = u32::from_le_bytes([payload[24], payload[25], payload[26], payload[27]]);
+    u8::from(lt != 0)
+        | (u8::from(rt != 0) << 1)
+        | (u8::from(ls != 0) << 2)
+        | (u8::from(rs != 0) << 3)
 }
 
 impl StreamFences {
@@ -76,13 +90,17 @@ impl StreamFences {
                 zero_axes,
             } if usize::from(controller) < 16 => {
                 let slot = usize::from(controller);
+                let prev_nonzero = self.controller_nonzero_axes[slot];
+                let dropped_axes = prev_nonzero & zero_axes;
                 self.controller_state[slot] = Some((active_mask, buttons));
+                self.controller_nonzero_axes[slot] = !zero_axes & 0x0F;
                 self.controller_zero_fence[slot] =
-                    (zero_axes != 0).then_some((zero_axes, now + RELIABLE_FENCE));
+                    (dropped_axes != 0).then_some((dropped_axes, now + RELIABLE_FENCE));
             }
             ReliableInput::ControllerArrival { controller } if usize::from(controller) < 16 => {
                 let slot = usize::from(controller);
                 self.controller_state[slot] = None;
+                self.controller_nonzero_axes[slot] = 0;
                 self.controller_zero_fence[slot] = None;
                 self.gyro_park_until[slot] = None;
                 self.touch_end_until[slot] = [None; 4];
@@ -128,16 +146,7 @@ impl StreamFences {
                 if let Some((zero_axes, until)) = self.controller_zero_fence[slot]
                     && now < until
                 {
-                    let lt = payload[18];
-                    let rt = payload[19];
-                    let ls =
-                        u32::from_le_bytes([payload[20], payload[21], payload[22], payload[23]]);
-                    let rs =
-                        u32::from_le_bytes([payload[24], payload[25], payload[26], payload[27]]);
-                    let nonzero = u8::from(lt != 0)
-                        | (u8::from(rt != 0) << 1)
-                        | (u8::from(ls != 0) << 2)
-                        | (u8::from(rs != 0) << 3);
+                    let nonzero = controller_payload_nonzero_axes(payload);
                     if nonzero & zero_axes != 0 {
                         return false;
                     }
@@ -329,6 +338,13 @@ impl<P: Copy + Eq> DirectInputTable<P> {
         }
         if !entry.replay.accept_for(seq, false, key) {
             return None;
+        }
+        if let StreamKey::Controller(controller) = key
+            && usize::from(controller) < 16
+            && len >= 34
+        {
+            entry.fences.controller_nonzero_axes[usize::from(controller)] =
+                controller_payload_nonzero_axes(&out[..len]);
         }
         Some((entry.peer_id, len))
     }
@@ -563,15 +579,16 @@ mod tests {
         let t0 = Instant::now();
         let mut plain = [0u8; MAX_PAYLOAD_BYTES];
 
-        // 1. Button press on ENet rejects delayed pre-press RLIN immediately, while post-press
-        //    analog motion with matching buttons succeeds with zero delay.
+        // 1. Button press on ENet with idle sticks (zero_axes = 0x0F, matching
+        //    reliable_direct_input_notice) rejects delayed pre-press RLIN immediately, while
+        //    post-press stick deflection 1 ms later succeeds with zero dead-zone.
         table.note_reliable_input(
             1usize,
             ReliableInput::Controller {
                 controller: 0,
                 active_mask: 1,
                 buttons: 0x1000,
-                zero_axes: 0,
+                zero_axes: 0x0F,
             },
             t0,
         );
@@ -592,12 +609,18 @@ mod tests {
         );
         assert!(
             table
-                .open_into_at(addr(50000), &fresh_btn[..fresh_len], &mut plain, t0)
+                .open_into_at(
+                    addr(50000),
+                    &fresh_btn[..fresh_len],
+                    &mut plain,
+                    t0 + Duration::from_millis(1),
+                )
                 .is_some()
         );
 
-        // 2. Neutral left-stick return on ENet fences delayed deflected left-stick RLIN for
-        //    RELIABLE_FENCE, while allowing still-active right-stick motion immediately, and the
+        // 2. Neutral left-stick return on ENet (zero_axes = 0x0F, as reliable_direct_input_notice
+        //    reports when all axes are now 0) fences ONLY the previously non-zero left stick for
+        //    RELIABLE_FENCE, while allowing fresh right-stick deflection immediately, and the
         //    fenced packet cannot be replayed after expiry.
         table.note_reliable_input(
             1usize,
@@ -605,7 +628,7 @@ mod tests {
                 controller: 0,
                 active_mask: 1,
                 buttons: 0x1000,
-                zero_axes: 1 << 2, // left stick returned to neutral
+                zero_axes: 0x0F, // all axes zero now; only left stick transitioned non-zero -> zero
             },
             t0,
         );

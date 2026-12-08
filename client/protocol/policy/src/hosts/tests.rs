@@ -641,8 +641,8 @@ fn filter_probe_plan_for_vpn_skips_wan_when_local_or_manual_present_and_keeps_re
         vec!["192.168.178.20"]
     );
 
-    // VPN on with Remote-only (and global IPv6, no Local/Manual): all WAN candidates are
-    // filtered out so VPN polling never wakes sleeping PCs via WAN/DDNS (Nightjar #299).
+    // VPN on with Remote-only (and global IPv6, no Local/Manual): WAN candidates stay
+    // intact so remote-only hosts remain reachable over ad-blocker/commercial VPNs.
     let remote_only = HostSlots {
         ipv6: Some(EndpointSlot {
             address: "2a02:8109::5".into(),
@@ -659,9 +659,9 @@ fn filter_probe_plan_for_vpn_skips_wan_when_local_or_manual_present_and_keeps_re
         true,
         None,
     );
-    assert!(remote_filtered.is_empty());
+    assert_eq!(remote_filtered.len(), 2);
 
-    // VPN on with a Pinned public endpoint: filtered out; Pinned private endpoint is preserved.
+    // VPN on with an explicit Pinned public endpoint: preserved (user explicitly pinned it).
     let pinned_wan = HostSlots {
         local: Some(EndpointSlot {
             address: "192.168.178.20".into(),
@@ -677,12 +677,14 @@ fn filter_probe_plan_for_vpn_skips_wan_when_local_or_manual_present_and_keeps_re
         }),
         ..Default::default()
     };
-    let pinned_wan_filtered = filter_probe_plan_for_vpn(
+    let pinned_wan_kept = filter_probe_plan_for_vpn(
         probe_plan_with_extras(&pinned_wan, &[], 47989, false, None, 0),
         true,
         None,
     );
-    assert!(pinned_wan_filtered.is_empty());
+    assert_eq!(pinned_wan_kept.len(), 1);
+    assert_eq!(pinned_wan_kept[0].slot, CandidateSlot::Pinned);
+    assert_eq!(pinned_wan_kept[0].address, "84.132.10.20");
 
     let pinned_lan = HostSlots {
         pinned: Some(EndpointSlot {

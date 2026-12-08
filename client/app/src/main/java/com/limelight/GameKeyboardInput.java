@@ -432,6 +432,9 @@ final class GameKeyboardInput {
         if (keyCode != KeyEvent.KEYCODE_BACK && keyCode != KeyEvent.KEYCODE_FORWARD) {
             return false;
         }
+        if (event.getScanCode() == LINUX_SCAN_CODE_ESC) {
+            return false;
+        }
         if ((event.getFlags() & KeyEvent.FLAG_FALLBACK) != 0) {
             return true;
         }
@@ -457,6 +460,9 @@ final class GameKeyboardInput {
         }
         int keyCode = event.getKeyCode();
         if (keyCode != KeyEvent.KEYCODE_BACK && keyCode != KeyEvent.KEYCODE_FORWARD) {
+            return false;
+        }
+        if (event.getScanCode() == LINUX_SCAN_CODE_ESC) {
             return false;
         }
         if (!event.isFromSource(InputDevice.SOURCE_MOUSE) &&
@@ -525,7 +531,7 @@ final class GameKeyboardInput {
             return false;
         }
         if (device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
-            return hasAttachedMouseWithVidPid(device.getVendorId(), device.getProductId());
+            return false;
         }
         if (GameMouseInput.isExternalMouseOrRelativeCandidate(false, true, sources, false, device.getName())) {
             return true;
@@ -562,6 +568,9 @@ final class GameKeyboardInput {
     private boolean handleMouseNavigationKey(KeyEvent event, boolean down) {
         int keyCode = event.getKeyCode();
         if (keyCode != KeyEvent.KEYCODE_BACK && keyCode != KeyEvent.KEYCODE_FORWARD) {
+            return false;
+        }
+        if (event.getScanCode() == LINUX_SCAN_CODE_ESC) {
             return false;
         }
 

@@ -348,6 +348,7 @@ public class MicrophoneCapture {
         final boolean[] scoActive = new boolean[1];
         int activePreferredDeviceId = 0;
         boolean activeNeedsSco = false;
+        int failedScoDeviceId = 0;
         try {
             int minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT);
@@ -363,6 +364,7 @@ public class MicrophoneCapture {
                 scoActive[0] = route.activateBluetoothSco(scoDev);
                 if (!scoActive[0]) {
                     scoFailed = true;
+                    failedScoDeviceId = initialRoute.deviceId;
                     LimeLog.warning("Microphone: Bluetooth SCO did not connect before opening AudioRecord; falling back");
                 }
             }
@@ -408,7 +410,12 @@ public class MicrophoneCapture {
                     routeChanged = false;
                     MicRoute.Resolution nextRoute = route != null ? route.resolveCurrentInput() : null;
                     boolean now = privateOutput();
-                    boolean deviceSwitched = nextRoute != null
+                    boolean sameFailedSco = scoFailed
+                            && nextRoute != null
+                            && nextRoute.needsBluetoothSco
+                            && nextRoute.deviceId == failedScoDeviceId;
+                    boolean deviceSwitched = !sameFailedSco
+                            && nextRoute != null
                             && (nextRoute.deviceId != activePreferredDeviceId
                             || nextRoute.needsBluetoothSco != activeNeedsSco);
                     if (deviceSwitched
@@ -421,6 +428,7 @@ public class MicrophoneCapture {
                     scoActive[0] = route.activateBluetoothSco(route.findInputDevice(activePreferredDeviceId));
                     if (!scoActive[0]) {
                         scoFailed = true;
+                        failedScoDeviceId = activePreferredDeviceId;
                         activeNeedsSco = false;
                         record.setPreferredDevice(null);
                         LimeLog.warning("Microphone: Bluetooth SCO unavailable after unmute; falling back to default input");

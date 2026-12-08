@@ -216,10 +216,11 @@ fn ten_bit_native_444_stays_on_d3d11_and_cuda_never_d3d12() -> Result<()> {
 #[test]
 fn d3d12_readback_buffer_is_right_sized_from_bitrate_vbv_and_clamped_to_2_to_8_mib() {
     const MIB: u32 = 1024 * 1024;
+    const ALIGN: u32 = 64 * 1024;
     // Standard 20 Mbps 60 fps and 100 Mbps 60 fps clamp to the 2 MiB floor
     // instead of pinning 6–16 MiB per slot from uncompressed dimensions.
     let sdr_20m = Negotiated::default();
-    assert_eq!(readback_size(&sdr_20m), 2 * MIB);
+    assert_eq!(readback_size(&sdr_20m, 0), 2 * MIB);
     let uhd_hdr_100m = Negotiated {
         width: 3840,
         height: 2160,
@@ -228,9 +229,19 @@ fn d3d12_readback_buffer_is_right_sized_from_bitrate_vbv_and_clamped_to_2_to_8_m
         hdr: true,
         ..Default::default()
     };
-    assert_eq!(readback_size(&uhd_hdr_100m), 2 * MIB);
+    assert_eq!(readback_size(&uhd_hdr_100m, 0), 2 * MIB);
+    // "Reference" preset (vbv_increase = 400 -> 5-frame VBV) scales headroom to 2x VBV (10 frames).
+    let uhd_hdr_150m = Negotiated {
+        bitrate_kbps: 150_000,
+        ..uhd_hdr_100m
+    };
+    let std_150m = readback_size(&uhd_hdr_150m, 0);
+    let ref_150m = readback_size(&uhd_hdr_150m, 400);
+    assert_eq!(std_150m % ALIGN, 0);
+    assert_eq!(ref_150m % ALIGN, 0);
+    assert!(ref_150m > std_150m && ref_150m <= 4 * MIB);
 
-    // High-bitrate 250 Mbps 60 fps scales proportionally (8x one-frame VBV ≈ 4.17 MiB).
+    // High-bitrate 250 Mbps 60 fps scales proportionally (8x one-frame VBV, 64 KiB aligned).
     let high_250m = Negotiated {
         width: 3840,
         height: 2160,
@@ -239,9 +250,11 @@ fn d3d12_readback_buffer_is_right_sized_from_bitrate_vbv_and_clamped_to_2_to_8_m
         yuv444: true,
         ..Default::default()
     };
-    let expected_250m = (u64::from(Tuning::vbv_bits(250_000, 60_000, 0)).div_ceil(8) * 8) as u32;
-    assert_eq!(readback_size(&high_250m), expected_250m);
-    assert!(readback_size(&high_250m) > 4 * MIB && readback_size(&high_250m) < 5 * MIB);
+    let expected_250m = (u64::from(Tuning::vbv_bits(250_000, 60_000, 0)).div_ceil(8) * 8)
+        .next_multiple_of(u64::from(ALIGN)) as u32;
+    assert_eq!(readback_size(&high_250m, 0), expected_250m);
+    assert_eq!(readback_size(&high_250m, 0) % ALIGN, 0);
+    assert!((4 * MIB..5 * MIB).contains(&readback_size(&high_250m, 0)));
 
     // Very high bitrate (600 Mbps 60 fps) clamps cleanly at 8 MiB (cutting 16 MiB slots in half).
     let ultra_600m = Negotiated {
@@ -252,5 +265,6 @@ fn d3d12_readback_buffer_is_right_sized_from_bitrate_vbv_and_clamped_to_2_to_8_m
         yuv444: true,
         ..Default::default()
     };
-    assert_eq!(readback_size(&ultra_600m), 8 * MIB);
+    assert_eq!(readback_size(&ultra_600m, 0), 8 * MIB);
+    assert_eq!(readback_size(&ultra_600m, 400), 8 * MIB);
 }

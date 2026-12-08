@@ -652,7 +652,9 @@ public class MicRoute {
                                     AudioManager.EXTRA_SCO_AUDIO_STATE, AudioManager.SCO_AUDIO_STATE_ERROR);
                             if (state == AudioManager.SCO_AUDIO_STATE_CONNECTED) {
                                 signal.onConnected();
-                            } else if (scoStarted.get() && state == AudioManager.SCO_AUDIO_STATE_ERROR) {
+                            } else if (!isInitialStickyBroadcast()
+                                    && scoStarted.get()
+                                    && state == AudioManager.SCO_AUDIO_STATE_ERROR) {
                                 signal.onFailed();
                             }
                         }

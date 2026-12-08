@@ -12,7 +12,7 @@ use super::{
 use crate::control::negotiation::feature;
 use crate::control::wire::Delivery;
 use crate::input::packets::{
-    motion_type, InputEvent, MAX_CONTROLLERS, TouchpadContact, button, capability, touch_event,
+    InputEvent, MAX_CONTROLLERS, TouchpadContact, button, capability, motion_type, touch_event,
     touchpad,
 };
 
@@ -448,6 +448,8 @@ impl InputQueue {
             pressure,
         };
         if event == touch_event::MOVE
+            && !self.holding
+            && self.direct_input.is_some()
             && self.entries.is_empty()
             && self.try_send_direct(&touch, 0)
         {
