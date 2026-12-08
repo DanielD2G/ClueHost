@@ -10,6 +10,9 @@ import com.limelight.binding.video.MediaCodecHelper;
 public enum StreamPreset {
     // The phone's own resolution at the panel's top refresh rate, with every latency switch on.
     NATIVE,
+    // Ultra-low-latency enthusiast profile: native resolution & top refresh rate, VRR enabled where
+    // offered, lowest-latency pacing, and every latency switch on.
+    ENTHUSIAST,
     // The phone's own resolution at the panel's top refresh rate, paced for the smoothest picture.
     SMOOTH_TV,
     // Two thirds of the phone's resolution at 60 fps (never above the panel), balanced pacing: for a weaker network.
@@ -76,21 +79,28 @@ public enum StreamPreset {
         String saved = preferences.getString(PreferenceConfiguration.RESOLUTION_PREF_STRING, PreferenceConfiguration.DEFAULT_RESOLUTION);
         boolean resolutionMatches = this == WIFI_AWAY ? !followsScreen && resolution.equals(saved)
                 : followsScreen || resolution.equals(saved);
+        boolean vrrSaved = preferences.getBoolean("checkbox_vrr", false);
+        boolean vrrMismatch = this == ENTHUSIAST
+                ? (vrrOffered && !vrrSaved)
+                : (vrrOffered && vrrSaved);
         if (!resolutionMatches ||
                 !fps.equals(preferences.getString(PreferenceConfiguration.FPS_PREF_STRING, PreferenceConfiguration.DEFAULT_FPS)) ||
                 preferences.getInt(PreferenceConfiguration.BITRATE_PREF_STRING, bitrate) != bitrate ||
-                vrrOffered && preferences.getBoolean("checkbox_vrr", false) ||
+                vrrMismatch ||
                 !pacing().equals(FramePacingChoice.read(preferences)) ||
                 !"off".equals(preferences.getString(PreferenceConfiguration.UPSCALING_PREF_STRING, "off")) ||
                 preferences.getBoolean("checkbox_reduce_refresh_rate", false) != (this == BATTERY_SAVER)) {
             return false;
         }
-        if (this == NATIVE) {
+        if (this == NATIVE || this == ENTHUSIAST) {
             for (String key : LATENCY_SWITCHES) {
                 if (setsLatencySwitch(key) && !preferences.getBoolean(key, true)) {
                     return false;
                 }
             }
+        }
+        if (this == ENTHUSIAST && !vrrOffered) {
+            return false;
         }
         return true;
     }
@@ -107,11 +117,11 @@ public enum StreamPreset {
                 .putInt(PreferenceConfiguration.BITRATE_PREF_STRING,
                         PreferenceConfiguration.getShownDefaultBitrate(preferences, resolution, fps, null))
                 .putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, false)
-                .putBoolean("checkbox_vrr", false)
+                .putBoolean("checkbox_vrr", this == ENTHUSIAST)
                 .putString(PreferenceConfiguration.UPSCALING_PREF_STRING, "off")
                 .putString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, pacing())
                 .putBoolean("checkbox_reduce_refresh_rate", this == BATTERY_SAVER);
-        if (this == NATIVE) {
+        if (this == NATIVE || this == ENTHUSIAST) {
             for (String key : LATENCY_SWITCHES) {
                 if (setsLatencySwitch(key)) editor.putBoolean(key, true);
             }

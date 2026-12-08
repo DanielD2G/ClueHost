@@ -71,8 +71,8 @@ fn wakes(queue: &FrameQueue) -> u64 {
 
 #[test]
 fn a_receive_call_wakes_a_decoder_that_keeps_up_once_for_its_chunks() {
-    // A block of 40 data packets: a call of 32 is all chunks of the frame in progress.
-    let packets = flat(Blocks::new().frame(&[40], 1));
+    // A block larger than one batch: a call of RECEIVE_BATCH is all chunks of the frame in progress.
+    let packets = flat(Blocks::new().frame(&[net::RECEIVE_BATCH + 8], 1));
     let call = &packets[..net::RECEIVE_BATCH];
     // A decoder that keeps up has taken everything queued before each datagram arrives.
     let take_all = |queue: &FrameQueue| {

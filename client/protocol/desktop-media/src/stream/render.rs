@@ -438,21 +438,14 @@ impl Streaming {
         if !has_picture && !self.needs_redraw && !kept && !self.warp_repeat(now) {
             return false;
         }
-        // Wait on DXGI's frame-latency object strictly for blocking V-Sync presents (never in
-        // Immediate / HostTimes / NoWait modes), with exact 1:1 wait-per-actual-Present
-        // credit tracking and DirectMotion armed across the blocking wait.
+        // Attach DXGI's frame-latency waitable swapchain unconditionally so `SetMaximumFrameLatency(1)`
+        // is always enforced on Windows D3D11 (preventing hidden 3-frame queuing on NoWait fallbacks),
+        // while keeping `WaitForSingleObjectEx` strictly gated to blocking V-Sync presents (never in
+        // Immediate / HostTimes / NoWait modes), with exact 1:1 wait-per-actual-Present credit
+        // tracking and DirectMotion armed across the blocking wait.
         #[cfg(windows)]
         {
-            let no_wait = self.skip_over_waiting
-                && !self.skipped.must_wait()
-                && self.pacer.skips_instead_of_waiting(self.plan.display.refresh_hz);
-            let waitable_allowed = win_directflip::directflip_enabled()
-                && win_directflip::waitable_wait_allowed(
-                    self.pacer.mode == PacingMode::Vsync,
-                    no_wait,
-                    self.vrr.sync == present::VrrSync::Blank,
-                );
-            if waitable_allowed {
+            if win_directflip::directflip_enabled() {
                 let needs_probe = !self.waitable_probed
                     || self
                         .waitable_swapchain
@@ -467,7 +460,17 @@ impl Streaming {
                         direct::win_perf_mode_label(self.waitable_swapchain.is_some())
                     );
                 }
-                if self.waitable_swapchain.as_ref().is_some_and(|ws| ws.should_wait(true)) {
+                let no_wait = self.skip_over_waiting
+                    && !self.skipped.must_wait()
+                    && self.pacer.skips_instead_of_waiting(self.plan.display.refresh_hz);
+                let waitable_allowed = win_directflip::waitable_wait_allowed(
+                    self.pacer.mode == PacingMode::Vsync,
+                    no_wait,
+                    self.vrr.sync == present::VrrSync::Blank,
+                );
+                if waitable_allowed
+                    && self.waitable_swapchain.as_ref().is_some_and(|ws| ws.should_wait(true))
+                {
                     // SAFETY: a live renderer.
                     let wait_window = unsafe { SDL_GetRenderWindow(renderer) };
                     self.direct_motion.presenting(Some(self.direct_rules(wait_window)));

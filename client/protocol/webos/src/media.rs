@@ -341,7 +341,7 @@ impl NdlVideo {
         match ndl.play_video(data) {
             Ok(()) => {
                 let end = nightjar_core::session::now_us();
-                self.shared.frames.fetch_add(1, Ordering::Relaxed);
+                let frame_count = self.shared.frames.fetch_add(1, Ordering::Relaxed) + 1;
                 {
                     let mut t = self.shared.timing.lock().unwrap_or_else(|p| p.into_inner());
                     t.frames += 1;
@@ -361,7 +361,11 @@ impl NdlVideo {
                     t.bytes += bytes;
                     t.bytes_max = t.bytes_max.max(bytes);
                 }
-                if let Some(length) = ndl.render_buffer() {
+                // Poll NDL render-buffer depth at ~4 Hz (every 30 frames) instead of every frame
+                // to avoid per-frame uMediaServer IPC overhead on the video decode thread.
+                if frame_count % 30 == 0
+                    && let Some(length) = ndl.render_buffer()
+                {
                     self.shared.render_now.store(length, Ordering::Relaxed);
                     self.shared.render_max.fetch_max(length, Ordering::Relaxed);
                 }

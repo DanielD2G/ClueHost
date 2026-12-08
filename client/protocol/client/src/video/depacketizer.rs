@@ -585,7 +585,7 @@ impl Depacketizer {
     /// Processes a whole frame reassembled from GF(2^16) FEC blocks.
     pub(super) fn process_gf16_frame<S: VideoSink>(
         &mut self,
-        gf: &crate::fec_gf16::Gf16Frame,
+        gf: &mut crate::fec_gf16::Gf16Frame,
         extra_flags: u8,
         receive_time_us: u64,
         rtp_timestamp: u32,
@@ -631,8 +631,8 @@ impl Depacketizer {
             }
             _ => {}
         }
-        let data = gf.data.as_slice();
         if self.records {
+            let data = gf.data.as_slice();
             let chunk_cap = self.max_packet_bytes.max(16);
             let total_len = 8 + data.len();
             let last_rem = total_len % chunk_cap;
@@ -696,35 +696,44 @@ impl Depacketizer {
         if self.codec != Codec::Opaque {
             let mut cur = Desc {
                 offset: 0,
-                length: data.len(),
+                length: gf.data.len(),
             };
-            if Self::start_sequence(data, cur).is_none() {
-                Self::skip_to_next_nal_or_end(data, &mut cur);
+            if Self::start_sequence(&gf.data, cur).is_none() {
+                Self::skip_to_next_nal_or_end(&gf.data, &mut cur);
             }
-            if self.is_access_unit_delimiter(data, cur) {
-                Self::skip_to_next_nal_or_end(data, &mut cur);
+            if self.is_access_unit_delimiter(&gf.data, cur) {
+                Self::skip_to_next_nal_or_end(&gf.data, &mut cur);
             }
             let mut sei = cur.offset..cur.offset;
-            while self.is_sei_nal(data, cur) {
-                Self::skip_to_next_nal_or_end(data, &mut cur);
+            while self.is_sei_nal(&gf.data, cur) {
+                Self::skip_to_next_nal_or_end(&gf.data, &mut cur);
             }
             sei.end = cur.offset;
-            if self.is_idr_frame_start(data, cur) {
-                self.process_avc_hevc_payload_slow(data, cur, sei);
+            if self.is_idr_frame_start(&gf.data, cur) {
+                self.process_avc_hevc_payload_slow(&gf.data, cur, sei);
             } else {
-                if self.is_picture_parameter_set_nal(data, cur) {
+                let mut had_pps = false;
+                if self.is_picture_parameter_set_nal(&gf.data, cur) {
+                    had_pps = true;
                     if !sei.is_empty() {
-                        self.queue_fragment(&data[sei]);
+                        self.queue_fragment(&gf.data[sei]);
                     }
-                    Self::skip_to_next_nal_or_end(data, &mut cur);
+                    Self::skip_to_next_nal_or_end(&gf.data, &mut cur);
                 } else {
                     cur.length += cur.offset - sei.start;
                     cur.offset = sei.start;
                 }
-                self.queue_fragment(&data[cur.offset..cur.offset + cur.length]);
+                if !had_pps && cur.offset == 0 && cur.length == gf.data.len() && self.data.is_empty()
+                {
+                    self.queue_owned_fragment(&mut gf.data);
+                } else {
+                    self.queue_fragment(&gf.data[cur.offset..cur.offset + cur.length]);
+                }
             }
+        } else if self.data.is_empty() {
+            self.queue_owned_fragment(&mut gf.data);
         } else {
-            self.queue_fragment(data);
+            self.queue_fragment(&gf.data);
         }
         self.decoding_frame = false;
         self.next_frame_number = frame_index.wrapping_add(1);

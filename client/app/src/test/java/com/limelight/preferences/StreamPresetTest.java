@@ -196,7 +196,7 @@ public class StreamPresetTest {
 
     @Test
     public void theFourPresetsInTheChipsOrder() {
-        assertArrayEquals(new StreamPreset[] {StreamPreset.NATIVE, StreamPreset.SMOOTH_TV, StreamPreset.WIFI_AWAY, StreamPreset.BATTERY_SAVER},
+        assertArrayEquals(new StreamPreset[] {StreamPreset.NATIVE, StreamPreset.ENTHUSIAST, StreamPreset.SMOOTH_TV, StreamPreset.WIFI_AWAY, StreamPreset.BATTERY_SAVER},
                 StreamPreset.values());
     }
 

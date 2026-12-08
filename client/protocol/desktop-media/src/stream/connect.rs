@@ -391,7 +391,11 @@ pub(super) fn session_config(
         network_priority: true,
         receive_decode_priority: true,
         receive_coalescing: true,
-        decode_queue_bound: nightjar_policy::settings_catalog_gen::DECODE_QUEUE_FRAMES_DEFAULT as usize,
+        decode_queue_bound: if settings.frame_pacing == crate::config::FramePacing::Latency && !settings.vsync {
+            2
+        } else {
+            nightjar_policy::settings_catalog_gen::DECODE_QUEUE_FRAMES_DEFAULT as usize
+        },
         roaming: roaming_config(settings, watching),
         frame_warp: None,
         // Set by the caller from the host's CursorShapeVersion once serverinfo is known.

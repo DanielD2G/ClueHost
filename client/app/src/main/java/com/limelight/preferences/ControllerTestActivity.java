@@ -241,17 +241,25 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
     }
 
     private void resetReadings() {
+        resetReadings(true);
+    }
+
+    private void resetReadings(boolean closeCompanion) {
         keyButtons = hatButtons = usbButtons = lastHat = 0;
         leftX = leftY = rightX = rightY = leftTrigger = rightTrigger = 0;
         gyro = accel = null;
         touch = null;
         axes.clear();
-        outputs.reset();
+        if (closeCompanion) {
+            outputs.reset();
+        } else {
+            outputs.resetKeepingCompanion();
+        }
     }
 
     private void select(InputDevice dev) {
-        outputs.release();
-        resetReadings();
+        outputs.releaseForNext(dev);
+        resetReadings(false);
         usbController = null;
         activeUsbControllerId = Integer.MIN_VALUE;
         device = dev;

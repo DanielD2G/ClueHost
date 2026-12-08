@@ -247,8 +247,28 @@ final class ControllerTestOutputs {
 
     // Leaves the controller as it was found: no rumble, the system's lights, no sensor listeners.
     void release() {
+        releaseInternal(true);
+    }
+
+    /**
+     * Releases active outputs before re-selecting {@code next}: preserves an operational GameSir
+     * USB rumble companion when re-selecting the same GameSir VID/PID so closing and re-opening
+     * interface 1 does not trigger a firmware HID re-enumeration loop (nightjar#326).
+     */
+    void releaseForNext(InputDevice next) {
+        boolean keepCompanion = next != null
+                && next.getVendorId() == GameSirHidRumbleSink.VENDOR_ID
+                && next.getProductId() == GameSirHidRumbleSink.PRODUCT_ID
+                && ((companionRumbleSink != null && companionRumbleSink.isOperational())
+                    || companionOpeningKey != null);
+        releaseInternal(!keepCompanion);
+    }
+
+    private void releaseInternal(boolean closeCompanion) {
         stopRumble();
-        closeCompanionRumble();
+        if (closeCompanion) {
+            closeCompanionRumble();
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lightsSession != null) {
             lightsSession.close();
             lightsSession = null;
@@ -268,7 +288,17 @@ final class ControllerTestOutputs {
     }
 
     void reset() {
-        closeCompanionRumble();
+        reset(true);
+    }
+
+    void resetKeepingCompanion() {
+        reset(false);
+    }
+
+    private void reset(boolean closeCompanion) {
+        if (closeCompanion) {
+            closeCompanionRumble();
+        }
         vibratorManager = null;
         vibrator = null;
         rgbLights.clear();

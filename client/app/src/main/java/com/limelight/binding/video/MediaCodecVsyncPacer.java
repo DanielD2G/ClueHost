@@ -433,8 +433,11 @@ final class MediaCodecVsyncPacer {
             r.pyroWaveDisplayClock.observe(expectedPresentNs > 0 ? expectedPresentNs : callbackVsyncNs);
         }
         if (r.prefs.framePacing != PreferenceConfiguration.FRAME_PACING_BALANCED ||
-                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0) {
-            // Other modes render from the decoder thread; this callback only tracks vsync.
+                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0 ||
+                !balancedPacesOnVsync()) {
+            // Other modes (and Balanced when 1:1 with phase-lock or exceeding display refresh)
+            // render from the decoder thread; this callback only tracks vsync.
+            r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_CHOREOGRAPHER);
             postVsyncCallback();
             return;
         }

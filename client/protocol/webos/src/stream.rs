@@ -583,6 +583,9 @@ fn connect(
         network_grace: std::time::Duration::from_millis(3000),
         receive_coalescing: true,
         network_priority: true,
+        receive_decode_priority: true,
+        unbatched_input: true,
+        decode_queue_bound: 2,
         ..Default::default()
     };
     let host = HostInfo {

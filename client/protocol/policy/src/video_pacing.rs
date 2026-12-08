@@ -191,11 +191,15 @@ pub fn should_drain_output(m: i32, enq: i64, now: i64, mhz: i32, drained: i32) -
     Some(enq > 0 && now > enq && now - enq > max_age)
 }
 
+/// Minimum catch-up output drain budget (4 ms) so 240/480/1000 Hz streams on 60 Hz TVs do not
+/// starve OMX/C2 output buffer draining when a single frame interval is only 1.0–2.1 ms.
+pub const MIN_OUTPUT_DRAIN_BUDGET_NS: i64 = 4_000_000;
+
 pub fn has_output_drain_time_remaining(elapsed_ns: i64, fps_mhz: i32) -> Option<bool> {
     if elapsed_ns < 0 {
         Some(false)
     } else {
-        Some(elapsed_ns < frame_interval_ns(fps_mhz)?)
+        Some(elapsed_ns < frame_interval_ns(fps_mhz)?.max(MIN_OUTPUT_DRAIN_BUDGET_NS))
     }
 }
 

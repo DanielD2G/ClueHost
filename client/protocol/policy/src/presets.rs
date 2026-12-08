@@ -14,6 +14,9 @@
 pub enum Preset {
     /// This screen's resolution at its top refresh rate, with every latency setting on.
     Native,
+    /// Ultra-low-latency enthusiast profile: native resolution & top refresh rate, V-Sync off
+    /// (desktop) or VRR on (Android), tightest decode queue, and every latency switch on.
+    Enthusiast,
     /// This screen's resolution at its top refresh rate, paced for the smoothest picture.
     SmoothTv,
     /// Two thirds of this screen's resolution at 60 fps, balanced pacing: for a weaker network.
@@ -89,6 +92,10 @@ pub struct Current {
     pub default_upscaling: bool,
     /// The frame pacing, where it is one a preset sets.
     pub pacing: Option<Pacing>,
+    /// Whether the platform's aggressive ultra-low-latency toggle is active (V-Sync off on
+    /// desktop; VRR on where offered on Android). Distinguishes [`Preset::Enthusiast`] from
+    /// [`Preset::Native`].
+    pub ultra_low_latency: bool,
     /// Every latency switch this platform has is on.
     pub latency_switches_on: bool,
     /// Android's power settings; `None` on a platform without them.
@@ -97,12 +104,13 @@ pub struct Current {
 
 impl Preset {
     /// The presets in the chips' order; [`chosen`] takes the first that matches.
-    pub const ALL: [Self; 4] = [Self::Native, Self::SmoothTv, Self::WifiAway, Self::BatterySaver];
+    pub const ALL: [Self; 5] = [Self::Native, Self::Enthusiast, Self::SmoothTv, Self::WifiAway, Self::BatterySaver];
 
     /// Its name, as the chips show it.
     pub fn label(self) -> &'static str {
         match self {
             Self::Native => "Native (recommended)",
+            Self::Enthusiast => "Enthusiast",
             Self::SmoothTv => "Smooth TV",
             Self::WifiAway => "Wi-Fi / Away",
             Self::BatterySaver => "Battery saver",
@@ -114,7 +122,7 @@ impl Preset {
     /// top rate where the platform knows it.
     pub fn fps(self, screen_fps: Option<u32>) -> Option<u32> {
         match self {
-            Self::Native | Self::SmoothTv => None,
+            Self::Native | Self::Enthusiast | Self::SmoothTv => None,
             Self::WifiAway => Some(screen_fps.map_or(WIFI_AWAY_FPS, |top| WIFI_AWAY_FPS.min(top.max(1)))),
             Self::BatterySaver => Some(BATTERY_SAVER_FPS),
         }
@@ -124,30 +132,36 @@ impl Preset {
     pub fn resolution_scale(self) -> u32 {
         match self {
             Self::WifiAway => WIFI_AWAY_SCALE,
-            Self::Native | Self::SmoothTv | Self::BatterySaver => 100,
+            Self::Native | Self::Enthusiast | Self::SmoothTv | Self::BatterySaver => 100,
         }
     }
 
     pub fn pacing(self) -> Pacing {
         match self {
-            Self::Native => Pacing::Latency,
+            Self::Native | Self::Enthusiast => Pacing::Latency,
             Self::SmoothTv => Pacing::Smoothness,
             Self::WifiAway => Pacing::Balanced,
             Self::BatterySaver => Pacing::CapFps,
         }
     }
 
+    /// Whether it enables the aggressive ultra-low-latency mode (V-Sync off / tight decode queue).
+    pub fn ultra_low_latency(self) -> bool {
+        self == Self::Enthusiast
+    }
+
     /// Whether it turns every latency switch back on. The others leave them as they are.
     pub fn sets_latency_switches(self) -> bool {
-        self == Self::Native
+        matches!(self, Self::Native | Self::Enthusiast)
     }
 
     /// Android's power settings it sets: Battery saver slows the panel, drops the codec's
-    /// performance mode and the GPU's top clocks; the others undo the first two and leave the
-    /// clocks, which are opt-in, alone (`None` there).
+    /// performance mode and the GPU's top clocks; Enthusiast pins GPU max clocks; the others undo
+    /// the first two and leave the clocks alone (`None` there).
     pub fn power(self) -> (bool, bool, Option<bool>) {
         match self {
             Self::Native | Self::SmoothTv | Self::WifiAway => (false, true, None),
+            Self::Enthusiast => (false, true, Some(true)),
             Self::BatterySaver => (true, false, Some(false)),
         }
     }
@@ -158,12 +172,18 @@ impl Preset {
             None => current.fps_follows_screen,
             Some(fps) => !current.fps_follows_screen && current.fps == fps,
         };
+        let ull_ok = match self {
+            Self::Enthusiast => current.ultra_low_latency,
+            Self::Native => !current.ultra_low_latency,
+            Self::SmoothTv | Self::WifiAway | Self::BatterySaver => true,
+        };
         if current.resolution_scale != Some(self.resolution_scale())
             || !fps
             || !current.default_bitrate
             || !current.default_vrr
             || !current.default_upscaling
             || current.pacing != Some(self.pacing())
+            || !ull_ok
         {
             return false;
         }
@@ -209,6 +229,7 @@ mod tests {
             default_vrr: true,
             default_upscaling: true,
             pacing: Some(Pacing::Latency),
+            ultra_low_latency: false,
             latency_switches_on: true,
             power: None,
         }
@@ -235,6 +256,7 @@ mod tests {
             fps_follows_screen: fps.is_none(),
             fps: fps.unwrap_or(0),
             pacing: Some(preset.pacing()),
+            ultra_low_latency: preset.ultra_low_latency(),
             latency_switches_on: preset.sets_latency_switches() || latency_switches_on,
             ..native()
         }
@@ -265,13 +287,13 @@ mod tests {
 
     #[test]
     fn the_four_presets_differ_from_each_other() {
-        let values = |p: Preset| (p.resolution_scale(), p.fps(Some(120)), p.pacing(), p.sets_latency_switches(), p.power());
+        let values = |p: Preset| (p.resolution_scale(), p.fps(Some(120)), p.pacing(), p.ultra_low_latency(), p.sets_latency_switches(), p.power());
         for a in Preset::ALL {
             for b in Preset::ALL.into_iter().filter(|b| *b != a) {
                 assert_ne!(values(a), values(b), "{a:?} and {b:?}");
             }
         }
-        assert_eq!(Preset::ALL.map(Preset::label), ["Native (recommended)", "Smooth TV", "Wi-Fi / Away", "Battery saver"]);
+        assert_eq!(Preset::ALL.map(Preset::label), ["Native (recommended)", "Enthusiast", "Smooth TV", "Wi-Fi / Away", "Battery saver"]);
     }
 
     #[test]

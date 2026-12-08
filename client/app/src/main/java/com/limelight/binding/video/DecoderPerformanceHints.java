@@ -21,6 +21,7 @@ final class DecoderPerformanceHints implements AutoCloseable {
     private int ownThreadId;
     private int submitThreadId;
     private int submitThreadId2;
+    private int submitThreadId3;
     private boolean submitThreadsPending;
     private long submitThreadsRetryNs;
 
@@ -46,23 +47,28 @@ final class DecoderPerformanceHints implements AutoCloseable {
      * last one; the same pair is a no-op. 0 is no thread.
      */
     void setSubmitThreads(int first, int second) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || session == null || (first == 0 && second == 0)) {
+        setSubmitThreads(first, second, 0);
+    }
+
+    void setSubmitThreads(int first, int second, int third) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || session == null || (first == 0 && second == 0 && third == 0)) {
             return;
         }
-        boolean samePair = first == submitThreadId && second == submitThreadId2;
-        // A pair refused because the app was not in the foreground is tried again once a second.
-        if (samePair && (!submitThreadsPending || System.nanoTime() < submitThreadsRetryNs)) {
+        boolean sameSet = first == submitThreadId && second == submitThreadId2 && third == submitThreadId3;
+        // A set refused because the app was not in the foreground is tried again once a second.
+        if (sameSet && (!submitThreadsPending || System.nanoTime() < submitThreadsRetryNs)) {
             return;
         }
-        if (!samePair) {
+        if (!sameSet) {
             // Remembered even when refused, so a lasting refusal is logged once and not retried every frame.
             submitThreadId = first;
             submitThreadId2 = second;
-            // Once per new pair, not per frame: shows whether the second submit thread (the InputSubmit worker) was seen.
-            LimeLog.info("Performance hint submit threads: " + first + ", " + second);
+            submitThreadId3 = third;
+            // Once per new set, not per frame.
+            LimeLog.info("Performance hint submit threads: " + first + ", " + second + (third != 0 ? ", " + third : ""));
         }
         submitThreadsPending = false;
-        int[] threads = threadList(ownThreadId, first, second);
+        int[] threads = threadList(ownThreadId, first, second, third);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             // This runs in the render loop's finally, so nothing may escape it.
             try {
@@ -71,8 +77,8 @@ final class DecoderPerformanceHints implements AutoCloseable {
                 // The session is not in the foreground (picture-in-picture): try again later.
                 submitThreadsPending = true;
                 submitThreadsRetryNs = System.nanoTime() + 1_000_000_000L;
-                if (!samePair) {
-                    LimeLog.warning("Performance hint session refused submit threads " + first + ", " + second + " for now: " + e);
+                if (!sameSet) {
+                    LimeLog.warning("Performance hint session refused submit threads " + first + ", " + second + ": " + e);
                 }
             } catch (RuntimeException e) {
                 LimeLog.warning("Performance hint session refused submit threads " + first + ", " + second + ": " + e);
@@ -98,12 +104,17 @@ final class DecoderPerformanceHints implements AutoCloseable {
         }
     }
 
-    /** The creating thread, then each submit thread once (none is 0 or the creating thread). */
+    /** The creating thread, then each submit/callback thread once (none is 0 or the creating thread). */
     static int[] threadList(int own, int first, int second) {
+        return threadList(own, first, second, 0);
+    }
+
+    static int[] threadList(int own, int first, int second, int third) {
         int n = 1;
-        int[] out = { own, 0, 0 };
+        int[] out = { own, 0, 0, 0 };
         if (first != 0 && first != own) out[n++] = first;
         if (second != 0 && second != own && second != first) out[n++] = second;
+        if (third != 0 && third != own && third != first && third != second) out[n++] = third;
         return java.util.Arrays.copyOf(out, n);
     }
 

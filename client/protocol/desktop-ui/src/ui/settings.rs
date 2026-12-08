@@ -505,17 +505,20 @@ impl Launcher {
             // The chips' widths decide where they go, and beside the label they end at the row's
             // right edge: a wider row would widen the whole page of rows below it. The widths are
             // the last frame's, their labels' before the first.
+            const N: usize = Preset::ALL.len();
             let chips_id = Id::unique("settings-preset-chips");
-            let wide = ui.data(|d| d.get_temp::<[f32; 4]>(chips_id)).unwrap_or_else(|| {
+            let wide = ui.data(|d| d.get_temp::<[f32; N]>(chips_id)).unwrap_or_else(|| {
                 let font = semibold(text::CAPTION);
                 Preset::ALL.map(|p| ui.painter().layout_no_wrap(tr(preset_label(p)).to_owned(), font.clone(), Color32::WHITE).size().x + 40.0)
             });
             let gap = ui.spacing().item_spacing.x;
             let room = ui.available_width();
-            let line = wide.iter().sum::<f32>() + 3.0 * gap;
-            let columns = (wide[0].max(wide[2]), wide[1].max(wide[3]));
+            let line = wide.iter().sum::<f32>() + (N.saturating_sub(1) as f32) * gap;
+            let col0 = wide.iter().step_by(2).copied().fold(0.0f32, f32::max);
+            let col1 = wide.iter().skip(1).step_by(2).copied().fold(0.0f32, f32::max);
+            let columns = (col0, col1);
             let beside = room - gap - line >= LABEL_MIN;
-            let per_line = if line <= room { 4 } else if columns.0 + gap + columns.1 <= room { 2 } else { 1 };
+            let per_line = if line <= room { N } else if columns.0 + gap + columns.1 <= room { 2 } else { 1 };
             let label = |ui: &mut Ui, width: f32| {
                 ui.vertical(|ui| {
                     ui.set_width(width);
@@ -541,7 +544,7 @@ impl Launcher {
                 ui.horizontal(|ui| {
                     ui.set_min_height(design_tokens::SIZE_ROW_HEIGHT - 2.0 * 8.0);
                     label(ui, room - gap - line);
-                    for at in 0..4 {
+                    for at in 0..N {
                         chip(ui, at);
                     }
                 });
@@ -549,12 +552,12 @@ impl Launcher {
                 label(ui, room);
                 ui.add_space(space::XS);
                 ui.spacing_mut().item_spacing.y = gap;
-                for first in (0..4).step_by(per_line) {
+                for first in (0..N).step_by(per_line) {
                     ui.horizontal(|ui| {
-                        for at in first..first + per_line {
+                        for at in first..(first + per_line).min(N) {
                             chip(ui, at);
-                            // Two lines of two: the second chips start under each other.
-                            if per_line == 2 && at == first {
+                            // Multi-line grid of two: the second chips start under each other.
+                            if per_line == 2 && at == first && at + 1 < N {
                                 ui.add_space(columns.0 - wide[first]);
                             }
                         }

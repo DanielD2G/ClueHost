@@ -65,7 +65,7 @@ fn presets_show_only_on_the_sections_they_change_with_chips_of_one_size() {
 /// whose second chips start under each other, as on a phone, and no chip leaves the window.
 #[test]
 fn the_presets_are_one_line_at_900_points_and_two_lines_of_two_in_a_narrow_window() {
-    const CHIPS: [&str; 4] = ["Native (recommended)", "Smooth TV", "Wi-Fi / Away", "Battery saver"];
+    const CHIPS: [&str; 5] = ["Native (recommended)", "Enthusiast", "Smooth TV", "Wi-Fi / Away", "Battery saver"];
     let chips_at = |width: f32| {
         let mut f = settings_with(Settings::default());
         f.size = vec2(width, 800.0);
@@ -78,17 +78,18 @@ fn the_presets_are_one_line_at_900_points_and_two_lines_of_two_in_a_narrow_windo
     };
     let one_line = |chips: &[Rect]| chips.windows(2).all(|pair| (pair[0].center().y - pair[1].center().y).abs() < 1.0 && pair[0].right() < pair[1].left());
     // The chips' words start under the label's last line when they are under it.
-    let under = |chips: &[Rect; 4], label: Rect| chips[0].top() > label.bottom() + 12.0;
-    for width in [1280.0, 900.0, 800.0] {
+    let under = |chips: &[Rect; 5], label: Rect| chips[0].top() > label.bottom() + 12.0;
+    for width in [1280.0, 960.0] {
         let (chips, label) = chips_at(width);
         assert!(one_line(&chips), "{width}: one line, in order: {chips:?}");
         assert!(chips[0].left() > label.right() && !under(&chips, label), "{width}: beside the label: {chips:?} {label:?}");
     }
-    let (chips, label) = chips_at(680.0);
+    let (chips, label) = chips_at(760.0);
     assert!(one_line(&chips) && under(&chips, label), "one line under the label: {chips:?} {label:?}");
     let (chips, label) = chips_at(520.0);
-    assert!(under(&chips, label) && one_line(&chips[..2]) && one_line(&chips[2..]), "two lines under the label: {chips:?} {label:?}");
+    assert!(under(&chips, label) && one_line(&chips[..2]) && one_line(&chips[2..4]), "two columns under the label: {chips:?} {label:?}");
     assert!(chips[2].top() > chips[0].bottom(), "the second line is under the first: {chips:?}");
+    assert!(chips[4].top() > chips[2].bottom(), "the third line is under the second: {chips:?}");
     assert!((chips[0].left() - chips[2].left()).abs() < 1.0 && (chips[1].left() - chips[3].left()).abs() < 1.0, "in two columns: {chips:?}");
 }
 

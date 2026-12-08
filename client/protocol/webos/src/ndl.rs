@@ -365,19 +365,16 @@ impl Ndl {
         self.reload(&mut state).map(|()| true)
     }
 
-    fn pts(state: &State) -> i64 {
-        state.loaded_at.elapsed().as_millis() as i64
-    }
-
     pub fn play_video(&self, data: &[u8]) -> Result<(), String> {
         // Hold the read lock across NDL_DirectVideoPlay so unload/reload cannot tear down NDL mid-call.
         let state = self.read();
         if !state.loaded {
             return Err("not loaded".into());
         }
-        let pts = Self::pts(&state);
+        // Pass pts = 0 (free-run immediate playback, as ss4s/ndl-webos5 does) so webOS uMediaServer
+        // does not engage A/V sync buffering (40–120 ms of hidden queue lag at 4K120).
         // SAFETY: NDL reads `data.len()` bytes and copies them before returning.
-        let rc = unsafe { (self.api.video_play)(data.as_ptr().cast_mut().cast(), data.len() as u32, pts) };
+        let rc = unsafe { (self.api.video_play)(data.as_ptr().cast_mut().cast(), data.len() as u32, 0) };
         if rc != 0 {
             return Err(self.error());
         }
@@ -402,10 +399,10 @@ impl Ndl {
         if !state.loaded {
             return Err("not loaded".into());
         }
-        let pts = Self::pts(&state);
         let bytes = std::mem::size_of_val(pcm) as u32;
+        // Pass pts = 0 to match video free-run playback without uMediaServer A/V sync buffering.
         // SAFETY: as in `play_video`.
-        let rc = unsafe { (self.api.audio_play)(pcm.as_ptr().cast_mut().cast(), bytes, pts) };
+        let rc = unsafe { (self.api.audio_play)(pcm.as_ptr().cast_mut().cast(), bytes, 0) };
         if rc != 0 {
             return Err(self.error());
         }

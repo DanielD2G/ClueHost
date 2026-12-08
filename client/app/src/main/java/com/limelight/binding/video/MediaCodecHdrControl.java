@@ -234,6 +234,7 @@ final class MediaCodecHdrControl {
      */
     static void noteDirectHdr10Plus(MediaCodecDecoderRenderer r, ByteBuffer direct, byte[] data, int length) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !r.directHdr10Plus ||
+                r.directHdr10PlusOutputConfirmed ||
                 r.vulkanRenderer != null || r.upscaler != null || r.packing != null || r.dolbyVisionActive) {
             return;
         }

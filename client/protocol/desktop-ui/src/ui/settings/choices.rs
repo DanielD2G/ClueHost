@@ -6,6 +6,7 @@ use super::*;
 pub(in crate::ui) fn preset_label(preset: Preset) -> &'static str {
     match preset {
         Preset::Native => en("Native (recommended)"),
+        Preset::Enthusiast => en("Enthusiast"),
         Preset::SmoothTv => en("Smooth TV"),
         Preset::WifiAway => en("Wi-Fi / Away"),
         Preset::BatterySaver => en("Battery saver"),
@@ -25,6 +26,7 @@ pub(in crate::ui) fn preset_value(preset: Preset) -> String {
 pub(super) fn preset_key(preset: Preset) -> &'static str {
     match preset {
         Preset::Native => "preset-native",
+        Preset::Enthusiast => "preset-enthusiast",
         Preset::SmoothTv => "preset-smooth-tv",
         Preset::WifiAway => "preset-wifi-away",
         Preset::BatterySaver => "preset-battery-saver",
@@ -53,14 +55,15 @@ pub(in crate::ui) fn preset_current(s: &Settings, vrr_offered: bool) -> presets:
             FramePacing::Balanced => Some(presets::Pacing::Balanced),
             FramePacing::Smoothness => Some(presets::Pacing::Smoothness),
         },
+        ultra_low_latency: !s.vsync,
         latency_switches_on: true,
         power: None,
     }
 }
 
 /// The keys [`apply_preset`] sets.
-pub(super) const PRESET_KEYS: [&str; 8] =
-    ["width", "height", "native_scale", "fps", "bitrate_kbps", "vrr", "upscaling", "frame_pacing"];
+pub(super) const PRESET_KEYS: [&str; 9] =
+    ["width", "height", "native_scale", "fps", "bitrate_kbps", "vrr", "vsync", "upscaling", "frame_pacing"];
 
 /// Whether `section` holds a row a preset changes: only those show the presets.
 pub(in crate::ui) fn preset_section(section: &str) -> bool {
@@ -75,6 +78,7 @@ pub(in crate::ui) fn apply_preset(s: &mut Settings, preset: Preset) {
     s.fps = preset.fps(None).unwrap_or(0);
     s.bitrate_kbps = 0;
     s.vrr = defaults.vrr;
+    s.vsync = if preset.ultra_low_latency() { false } else { defaults.vsync };
     s.upscaling = defaults.upscaling;
     s.frame_pacing = match preset.pacing() {
         presets::Pacing::Latency => FramePacing::Latency,

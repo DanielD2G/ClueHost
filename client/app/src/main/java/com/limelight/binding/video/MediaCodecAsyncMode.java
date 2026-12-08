@@ -571,7 +571,9 @@ final class MediaCodecAsyncMode {
                         long workNs = cpuTime ? Debug.threadCpuTimeNanos() - workCpuStartNs :
                                 System.nanoTime() - workStartNs;
                         if (r.submitHints) {
-                            performanceHints.setSubmitThreads(r.submitWork.threadId(), r.submitWork.secondThreadId());
+                            HandlerThread cbThread = callbackThread;
+                            int cbTid = cbThread != null ? cbThread.getThreadId() : 0;
+                            performanceHints.setSubmitThreads(r.submitWork.threadId(), r.submitWork.secondThreadId(), cbTid);
                             workNs += r.submitWork.take();
                         }
                         performanceHints.reportWorkDuration(workNs, r.refreshRate);

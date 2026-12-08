@@ -8,7 +8,7 @@ pub struct DisplayQueueWatch {
     enabled: bool,
     refresh_ns: i64,
 
-    waits: [i64; 512],
+    waits: [i64; 1024],
     count: usize,
     second_start_ns: i64,
     medians: [i64; Self::LEVEL_SECONDS],
@@ -55,7 +55,7 @@ impl DisplayQueueWatch {
         Self {
             enabled: false,
             refresh_ns: 0,
-            waits: [0; 512],
+            waits: [0; 1024],
             count: 0,
             second_start_ns: 0,
             medians: [0; Self::LEVEL_SECONDS],
@@ -326,6 +326,7 @@ impl Default for DisplayQueueWatch {
 #[derive(Debug, Clone)]
 pub struct PresentSchedulerState {
     lateness: [i64; Self::WINDOW],
+    sorted: [i64; Self::WINDOW],
     count: usize,
     next: usize,
     first_host_us: i64,
@@ -349,6 +350,7 @@ impl PresentSchedulerState {
     pub fn new() -> Self {
         Self {
             lateness: [0; Self::WINDOW],
+            sorted: [0; Self::WINDOW],
             count: 0,
             next: 0,
             first_host_us: i64::MIN,
@@ -393,6 +395,25 @@ impl PresentSchedulerState {
         {
             let delay_us = i128::from(self.percentile()) + i128::from(Self::MARGIN_US);
             late = i128::from(behind_us) - delay_us > i128::from(content_interval_ns / 2000);
+        }
+        if self.count == Self::WINDOW {
+            let evicted = self.lateness[self.next];
+            let remove_at = self.sorted[..self.count]
+                .binary_search(&evicted)
+                .unwrap_or_else(|i| i.min(self.count - 1));
+            self.sorted.copy_within(remove_at + 1..self.count, remove_at);
+            let live = self.count - 1;
+            let insert_at = self.sorted[..live]
+                .binary_search(&behind_us)
+                .unwrap_or_else(|i| i);
+            self.sorted.copy_within(insert_at..live, insert_at + 1);
+            self.sorted[insert_at] = behind_us;
+        } else {
+            let insert_at = self.sorted[..self.count]
+                .binary_search(&behind_us)
+                .unwrap_or_else(|i| i);
+            self.sorted.copy_within(insert_at..self.count, insert_at + 1);
+            self.sorted[insert_at] = behind_us;
         }
         self.lateness[self.next] = behind_us;
         self.next = (self.next + 1) % Self::WINDOW;
@@ -458,10 +479,7 @@ impl PresentSchedulerState {
     }
 
     fn percentile(&self) -> i64 {
-        let mut sorted = [0i64; Self::WINDOW];
-        sorted[..self.count].copy_from_slice(&self.lateness[..self.count]);
-        sorted[..self.count].sort_unstable();
-        sorted[(self.count - 1) * Self::PERCENTILE / 100]
+        self.sorted[(self.count - 1) * Self::PERCENTILE / 100]
     }
 }
 

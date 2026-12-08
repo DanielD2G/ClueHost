@@ -178,10 +178,26 @@ pub struct HidDeviceInfo {
 /// Returns whether raw HID identifiers belong to the SC26 vendor controller collection (excluding
 /// non-SC26 Valve devices and lizard mouse/keyboard boot collections).
 pub fn is_sc26_hid_ids(vid: u16, pid: u16, usage_page: u16, interface_number: i32) -> bool {
+    is_sc26_hid_ids_for_os(vid, pid, usage_page, interface_number, cfg!(target_os = "macos"))
+}
+
+fn is_sc26_hid_ids_for_os(
+    vid: u16,
+    pid: u16,
+    usage_page: u16,
+    interface_number: i32,
+    is_macos: bool,
+) -> bool {
     if !sc26_hid::is_sc26(vid, pid) {
         return false;
     }
     if usage_page == HID_VENDOR_USAGE_PAGE {
+        return true;
+    }
+    if sc26_hid::is_sc26_ble(vid, pid) && is_macos && interface_number <= 0 {
+        // macOS IOHIDUserDevice exposes a single node per BLE HOGP peripheral whose primary
+        // usage page (`kIOHIDPrimaryUsagePageKey`) is often 0x0001 (Generic Desktop) rather than
+        // 0xFF00 even though the vendor HID collection is present on the same handle (nightjar#324).
         return true;
     }
     if usage_page == 0 {

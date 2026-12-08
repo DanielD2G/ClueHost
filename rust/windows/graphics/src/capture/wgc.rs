@@ -431,12 +431,40 @@ impl Wgc {
                     })?,
                     Source::Window(hwnd),
                 ),
-                None => (
-                    interop
-                        .CreateForMonitor(d.Monitor)
-                        .context("Windows Graphics Capture cannot capture this display")?,
-                    Source::Monitor(d.Monitor.0 as usize),
-                ),
+                None => {
+                    // During quick reconnects or client switches while the virtual display
+                    // topology is still settling, WGC's `CreateForMonitor` can transiently return
+                    // `E_INVALIDARG` (0x80070057) for a few hundred ms before succeeding
+                    // (Rubylight#247). Bound retries so normal startups pay zero delay and
+                    // transient transitions stay on WGC instead of falling back to DDX.
+                    const E_INVALIDARG: i32 = 0x8007_0057u32 as i32;
+                    const MAX_RETRIES: u32 = 5;
+                    let mut monitor = d.Monitor;
+                    let mut attempt = 0u32;
+                    let item = loop {
+                        match interop.CreateForMonitor::<GraphicsCaptureItem>(monitor) {
+                            Ok(item) => break item,
+                            Err(err)
+                                if err.code().0 == E_INVALIDARG && attempt < MAX_RETRIES =>
+                            {
+                                attempt += 1;
+                                tracing::debug!(
+                                    attempt,
+                                    "WGC CreateForMonitor returned E_INVALIDARG during display transition; retrying"
+                                );
+                                std::thread::sleep(std::time::Duration::from_millis(100));
+                                if let Ok(fresh) = gpu.output().and_then(|o| Ok(o.GetDesc()?)) {
+                                    monitor = fresh.Monitor;
+                                }
+                            }
+                            Err(err) => {
+                                return Err(err)
+                                    .context("Windows Graphics Capture cannot capture this display");
+                            }
+                        }
+                    };
+                    (item, Source::Monitor(monitor.0 as usize))
+                }
             };
             let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let flag = closed.clone();

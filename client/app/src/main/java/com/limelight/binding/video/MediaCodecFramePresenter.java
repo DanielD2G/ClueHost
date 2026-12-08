@@ -395,7 +395,7 @@ final class MediaCodecFramePresenter {
             lastPtsUs = r.vsyncPacer.releaseScheduled(lastIndex, lastPtsUs, drained > 0);
         } else {
             long releaseNs = r.nowNs();
-            boolean displayQueueDrop = displayQueueDropDue(releaseNs);
+            boolean displayQueueDrop = !exceedsRefresh && displayQueueDropDue(releaseNs);
             long displayAtNs;
             long handoffAtNs;
             if (exceedsRefresh) {
@@ -429,8 +429,11 @@ final class MediaCodecFramePresenter {
         // decoder returned it; release and pacing waits are not decode time.
         r.frameLatencyStats.onArtemisDecodeCounted(lastPtsUs);
         // A scheduled frame is only stamped with its due time, never waited for (ScheduledRelease):
-        // now is when it was ready in either mode, not when it is shown.
-        r.vsyncPacer.reportPhaseSlack(r.nowNs());
+        // now is when it is ready in either mode, not when it is shown. Skip when stream rate
+        // exceeds display refresh (e.g. 240/480/1000 Hz on a 60 Hz TV).
+        if (!exceedsRefresh) {
+            r.vsyncPacer.reportPhaseSlack(r.nowNs());
+        }
 
         if (shown) r.noteFrameRendered();
         return outIndex;

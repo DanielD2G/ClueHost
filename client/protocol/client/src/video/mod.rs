@@ -743,10 +743,10 @@ impl VideoReceiver {
                 self.depacketizer
                     .notify_frame_lost(dropped_frame, false, &mut io);
             }
-            if let Some(gf_frame) = completed {
+            if let Some(mut gf_frame) = completed {
                 io.stats.packets_recovered += gf_frame.recovered as u64;
                 self.depacketizer.process_gf16_frame(
-                    &gf_frame,
+                    &mut gf_frame,
                     gf16.extra_flags,
                     gf16.first_receive_us,
                     gf16.rtp_timestamp,

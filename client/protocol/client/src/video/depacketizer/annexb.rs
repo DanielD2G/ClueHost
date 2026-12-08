@@ -120,6 +120,18 @@ impl Depacketizer {
         });
     }
 
+    /// Takes ownership of a whole-frame buffer by swapping it into `self.data` without copying.
+    pub(super) fn queue_owned_fragment(&mut self, fragment: &mut Vec<u8>) {
+        debug_assert!(self.data.is_empty());
+        let kind = self.buffer_type(fragment);
+        std::mem::swap(&mut self.data, fragment);
+        let end = self.data.len();
+        self.buffers.push(FrameBuffer {
+            kind,
+            range: 0..end,
+        });
+    }
+
     /// The first packet of an H.264 or HEVC key frame: parameter sets padded apart, then
     /// the picture data to the end of the packet. Prefix SEI (`sei`, the run before the
     /// parameter sets, and any between them) goes with the picture data, after every
