@@ -38,7 +38,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -121,13 +121,17 @@ impl Tunnel for UnixTunnel {
     }
 }
 
+/// Monotonic counter so concurrent [`Private::new`] calls in the same nanosecond never collide.
+static PRIVATE_SEQ: AtomicU64 = AtomicU64::new(0);
+
 /// A new directory only this user may enter, removed with what is in it when dropped.
 struct Private(PathBuf);
 
 impl Private {
     fn new() -> std::io::Result<Self> {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let name = format!("nightjar-usb-{}-{nanos}", std::process::id());
+        let seq = PRIVATE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let name = format!("nightjar-usb-{}-{nanos}-{seq}", std::process::id());
         // The user's own temporary directory, unless a socket's path there is too long to bind.
         let mut dir = std::env::temp_dir().join(&name);
         if dir.as_os_str().len() + 1 + SOCKET.len() >= SUN_PATH { dir = Path::new("/tmp").join(&name); }
@@ -237,8 +241,28 @@ static BACK_BY: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 /// The devices unplugged while a helper had them, by busid, until the automatic attach hears
 /// ([`take_unplugged`]).
 static UNPLUGGED_HERE: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// Why macOS is asking for the password now, and when the stream last said so ([`asking`]).
-static ASKING: Mutex<Option<(String, Option<Instant>)>> = Mutex::new(None);
+/// Unique id for each active password prompt in [`ASKING`].
+static NEXT_ASKING_ID: AtomicU64 = AtomicU64::new(1);
+/// Active macOS password prompts: `(id, why, last_said)` ([`asking`]).
+static ASKING: Mutex<Vec<(u64, String, Option<Instant>)>> = Mutex::new(Vec::new());
+
+/// Registers a prompt notice in [`ASKING`] for the lifetime of an [`open`] attempt, removing
+/// only its own entry on return or unwind so concurrent opens never clobber one another.
+struct AskingGuard(u64);
+
+impl AskingGuard {
+    fn new(why: String) -> Self {
+        let id = NEXT_ASKING_ID.fetch_add(1, Ordering::Relaxed);
+        ASKING.lock().unwrap_or_else(PoisonError::into_inner).push((id, why, None));
+        Self(id)
+    }
+}
+
+impl Drop for AskingGuard {
+    fn drop(&mut self) {
+        ASKING.lock().unwrap_or_else(PoisonError::into_inner).retain(|(id, _, _)| *id != self.0);
+    }
+}
 
 /// A helper is letting go of the device at `busid`, or has: macOS brings the device up again
 /// from now. Not when the device is `gone`: one that was unplugged does not come back.
@@ -281,7 +305,7 @@ pub(crate) fn take_unplugged() -> Vec<String> {
 /// up and every [`SAY_AGAIN`] while it stays, None otherwise.
 pub fn asking() -> Option<String> {
     let mut asking = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
-    let (why, said) = asking.as_mut()?;
+    let (_, why, said) = asking.last_mut()?;
     if said.is_some_and(|at| at.elapsed() < SAY_AGAIN) { return None; }
     *said = Some(Instant::now());
     Some(why.clone())
@@ -367,8 +391,14 @@ fn handshake(mut stream: &UnixStream, busid: &str, ids: (u16, u16)) -> Result<wi
     let mut head = [0; wire::OP_HEADER_BYTES];
     stream.read_exact(&mut head).map_err(failed)?;
     let head = wire::OpHeader::decode(&head);
+    if head.code != wire::OP_REP_IMPORT {
+        return Err(trf("The device could not be opened: {}", &[&format!("unexpected USB/IP reply {:#06x}", head.code)]));
+    }
+    if head.status != 0 {
+        return Err(trf("The device could not be opened: {}", &[&format!("USB/IP import refused (status {})", head.status)]));
+    }
     let mut device = [0; wire::DEVICE_BYTES];
-    if (head.code, head.status) == (wire::OP_REP_IMPORT, 0) { stream.read_exact(&mut device).map_err(failed)?; }
+    stream.read_exact(&mut device).map_err(failed)?;
     let described = wire::Device::decode(&device).filter(|d| d.busid == busid && (d.vendor, d.product) == ids);
     let described = described.ok_or_else(|| trf("The device could not be opened: {}", &[&"the helper holds another device"]))?;
     // The relay waits on this connection for as long as the PC sends nothing.
@@ -507,14 +537,13 @@ pub(crate) fn open(device: &rusb::Device<rusb::Context>, local: &crate::usb::Loc
     let text = prompt(&local.name, by_hand);
     eprintln!("nightjar: USB {}: macOS keeps it for a driver; asking for the password to take it as root{}", local.busid, if by_hand { "" } else { ", for the automatic attach" });
     let ids = (local.vid, local.pid);
-    *ASKING.lock().unwrap_or_else(PoisonError::into_inner) = Some((text.clone(), None));
+    let _asking = AskingGuard::new(text.clone());
     let held = open_with(&local.busid, ids, class, ROOT, wanted, |socket| {
         let (Some(program), Some(socket)) = (program.to_str(), socket.to_str()) else {
             return Err(std::io::Error::other("Nightjar's path is not UTF-8"));
         };
         ask(&command_line(program, socket, &local.busid, ids), &text)
     });
-    *ASKING.lock().unwrap_or_else(PoisonError::into_inner) = None;
     Ok(held? as Arc<dyn UsbDevice>)
 }
 
@@ -524,15 +553,32 @@ static HOLDING: AtomicI32 = AtomicI32::new(-1);
 /// A signal that would end the helper closes its connection instead, so that it stops serving
 /// and gives the device back to macOS's driver before it ends.
 extern "C" fn let_go(_: libc::c_int) {
-    let connection = HOLDING.load(Ordering::SeqCst);
+    let connection = HOLDING.load(Ordering::Acquire);
     // SAFETY: shutdown is async-signal-safe, and on anything but an open socket it only fails.
     if connection >= 0 { unsafe { libc::shutdown(connection, libc::SHUT_RDWR) }; }
+}
+
+/// Clears [`HOLDING`] and signals `stop` to the unplug watcher before the held socket
+/// descriptor closes, even on early return or panic unwind.
+struct HoldGuard<'a> {
+    fd: i32,
+    stop: &'a AtomicBool,
+    tunnel: Option<Arc<UnixTunnel>>,
+}
+
+impl Drop for HoldGuard<'_> {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = HOLDING.compare_exchange(self.fd, -1, Ordering::Release, Ordering::Relaxed);
+        drop(self.tunnel.take());
+    }
 }
 
 /// The helper's work on its connection to Nightjar: takes the device with `open`, says on the
 /// connection how that went, then serves the device there until Nightjar closes its end. Its
 /// exit code.
-fn hold(stream: UnixStream, open: impl FnOnce() -> Result<Arc<dyn UsbDevice>, rusb::Error>) -> i32 {
+fn hold(stream: UnixStream, stop: &AtomicBool, open: impl FnOnce() -> Result<Arc<dyn UsbDevice>, rusb::Error>) -> i32 {
+    let mut guard = HoldGuard { fd: stream.as_raw_fd(), stop, tunnel: None };
     let device = match open() {
         Ok(device) => device,
         Err(e) => {
@@ -546,15 +592,17 @@ fn hold(stream: UnixStream, open: impl FnOnce() -> Result<Arc<dyn UsbDevice>, ru
             return EXIT_REFUSED;
         }
     };
-    let tunnel = (&stream).write_all(format!("{HELD}\n").as_bytes()).and_then(|()| UnixTunnel::new(stream));
-    let tunnel = match tunnel {
-        Ok(tunnel) => Arc::new(tunnel),
+    let writer = match (&stream).write_all(format!("{HELD}\n").as_bytes()).and_then(|()| stream.try_clone()) {
+        Ok(writer) => writer,
         Err(e) => {
             device.close();
             eprintln!("{SAYS} Nightjar went away: {e}");
             return EXIT_BROKE;
         }
     };
+    let tunnel = Arc::new(UnixTunnel { reader: stream, writer: Mutex::new(writer) });
+    // Keep a reference until `guard` drops so fd 0 stays open until `stop` and `HOLDING` are cleared.
+    guard.tunnel = Some(Arc::clone(&tunnel));
     // Closes the device when it returns: libusb lets go of every interface, and macOS's
     // driver has the device again.
     match serve(tunnel, device) {
@@ -567,23 +615,33 @@ fn hold(stream: UnixStream, open: impl FnOnce() -> Result<Arc<dyn UsbDevice>, ru
 }
 
 /// Watches, on a thread of the helper, whether its device is still `plugged` in, and runs
-/// `gone` once it was seen and then missed `misses` looks in a row, `every` apart. The PC hears
-/// nothing of an unplugged device but transfers that fail, and would keep one that is no
-/// longer there.
-fn watch(plugged: impl Fn() -> bool + Send + 'static, every: Duration, misses: u32, gone: impl FnOnce() + Send + 'static) {
+/// `gone` once it was seen and then missed `misses` looks in a row, `every` apart. Stops early
+/// once `stop` is set. The PC hears nothing of an unplugged device but transfers that fail, and
+/// would keep one that is no longer there.
+fn watch(
+    plugged: impl Fn() -> bool + Send + 'static,
+    every: Duration,
+    misses: u32,
+    stop: Arc<AtomicBool>,
+    gone: impl FnOnce() + Send + 'static,
+) -> Option<std::thread::JoinHandle<()>> {
     let spawned = std::thread::Builder::new().name("usb-helper-watch".into()).spawn(move || {
         let (mut seen, mut missed) = (false, 0);
-        loop {
+        while !stop.load(Ordering::Acquire) {
             std::thread::sleep(every);
+            if stop.load(Ordering::Acquire) { return; }
             if plugged() {
                 (seen, missed) = (true, 0);
             } else if seen {
                 missed += 1;
-                if missed >= misses { return gone(); }
+                if missed >= misses {
+                    if !stop.load(Ordering::Acquire) { gone(); }
+                    return;
+                }
             }
         }
     });
-    if let Err(e) = spawned { eprintln!("{SAYS} no thread to watch for the device being unplugged: {e}"); }
+    spawned.inspect_err(|e| eprintln!("{SAYS} no thread to watch for the device being unplugged: {e}")).ok()
 }
 
 /// Starts `program` as the helper that holds the device, with `stream`, the device's
@@ -640,21 +698,26 @@ pub fn helper(args: impl IntoIterator<Item = OsString>) -> Option<i32> {
             }
         }
     };
-    HOLDING.store(stream.as_raw_fd(), Ordering::SeqCst);
+    HOLDING.store(stream.as_raw_fd(), Ordering::Release);
     for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         // SAFETY: `let_go` only loads an atomic and calls shutdown, both async-signal-safe.
         unsafe { libc::signal(signal, let_go as extern "C" fn(libc::c_int) as libc::sighandler_t) };
     }
-    let code = hold(stream, || {
+    let stop_watch = Arc::new(AtomicBool::new(false));
+    let watch_flag = Arc::clone(&stop_watch);
+    let code = hold(stream, &stop_watch, || {
         let (device, plugged) = crate::usb::open_through_libusb(&busid, vid, pid)?;
         // Unplugged: says so, where Nightjar reads it, then ends as a signal would have it.
-        watch(plugged, WATCH, WATCH_MISSES, || {
-            eprintln!("{SAYS} {UNPLUGGED}");
-            let_go(0);
+        let gone_flag = Arc::clone(&watch_flag);
+        watch(plugged, WATCH, WATCH_MISSES, watch_flag, move || {
+            if !gone_flag.load(Ordering::Acquire) {
+                eprintln!("{SAYS} {UNPLUGGED}");
+                let_go(0);
+            }
         });
         Ok(device)
     });
-    HOLDING.store(-1, Ordering::SeqCst);
+    HOLDING.store(-1, Ordering::Release);
     Some(code)
 }
 

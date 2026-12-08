@@ -40,7 +40,8 @@ fn helper_with(socket: &Path, open: impl FnOnce() -> Result<Arc<dyn UsbDevice>, 
     let stream = UnixStream::connect(socket).unwrap();
     std::thread::spawn(move || {
         log.write_all(b"holding it\n").unwrap();
-        hold(stream, open)
+        let stop = AtomicBool::new(false);
+        hold(stream, &stop, open)
     })
 }
 
@@ -181,13 +182,15 @@ fn a_device_unplugged_while_the_helper_has_it_ends_its_attachment() {
         let (mut log, stream) = (UnixStream::connect(at)?, UnixStream::connect(at)?);
         let closing = stream.try_clone()?;
         helper = Some(std::thread::spawn(move || {
-            hold(stream, move || {
+            let stop = Arc::new(AtomicBool::new(false));
+            let watch_stop = Arc::clone(&stop);
+            hold(stream, &stop, move || {
                 let plugged = move || {
                     let there = there.load(Ordering::SeqCst);
                     seen.fetch_or(there, Ordering::SeqCst);
                     there
                 };
-                watch(plugged, Duration::from_millis(5), WATCH_MISSES, move || {
+                watch(plugged, Duration::from_millis(5), WATCH_MISSES, watch_stop, move || {
                     log.write_all(format!("{SAYS} {UNPLUGGED}\n").as_bytes()).unwrap();
                     let _ = closing.shutdown(std::net::Shutdown::Both);
                 });
@@ -226,28 +229,43 @@ fn the_helper_takes_two_missed_looks_at_a_device_it_has_seen_for_unplugged() {
     let (looks, (said, hears)) = (Mutex::new([true, false, true, false, false].into_iter()), mpsc::channel());
     let looked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = looked.clone();
-    watch(move || {
+    let handle = watch(move || {
         counted.fetch_add(1, Ordering::SeqCst);
         looks.lock().unwrap().next().unwrap_or(false)
-    }, Duration::from_millis(1), WATCH_MISSES, move || said.send(()).unwrap());
+    }, Duration::from_millis(1), WATCH_MISSES, Arc::new(AtomicBool::new(false)), move || said.send(()).unwrap());
     assert_eq!(hears.recv_timeout(Duration::from_secs(10)), Ok(()));
     assert_eq!(looked.load(Ordering::SeqCst), 5);
-    // A device the helper's list never showed is not one it can miss.
+    if let Some(handle) = handle { handle.join().unwrap(); }
+    // A device the helper's list never showed is not one it can miss; setting stop exits cleanly.
     let (said, hears) = mpsc::channel();
-    watch(|| false, Duration::from_millis(20), WATCH_MISSES, move || said.send(()).unwrap());
-    assert_eq!(hears.recv_timeout(Duration::from_millis(300)), Err(mpsc::RecvTimeoutError::Timeout));
+    let stop = Arc::new(AtomicBool::new(false));
+    let handle = watch(|| false, Duration::from_millis(20), WATCH_MISSES, Arc::clone(&stop), move || said.send(()).unwrap());
+    assert_eq!(hears.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout));
+    stop.store(true, Ordering::Release);
+    if let Some(handle) = handle { handle.join().unwrap(); }
 }
 
 #[test]
 fn the_stream_says_why_macos_asks_for_as_long_as_it_asks() {
-    *ASKING.lock().unwrap() = Some(("why".to_owned(), None));
+    let first = AskingGuard::new("why".to_owned());
     assert_eq!(asking().as_deref(), Some("why"));
     assert_eq!(asking(), None, "said a moment ago");
     // Before the stream's notice goes away it is said again, so the notice stays.
-    ASKING.lock().unwrap().as_mut().unwrap().1 = Instant::now().checked_sub(SAY_AGAIN);
+    ASKING.lock().unwrap().last_mut().unwrap().2 = Instant::now().checked_sub(SAY_AGAIN);
     assert_eq!(asking().as_deref(), Some("why"));
-    // The prompt was answered.
-    *ASKING.lock().unwrap() = None;
+    // A concurrent open pushes its own notice without clobbering the first on drop or unwind.
+    let second = AskingGuard::new("second".to_owned());
+    assert_eq!(asking().as_deref(), Some("second"));
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _panicked = AskingGuard::new("panicked".to_owned());
+        assert_eq!(asking().as_deref(), Some("panicked"));
+        panic!("simulated failure");
+    }));
+    drop(first);
+    // `second` is still active even though `first` dropped and `_panicked` unwound.
+    ASKING.lock().unwrap().last_mut().unwrap().2 = Instant::now().checked_sub(SAY_AGAIN);
+    assert_eq!(asking().as_deref(), Some("second"));
+    drop(second);
     assert_eq!(asking(), None);
 }
 
@@ -394,13 +412,23 @@ fn a_helper_that_cannot_take_the_device_says_why() {
 
 #[test]
 fn a_helper_that_holds_another_device_is_not_served() {
+    // Different busid: helper's USB/IP server refuses OP_REP_IMPORT with nonzero status.
     let mut helper = None;
-    let other = open_with("1-4", IDS, 3, me(), &|| true, |at| {
+    let refused = open_with("1-4", IDS, 3, me(), &|| true, |at| {
         helper = Some(helper_with(at, || Ok(Arc::new(Blocking::new(FakeDevice::new("1-5"))) as Arc<dyn UsbDevice>)));
         granted()
     });
-    assert_eq!(other.err(), Some(trf("The device could not be opened: {}", &[&"the helper holds another device"])));
+    assert_eq!(refused.err(), Some(trf("The device could not be opened: {}", &[&"USB/IP import refused (status 1)"])));
     assert_eq!(helper.unwrap().join().unwrap(), EXIT_BROKE);
+
+    // Same busid but mismatched vendor/product ids: helper's device is rejected after import.
+    let mut helper = None;
+    let other_ids = open_with("1-4", (fake::VENDOR ^ 1, fake::PRODUCT), 3, me(), &|| true, |at| {
+        helper = Some(helper_with(at, || Ok(Arc::new(Blocking::new(FakeDevice::new("1-4"))) as Arc<dyn UsbDevice>)));
+        granted()
+    });
+    assert_eq!(other_ids.err(), Some(trf("The device could not be opened: {}", &[&"the helper holds another device"])));
+    assert_eq!(helper.unwrap().join().unwrap(), 0);
 }
 
 #[test]
