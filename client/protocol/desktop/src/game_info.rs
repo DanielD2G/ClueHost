@@ -157,7 +157,7 @@ impl GameInfo {
     /// has keys. None without keys.
     pub fn record(&self, game: &Game, cover: bool) -> Option<Record> {
         let keys = self.keys();
-        let wants = Wants { cover: cover && keys.art(), hero: false, logo: false, facts: keys.info() };
+        let wants = Wants { cover: cover && keys.art(), hero: cover && keys.art(), logo: false, facts: keys.info() };
         if !wants.cover && !wants.facts {
             return self.kept(&names::key(&game.name, game.steam));
         }
@@ -237,6 +237,15 @@ impl GameInfo {
         }
         let record = self.record(game, true)?;
         self.image(record.cover.as_deref()?)
+    }
+
+    /// SteamGridDB's decoded wide hero banner for `game`. None without its key, or when there is none.
+    pub fn hero(&self, game: &Game) -> Option<image::DynamicImage> {
+        if !self.keys().art() {
+            return None;
+        }
+        let record = self.record(game, true)?;
+        self.image(record.hero.as_deref()?)
     }
 
     /// SteamGridDB's cover for `game` when its record and image are already on disk; asks nothing.

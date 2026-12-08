@@ -145,10 +145,13 @@ abstract class HomeHeroViews {
             int position = next.indexOf(key);
             HomeModel.GameCard active = next.games.get(position);
             game = active;
+            String prevKey = heroEnv.activeHeroKey;
             heroEnv.activeHeroKey = active.key;
             name(active, false);
             onActive.accept(active);
-            adapter.notifyDataSetChanged();
+            if (!active.key.equals(prevKey)) {
+                updateActiveOverlay(prevKey, active.key);
+            }
             if (!animate && before != null && !before.key.equals(active.key)) {
                 listener.onHeroShown(active);
             }
@@ -158,6 +161,38 @@ abstract class HomeHeroViews {
                     layout.scrollToPositionWithOffset(position, 0);
                 }
             }
+        }
+
+        /**
+         * Updates only the previous and newly active hero cards without calling synchronous
+         * {@code notifyDataSetChanged()} inside focus/layout callbacks. Attached ViewHolders update
+         * in place (preserving focus and springs); detached cached positions receive a deferred payload rebind.
+         */
+        private void updateActiveOverlay(String prevKey, String nextKey) {
+            int oldPos = prevKey == null ? -1 : adapter.positionOfKey(prevKey);
+            int newPos = adapter.positionOfKey(nextKey);
+            boolean oldUpdated = bindVisibleHeroActive(oldPos);
+            boolean newUpdated = newPos != oldPos && bindVisibleHeroActive(newPos);
+            if ((oldPos >= 0 && !oldUpdated) || (newPos >= 0 && newPos != oldPos && !newUpdated)) {
+                cards.post(() -> {
+                    if (oldPos >= 0 && oldPos < adapter.getItemCount()) {
+                        adapter.notifyItemChanged(oldPos, ShelfAdapter.PAYLOAD_ACTIVE_HERO);
+                    }
+                    if (newPos >= 0 && newPos != oldPos && newPos < adapter.getItemCount()) {
+                        adapter.notifyItemChanged(newPos, ShelfAdapter.PAYLOAD_ACTIVE_HERO);
+                    }
+                });
+            }
+        }
+
+        private boolean bindVisibleHeroActive(int pos) {
+            if (pos < 0 || pos >= adapter.getItemCount()) return false;
+            RecyclerView.ViewHolder vh = cards.findViewHolderForAdapterPosition(pos);
+            if (!(vh instanceof ShelfAdapter.CardHolder)) return false;
+            ShelfAdapter.Item item = adapter.item(pos);
+            if (item == null || item.game == null) return false;
+            ((ShelfAdapter.CardHolder) vh).bindHeroActive(item.game);
+            return true;
         }
     }
 

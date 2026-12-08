@@ -357,6 +357,7 @@ mod ios_main {
                     if let Ok(mut app) = state.app.try_borrow_mut() {
                         let app = &mut *app;
                         let window = app.window;
+                        app.ui_feedback.suspend_for_stream();
                         if let Some((streaming, _)) = app.streaming.as_mut() {
                             streaming.suspend_for_background(window, &mut app.pads);
                         }
@@ -417,6 +418,7 @@ mod ios_main {
             {
                 let app = &mut *app;
                 let window = app.window;
+                app.ui_feedback.suspend_for_stream();
                 if let Some((streaming, _)) = app.streaming.as_mut() {
                     streaming.suspend_for_background(window, &mut app.pads);
                 }
@@ -433,6 +435,8 @@ mod ios_main {
             let window = app.window;
             if let Some((streaming, _)) = app.streaming.as_mut() {
                 streaming.resume_from_foreground(window);
+            } else {
+                app.ui_feedback.resume_after_stream();
             }
         }
         if state.need_low_mem.swap(false, Ordering::SeqCst) {
@@ -454,6 +458,7 @@ mod ios_main {
         {
             let app = &mut *app;
             let window = app.window;
+            app.ui_feedback.suspend_for_stream();
             if let Some((streaming, _)) = app.streaming.as_mut() {
                 streaming.suspend_for_background(window, &mut app.pads);
             }

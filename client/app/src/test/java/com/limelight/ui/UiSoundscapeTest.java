@@ -96,4 +96,29 @@ public class UiSoundscapeTest {
         assertTrue(UiSoundscape.enqueueLatest(Haptics.Event.CONFIRM));
         assertEquals("only latest event is retained in single slot", Haptics.Event.CONFIRM, UiSoundscape.pendingForTest());
     }
+
+    /** Regression (Review #2): overlapping Game instances keep UI sounds silent until every active stream finishes. */
+    @Test
+    public void overlappingStreamInstancesStayMutedUntilAllFinish() {
+        Context app = RuntimeEnvironment.getApplication();
+        Object oldGame = new Object();
+        Object newGame = new Object();
+
+        UiSoundscape.suspendForStream(oldGame);
+        UiSoundscape.suspendForStream(newGame);
+        assertTrue(UiSoundscape.isStreamSuspended());
+
+        // Finishing the previous Game instance must not unmute the newly started stream.
+        UiSoundscape.resumeAfterStream(oldGame);
+        assertTrue(UiSoundscape.isStreamSuspended());
+        assertFalse(UiSoundscape.shouldPlay(app));
+
+        // Duplicate release on the same instance is idempotent.
+        UiSoundscape.resumeAfterStream(oldGame);
+        assertTrue(UiSoundscape.isStreamSuspended());
+
+        UiSoundscape.resumeAfterStream(newGame);
+        assertFalse(UiSoundscape.isStreamSuspended());
+        assertTrue(UiSoundscape.shouldPlay(app));
+    }
 }

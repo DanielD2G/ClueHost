@@ -581,7 +581,7 @@ fn cover_slot(
     }
     if let Some(store_key) = store_badge {
         let badge_sz = super::store_badges::CORNER_BADGE_SIZE;
-        let dots_here = active && badge != Badge::Running;
+        let dots_here = (active || super::safe_area::is_touch_device(&ctx)) && badge != Badge::Running;
         if !dots_here {
             let badge_pos = match badge {
                 // Keep clear of the bottom-right running status disc.

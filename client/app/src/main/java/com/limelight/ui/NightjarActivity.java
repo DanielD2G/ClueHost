@@ -177,6 +177,8 @@ public abstract class NightjarActivity extends AppCompatActivity {
      * while a fresh first pull after launch or {@link #onResume()} steps immediately without needing a prior zero event.
      */
     private static final boolean[] HELD_AXIS_LATCH = new boolean[2];
+    /** Set after a digital L2/R2 step so any delayed analog axis report from the same pull latches instead of double-stepping. */
+    private static final boolean[] PENDING_AXIS_LATCH = new boolean[2];
     private static final long[] LAST_TRIGGER_STEP_MS = new long[2];
     /** Local per-screen digital key and analog axis state: one pull steps once. */
     private final boolean[] triggerKey = new boolean[2];
@@ -198,6 +200,7 @@ public abstract class NightjarActivity extends AppCompatActivity {
     /** Clears cross-activity trigger latch state (for tests). */
     public static void clearTriggerLatchForTest() {
         HELD_AXIS_LATCH[0] = HELD_AXIS_LATCH[1] = false;
+        PENDING_AXIS_LATCH[0] = PENDING_AXIS_LATCH[1] = false;
         LAST_TRIGGER_STEP_MS[0] = LAST_TRIGGER_STEP_MS[1] = 0L;
     }
 
@@ -233,16 +236,19 @@ public abstract class NightjarActivity extends AppCompatActivity {
     private void stepTriggerAxis(int side, float value) {
         if (value <= 0.25f) {
             HELD_AXIS_LATCH[side] = false;
+            PENDING_AXIS_LATCH[side] = false;
             LAST_TRIGGER_STEP_MS[side] = 0L;
             if (triggerAxis[side]) {
                 pullTrigger(side, false, false);
             }
         } else if (value >= 0.5f && !triggerAxis[side]) {
             long now = android.os.SystemClock.uptimeMillis();
-            if (LAST_TRIGGER_STEP_MS[side] != 0L && now - LAST_TRIGGER_STEP_MS[side] < TRIGGER_DEDUP_MS) {
+            if (PENDING_AXIS_LATCH[side]
+                    || (LAST_TRIGGER_STEP_MS[side] != 0L && now - LAST_TRIGGER_STEP_MS[side] < TRIGGER_DEDUP_MS)) {
                 // Same physical pull already stepped via digital L2/R2: latch analog axis without double-stepping.
                 triggerAxis[side] = true;
                 HELD_AXIS_LATCH[side] = true;
+                PENDING_AXIS_LATCH[side] = false;
                 return;
             }
             pullTrigger(side, false, true);
@@ -255,6 +261,7 @@ public abstract class NightjarActivity extends AppCompatActivity {
         else triggerAxis[side] = pressed;
         if (!pressed) {
             HELD_AXIS_LATCH[side] = false;
+            PENDING_AXIS_LATCH[side] = false;
             LAST_TRIGGER_STEP_MS[side] = 0L;
             return;
         }
@@ -267,7 +274,8 @@ public abstract class NightjarActivity extends AppCompatActivity {
             shoulderStepping = stepped;
             if (stepped) {
                 LAST_TRIGGER_STEP_MS[side] = now;
-                if (!fromKey) HELD_AXIS_LATCH[side] = true;
+                if (fromKey) PENDING_AXIS_LATCH[side] = true;
+                else HELD_AXIS_LATCH[side] = true;
             }
         }
     }

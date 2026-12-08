@@ -131,19 +131,31 @@ impl Hosts {
         });
     }
 
-    /// Fetches wide hero key art once per app when the library advertises `artwork.hero`, preferring
-    /// a cached SteamGridDB hero image first, then local disk cache, then `HostClient::hero_art`.
+    /// Fetches wide hero key art once per app when the library advertises `artwork.hero` or
+    /// SteamGridDB art is configured. Prefers local host hero cache/endpoint first, falling back
+    /// to SteamGridDB hero art (cached or fetched) when the host has none.
     pub fn request_hero_art(&mut self, id: u64, app: i32, version: &str, store: &Store) {
         let Some(identity) = self.identity.clone() else {
             return;
         };
-        let sgd_hero = self.get(id).and_then(|host| {
-            let info = self.game_info.clone().filter(|i| i.keys().art())?;
-            let game = host.library()?.games.iter().find(|g| g.app_id as i32 == app)?;
-            let store_ref = game.store.as_ref().map(|s| (s.source.as_str(), s.id.as_str()));
-            let lookup = crate::game_info::game_of(&game.title, game.game_id.as_deref(), store_ref);
-            Some((info, lookup))
-        });
+        let (has_host_hero, library_known, sgd_hero) = match self.get(id) {
+            Some(host) => {
+                let library = host.library();
+                let game = library.and_then(|l| l.games.iter().find(|g| g.app_id as i32 == app));
+                let has_host_hero = game.is_some_and(|g| g.artwork.hero.is_some());
+                let sgd = self.game_info.clone().filter(|i| i.keys().art()).and_then(|info| {
+                    let game = game?;
+                    let store_ref = game.store.as_ref().map(|s| (s.source.as_str(), s.id.as_str()));
+                    let lookup = crate::game_info::game_of(&game.title, game.game_id.as_deref(), store_ref);
+                    Some((info, lookup))
+                });
+                (has_host_hero, library.is_some(), sgd)
+            }
+            None => return,
+        };
+        if library_known && !has_host_hero && sgd_hero.is_none() {
+            return;
+        }
         let Some(host) = self.get_mut(id) else {
             return;
         };
@@ -159,17 +171,6 @@ impl Hosts {
         };
         let cache = store.art_path(&record.unique_id, app, &hero_ver);
         self.load_art(move || {
-            if let Some((info, lookup)) = sgd_hero
-                && let Some(bytes) = info.kept_hero(&lookup)
-                && let Some(img) = decode_image(&bytes)
-            {
-                return Some(Event::HeroArt {
-                    id,
-                    app,
-                    version,
-                    image: Some(hero_sized(img)),
-                });
-            }
             if let Ok(bytes) = std::fs::read(&cache) {
                 if let Some(img) = decode_image(&bytes) {
                     return Some(Event::HeroArt {
@@ -181,43 +182,67 @@ impl Hosts {
                 }
                 let _ = std::fs::remove_file(&cache);
             }
-            if away {
-                return Some(Event::HeroArtFailed { id, app, version });
-            }
-            match client_for(&identity, &record, &record.address)
-                .and_then(|c| c.hero_art(app).map_err(|e| e.to_string()))
+            if let Some((info, lookup)) = sgd_hero.as_ref()
+                && let Some(bytes) = info.kept_hero(lookup)
+                && let Some(img) = decode_image(&bytes)
             {
-                Ok(bytes) => {
-                    let Some(img) = decode_image(&bytes) else {
-                        return Some(Event::HeroArtFailed { id, app, version });
-                    };
-                    if let Some(dir) = cache.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let part = cache.with_extension("part");
-                    if std::fs::write(&part, &bytes).is_ok()
-                        && std::fs::rename(&part, &cache).is_err()
-                    {
-                        let _ = std::fs::remove_file(&part);
-                    }
-                    Some(Event::HeroArt {
-                        id,
-                        app,
-                        version,
-                        image: Some(hero_sized(img)),
-                    })
-                }
-                Err(e) if e.starts_with("not found") => Some(Event::HeroArt {
+                return Some(Event::HeroArt {
                     id,
                     app,
                     version,
-                    image: None,
-                }),
-                Err(e) => {
-                    eprintln!("nightjar: hero art for app {app}: {e}");
-                    Some(Event::HeroArtFailed { id, app, version })
+                    image: Some(hero_sized(img)),
+                });
+            }
+            if has_host_hero {
+                if away {
+                    return Some(Event::HeroArtAway { id, app, version });
+                }
+                match client_for(&identity, &record, &record.address)
+                    .and_then(|c| c.hero_art(app).map_err(|e| e.to_string()))
+                {
+                    Ok(bytes) => {
+                        let Some(img) = decode_image(&bytes) else {
+                            return Some(Event::HeroArtFailed { id, app, version });
+                        };
+                        if let Some(dir) = cache.parent() {
+                            let _ = std::fs::create_dir_all(dir);
+                        }
+                        let part = cache.with_extension("part");
+                        if std::fs::write(&part, &bytes).is_ok()
+                            && std::fs::rename(&part, &cache).is_err()
+                        {
+                            let _ = std::fs::remove_file(&part);
+                        }
+                        return Some(Event::HeroArt {
+                            id,
+                            app,
+                            version,
+                            image: Some(hero_sized(img)),
+                        });
+                    }
+                    Err(e) if e.starts_with("not found") => {}
+                    Err(e) => {
+                        eprintln!("nightjar: hero art for app {app}: {e}");
+                        return Some(Event::HeroArtFailed { id, app, version });
+                    }
                 }
             }
+            if let Some((info, lookup)) = sgd_hero
+                && let Some(img) = info.hero(&lookup)
+            {
+                return Some(Event::HeroArt {
+                    id,
+                    app,
+                    version,
+                    image: Some(hero_sized(color_image(img))),
+                });
+            }
+            Some(Event::HeroArt {
+                id,
+                app,
+                version,
+                image: None,
+            })
         });
     }
 

@@ -394,7 +394,8 @@ impl Launcher {
         }
 
         // Lookup IGDB facts once so header metadata, open editorial synopsis, and More details cards share them.
-        let looked_up = crate::hosts::game_of(&game.title, game.game_id.as_deref(), None);
+        let store_ref = game.store.as_ref().map(|s| (s.source.as_str(), s.id.as_str()));
+        let looked_up = crate::hosts::game_of(&game.title, game.game_id.as_deref(), store_ref);
         let facts_key = nightjar_policy::game_info::names::key(&looked_up.name, looked_up.steam);
         if view.hosts.facts_offered() && !view.hosts.facts_asked(&facts_key) {
             commands.push(Command::WantFacts(vec![looked_up]));
@@ -932,8 +933,6 @@ impl Launcher {
         let sec_h = 46.0;
         let half_w = ((col_w - sec_gap) / 2.0).floor();
         let mut row_y = play_rect.bottom() + sec_gap;
-        let left_slot = Rect::from_min_size(pos2(left, row_y), vec2(half_w, sec_h));
-        let right_slot = Rect::from_min_size(pos2(left + half_w + sec_gap, row_y), vec2(col_w - half_w - sec_gap, sec_h));
 
         let star = console::favourite_of(source, game);
         let starred = console::is_starred(source, game, &self.favourites);
@@ -943,84 +942,111 @@ impl Launcher {
             tr("Add to favourites")
         };
         let star_glyph = if starred { Icon::StarOn } else { Icon::Star };
+        let has_end = state.detail.end != EndAction::None;
+        let rows = stacked_secondary_rows(list_problem, has_end);
+        let mut need_first = !any_first;
 
-        if list_problem {
-            self.list_retry(ui, left_slot, "game-retry", !any_first, host.id, commands);
-            let r = control_capsule(
-                ui,
-                right_slot,
-                Id::unique("game-star"),
-                star_glyph,
-                star_words,
-                star_words,
-                star.is_some(),
-            );
-            self.focus_item(&r, "favourite", false);
-            if r.clicked()
-                && let Some(star) = star
-            {
-                commands.push(Command::ToggleFavourite(star));
+        for (row_idx, row) in rows.iter().enumerate() {
+            if row_idx > 0 {
+                row_y += sec_gap;
             }
-            row_y += sec_h;
-        } else {
-            let r = control_capsule(
-                ui,
-                left_slot,
-                Id::unique("game-star"),
-                star_glyph,
-                star_words,
-                star_words,
-                star.is_some(),
-            );
-            self.focus_item(&r, "favourite", !any_first && state.detail.end == EndAction::None);
-            if r.clicked()
-                && let Some(star) = star
-            {
-                commands.push(Command::ToggleFavourite(star));
-            }
-            if state.detail.end != EndAction::None {
-                let closing = host.native.acting;
-                let words = tr("Quit game");
-                let end = danger_capsule(
-                    ui,
-                    right_slot,
-                    Id::unique("game-end"),
-                    Icon::Power,
-                    words,
-                    words,
-                    !closing,
-                );
-                self.focus_item(&end, "end", !any_first);
-                if closing {
-                    let spin = Rect::from_min_size(
-                        pos2(right_slot.left() + 20.0, right_slot.center().y - 9.5),
-                        Vec2::splat(19.0),
-                    );
-                    ui.scope_builder(UiBuilder::new().max_rect(spin), |ui| spinner(ui, 9.0));
+            let slots: [(StackedAction, Rect); 2];
+            let pair: &[(StackedAction, Rect)] = match *row {
+                StackedRow::Full(act) => {
+                    slots = [
+                        (act, Rect::from_min_size(pos2(left, row_y), vec2(col_w, sec_h))),
+                        (act, Rect::NOTHING),
+                    ];
+                    &slots[..1]
                 }
-                if end.clicked() {
-                    self.press_end(host, game, state);
+                StackedRow::Split(a, b) => {
+                    slots = [
+                        (a, Rect::from_min_size(pos2(left, row_y), vec2(half_w, sec_h))),
+                        (
+                            b,
+                            Rect::from_min_size(
+                                pos2(left + half_w + sec_gap, row_y),
+                                vec2(col_w - half_w - sec_gap, sec_h),
+                            ),
+                        ),
+                    ];
+                    &slots[..]
                 }
-            } else {
-                let opts = control_capsule(
-                    ui,
-                    right_slot,
-                    Id::unique("game-options"),
-                    Icon::Dots,
-                    tr("Options"),
-                    tr("Options"),
-                    true,
-                );
-                self.focus_item(&opts, "options", false);
-                if opts.clicked() {
-                    self.open_menu(
-                        Dialog::GameMenu {
-                            host: host.id,
-                            game: target,
-                        },
-                        Anchor::Below(opts.rect),
-                        "options".into(),
-                    );
+            };
+            for &(act, slot) in pair {
+                match act {
+                    StackedAction::Retry => {
+                        self.list_retry(ui, slot, "game-retry", need_first, host.id, commands);
+                        need_first = false;
+                    }
+                    StackedAction::Favourite => {
+                        let r = control_capsule(
+                            ui,
+                            slot,
+                            Id::unique("game-star"),
+                            star_glyph,
+                            star_words,
+                            star_words,
+                            star.is_some(),
+                        );
+                        let take_first = need_first && !has_end;
+                        self.focus_item(&r, "favourite", take_first);
+                        if take_first {
+                            need_first = false;
+                        }
+                        if r.clicked()
+                            && let Some(star) = star.clone()
+                        {
+                            commands.push(Command::ToggleFavourite(star));
+                        }
+                    }
+                    StackedAction::Quit => {
+                        let closing = host.native.acting;
+                        let words = tr("Quit game");
+                        let end = danger_capsule(
+                            ui,
+                            slot,
+                            Id::unique("game-end"),
+                            Icon::Power,
+                            words,
+                            words,
+                            !closing,
+                        );
+                        self.focus_item(&end, "end", need_first);
+                        need_first = false;
+                        if closing {
+                            let spin = Rect::from_min_size(
+                                pos2(slot.left() + 20.0, slot.center().y - 9.5),
+                                Vec2::splat(19.0),
+                            );
+                            ui.scope_builder(UiBuilder::new().max_rect(spin), |ui| spinner(ui, 9.0));
+                        }
+                        if end.clicked() {
+                            self.press_end(host, game, state);
+                        }
+                    }
+                    StackedAction::Options => {
+                        let opts = control_capsule(
+                            ui,
+                            slot,
+                            Id::unique("game-options"),
+                            Icon::Dots,
+                            tr("Options"),
+                            tr("Options"),
+                            true,
+                        );
+                        self.focus_item(&opts, "options", false);
+                        if opts.clicked() {
+                            self.open_menu(
+                                Dialog::GameMenu {
+                                    host: host.id,
+                                    game: target,
+                                },
+                                Anchor::Below(opts.rect),
+                                "options".into(),
+                            );
+                        }
+                    }
                 }
             }
             row_y += sec_h;
@@ -1182,6 +1208,44 @@ impl Launcher {
     }
 }
 
+/// Secondary button kinds rendered below the full-width primary CTA in the editorial layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StackedAction {
+    Retry,
+    Favourite,
+    Quit,
+    Options,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StackedRow {
+    Full(StackedAction),
+    Split(StackedAction, StackedAction),
+}
+
+/// Arranges secondary editorial buttons so neither `Quit game` nor `Options` ever disappears while
+/// preserving the clean 50/50 `[Favourite] [Options]` row in the normal idle state.
+fn stacked_secondary_rows(list_problem: bool, has_end: bool) -> Vec<StackedRow> {
+    match (list_problem, has_end) {
+        (false, false) => vec![StackedRow::Split(
+            StackedAction::Favourite,
+            StackedAction::Options,
+        )],
+        (false, true) => vec![
+            StackedRow::Split(StackedAction::Favourite, StackedAction::Quit),
+            StackedRow::Full(StackedAction::Options),
+        ],
+        (true, false) => vec![
+            StackedRow::Split(StackedAction::Retry, StackedAction::Favourite),
+            StackedRow::Full(StackedAction::Options),
+        ],
+        (true, true) => vec![
+            StackedRow::Split(StackedAction::Retry, StackedAction::Quit),
+            StackedRow::Split(StackedAction::Favourite, StackedAction::Options),
+        ],
+    }
+}
+
 /// A frosted liquid-glass pill displaying a vector store glyph and storefront name.
 fn store_info_chip(ui: &Ui, left: f32, center_y: f32, kind: StoreKind, label: &str) -> f32 {
     const H: f32 = 30.0;
@@ -1284,5 +1348,44 @@ mod tests {
         };
         let (a, b) = (flow.place(228.0, PLAY_H), flow.place(120.0, CAPSULE_H));
         assert_eq!(a.center().y, b.center().y);
+    }
+
+    #[test]
+    fn stacked_secondary_buttons_never_hide_quit_or_options() {
+        let collect = |rows: Vec<StackedRow>| -> Vec<StackedAction> {
+            let mut out = Vec::new();
+            for row in rows {
+                match row {
+                    StackedRow::Full(a) => out.push(a),
+                    StackedRow::Split(a, b) => {
+                        out.push(a);
+                        out.push(b);
+                    }
+                }
+            }
+            out
+        };
+        assert_eq!(
+            stacked_secondary_rows(false, false),
+            vec![StackedRow::Split(
+                StackedAction::Favourite,
+                StackedAction::Options
+            )]
+        );
+        let running = collect(stacked_secondary_rows(false, true));
+        assert!(running.contains(&StackedAction::Quit));
+        assert!(running.contains(&StackedAction::Options));
+        assert!(running.contains(&StackedAction::Favourite));
+
+        let problem_idle = collect(stacked_secondary_rows(true, false));
+        assert!(problem_idle.contains(&StackedAction::Retry));
+        assert!(problem_idle.contains(&StackedAction::Favourite));
+        assert!(problem_idle.contains(&StackedAction::Options));
+
+        let problem_running = collect(stacked_secondary_rows(true, true));
+        assert!(problem_running.contains(&StackedAction::Retry));
+        assert!(problem_running.contains(&StackedAction::Quit));
+        assert!(problem_running.contains(&StackedAction::Favourite));
+        assert!(problem_running.contains(&StackedAction::Options));
     }
 }

@@ -222,6 +222,15 @@ impl Hosts {
                         self.art_landed = true;
                     }
                 }
+                Event::HeroArtAway { id, app, version } => {
+                    if let Some(host) = self
+                        .get_mut(id)
+                        .filter(|h| h.hero_art_versions.get(&app) == Some(&version))
+                        && matches!(host.hero_art.get(&app), Some(Art::Loading))
+                    {
+                        Arc::make_mut(&mut host.hero_art).remove(&app);
+                    }
+                }
                 Event::HeroArtFailed { id, app, version } => {
                     if let Some(host) = self
                         .get_mut(id)

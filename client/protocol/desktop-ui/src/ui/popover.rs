@@ -382,6 +382,9 @@ pub fn menu(
                                 )
                             });
                             let focused = resp.has_focus();
+                            if focused {
+                                resp.scroll_to_me(None);
+                            }
                             let hovered = resp.hovered();
 
                             let fill = if item.selected {

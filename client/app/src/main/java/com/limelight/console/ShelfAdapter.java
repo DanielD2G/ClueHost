@@ -39,6 +39,8 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
     static final int HERO_COVER = 3;
     /** A line of the hero's Continue panel. */
     static final int ROW_GAME = 4;
+    /** Partial-bind payload updating only the active portrait hero overlay without replacing the ViewHolder. */
+    static final Object PAYLOAD_ACTIVE_HERO = new Object();
 
     /** One card of a shelf: a game, a host or a row's "All N" tile, found again across a refresh by its stable key. */
     static final class Item {
@@ -207,6 +209,18 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
         if (item.game != null) holder.bindGame(shelf, item);
         else if (item.all != null) holder.bindAll(shelf, item);
         else holder.bindHost(shelf, item);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull CardHolder holder, int position, @NonNull List<Object> payloads) {
+        if (!payloads.isEmpty() && payloads.contains(PAYLOAD_ACTIVE_HERO)) {
+            Item item = items.get(position);
+            if (item.game != null) {
+                holder.bindHeroActive(item.game);
+                return;
+            }
+        }
+        super.onBindViewHolder(holder, position, payloads);
     }
 
     @Override
@@ -411,20 +425,7 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
                 storeBadge.setImageTintList(ColorStateList.valueOf(android.graphics.Color.WHITE));
                 storeBadge.setVisibility(View.VISIBLE);
             }
-            if (heroScrim != null) {
-                boolean active = card.key.equals(env.activeHeroKey);
-                heroScrim.setVisibility(active ? View.VISIBLE : View.GONE);
-                if (active && heroTitle != null) {
-                    heroTitle.setText(card.title);
-                }
-                if (heroPlay != null) {
-                    heroPlay.setContentDescription(context.getString(HomeHero.playLabel(card)) + ", " + card.title);
-                    heroPlay.setOnClickListener(active ? v -> {
-                        com.limelight.ui.Haptics.feedback(v, com.limelight.ui.Haptics.Event.LAUNCH_START);
-                        if (env.onQuickPlay != null) env.onQuickPlay.accept(card);
-                    } : null);
-                }
-            }
+            bindHeroActive(card);
             if (store != null) bindStore(context, card);
             itemView.setContentDescription(describe(context, card, where, state));
             OfflineLook.bind(itemView, subtitle, badge, away);
@@ -453,6 +454,24 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
                 }
                 return false;
             });
+        }
+
+        /** Updates only the active Portrait Home scrim + Ruby quick-play overlay in place. */
+        void bindHeroActive(HomeModel.GameCard card) {
+            if (heroScrim == null || card == null) return;
+            Context context = env.context;
+            boolean active = card.key.equals(env.activeHeroKey);
+            heroScrim.setVisibility(active ? View.VISIBLE : View.GONE);
+            if (active && heroTitle != null) {
+                heroTitle.setText(card.title);
+            }
+            if (heroPlay != null) {
+                heroPlay.setContentDescription(context.getString(HomeHero.playLabel(card)) + ", " + card.title);
+                heroPlay.setOnClickListener(active ? v -> {
+                    com.limelight.ui.Haptics.feedback(v, com.limelight.ui.Haptics.Event.LAUNCH_START);
+                    if (env.onQuickPlay != null) env.onQuickPlay.accept(card);
+                } : null);
+            }
         }
 
         /** The poster's foot says Not installed or what adding takes; the hero's line names the store. */

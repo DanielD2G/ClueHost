@@ -368,24 +368,34 @@ public class CoverCard extends LinearLayout {
         focusClip.addRoundRect(softRect, radius, radius, Path.Direction.CW);
         canvas.clipPath(focusClip);
         canvas.drawRect(l, scrimTop, r, b, focusScrim);
+        boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
         float padX = 10f * density;
         float padBottom = 10f * density;
         float tri = 8f * density;
         float baseline = b - padBottom;
         float triCenterY = baseline - focusTitlePaint.getTextSize() * 0.34f;
         playTriangle.rewind();
-        playTriangle.moveTo(l + padX, triCenterY - tri * 0.55f);
-        playTriangle.lineTo(l + padX + tri * 0.85f, triCenterY);
-        playTriangle.lineTo(l + padX, triCenterY + tri * 0.55f);
+        if (rtl) {
+            float triRight = r - padX;
+            playTriangle.moveTo(triRight, triCenterY - tri * 0.55f);
+            playTriangle.lineTo(triRight - tri * 0.85f, triCenterY);
+            playTriangle.lineTo(triRight, triCenterY + tri * 0.55f);
+        } else {
+            playTriangle.moveTo(l + padX, triCenterY - tri * 0.55f);
+            playTriangle.lineTo(l + padX + tri * 0.85f, triCenterY);
+            playTriangle.lineTo(l + padX, triCenterY + tri * 0.55f);
+        }
         playTriangle.close();
         canvas.drawPath(playTriangle, focusCuePaint);
-        float textStart = l + padX + tri + 5f * density;
-        // Reserve bottom-end space for the corner store micro-badge.
-        float avail = Math.max(0f, (r - 34f * density) - textStart);
+        // Reserve bottom-end space for the corner store micro-badge (right in LTR, left in RTL).
+        float textEdge = rtl ? (r - padX - tri - 5f * density) : (l + padX + tri + 5f * density);
+        float avail = rtl ? Math.max(0f, textEdge - (l + 34f * density)) : Math.max(0f, (r - 34f * density) - textEdge);
         if (avail > 16f * density) {
             CharSequence ellipsized = android.text.TextUtils.ellipsize(focusTitle,
                     focusTitlePaint, avail, android.text.TextUtils.TruncateAt.END);
-            canvas.drawText(ellipsized, 0, ellipsized.length(), textStart, baseline, focusTitlePaint);
+            focusTitlePaint.setTextAlign(rtl ? Paint.Align.RIGHT : Paint.Align.LEFT);
+            canvas.drawText(ellipsized, 0, ellipsized.length(), textEdge, baseline, focusTitlePaint);
+            focusTitlePaint.setTextAlign(Paint.Align.LEFT);
         }
         canvas.restoreToCount(save);
     }

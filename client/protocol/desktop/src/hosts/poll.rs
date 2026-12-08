@@ -102,6 +102,12 @@ pub enum Event {
         version: String,
         image: Option<egui::ColorImage>,
     },
+    /// Wide hero key art was not on disk while the PC was away; clear loading without a retry penalty.
+    HeroArtAway {
+        id: u64,
+        app: i32,
+        version: String,
+    },
     /// Hero key art fetch failed with a transient error; retried after [`ART_RETRY_INTERVAL`].
     HeroArtFailed {
         id: u64,

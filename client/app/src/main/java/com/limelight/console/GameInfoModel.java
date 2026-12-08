@@ -169,7 +169,7 @@ public final class GameInfoModel {
                            JSONObject game, Keys keys, boolean cover, boolean facts, JSONObject session) {
         try {
             JSONObject step = ask(new JSONObject().put("op", "start").put("game", game).put("keys", keys.json(true, true))
-                    .put("wants", new JSONObject().put("cover", cover).put("hero", false).put("logo", false).put("facts", facts))
+                    .put("wants", new JSONObject().put("cover", cover).put("hero", cover).put("logo", false).put("facts", facts))
                     .put("session", session == null ? JSONObject.NULL : session)
                     .put("wall_secs", wallSecs.getAsLong()).put("now_ms", nowMs.getAsLong()));
             for (int i = 0; i < MAX_STEPS; i++) {

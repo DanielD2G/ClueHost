@@ -159,7 +159,8 @@ fn played_line(
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(game) = game {
-        let looked_up = crate::hosts::game_of(&game.title, game.game_id.as_deref(), None);
+        let store_ref = game.store.as_ref().map(|s| (s.source.as_str(), s.id.as_str()));
+        let looked_up = crate::hosts::game_of(&game.title, game.game_id.as_deref(), store_ref);
         let facts_key = nightjar_policy::game_info::names::key(&looked_up.name, looked_up.steam);
         if let Some(facts) = hosts.facts(&facts_key) {
             if let Some(year) = facts.release_year {

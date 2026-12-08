@@ -149,11 +149,7 @@ final class HeroArtLoader {
             Bitmap loaded = null;
             boolean definitiveNotFound = false;
             try {
-                if (checkInfoHero) {
-                    File infoHero = GameInfo.get(context).cachedHero(GameInfo.Game.of(app));
-                    if (infoHero != null) loaded = decodeBounded(infoHero);
-                }
-                if (loaded == null && hasHostHero) {
+                if (hasHostHero) {
                     File disk = diskFile(host, app, source);
                     if (disk.isFile() && disk.length() > 0) {
                         loaded = decodeBounded(disk);
@@ -167,6 +163,18 @@ final class HeroArtLoader {
                             // Transient network/timeout error: never poison missing cache so next navigation retries.
                             LimeLog.warning("Hero art transient fetch error: " + transientError.getClass().getSimpleName());
                         }
+                    }
+                }
+                if (loaded == null && checkInfoHero) {
+                    GameInfo info = GameInfo.get(context);
+                    GameInfo.Game lookup = GameInfo.Game.of(app);
+                    File infoHero = info.cachedHero(lookup);
+                    if (infoHero == null && (!hasHostHero || definitiveNotFound)) {
+                        infoHero = info.fetchHero(lookup);
+                    }
+                    if (infoHero != null) loaded = decodeBounded(infoHero);
+                    if (loaded == null && !hasHostHero) {
+                        definitiveNotFound = true;
                     }
                 }
                 if (loaded != null) {

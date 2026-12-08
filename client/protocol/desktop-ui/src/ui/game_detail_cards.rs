@@ -36,8 +36,21 @@ pub(super) const RING_STROKE: f32 = 3.6;
 const RATING_ROW_H: f32 = 44.0;
 
 /// Returns whether `facts` has any content to show in the modular `More details` cards.
+/// `facts.summary` renders in the upper editorial band beside the primary action pills, so a
+/// summary-only `Facts` record produces no lower detail cards.
 pub(super) fn has_detail_cards(facts: &Facts) -> bool {
-    !facts.is_empty()
+    facts.rating.is_some()
+        || facts.aggregated_rating.is_some()
+        || facts.release_year.is_some()
+        || facts
+            .publisher
+            .as_deref()
+            .is_some_and(|p| !p.trim().is_empty())
+        || facts.genres.iter().any(|g| !g.trim().is_empty())
+        || facts.themes.iter().any(|t| !t.trim().is_empty())
+        || facts.hastily.is_some()
+        || facts.normally.is_some()
+        || facts.completely.is_some()
 }
 
 /// Formats an IGDB rating/review count compactly (e.g. `394200` -> `"394k"`, `12500` -> `"12.5k"`).
@@ -498,5 +511,23 @@ mod tests {
                 "ring spilled: {b:?} vs {box_rect:?}"
             );
         }
+    }
+
+    #[test]
+    fn has_detail_cards_skips_summary_only_facts() {
+        let mut facts = Facts::default();
+        assert!(!has_detail_cards(&facts));
+        facts.summary = Some("Only a synopsis with no ratings or specs.".into());
+        assert!(!has_detail_cards(&facts));
+        facts.publisher = Some("   ".into());
+        assert!(!has_detail_cards(&facts));
+        facts.publisher = Some("Studio Ruby".into());
+        assert!(has_detail_cards(&facts));
+        facts.publisher = None;
+        facts.rating = Some(91);
+        assert!(has_detail_cards(&facts));
+        facts.rating = None;
+        facts.genres.push("RPG".into());
+        assert!(has_detail_cards(&facts));
     }
 }
