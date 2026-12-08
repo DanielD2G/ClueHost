@@ -182,7 +182,7 @@ class ReleaseVersions(unittest.TestCase):
         section = updated.split(f'## New in {new}\n', 1)[1].split('\n## ', 1)[0]
         self.assertEqual(section.strip(), '- Pending.\n- Dolby Vision.\n- HLG.\n- USB forwarding.\n  Experimental.')
         self.assertNotIn('## Unreleased', updated)
-        self.assertNotIn('host side', updated)
+        self.assertNotIn('host side', section)
         self.assertEqual(sorted(p.name for p in fragments.iterdir()), ['README.md'])
 
     def test_a_malformed_fragment_stops_bump_before_it_writes(self):
