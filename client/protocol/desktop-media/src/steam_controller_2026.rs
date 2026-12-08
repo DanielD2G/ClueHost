@@ -5158,4 +5158,13 @@ mod tests {
         mgr.reset();
         assert_eq!(mgr.forced_ctype(), CTYPE_UNKNOWN);
     }
+
+    #[test]
+    fn macos_ble_hid_enumeration_accepts_primary_usage_page_0x0001() {
+        assert!(is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, 0x1303, 0x0001, -1, true));
+        assert!(is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, 0x1303, 0x0001, 0, true));
+        assert!(!is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, 0x1303, 0x0001, 1, true));
+        assert!(!is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, 0x1303, 0x0001, -1, false));
+        assert!(!is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, 0x1302, 0x0001, -1, true));
+    }
 }

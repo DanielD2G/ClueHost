@@ -156,12 +156,11 @@ impl Preset {
     }
 
     /// Android's power settings it sets: Battery saver slows the panel, drops the codec's
-    /// performance mode and the GPU's top clocks; Enthusiast pins GPU max clocks; the others undo
-    /// the first two and leave the clocks alone (`None` there).
+    /// performance mode and the GPU's top clocks; the others undo the first two and leave the
+    /// clocks, which are opt-in, alone (`None` there).
     pub fn power(self) -> (bool, bool, Option<bool>) {
         match self {
-            Self::Native | Self::SmoothTv | Self::WifiAway => (false, true, None),
-            Self::Enthusiast => (false, true, Some(true)),
+            Self::Native | Self::Enthusiast | Self::SmoothTv | Self::WifiAway => (false, true, None),
             Self::BatterySaver => (true, false, Some(false)),
         }
     }

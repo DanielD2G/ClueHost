@@ -358,7 +358,7 @@ Every preset keeps the selected codec, HDR and Sharper colored text choices. Nam
 | Resolution | This screen's resolution | This screen's resolution | This screen's resolution | Two thirds of this screen's resolution (fixed, 1080p gives 720p) | This screen's resolution |
 | Frame rate | Screen maximum (rounded, 1–1000 FPS) | Screen maximum | Screen maximum | 60 FPS, or the screen maximum below that | 30 FPS |
 | Bitrate | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec |
-| Variable refresh rate | Off | On (where offered; desktop also disables V-Sync and tightens decode queue) | Off | Off | Off |
+| Variable refresh rate | Off | On (where offered on Android; desktop keeps default VRR, disables V-Sync, and tightens decode queue to 2 frames) | Off | Off | Off |
 | Upscaling | Off | Off | Off | Off | Off |
 | Frame pacing | Lowest latency | Lowest latency | Smoothest video | Balanced | Balanced with FPS limit |
 | Battery-saving refresh rate | Off | Off | Off | Off | On, or On, matched to the game, where that was chosen |

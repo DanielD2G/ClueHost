@@ -107,6 +107,10 @@ public enum StreamPreset {
 
     // The codec, HDR and 4:4:4 choices stay as they are; the bitrate is the default for that codec, size and rate.
     void apply(SharedPreferences preferences, String nativeResolution, float panelMaxHz) {
+        apply(preferences, nativeResolution, panelMaxHz, true);
+    }
+
+    void apply(SharedPreferences preferences, String nativeResolution, float panelMaxHz, boolean vrrOffered) {
         String resolution = resolution(nativeResolution);
         String fps = Integer.toString(fps(panelMaxHz));
         SharedPreferences.Editor editor = preferences.edit()
@@ -117,7 +121,7 @@ public enum StreamPreset {
                 .putInt(PreferenceConfiguration.BITRATE_PREF_STRING,
                         PreferenceConfiguration.getShownDefaultBitrate(preferences, resolution, fps, null))
                 .putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, false)
-                .putBoolean("checkbox_vrr", this == ENTHUSIAST)
+                .putBoolean("checkbox_vrr", this == ENTHUSIAST && vrrOffered)
                 .putString(PreferenceConfiguration.UPSCALING_PREF_STRING, "off")
                 .putString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, pacing())
                 .putBoolean("checkbox_reduce_refresh_rate", this == BATTERY_SAVER);

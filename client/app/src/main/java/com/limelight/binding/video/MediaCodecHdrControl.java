@@ -233,8 +233,10 @@ final class MediaCodecHdrControl {
      * Decoders that refuse or ignore the runtime parameter keep decoding in-band bitstream metadata.
      */
     static void noteDirectHdr10Plus(MediaCodecDecoderRenderer r, ByteBuffer direct, byte[] data, int length) {
+        // Only skip runtime setParameters once the decoder has confirmed in-band KEY_HDR10_PLUS_INFO
+        // on its output format without needing setParameters (otherwise keep forwarding dynamic scenes).
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !r.directHdr10Plus ||
-                r.directHdr10PlusOutputConfirmed ||
+                (r.directHdr10PlusOutputConfirmed && !r.directHdr10PlusParamApplied) ||
                 r.vulkanRenderer != null || r.upscaler != null || r.packing != null || r.dolbyVisionActive) {
             return;
         }

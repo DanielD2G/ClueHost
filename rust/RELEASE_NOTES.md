@@ -10,6 +10,8 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 - WGC capture now briefly retries transient `E_INVALIDARG` errors during virtual display transitions instead of falling back to Desktop Duplication for the session.
 
+**Tested.** `cargo check -p butterpollo-win-graphics --tests`, `cargo fmt -- --check`, `tools/arch_check.py`, `tools/code_map.py check`, `tools/i18n.py check`, and Nightjar unit suites (Rust core/policy/desktop-media/desktop-ui/webos + 457 Android unit tests).
+
 ## New in 7.7.0
 
 Rubylight 7.7.0 is a ground-up host performance release built for high-refresh, high-bitrate streaming while your GPU is pinned at 99% in real games. A new dual-mode IddCx 1.11 D3D12 copy-engine virtual display driver, realtime GPU scheduling on AMD and NVIDIA, parallel AVX-512/AVX2 FEC and encryption with single-buffer UDP GSO, realtime Vulkan PyroWave, and NVENC SDK 13.0 tuning push loaded 1440p120 HEVC from 77 fps to a locked 118–119 fps, cut encode p99 latency by up to 63%, drop 240 Hz capture to 30 µs, and double encrypted high-bitrate packetization speed.

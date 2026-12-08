@@ -327,6 +327,21 @@ public class StreamPresetTest {
         assertFalse(values.containsKey("prefs_version"));
     }
 
+    @Test
+    public void enthusiastRequiresVrrAndDoesNotPoisonNonVrr() {
+        Map<String, Object> values = new HashMap<>();
+        SharedPreferences prefs = preferences(values, new int[1]);
+        StreamPreset.ENTHUSIAST.apply(prefs, PHONE, 120, false);
+        assertEquals(false, values.get("checkbox_vrr"));
+        assertFalse(StreamPreset.ENTHUSIAST.matches(prefs, PHONE, 120, false));
+        assertTrue(StreamPreset.NATIVE.matches(prefs, PHONE, 120, false));
+
+        StreamPreset.ENTHUSIAST.apply(prefs, PHONE, 120, true);
+        assertEquals(true, values.get("checkbox_vrr"));
+        assertTrue(StreamPreset.ENTHUSIAST.matches(prefs, PHONE, 120, true));
+        assertFalse(StreamPreset.NATIVE.matches(prefs, PHONE, 120, true));
+    }
+
     private SharedPreferences preferences(Map<String, Object> values, int[] applies) {
         SharedPreferences.Editor editor = (SharedPreferences.Editor) Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[] {SharedPreferences.Editor.class}, (proxy, method, args) -> {

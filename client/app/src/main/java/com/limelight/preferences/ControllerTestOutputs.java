@@ -317,6 +317,8 @@ final class ControllerTestOutputs {
         }
         if (vibratorManager == null && vibrator == null) {
             openCompanionRumbleIfAvailable(dev, true);
+        } else {
+            closeCompanionRumble();
         }
         selectDeviceMotion(dev.getVendorId(), dev.getProductId(), dev.getName());
         hasTouchpad = detectTouchpad(dev);

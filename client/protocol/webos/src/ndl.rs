@@ -8,7 +8,6 @@
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::time::Instant;
 
 use libloading::Library;
 
@@ -122,7 +121,6 @@ struct State {
     /// Monotonic generation incremented on every `load`, so an old stream's teardown cannot unload
     /// a newer stream.
     load_gen: u64,
-    loaded_at: Instant,
     video: VideoInfo,
     channels: u8,
     hdr: Option<HdrInfo>,
@@ -213,7 +211,6 @@ impl Ndl {
                 app_id: CString::default(),
                 loaded: false,
                 load_gen: 0,
-                loaded_at: Instant::now(),
                 video: VideoInfo::default(),
                 channels: 2,
                 hdr: None,
@@ -343,7 +340,6 @@ impl Ndl {
             }
         }
         state.loaded = true;
-        state.loaded_at = Instant::now();
         // Prime the audio pipeline with one silent sample frame, as ss4s does.
         let mut silence = vec![0u8; usize::from(state.channels) * 2];
         // SAFETY: a buffer of the stated size.

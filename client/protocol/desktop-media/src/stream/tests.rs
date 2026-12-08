@@ -320,6 +320,8 @@ fn fixed_engine_defaults_reach_the_session_config() {
     assert_eq!((on.location, on.network_grace), (Location::Local, Duration::from_millis(3000)));
     let zero_grace = Settings { network_grace_ms: 0, ..Default::default() };
     assert_eq!(session_config(&zero_grace, AppRole::Stream, StreamConfig::default(), Location::Auto, true).network_grace, Duration::ZERO);
+    let enthusiast = Settings { frame_pacing: crate::config::FramePacing::Latency, vsync: false, ..Default::default() };
+    assert_eq!(session_config(&enthusiast, AppRole::Stream, StreamConfig::default(), Location::Local, true).decode_queue_bound, 2);
 }
 
 #[test]
