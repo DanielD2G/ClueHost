@@ -1,2 +1,0 @@
-# Direct-UDP input fixes
-- **Per-stream direct-UDP ordering and disconnect cleanup:** Partitioned direct-UDP superseding sequence tracking by input stream and controller slot so gyro, touchpad, and multi-controller updates cannot drop each other, added cross-channel fencing when reliable releases overtake delayed UDP packets, and cleared direct-input state immediately on peer disconnect and reconnect so reused peer slots never accept stale packets.

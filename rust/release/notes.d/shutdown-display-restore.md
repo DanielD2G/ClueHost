@@ -1,4 +1,0 @@
-# Display restore on shutdown and Troubleshoot copy
-- **Restore displays when shutting down Windows mid-stream.** Shutting down or signing out of Windows while a stream is still running now waits briefly for active streams to stop and virtual displays to disconnect before Windows tears down the desktop, so physical monitors return to their normal resolution and refresh rate instead of waiting for next-boot recovery.
-- **Wait for settling displays before power actions.** Sleep PC, Restart PC, and Shut down PC now wait until post-stream display restoration finishes settling instead of running while monitors are still waking back up.
-- **Troubleshoot saved-layout copy.** Clarified on **Advanced → Troubleshoot → Displays** that the saved layout is for manual recovery, while Rubylight restores each stream's pre-stream layout automatically.

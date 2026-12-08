@@ -1,0 +1,4 @@
+• Auto Quick Suspend: pause your PC game on sleep and resume on unlock (Settings → Streaming → Connection).
+• Named touch presets: save, rename, bind per game, and switch in the editor or Control Center.
+• Touch polish: upgraded WASD stick, button icons, per-button haptics, dual-action/switch buttons, and Desktop auto-hide.
+• Fixes: high-refresh queue crash, VPN wakeups, Android 16 mouse side buttons, tablet gyro fallback, Bluetooth mics, and Amlogic audio.
