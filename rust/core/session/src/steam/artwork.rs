@@ -24,7 +24,7 @@ pub fn hero_artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Option<Pat
     let flat = |dirs: &[PathBuf], suffixes: &[String]| flat_with_id(dirs, &id, suffixes);
     let nested = |names: &[String]| nested_in(&caches, &id, names);
     let hashed = |names: &[String]| hashed_in(&caches, &id, names);
-    let images = |stem: &str| ["jpg", "png", "webp"].map(|ext| format!("{stem}.{ext}"));
+    let images = |stem: &str| ["jpg", "jpeg", "png"].map(|ext| format!("{stem}.{ext}"));
     let grid = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
     let rungame_id = (appid >= 0x8000_0000).then(|| super::shortcut_rungameid(appid).to_string());
     let grid_any = |suffixes: &[&str]| {
@@ -35,7 +35,7 @@ pub fn hero_artwork(appid: u32, library: &Path, roots: &[PathBuf]) -> Option<Pat
                 .and_then(|gid| flat_with_id(&grids, gid, &suffixes))
         })
     };
-    grid_any(&["_hero.png", "_hero.jpg", "_hero.jpeg", "_hero.webp"])
+    grid_any(&["_hero.png", "_hero.jpg", "_hero.jpeg"])
         .or_else(|| flat(&caches, &images("_library_hero_2x")))
         .or_else(|| nested(&images("library_hero_2x")))
         .or_else(|| flat(&caches, &images("_library_hero")))

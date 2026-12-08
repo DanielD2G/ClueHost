@@ -466,10 +466,8 @@ pub fn library_with_artwork(
             installed,
             running: false,
             artwork: Artwork {
-                cover: cover_fp
-                    .map(|_| format!("/appasset?appid={id}&AssetType=2&AssetIdx=0")),
-                hero: hero_fp
-                    .map(|_| format!("/appasset?appid={id}&AssetType=3&AssetIdx=0")),
+                cover: cover_fp.map(|_| format!("/appasset?appid={id}&AssetType=2&AssetIdx=0")),
+                hero: hero_fp.map(|_| format!("/appasset?appid={id}&AssetType=3&AssetIdx=0")),
                 version,
             },
             last_played: None,

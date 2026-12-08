@@ -8,11 +8,12 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 7.8.0
 
-Rubylight 7.8.0 adds Pointer Lock relative mouse input for browser streams, cuts reconnect and session-switch delays by keeping virtual audio and display state warm, tightens GPU memory usage, smooths Fixed Grid pacing, and hardens high-bitrate GF(2^16) streaming, direct-UDP input, and mid-stream shutdown display recovery.
+Rubylight 7.8.0 adds Pointer Lock relative mouse input for browser streams, serves local Steam wide hero artwork for Nightjar's redesigned game pages and home stage, cuts reconnect and session-switch delays by keeping virtual audio and display state warm, tightens GPU memory usage, smooths Fixed Grid pacing, and hardens high-bitrate GF(2^16) streaming, direct-UDP input, and mid-stream shutdown display recovery.
 
 #### What's new
 
 - **Pointer Lock and relative mouse motion in browser streams (#250):** The Play page, console Stream page, and keyboard-and-mouse Guest streams now include a **Lock mouse** toggle using browser Pointer Lock (with unadjusted raw movement when supported) for FPS and 3D camera control. Cursors stay hidden while locked, touch/pen input stays absolute, and unlocking via `Esc`, `Ctrl+Alt+Shift+Z`, or the stream menu releases held keys and buttons cleanly.
+- **Local Steam wide hero artwork for Nightjar:** Steam sync now indexes local `library_hero` and landscape header artwork from Steam's library cache (rejecting network and reparse paths), advertises it under `artwork.hero` in `/library`, and serves it on `/appasset?AssetType=3` (and `AssetType=1`) so Nightjar clients get sharp widescreen hero backgrounds automatically with no external API keys.
 - **Faster reconnects and session switches:** Virtual speakers keep their 48 kHz mix format across teardown instead of triggering a slow Windows format rollback, idle audio routes stay warm through the configured revert grace window, and resuming a paused virtual display skips redundant topology, mode, and DPI changes when the display already matches the target state.
 
 #### Fixes

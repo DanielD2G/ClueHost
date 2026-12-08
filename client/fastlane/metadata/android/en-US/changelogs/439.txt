@@ -1,4 +1,4 @@
-• Auto Quick Suspend: pause your PC game on sleep and resume on unlock (Settings → Streaming → Connection).
-• Named touch presets: save, rename, bind per game, and switch in the editor or Control Center.
-• Touch polish: upgraded WASD stick, button icons, per-button haptics, dual-action/switch buttons, and Desktop auto-hide.
+• Redesigned Obsidian Ruby UI: sharp widescreen hero art, store micro-badges, white filter popovers, IGDB rating rings & synopsis cards, and subtle menu sounds.
+• Consistent LT/RT + LB/RB tab switching across main menus and Control Center.
+• Auto Quick Suspend on sleep & named reusable touch presets with layout polish.
 • Fixes: high-refresh queue crash, VPN wakeups, Android 16 mouse side buttons, tablet gyro fallback, Bluetooth mics, and Amlogic audio.

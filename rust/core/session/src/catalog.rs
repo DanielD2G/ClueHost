@@ -464,8 +464,10 @@ mod tests {
         let mut app = App::desktop();
         assert_eq!(hero_artwork(&app, d.path()), None);
 
-        app.extra
-            .insert("steam-header-path".into(), json!(header.display().to_string()));
+        app.extra.insert(
+            "steam-header-path".into(),
+            json!(header.display().to_string()),
+        );
         assert_eq!(hero_artwork(&app, d.path()), Some(header.clone()));
 
         app.extra
@@ -473,8 +475,10 @@ mod tests {
         assert_eq!(hero_artwork(&app, d.path()), Some(hero.clone()));
 
         let mut unc = App::desktop();
-        unc.extra
-            .insert("steam-hero-path".into(), json!(r"\\192.0.2.1\share\hero.jpg"));
+        unc.extra.insert(
+            "steam-hero-path".into(),
+            json!(r"\\192.0.2.1\share\hero.jpg"),
+        );
         assert_eq!(hero_artwork(&unc, d.path()), None);
     }
 }
