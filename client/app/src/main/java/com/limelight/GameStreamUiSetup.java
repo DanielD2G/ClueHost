@@ -216,6 +216,7 @@ final class GameStreamUiSetup {
         View content = game.findViewById(android.R.id.content);
         View backgroundTouchView = game.findViewById(R.id.backgroundTouchView);
         backgroundTouchView.setOnTouchListener(game);
+        backgroundTouchView.setOnGenericMotionListener(game);
         AdaptiveLayout.expandTouchSurface(content, backgroundTouchView);
         Window window = game.getWindow();
         UnbufferedInputDispatch.enable(

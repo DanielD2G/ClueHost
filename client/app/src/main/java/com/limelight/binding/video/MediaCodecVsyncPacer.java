@@ -474,7 +474,7 @@ final class MediaCodecVsyncPacer {
                         long displayAtNs = planRefreshSlot(releaseNs, vsyncRefreshSlot, false);
                         long handoffAtNs = vsyncRefreshSlot.vsyncNs != 0 ?
                                 releaseNs + vsyncRefreshSlot.holdNs : displayAtNs;
-                        r.framePresenter.countRenderRelease(nextOutputBuffer, releaseNs, handoffAtNs);
+                        r.framePresenter.countRenderRelease(nextOutputBuffer, releaseNs, handoffAtNs, displayAtNs);
                         r.framePresenter.releaseOutputFrame(nextOutputBuffer, displayAtNs);
                         r.noteFrameRendered();
                     }

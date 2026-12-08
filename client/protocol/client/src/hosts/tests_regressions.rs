@@ -997,21 +997,61 @@ fn poll_host_skips_wan_remote_and_internet_play_when_vpn_active_but_keeps_remote
         "UDP hole-punch tunnel must not start while VPN is active"
     );
 
-    // Remote-only host (no Local or Manual slot): Remote remains reachable even while VPN is
-    // active, and a `<LocalIP>` advertised by serverinfo must not self-poison Poll #2 into
-    // dropping Remote.
+    // Remote-only sleeping/unknown host (no Local/Manual slot): under VPN, neither Remote nor
+    // internet_play is probed (Nightjar #299 — prevents router wake-on-access over WAN).
+    let remote_sleeping = TcpListener::bind("127.0.0.1:0").unwrap();
+    let remote_sleeping_port = remote_sleeping.local_addr().unwrap().port();
+    remote_sleeping.set_nonblocking(true).unwrap();
+
+    let remote_sleeping_ip = TcpListener::bind("127.0.0.1:0").unwrap();
+    let remote_sleeping_ip_port = remote_sleeping_ip.local_addr().unwrap().port();
+    remote_sleeping_ip.set_nonblocking(true).unwrap();
+
+    let remote_reply_json = format!(
+        r#"{{"version":1,"enabled":true,"externalIpv4":"127.0.0.1","mappedPorts":true,"secret":"{secret_hex}","ports":{{"http":{remote_sleeping_ip_port},"https":47984,"rtsp":48010,"video":47998,"audio":48000,"control":47999,"mic":48002}}}}"#
+    );
+    let mut remote_only_sleeping = HostEntry::default();
+    remote_only_sleeping.shared.unique_id = "pc-vpn-remote-sleep".into();
+    remote_only_sleeping.shared.name = "RemoteSleepPC".into();
+    remote_only_sleeping.remote_endpoint = EndpointSlot::new("127.0.0.1", remote_sleeping_port);
+    remote_only_sleeping.shared.internet_play = Some(remote_reply_json);
+    remote_only_sleeping.sync_shared_from_slots();
+    mgr.upsert_tuple(remote_only_sleeping);
+
+    for _ in 0..4 {
+        let _ = mgr.poll_host("pc-vpn-remote-sleep", true);
+    }
+    assert_eq!(
+        mgr.get_snapshot("pc-vpn-remote-sleep").unwrap().state,
+        HostReachState::Offline
+    );
+    assert!(
+        matches!(remote_sleeping.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "Remote-only sleeping host must not receive WAN SYNs while VPN is active"
+    );
+    assert!(
+        matches!(remote_sleeping_ip.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "Remote-only sleeping host must skip internet_play while VPN is active"
+    );
+
+    // Remote-only host ALREADY Online before VPN turns on: remains reachable mid-session and
+    // `<LocalIP>` advertised by serverinfo while VPN is active must not self-poison `local_endpoint`.
     let remote_only_srv_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let remote_only_port = remote_only_srv_listener.local_addr().unwrap().port();
     let srv = std::thread::spawn(move || {
-        for _ in 0..2 {
-            let (mut sock, _) = remote_only_srv_listener.accept().unwrap();
-            reply_http_xml(
-                &mut sock,
-                r#"<root status_code="200"><hostname>RemoteOnlyPC</hostname><uniqueid>pc-vpn-remote-only</uniqueid><LocalIP>192.168.1.50</LocalIP><state>MJ_SERVER_FREE</state><PairStatus>0</PairStatus><HttpsPort>47984</HttpsPort></root>"#,
-            );
-        }
+        let (mut sock1, _) = remote_only_srv_listener.accept().unwrap();
+        reply_http_xml(
+            &mut sock1,
+            r#"<root status_code="200"><hostname>RemoteOnlyPC</hostname><uniqueid>pc-vpn-remote-only</uniqueid><state>MJ_SERVER_FREE</state><PairStatus>0</PairStatus><HttpsPort>47984</HttpsPort></root>"#,
+        );
+        let (mut sock2, _) = remote_only_srv_listener.accept().unwrap();
+        reply_http_xml(
+            &mut sock2,
+            r#"<root status_code="200"><hostname>RemoteOnlyPC</hostname><uniqueid>pc-vpn-remote-only</uniqueid><LocalIP>192.168.1.50</LocalIP><state>MJ_SERVER_FREE</state><PairStatus>0</PairStatus><HttpsPort>47984</HttpsPort></root>"#,
+        );
     });
 
+    mgr.set_vpn_active(false);
     let mut remote_only = HostEntry::default();
     remote_only.shared.unique_id = "pc-vpn-remote-only".into();
     remote_only.shared.name = "RemoteOnlyPC".into();
@@ -1028,10 +1068,13 @@ fn poll_host_skips_wan_remote_and_internet_play_when_vpn_active_but_keeps_remote
         EndpointSlot::new("127.0.0.1", remote_only_port)
     );
 
-    // Poll #2 must keep reaching Remote rather than pivoting to the unreachable `<LocalIP>`.
+    // Enable VPN mid-session while already Online on Remote: Poll #2 keeps reaching Remote and
+    // refuses to store the unreachable `<LocalIP>`.
+    mgr.set_vpn_active(true);
     let _ = mgr.poll_host("pc-vpn-remote-only", true);
     let remote_snap2 = mgr.get_snapshot("pc-vpn-remote-only").unwrap();
     assert_eq!(remote_snap2.state, HostReachState::Online);
+    assert_eq!(remote_snap2.entry.local_endpoint, None);
     assert_eq!(
         remote_snap2.active_endpoint,
         EndpointSlot::new("127.0.0.1", remote_only_port)

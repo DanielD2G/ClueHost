@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
 
 use nightjar_policy::hosts::{
-    HostReachState, filter_probe_plan_for_vpn, has_non_wan_candidate, is_internet_play_read_due,
+    HostReachState, filter_probe_plan_for_vpn, is_internet_play_read_due,
     probe_plan_with_extras,
     punches_now,
 };
@@ -169,7 +169,6 @@ impl HostManager {
             vpn_active,
             active_online_address,
         );
-        let has_non_wan = has_non_wan_candidate(&candidates);
         let likely_online = initial_state == HostReachState::Online;
         let direct = parallel_poll_direct_cancellable(
             &self.inner.pool,
@@ -191,7 +190,8 @@ impl HostManager {
         if winner.is_none()
             && slots.pinned.is_none()
             && crate::internet::enabled()
-            && (!has_non_wan || (!vpn_active && !self.inner.vpn_active.load(Ordering::Acquire)))
+            && !vpn_active
+            && !self.inner.vpn_active.load(Ordering::Acquire)
             && let Some(reply_json) = snap_before.entry.shared.internet_play.as_deref()
         {
             let active_is_tunnel = snap_before

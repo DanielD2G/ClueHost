@@ -255,38 +255,64 @@ fn is_wan_ipv6(address: &str) -> bool {
         && !is_overlay_ip(ip_addr)
 }
 
-/// Whether `candidate` targets a public WAN address (`Remote` or global public IPv6).
+fn is_wan_address(address: &str) -> bool {
+    let trimmed = address.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    let without_scope = unbracketed.split_once('%').map_or(unbracketed, |(a, _)| a);
+    if let Ok(ip) = without_scope.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(_) => public_ipv4(without_scope).is_some(),
+            IpAddr::V6(_) => is_wan_ipv6(without_scope),
+        };
+    }
+    let host = without_scope.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".local")
+        || host.ends_with(".localhost")
+        || !host.contains('.')
+    {
+        return false;
+    }
+    true
+}
+
+/// Whether `candidate` targets a public WAN address (`Remote`, global public IPv6, or a
+/// `Manual`/`Pinned` public IP or non-`.local` DNS hostname such as DDNS).
 pub fn is_wan_candidate(candidate: &ProbeCandidate) -> bool {
     match candidate.slot {
         CandidateSlot::Remote => true,
         CandidateSlot::Ipv6 => is_wan_ipv6(&candidate.address),
-        CandidateSlot::Local | CandidateSlot::Manual | CandidateSlot::Pinned => false,
+        CandidateSlot::Manual | CandidateSlot::Pinned => is_wan_address(&candidate.address),
+        CandidateSlot::Local => false,
     }
 }
 
-/// Whether `plan` contains at least one non-WAN candidate (`Local`, `Manual`, `Pinned`, or
-/// private/overlay/link-local `Ipv6`).
+/// Whether `plan` contains at least one non-WAN candidate (`Local`, private/local `Manual` or
+/// `Pinned`, or private/overlay/link-local `Ipv6`).
 pub fn has_non_wan_candidate(plan: &[ProbeCandidate]) -> bool {
     plan.iter().any(|c| !is_wan_candidate(c))
 }
 
-/// Filters out public WAN candidates (`CandidateSlot::Remote` and global public IPv6
-/// `CandidateSlot::Ipv6`) when an OS VPN is active and the host already has at least one
-/// non-WAN (`Local`, `Manual`, or private/overlay/link-local `Ipv6`) candidate.
+/// Filters out public WAN candidates (`CandidateSlot::Remote`, global public IPv6, and
+/// `Manual`/`Pinned` public IPs or non-`.local` DNS hostnames) when an OS VPN is active.
 ///
-/// Preserves explicit [`CandidateSlot::Pinned`] candidates, preserves WAN candidates when
-/// they are the host's only configured addresses (e.g. a remote-only host reached over VPN),
-/// and preserves WAN candidates while the host's currently active online endpoint is itself
+/// Never falls back to probing WAN candidates when all candidates are WAN while VPN is active
+/// (Nightjar #299: prevents WAN/DDNS probes from waking sleeping PCs via router wake-on-access).
+/// Preserves WAN candidates only while the host's currently active online endpoint is already
 /// a WAN address (e.g. user enabled a commercial/ad-block VPN mid-session).
 pub fn filter_probe_plan_for_vpn(
     mut plan: Vec<ProbeCandidate>,
     vpn_active: bool,
     active_online_address: Option<&str>,
 ) -> Vec<ProbeCandidate> {
-    if !vpn_active || plan.iter().any(|c| c.slot == CandidateSlot::Pinned) {
-        return plan;
-    }
-    if !has_non_wan_candidate(&plan) {
+    if !vpn_active {
         return plan;
     }
     if let Some(active) = active_online_address
@@ -375,4 +401,95 @@ pub struct PollOutcome {
     pub active_endpoint: Option<EndpointSlot>,
     pub another_certificate: bool,
     pub error: Option<PollErrorKind>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vpn_filters_manual_ddns_hostname_but_keeps_local_lan_and_mdns() {
+        let slots = HostSlots {
+            local: EndpointSlot::new("192.168.178.20", DEFAULT_HTTP_PORT),
+            manual: EndpointSlot::new("abc12345.myfritz.net", DEFAULT_HTTP_PORT),
+            ..Default::default()
+        };
+        let plan = probe_plan(&slots, false, None, 0);
+        let filtered = filter_probe_plan_for_vpn(plan, true, None);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].address, "192.168.178.20");
+
+        // Manual `.local` mDNS hostname is LAN, not WAN, so it stays under VPN.
+        let mdns_slots = HostSlots {
+            manual: EndpointSlot::new("gaming-pc.local", DEFAULT_HTTP_PORT),
+            remote: EndpointSlot::new("84.132.10.20", DEFAULT_HTTP_PORT),
+            ..Default::default()
+        };
+        let mdns_filtered = filter_probe_plan_for_vpn(
+            probe_plan(&mdns_slots, false, None, 0),
+            true,
+            None,
+        );
+        assert_eq!(mdns_filtered.len(), 1);
+        assert_eq!(mdns_filtered[0].address, "gaming-pc.local");
+
+        // Manual DDNS-only host under VPN must not silently fall back to probing DDNS.
+        let ddns_only = HostSlots {
+            manual: EndpointSlot::new("abc12345.myfritz.net", DEFAULT_HTTP_PORT),
+            ..Default::default()
+        };
+        let ddns_filtered = filter_probe_plan_for_vpn(
+            probe_plan(&ddns_only, false, None, 0),
+            true,
+            None,
+        );
+        assert!(ddns_filtered.is_empty());
+    }
+
+    #[test]
+    fn vpn_filters_pinned_public_ip_and_ddns_while_keeping_pinned_private_ip() {
+        let pinned_public = HostSlots {
+            local: EndpointSlot::new("192.168.178.20", DEFAULT_HTTP_PORT),
+            pinned: EndpointSlot::new("84.132.10.20", DEFAULT_HTTP_PORT),
+            ..Default::default()
+        };
+        assert!(
+            filter_probe_plan_for_vpn(probe_plan(&pinned_public, false, None, 0), true, None)
+                .is_empty()
+        );
+
+        let pinned_ddns = HostSlots {
+            pinned: EndpointSlot::new("home.myfritz.net", DEFAULT_HTTP_PORT),
+            ..Default::default()
+        };
+        assert!(
+            filter_probe_plan_for_vpn(probe_plan(&pinned_ddns, false, None, 0), true, None)
+                .is_empty()
+        );
+
+        let pinned_private = HostSlots {
+            pinned: EndpointSlot::new("192.168.178.20", DEFAULT_HTTP_PORT),
+            ..Default::default()
+        };
+        let kept =
+            filter_probe_plan_for_vpn(probe_plan(&pinned_private, false, None, 0), true, None);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].slot, CandidateSlot::Pinned);
+        assert_eq!(kept[0].address, "192.168.178.20");
+    }
+
+    #[test]
+    fn vpn_does_not_fall_back_when_all_candidates_are_wan() {
+        let wan_only = HostSlots {
+            manual: EndpointSlot::new("93.184.216.34", DEFAULT_HTTP_PORT),
+            ipv6: EndpointSlot::new("2a02:8109::5", DEFAULT_HTTP_PORT),
+            remote: EndpointSlot::new("84.132.10.20", DEFAULT_HTTP_PORT),
+            ..Default::default()
+        };
+        let plan = probe_plan(&wan_only, false, None, 0);
+        assert_eq!(plan.len(), 3);
+        assert!(filter_probe_plan_for_vpn(plan.clone(), true, None).is_empty());
+        // With VPN off, all 3 WAN candidates remain.
+        assert_eq!(filter_probe_plan_for_vpn(plan, false, None).len(), 3);
+    }
 }
