@@ -218,7 +218,7 @@ final class GameMenuActions {
     }
 
     boolean isQuickSuspendPaused() {
-        return hostActions.quickSuspend.paused();
+        return hostActions.quickSuspend.pausedForAutoSuspend();
     }
 
     boolean suspendForSleep(Runnable onComplete, Runnable onRefused) {

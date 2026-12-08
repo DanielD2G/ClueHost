@@ -95,6 +95,7 @@ final class GameLifecycle {
     void maybeAutoSuspendForSleep(boolean isInteractive) {
         if (game.sleepSuspendAttempted) return;
         boolean settingOn = game.prefConfig != null && game.prefConfig.autoQuickSuspend;
+        if (!settingOn || game.menuActions == null) return;
         boolean isStreamRole = game.app != null
                 && game.app.getRole() == NvApp.Role.STREAM
                 && !DualScreen.isSecond(game.getIntent());

@@ -54,6 +54,7 @@ public final class StreamMenuSuspendSection {
     // The host's last state other than a refusal, for the menu; null until it answers. UI thread.
     private NativeQuickSuspend state;
     private int inFlight;
+    private int resumeInFlight;
     // True once the host has pushed or answered Quick Suspend over control message 0x554B. UI thread.
     private boolean controlSynced;
     // Bumped on every 0x554B state update so an older in-flight HTTP refresh cannot overwrite newer live state.
@@ -92,6 +93,14 @@ public final class StreamMenuSuspendSection {
         return state != null && state.paused();
     }
 
+    /**
+     * Whether the game is paused and not already resuming: when a resume is in flight on the FIFO
+     * menu executor, an immediate sleep must still queue a follow-up suspend behind it.
+     */
+    public boolean pausedForAutoSuspend() {
+        return paused() && resumeInFlight == 0;
+    }
+
     /** The menu opens: without live control-stream updates it waits for the host's answer, as the audio switches do. */
     public void forget() {
         if (!controlSynced) state = null;
@@ -105,6 +114,7 @@ public final class StreamMenuSuspendSection {
         controlSeq++;
         sessionSeq++;
         inFlight = 0;
+        resumeInFlight = 0;
         if (wasPaused) host.onPausedChanged(false);
     }
 
@@ -152,6 +162,7 @@ public final class StreamMenuSuspendSection {
         boolean resume = item == Item.RESUME_GAME;
         final long session = sessionSeq;
         inFlight++;
+        if (resume) resumeInFlight++;
         boolean queued = host.background(() -> {
             NativeQuickSuspend answer = null;
             String failure = null;
@@ -165,6 +176,7 @@ public final class StreamMenuSuspendSection {
             host.ui(() -> {
                 if (session != sessionSeq) return;
                 inFlight = Math.max(0, inFlight - 1);
+                if (resume) resumeInFlight = Math.max(0, resumeInFlight - 1);
                 if (done != null) {
                     answered(done);
                 } else {
@@ -173,7 +185,10 @@ public final class StreamMenuSuspendSection {
                 }
             });
         });
-        if (!queued) inFlight = Math.max(0, inFlight - 1);
+        if (!queued) {
+            inFlight = Math.max(0, inFlight - 1);
+            if (resume) resumeInFlight = Math.max(0, resumeInFlight - 1);
+        }
     }
 
     /**
@@ -236,6 +251,7 @@ public final class StreamMenuSuspendSection {
         if (client == null) return false;
         final long session = sessionSeq;
         inFlight++;
+        resumeInFlight++;
         boolean queued = host.background(() -> {
             NativeQuickSuspend answer = null;
             String failure = null;
@@ -249,6 +265,7 @@ public final class StreamMenuSuspendSection {
             host.ui(() -> {
                 if (session != sessionSeq) return;
                 inFlight = Math.max(0, inFlight - 1);
+                resumeInFlight = Math.max(0, resumeInFlight - 1);
                 if (done != null) {
                     if (done.refused()) {
                         com.limelight.LimeLog.info("Auto Quick Suspend resume refused by host: " + done.reason);
@@ -260,7 +277,10 @@ public final class StreamMenuSuspendSection {
                 }
             });
         });
-        if (!queued) inFlight = Math.max(0, inFlight - 1);
+        if (!queued) {
+            inFlight = Math.max(0, inFlight - 1);
+            resumeInFlight = Math.max(0, resumeInFlight - 1);
+        }
         return queued;
     }
 

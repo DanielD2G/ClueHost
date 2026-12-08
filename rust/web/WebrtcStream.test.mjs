@@ -679,13 +679,15 @@ test('all three stream pages wire pointer lock, cursor suppression, unlock relea
 
   const guestSrc = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
   assert.match(guestSrc, /\{#if typing && canPointerLock\}/, 'Guest.svelte gates Lock mouse button on typing permission');
-  assert.match(guestSrc, /function togglePointerLock\(\)\s*\{\s*if \(!typing\) return;/, 'Guest.svelte guards togglePointerLock on typing');
+  assert.match(guestSrc, /function togglePointerLock\([^)]*\)\s*\{\s*if \(!typing\) return;/, 'Guest.svelte guards togglePointerLock on typing');
+  assert.match(guestSrc, /pointerType === 'touch' \|\| pointerType === 'pen'/, 'Guest.svelte ignores touch/pen clicks on Lock mouse');
   assert.match(guestSrc, /overlayCursor && phase === 'streaming' && !pointerLocked/, 'Guest.svelte suppresses overlay cursor while locked');
   assert.match(guestSrc, /function stagePointerMove[\s\S]*?if \(pointerLocked\) return;/, 'Guest.svelte keeps floating bar hidden while locked');
   const stoppedBody = guestSrc.slice(guestSrc.indexOf('function stopped()'), guestSrc.indexOf('function over('));
   assert.match(stoppedBody, /exitPointerLock\(\);/, 'Guest.svelte exits pointer lock on stop/leave');
 
   const streamSrc = readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8');
+  assert.match(streamSrc, /pointerType === 'touch' \|\| pointerType === 'pen'/, 'Stream.svelte ignores touch/pen clicks on Lock mouse');
   const leaveBody = streamSrc.slice(streamSrc.indexOf('function leave()'), streamSrc.indexOf('function disconnect()'));
   assert.match(leaveBody, /exitPointerLock\(\);/, 'Stream.svelte exits pointer lock on disconnect/quit');
   const endedBody = streamSrc.slice(streamSrc.indexOf('function ended('), streamSrc.indexOf('async function refreshApps()'));

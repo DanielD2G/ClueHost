@@ -496,12 +496,14 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
 
     /** Whether the device screen is interactive; defaults to true if PowerManager is unavailable. */
     boolean isScreenInteractive() {
+        if (getBaseContext() == null) return true;
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         return pm == null || pm.isInteractive();
     }
 
     /** Whether the lock screen is currently active; defaults to false if KeyguardManager is unavailable. */
     boolean isKeyguardLocked() {
+        if (getBaseContext() == null) return false;
         KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
         return km != null && km.isKeyguardLocked();
     }
