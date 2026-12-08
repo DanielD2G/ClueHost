@@ -80,6 +80,15 @@ impl SafeInsets {
     }
 }
 
+/// Safe-area shrinking only applies to [`crate::config::VideoScaling::Fit`]: explicit
+/// `Fill`, `Stretch`, and `Native` modes always use the full display edge-to-edge.
+pub fn effective_safe_area_fit(
+    safe_area_fit: bool,
+    scaling: crate::config::VideoScaling,
+) -> bool {
+    safe_area_fit && scaling == crate::config::VideoScaling::Fit
+}
+
 /// Applies mobile Safe-Area fit, manual Picture Position offsets (`nightjar_policy::safe_area`),
 /// and Pinch-to-Zoom + Pan to a rendered video destination rectangle in render pixels.
 #[allow(clippy::too_many_arguments)]
@@ -696,6 +705,11 @@ mod tests {
 
         let zoomed = adjust_video_rect(base, (2532, 1170), SafeInsets::default(), 3.0, false, 0, 0, 2.0, 0.0, 0.0);
         assert!((zoomed.w - base.w * 2.0).abs() < 1.0);
+        assert!(effective_safe_area_fit(true, crate::config::VideoScaling::Fit));
+        assert!(!effective_safe_area_fit(true, crate::config::VideoScaling::Fill));
+        assert!(!effective_safe_area_fit(true, crate::config::VideoScaling::Stretch));
+        assert!(!effective_safe_area_fit(true, crate::config::VideoScaling::Native));
+        assert!(!effective_safe_area_fit(false, crate::config::VideoScaling::Fit));
     }
 
     #[test]

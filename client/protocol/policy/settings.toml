@@ -5106,7 +5106,7 @@ android_key = "stream_orientation"
 [[desktop_setting]]
 key = "safe_area_fit"
 rust_type = "bool"
-default_expr = "true"
+default_expr = "false"
 scope = "layer"
 override_allowed = true
 

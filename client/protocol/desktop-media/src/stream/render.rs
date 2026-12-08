@@ -141,7 +141,10 @@ impl Streaming {
                 (w, h),
                 safe_insets,
                 density,
-                self.settings.safe_area_fit && cfg!(target_os = "ios"),
+                super::mobile_runtime::effective_safe_area_fit(
+                    self.settings.safe_area_fit && cfg!(target_os = "ios"),
+                    self.settings.video_scaling,
+                ),
                 self.settings.picture_position_x,
                 self.settings.picture_position_y,
                 self.mobile.zoom_scale,

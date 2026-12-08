@@ -452,7 +452,7 @@ pub(super) fn default_settings() -> Settings {
         osc_stick_mode: nightjar_policy::onscreen_pad::OscStickMode::Floating,
         osc_haptics: true,
         stream_orientation: nightjar_policy::touch_modes::StreamOrientation::Auto,
-        safe_area_fit: true,
+        safe_area_fit: false,
         picture_position_x: 0,
         picture_position_y: 0,
         flip_screen: false,
