@@ -111,14 +111,19 @@ impl DirectInputSender {
             return false;
         };
         // Never wrap seq back to 0 (nonce reuse): once exhausted, fall back to ENet.
-        let Ok(seq) = self.seq.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+        let seq = loop {
+            let cur = self.seq.load(Ordering::Relaxed);
             if cur == 0 {
-                None
-            } else {
-                Some(cur.checked_add(1).unwrap_or(0))
+                return false;
             }
-        }) else {
-            return false;
+            let next = cur.checked_add(1).unwrap_or(0);
+            if self
+                .seq
+                .compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                break cur;
+            }
         };
         let header = Header {
             flags,
