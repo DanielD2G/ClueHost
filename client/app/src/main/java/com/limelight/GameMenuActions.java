@@ -213,6 +213,22 @@ final class GameMenuActions {
         hostActions.quickSuspend.reset();
     }
 
+    boolean isQuickSuspendOfferedForAutoSuspend() {
+        return hostActions.quickSuspend.offeredForAutoSuspend();
+    }
+
+    boolean isQuickSuspendPaused() {
+        return hostActions.quickSuspend.paused();
+    }
+
+    boolean suspendForSleep(Runnable onComplete, Runnable onRefused) {
+        return hostActions.quickSuspend.suspendForSleep(onComplete, onRefused);
+    }
+
+    boolean resumeFromSleep() {
+        return hostActions.quickSuspend.resumeFromSleep();
+    }
+
     void onPartyAudioWire(byte[] payload) {
         if (game.isFinishing() || game.isDestroyed()) return;
         hostActions.onPartyAudioWire(payload);

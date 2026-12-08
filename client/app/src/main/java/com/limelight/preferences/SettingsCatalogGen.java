@@ -88,6 +88,7 @@ public class SettingsCatalogGen {
     static final String ENABLE_SDR10_PREF_STRING = "checkbox_enable_sdr_10bit";
     static final String ENABLE_PIP_PREF_STRING = "checkbox_enable_pip";
     static final String AUTO_RECONNECT_PREF_STRING = "checkbox_auto_reconnect";
+    public static final String AUTO_QUICK_SUSPEND_PREF_STRING = "checkbox_auto_quick_suspend";
     static final String NETWORK_GRACE_PREF_STRING = "list_network_grace";
     static final String FEC_CHOICE_PREF_STRING = "list_fec_choice";
     static final String RETIRED_LINK_PROBE_PREF_STRING = "checkbox_link_probe";
@@ -208,6 +209,7 @@ public class SettingsCatalogGen {
     static final boolean DEFAULT_ENABLE_SDR10 = false;
     static final boolean DEFAULT_ENABLE_PIP = false;
     static final boolean DEFAULT_AUTO_RECONNECT = true;
+    static final boolean DEFAULT_AUTO_QUICK_SUSPEND = false;
     static final boolean DEFAULT_ENABLE_PERF_OVERLAY = false;
     static final boolean DEFAULT_BIND_ALL_USB = false;
     static final boolean DEFAULT_MOUSE_EMULATION = true;

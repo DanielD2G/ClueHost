@@ -1047,6 +1047,12 @@ type = "String"
 value = "checkbox_auto_reconnect"
 
 [[android_const]]
+name = "AUTO_QUICK_SUSPEND_PREF_STRING"
+vis = "public"
+type = "String"
+value = "checkbox_auto_quick_suspend"
+
+[[android_const]]
 name = "NETWORK_GRACE_PREF_STRING"
 vis = "package"
 type = "String"
@@ -1765,6 +1771,12 @@ name = "DEFAULT_AUTO_RECONNECT"
 vis = "package"
 type = "boolean"
 value = true
+
+[[android_const]]
+name = "DEFAULT_AUTO_QUICK_SUSPEND"
+vis = "package"
+type = "boolean"
+value = false
 
 [[android_const]]
 name = "DEFAULT_ENABLE_PERF_OVERLAY"
@@ -3540,6 +3552,15 @@ xml_default = "true"
 scope = "global"
 desktop_key = "auto_reconnect"
 advice = "On by default. Resume the same running game after transport failures or returning from screen lock, up to five attempts within one minute. Back or leaving during a retry cancels it. Graceful termination, pairing, permissions and decoder failures stay manual; recovery never launches or replaces a game. Installs that stored the old default (off) were switched on once; turning it off again is kept."
+
+[[android_setting]]
+key = "checkbox_auto_quick_suspend"
+category = "category_streaming_connection"
+tier = "more"
+kind = "bool"
+xml_default = "false"
+scope = "global"
+advice = "Off by default. Automatically suspends the game on the PC when you press Power to sleep this device (never when pressing Home, switching apps, or in picture-in-picture), and reconnects and resumes once unlocked even if Auto-reconnect is off. Requires Quick Suspend on the PC; set its paused display timeout to \"Until the app closes\" for overnight sleep."
 
 [[android_setting]]
 key = "network_tests"
