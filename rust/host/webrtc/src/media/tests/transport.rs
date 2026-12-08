@@ -605,3 +605,95 @@ fn twcc_feedback_adapts_bitrate_on_loss_and_accepts_trickle_candidates() {
         link.host_events
     );
 }
+
+#[test]
+fn datagram_pool_reuses_buffers_bounds_size_and_drops_oversized() {
+    let pool = DatagramPool::default();
+    let first = pool.fill(&[0xAA; 256]);
+    assert_eq!(first.as_slice(), &[0xAA; 256]);
+    let first_ptr = first.as_ptr();
+    pool.recycle(first);
+    assert_eq!(pool.len(), 1);
+
+    // Steady-state normal datagram reuses the exact allocation and clears stale tail bytes.
+    let second = pool.fill(&[0xBB; 32]);
+    assert_eq!(second.as_ptr(), first_ptr);
+    assert_eq!(second.as_slice(), &[0xBB; 32]);
+    pool.recycle(second);
+    assert_eq!(pool.len(), 1);
+
+    // Oversized datagram copies faithfully without truncation and is dropped on recycle.
+    let huge = vec![0xCC; 60_000];
+    let oversized = pool.fill(&huge);
+    assert_eq!(oversized.len(), huge.len());
+    assert_eq!(oversized, huge);
+    pool.recycle(oversized);
+    assert_eq!(pool.len(), 0);
+
+    // Pool length stays bounded at `DATAGRAM_POOL_CAP`.
+    let batch: Vec<_> = (0..DATAGRAM_POOL_CAP + 16)
+        .map(|i| pool.fill(&[i as u8; 64]))
+        .collect();
+    for buf in batch {
+        pool.recycle(buf);
+    }
+    assert_eq!(pool.len(), DATAGRAM_POOL_CAP);
+}
+
+#[test]
+fn receive_loop_and_handle_command_recycle_datagram_buffers_end_to_end() {
+    let mut link = Link::new(spec(VideoCodec::H264, false));
+    let (handle, rx, _idr) = detached(TransportOptions::default());
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let target = socket.local_addr().unwrap();
+    let (tx, shared) = (handle.tx.clone(), handle.shared.clone());
+    let thread = std::thread::spawn(move || receive_loop(socket, tx, shared));
+    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+
+    sender.send_to(&[0x11; 128], target).unwrap();
+    let cmd1 = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let first_ptr = match &cmd1 {
+        Command::Datagram { data, .. } => {
+            assert_eq!(data.as_slice(), &[0x11; 128]);
+            data.as_ptr()
+        }
+        _ => panic!("expected Command::Datagram"),
+    };
+    handle_command(&mut link.host, &handle.shared, cmd1);
+    assert_eq!(handle.shared.datagram_pool.len(), 1);
+
+    sender.send_to(&[0x22; 40], target).unwrap();
+    let cmd2 = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    match &cmd2 {
+        Command::Datagram { data, .. } => {
+            assert_eq!(data.as_ptr(), first_ptr, "expected recycled buffer reuse");
+            assert_eq!(data.as_slice(), &[0x22; 40]);
+        }
+        _ => panic!("expected Command::Datagram"),
+    }
+    handle_command(&mut link.host, &handle.shared, cmd2);
+    assert_eq!(handle.shared.datagram_pool.len(), 1);
+
+    let big_len = DATAGRAM_BUF_MAX_RETAINED_CAP + 4096;
+    sender.send_to(&vec![0x33; big_len], target).unwrap();
+    let cmd3 = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    match &cmd3 {
+        Command::Datagram { data, .. } => {
+            assert_eq!(data.len(), big_len);
+            assert!(data.iter().all(|&b| b == 0x33));
+        }
+        _ => panic!("expected Command::Datagram"),
+    }
+    handle_command(&mut link.host, &handle.shared, cmd3);
+    assert_eq!(
+        handle.shared.datagram_pool.len(),
+        0,
+        "oversized datagram buffer must not stay pinned in the pool"
+    );
+
+    handle.shared.stop.store(true, Ordering::Release);
+    thread.join().unwrap();
+}

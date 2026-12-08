@@ -7,11 +7,72 @@ use super::{
 use anyhow::{Context, Result};
 use butterpollo_win_graphics::timing::Timer;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+/// Maximum number of reusable incoming UDP datagram buffers kept in [`DatagramPool`].
+pub(super) const DATAGRAM_POOL_CAP: usize = 64;
+/// Default allocation capacity for pooled incoming UDP datagram buffers (covers MTU packets).
+const DATAGRAM_BUF_INITIAL_CAP: usize = 2048;
+/// Largest buffer capacity retained on recycle; oversized UDP packets are freed so
+/// jumbo or garbage traffic cannot pin large allocations in the pool.
+pub(super) const DATAGRAM_BUF_MAX_RETAINED_CAP: usize = 4096;
+
+/// Bounded pool of reusable incoming UDP datagram buffers shared between `webrtc-recv`
+/// and `webrtc-media` so steady-state input and RTCP traffic avoids per-datagram heap churn.
+pub(super) struct DatagramPool {
+    buffers: Mutex<Vec<Vec<u8>>>,
+}
+
+impl Default for DatagramPool {
+    fn default() -> Self {
+        Self {
+            buffers: Mutex::new(Vec::with_capacity(DATAGRAM_POOL_CAP)),
+        }
+    }
+}
+
+impl DatagramPool {
+    /// Pop a pooled buffer (or allocate one if empty) and copy `bytes` into it.
+    pub(super) fn fill(&self, bytes: &[u8]) -> Vec<u8> {
+        let mut buf = self
+            .buffers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(bytes.len().max(DATAGRAM_BUF_INITIAL_CAP)));
+        buf.clear();
+        buf.extend_from_slice(bytes);
+        buf
+    }
+
+    /// Return `buf` to the pool unless the pool is full or `buf` grew past
+    /// [`DATAGRAM_BUF_MAX_RETAINED_CAP`].
+    pub(super) fn recycle(&self, mut buf: Vec<u8>) {
+        if buf.capacity() == 0 || buf.capacity() > DATAGRAM_BUF_MAX_RETAINED_CAP {
+            return;
+        }
+        buf.clear();
+        let mut pool = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
+        if pool.len() < DATAGRAM_POOL_CAP {
+            pool.push(buf);
+            return;
+        }
+        drop(pool);
+        drop(buf);
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.buffers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+}
 
 /// Start the receive and media threads. If the media thread cannot start, the receive thread is
 /// stopped and joined so the socket (and its port) is released before the error returns.
@@ -71,7 +132,7 @@ pub(super) fn receive_loop(socket: UdpSocket, tx: Sender<Command>, shared: Arc<S
                 let command = Command::Datagram {
                     at: Instant::now(),
                     from,
-                    data: buf[..len].to_vec(),
+                    data: shared.datagram_pool.fill(&buf[..len]),
                 };
                 if tx.send(command).is_err() {
                     return;
@@ -231,6 +292,7 @@ pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Comm
             shared.pending_datagrams.fetch_sub(1, Ordering::AcqRel);
             // The outcome is counted from the engine's own tallies.
             engine.handle_datagram(at.min(now), from, &data);
+            shared.datagram_pool.recycle(data);
         }
         Command::Video(frame) => {
             shared.pending_video.fetch_sub(1, Ordering::AcqRel);

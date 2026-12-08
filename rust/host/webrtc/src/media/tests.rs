@@ -440,6 +440,7 @@ fn detached(
         hooks,
         options,
         peer: std::sync::Mutex::new(None),
+        datagram_pool: DatagramPool::default(),
     });
     (
         MediaHandle {

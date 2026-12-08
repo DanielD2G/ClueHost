@@ -3,7 +3,7 @@
 use super::{
     AudioPacket, Engine, FrameData, Hooks, IDR_REQUEST_INTERVAL, IdrReason, SendQueue, Session,
     Submit, TransportOptions, TransportStats, VideoFrame, WebRtcAudioSink,
-    worker::{media_loop, receive_loop, start_threads},
+    worker::{DatagramPool, media_loop, receive_loop, start_threads},
 };
 use crate::sdp::VideoCodec;
 use anyhow::{Context, Result};
@@ -63,6 +63,8 @@ pub(super) struct Shared {
     pub(super) options: TransportOptions,
     /// Where the last datagram went: the remote end of the ICE pair str0m selected.
     pub(super) peer: std::sync::Mutex<Option<SocketAddr>>,
+    /// Reusable incoming UDP datagram buffers returned from `webrtc-media` to `webrtc-recv`.
+    pub(super) datagram_pool: DatagramPool,
 }
 
 impl Shared {
@@ -465,6 +467,7 @@ impl MediaHandle {
             hooks,
             options,
             peer: std::sync::Mutex::new(None),
+            datagram_pool: DatagramPool::default(),
         });
         let (tx, rx) = mpsc::channel::<Command>();
         socket
