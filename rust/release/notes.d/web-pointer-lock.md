@@ -1,0 +1,2 @@
+# Web pointer lock
+- **Relative mouse motion in browser streams.** The Play page, console Stream page, and keyboard-and-mouse Guest streams now offer a Lock mouse toggle that uses Pointer Lock (with raw unadjusted movement when the browser supports it) for FPS and 3D camera control, hides frozen cursors while locked, and cleanly releases held keys and buttons when unlocking via Esc, Ctrl+Alt+Shift+Z, or the stream menu.

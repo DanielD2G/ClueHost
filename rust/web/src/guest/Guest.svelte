@@ -4,13 +4,13 @@
   // with it and a name, plays picture and sound, and sends what the invite allows. Rubylight 7.0:
   // the page is a stage, dark in both themes, with the join card alone on it until the picture
   // fills it; the stream's bar floats over the picture and hides itself.
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import Badge from '../components/Badge.svelte';
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { GuestStream, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
-  import { buttonChanges, cropPadding, keyMessage, positionMessage, shownSize, Wheel } from '../lib/webrtc/input';
+  import { buttonChanges, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
 
   type Phase = 'name' | 'joining' | 'waiting' | 'streaming' | 'ended';
 
@@ -51,6 +51,9 @@
   let wheelInput = new Wheel();
   let cursorCss = $state('');
   let surfaceFocused = $state(false);
+  let canPointerLock = $state(false);
+  let pointerLocked = $state(false);
+  let pointerLockPref = $state(false);
   let overlayCursor = $state.raw<{ url: string; width: number; height: number; x: number; y: number } | null>(null);
 
   function syncCursor() {
@@ -131,6 +134,9 @@
     wake();
     buttons = 0;
     wheelInput = new Wheel();
+    exitPointerLock();
+    pointerLocked = false;
+    if (!joined || !keyboardMouse(joined.permission)) pointerLockPref = false;
     if (joined && gamepads(joined.permission)) {
       const tick = (now: number) => {
         stream?.pollPads(navigator.getGamepads?.() ?? [], now, document.hidden);
@@ -144,6 +150,8 @@
   }
 
   function stopped() {
+    exitPointerLock();
+    pointerLocked = false;
     cursor.reset();
     cancelAnimationFrame(frame);
     frame = 0;
@@ -198,6 +206,37 @@
     video.muted = muted = !muted;
   }
 
+  function syncPointerLock() {
+    const wasLocked = pointerLocked;
+    pointerLocked = surface != null && document.pointerLockElement === surface;
+    if (pointerLocked) {
+      if (document.activeElement !== surface) surface?.focus();
+    } else if (wasLocked) {
+      stream?.releaseAll();
+      buttons = 0;
+      if (phase === 'streaming') wake();
+    }
+  }
+
+  function onPointerLockError() {
+    syncPointerLock();
+  }
+
+  function togglePointerLock() {
+    if (!typing) return;
+    if (pointerLockPref) {
+      pointerLockPref = false;
+      exitPointerLock();
+      return;
+    }
+    pointerLockPref = true;
+    barShown = false;
+    barHeld = false;
+    clearTimeout(barTimer);
+    surface?.focus();
+    if (surface) void requestPointerLock(surface);
+  }
+
   /** Shows the bar, and hides it again after a while unless the pointer or the focus is on it. */
   function wake() {
     barShown = true;
@@ -216,11 +255,13 @@
   // A view-only guest gets the bar on any move, like a video player. While playing or typing,
   // mouse and touch only wake `.bar` when starting or hovering inside the top wake band.
   function stagePointerDown(event: PointerEvent) {
+    if (pointerLocked) return;
     touchStartedInWakeBand = inWakeBand(event);
     if (!playing || touchStartedInWakeBand) wake();
   }
 
   function stagePointerMove(event: PointerEvent) {
+    if (pointerLocked) return;
     if (!playing) {
       wake();
       return;
@@ -234,6 +275,7 @@
     // Ctrl+Alt+Shift+Z gives the keyboard and mouse back to the page, as in Moonlight.
     if (down && event.ctrlKey && event.altKey && event.shiftKey && event.code === 'KeyZ') {
       event.preventDefault();
+      exitPointerLock();
       surface?.blur();
       wake();
       return;
@@ -251,10 +293,21 @@
     if (event.type === 'pointerdown') {
       event.preventDefault();
       surface?.focus();
-      surface?.setPointerCapture(event.pointerId);
     } else if (document.activeElement !== surface) {
       return;
     }
+    const route = routePointer(event, buttons, { pointerLockPref, pointerLocked });
+    if (route.kind === 'request-lock') {
+      if (surface) void requestPointerLock(surface);
+      return;
+    }
+    if (route.kind === 'relative') {
+      stream?.send(route.move);
+      for (const change of route.buttons) stream?.send(change);
+      buttons = route.mask;
+      return;
+    }
+    if (route.capture) surface?.setPointerCapture(event.pointerId);
     const size = { width: video.videoWidth, height: video.videoHeight };
     const shown = joined ? shownSize(size, joined) : size;
     stream?.send(positionMessage(event.clientX, event.clientY, video.getBoundingClientRect(), size, shown));
@@ -274,6 +327,7 @@
 
   function blurred() {
     surfaceFocused = false;
+    exitPointerLock();
     stream?.releaseAll();
     if (joined && gamepads(joined.permission)) {
       stream?.pollPads(navigator.getGamepads?.() ?? [], performance.now(), true);
@@ -281,8 +335,13 @@
     buttons = 0;
   }
 
+  onMount(() => {
+    canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
+  });
+
   onDestroy(() => {
     gone = true;
+    exitPointerLock();
     cursor.reset();
     clearTimeout(retry);
     clearTimeout(barTimer);
@@ -306,6 +365,8 @@
     fullscreen = !!document.fullscreenElement;
     syncCursor();
   }}
+  onpointerlockchange={syncPointerLock}
+  onpointerlockerror={onPointerLockError}
   onvisibilitychange={() => {
     if (document.hidden) blurred();
   }}
@@ -333,7 +394,7 @@
         tabindex="0"
         role="application"
         aria-label="Stream picture"
-        style:cursor={phase === 'streaming' && typing && surfaceFocused && cursorCss ? cursorCss : null}
+        style:cursor={phase === 'streaming' && typing ? (pointerLocked ? 'none' : surfaceFocused && cursorCss ? cursorCss : null) : null}
         onfocus={() => (surfaceFocused = true)}
         onkeydown={(event) => key(event, true)}
         onkeyup={(event) => key(event, false)}
@@ -346,7 +407,7 @@
         onblur={blurred}
       >
         <video id="guest-video" bind:this={video} autoplay playsinline onresize={syncCursor}></video>
-        {#if overlayCursor && phase === 'streaming' && (!typing || !surfaceFocused)}
+        {#if overlayCursor && phase === 'streaming' && !pointerLocked && (!typing || !surfaceFocused)}
           <img
             class="remote-cursor"
             src={overlayCursor.url}
@@ -383,6 +444,11 @@
           <span class="mode">{joined.codec} · {joined.width}×{joined.height} · {joined.fps} fps</span>
         {/if}
         <span class="spacer"></span>
+        {#if typing && canPointerLock}
+          <Button variant={pointerLockPref ? 'primary' : 'secondary'} icon="lock" pressed={pointerLockPref} onclick={togglePointerLock}>
+            {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
+          </Button>
+        {/if}
         {#if typeof player?.requestFullscreen === 'function'}
           <Button icon="fullscreen" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</Button>
         {/if}

@@ -374,3 +374,64 @@ test('the library names the game in focus and gives every game a tile a remote r
   body = render(Library, { props: { apps: [], covers: {}, loading: true, onstart() {} } }).body;
   assert.match(body, /Loading games…/);
 });
+
+test('the dock offers Lock mouse when pointer lock is supported on non-touch inputs', () => {
+  const base = {
+    title: 'Cyberpunk 2077',
+    picture: 'AV1 · 1080p60',
+    muted: false,
+    stats: false,
+    fullscreen: false,
+    canFullscreen: true,
+    canPointerLock: true,
+    pointerLock: false,
+    source: 'mouse',
+    onresume() {},
+    onfullscreen() {},
+    onpointerlock() {},
+    onmute() {},
+    onstats() {},
+    ondisconnect() {},
+    onquit() {},
+  };
+
+  let body = render(Dock, { props: base }).body;
+  assert.match(body, /aria-pressed="false"[^>]*>[\s\S]*?>Lock mouse<[\s\S]*?>Off</);
+  const controls = body.match(/<button class="control[^"]*"[^>]*>/g) ?? [];
+  assert.equal(controls.length, 7);
+  assert.ok(controls.every((control) => control.includes('data-nav')));
+
+  body = render(Dock, { props: { ...base, pointerLock: true, source: 'keyboard' } }).body;
+  assert.match(body, /aria-pressed="true"[^>]*>[\s\S]*?>Lock mouse<[\s\S]*?>On</);
+
+  // Hidden on touch devices and on browsers without Pointer Lock support.
+  body = render(Dock, { props: { ...base, source: 'touch' } }).body;
+  assert.doesNotMatch(body, /Lock mouse/);
+  body = render(Dock, { props: { ...base, canPointerLock: false, source: 'mouse' } }).body;
+  assert.doesNotMatch(body, /Lock mouse/);
+});
+
+test('Play suppresses both cursors while pointer-locked and exits pointer lock on menu, Ctrl+Alt+Shift+Z, disconnect, quit, and end', () => {
+  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  // Both CSS cursor and overlay sprite are suppressed when pointer-locked, and surface forces cursor: none.
+  assert.match(page, /const showCssCursor = \$derived\([\s\S]*?!pointerLocked[\s\S]*?\);/);
+  assert.match(page, /const showOverlayCursor = \$derived\([\s\S]*?!pointerLocked[\s\S]*?\);/);
+  assert.match(page, /style:cursor=\{pointerLocked \? 'none' : showCssCursor \? cursorCss : null\}/);
+
+  // Opening the dock (including 1s Escape hold in fullscreen) always releases pointer lock before focusing the dock.
+  const openMenu = page.slice(page.indexOf('async function openMenu()'), page.indexOf('function closeMenu()'));
+  assert.match(openMenu, /exitPointerLock\(\);[\s\S]*?stream\?\.releaseAll\(\);[\s\S]*?buttons = 0;/);
+
+  // Disconnect, quit, ended, blurred, Ctrl+Alt+Shift+Z, and destroy all exit pointer lock.
+  const disconnect = page.slice(page.indexOf('function disconnect()'), page.indexOf('async function quit()'));
+  assert.match(disconnect, /exitPointerLock\(\);/);
+  const quit = page.slice(page.indexOf('async function quit()'), page.indexOf('function focusFirst()'));
+  assert.match(quit, /exitPointerLock\(\);/);
+  const ended = page.slice(page.indexOf('function ended('), page.indexOf('async function openMenu()'));
+  assert.match(ended, /exitPointerLock\(\);/);
+
+  // Status indicator lives outside .surface and disappears while pointer-locked.
+  const surface = page.slice(page.indexOf('class="surface"'), page.indexOf('</video>'));
+  assert.doesNotMatch(surface, /Mouse lock is on/);
+  assert.match(page, /pointerLockPref && !pointerLocked && source === 'mouse'[\s\S]*?Mouse lock is on/);
+});

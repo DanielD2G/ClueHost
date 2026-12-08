@@ -28,7 +28,7 @@
     type StreamOption,
   } from '../lib/webrtc/client';
   import { CursorController } from '../lib/webrtc/cursor';
-  import { buttonChanges, cropPadding, keyMessage, positionMessage, shownSize, Wheel } from '../lib/webrtc/input';
+  import { buttonChanges, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
   import { RefusedError } from '../lib/webrtc/signalling';
 
   // The socket opens on the click to connect, not with the page: one tab or browser holds it,
@@ -60,6 +60,9 @@
   let wheelInput = new Wheel();
   let cursorCss = $state('');
   let surfaceFocused = $state(false);
+  let canPointerLock = $state(false);
+  let pointerLocked = $state(false);
+  let pointerLockPref = $state(false);
   const cursor = new CursorController(() => (cursorCss = cursor.css));
   /** What both this browser and the host can stream, and what the page asks for. */
   let options = $state.raw<StreamOption[]>([]);
@@ -197,6 +200,8 @@
   /** The stream ended on its own; `closed` when the socket went with it. */
   function ended(from: ConsoleStream, reason: string, closed: boolean) {
     if (stream !== from || gone) return;
+    exitPointerLock();
+    pointerLocked = false;
     cursor.reset();
     muted = false;
     error = reason;
@@ -232,6 +237,8 @@
     video.muted = false;
     buttons = 0;
     wheelInput = new Wheel();
+    exitPointerLock();
+    pointerLocked = false;
     cursor.reset();
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches) {
       current.requestCursorShapes(true, true);
@@ -256,6 +263,8 @@
   }
 
   function leave() {
+    exitPointerLock();
+    pointerLocked = false;
     cursor.reset();
     stream?.requestCursorShapes(false, false);
     muted = false;
@@ -302,12 +311,39 @@
     video.muted = muted = false;
   }
 
+  function syncPointerLock() {
+    const wasLocked = pointerLocked;
+    pointerLocked = surface != null && document.pointerLockElement === surface;
+    if (pointerLocked) {
+      if (document.activeElement !== surface) surface?.focus();
+    } else if (wasLocked) {
+      stream?.releaseAll();
+      buttons = 0;
+    }
+  }
+
+  function onPointerLockError() {
+    syncPointerLock();
+  }
+
+  function togglePointerLock() {
+    if (pointerLockPref) {
+      pointerLockPref = false;
+      exitPointerLock();
+      return;
+    }
+    pointerLockPref = true;
+    surface?.focus();
+    if (surface) void requestPointerLock(surface);
+  }
+
   // Input goes to the host only while the picture has the focus.
   function key(event: KeyboardEvent, down: boolean) {
     if (phase !== 'streaming') return;
     // Ctrl+Alt+Shift+Z gives the keyboard and mouse back to the page, as in Moonlight.
     if (down && event.ctrlKey && event.altKey && event.shiftKey && event.code === 'KeyZ') {
       event.preventDefault();
+      exitPointerLock();
       surface?.blur();
       return;
     }
@@ -334,10 +370,21 @@
       event.preventDefault();
       unmute();
       surface?.focus();
-      surface?.setPointerCapture(event.pointerId);
     } else if (document.activeElement !== surface) {
       return;
     }
+    const route = routePointer(event, buttons, { pointerLockPref, pointerLocked });
+    if (route.kind === 'request-lock') {
+      if (surface) void requestPointerLock(surface);
+      return;
+    }
+    if (route.kind === 'relative') {
+      stream?.send(route.move);
+      for (const change of route.buttons) stream?.send(change);
+      buttons = route.mask;
+      return;
+    }
+    if (route.capture) surface?.setPointerCapture(event.pointerId);
     position(event);
     pressed(event.buttons);
   }
@@ -355,13 +402,18 @@
 
   function blurred() {
     surfaceFocused = false;
+    exitPointerLock();
     stream?.releaseAll();
     buttons = 0;
   }
 
-  onMount(() => void check());
+  onMount(() => {
+    canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
+    void check();
+  });
   onDestroy(() => {
     gone = true;
+    exitPointerLock();
     cursor.reset();
     stream?.close();
     stream = null;
@@ -370,6 +422,8 @@
 
 <svelte:window onblur={blurred} />
 <svelte:document
+  onpointerlockchange={syncPointerLock}
+  onpointerlockerror={onPointerLockError}
   onvisibilitychange={() => {
     if (document.hidden) blurred();
   }}
@@ -480,6 +534,11 @@
       {#if muted && phase === 'streaming'}
         <Button size="sm" variant="primary" icon="sound" onclick={unmute}>Unmute</Button>
       {/if}
+      {#if canPointerLock}
+        <Button size="sm" variant={pointerLockPref ? 'primary' : 'secondary'} icon="lock" pressed={pointerLockPref} disabled={phase !== 'streaming'} onclick={togglePointerLock}>
+          {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
+        </Button>
+      {/if}
       <Button size="sm" icon="monitor" disabled={phase !== 'streaming'} onclick={fullscreen}>Full screen</Button>
       <Button size="sm" variant="secondary" onclick={disconnect}>Disconnect</Button>
       <Button size="sm" variant="danger" icon="stop" onclick={quit}>Quit app</Button>
@@ -492,7 +551,7 @@
       tabindex="0"
       role="application"
       aria-label="Stream picture. Keys and the mouse go to the PC while it has the focus; Ctrl+Alt+Shift+Z gives the keyboard back."
-      style:cursor={phase === 'streaming' && surfaceFocused && cursorCss ? cursorCss : null}
+      style:cursor={phase === 'streaming' ? (pointerLocked ? 'none' : surfaceFocused && cursorCss ? cursorCss : null) : null}
       onfocus={() => (surfaceFocused = true)}
       onkeydown={(event) => key(event, true)}
       onkeyup={(event) => key(event, false)}
@@ -506,7 +565,15 @@
     >
       <video id="stream-video" bind:this={video} autoplay playsinline></video>
     </div>
-    <p class="muted hint">Click the picture to play. Keys and the mouse go to the PC while it has the focus; click outside it or press Ctrl+Alt+Shift+Z to get them back.</p>
+    <p class="muted hint">
+      {#if pointerLocked}
+        Mouse is locked for relative motion. Press Esc or Ctrl+Alt+Shift+Z to release it.
+      {:else if pointerLockPref}
+        Mouse lock is on. Click the picture to lock the mouse, or turn off Lock mouse for the normal cursor.
+      {:else}
+        Click the picture to play. Keys and the mouse go to the PC while it has the focus; click outside it or press Ctrl+Alt+Shift+Z to get them back.
+      {/if}
+    </p>
   </section>
 
   {#if phase !== 'checking' && phase !== 'off' && phase !== 'failed'}

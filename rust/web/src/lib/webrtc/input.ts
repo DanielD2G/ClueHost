@@ -4,9 +4,19 @@
 
 export type InputMessage =
   | { v: 1; type: 'key'; code: string; down: boolean }
+  | { v: 1; type: 'mouse-move'; dx: number; dy: number }
   | { v: 1; type: 'mouse-position'; x: number; y: number }
   | { v: 1; type: 'mouse-button'; button: number; down: boolean }
   | { v: 1; type: 'wheel'; dx: number; dy: number };
+
+// Svelte 5.39's SvelteDocumentAttributes exposes `bind:pointerLockElement` but omits the
+// standard Document pointer-lock events, which the compiler still wires onto `document`.
+declare module 'svelte/elements' {
+  interface SvelteDocumentAttributes {
+    onpointerlockchange?: EventHandler<Event, Document> | undefined | null;
+    onpointerlockerror?: EventHandler<Event, Document> | undefined | null;
+  }
+}
 
 /** The label and options the host accepts for keyboard and mouse: ordered and reliable. */
 export const INPUT_LABEL = 'input';
@@ -20,6 +30,50 @@ export function keyMessage(code: string, down: boolean): InputMessage | null {
 /** DOM buttons 0 to 4: left, middle, right, back, forward. */
 export function buttonMessage(button: number, down: boolean): InputMessage | null {
   return Number.isInteger(button) && button >= 0 && button <= 4 ? { v: 1, type: 'mouse-button', button, down } : null;
+}
+
+/** Relative mouse delta while pointer-locked; drops zero and non-finite values. */
+export function moveMessage(dx: number, dy: number): InputMessage | null {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return null;
+  return { v: 1, type: 'mouse-move', dx: dx || 0, dy: dy || 0 };
+}
+
+type PointerLockOptions = { unadjustedMovement?: boolean };
+type PointerLockFn = (options?: PointerLockOptions) => Promise<void> | void;
+
+/**
+ * Locks the pointer to `el`, preferring raw `unadjustedMovement` and falling back to a plain
+ * `requestPointerLock()` when the browser or OS rejects that option (Safari, older Firefox, Linux).
+ * Handles both sync throws and async rejections, and both void and Promise returns.
+ */
+export async function requestPointerLock(el: HTMLElement): Promise<boolean> {
+  const lock = (el as { requestPointerLock?: PointerLockFn } | null | undefined)?.requestPointerLock;
+  if (typeof lock !== 'function') return false;
+  try {
+    const result = lock.call(el, { unadjustedMovement: true });
+    if (result && typeof (result as PromiseLike<void>).then === 'function') await result;
+    return true;
+  } catch (error) {
+    const name = (error as { name?: string } | null)?.name;
+    if (name === 'SecurityError' || name === 'NotAllowedError' || name === 'AbortError') return false;
+    try {
+      const fallback = lock.call(el);
+      if (fallback && typeof (fallback as PromiseLike<void>).then === 'function') await fallback;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/** Releases pointer lock when active; safe to call when unlocked or without DOM support. */
+export function exitPointerLock(doc: Document | undefined = typeof document === 'undefined' ? undefined : document): void {
+  if (!doc || doc.pointerLockElement == null || typeof doc.exitPointerLock !== 'function') return;
+  try {
+    doc.exitPointerLock();
+  } catch {
+    // Already unlocked or detached.
+  }
 }
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
@@ -117,6 +171,47 @@ export function buttonChanges(previous: number, current: number): InputMessage[]
     if ((previous & bit) !== (current & bit)) out.push({ v: 1, type: 'mouse-button', button, down: (current & bit) !== 0 });
   });
   return out;
+}
+
+export interface PointerState {
+  pointerLockPref: boolean;
+  pointerLocked: boolean;
+}
+
+export type PointerRoute =
+  | { kind: 'request-lock' }
+  | { kind: 'relative'; move: InputMessage | null; buttons: InputMessage[]; mask: number }
+  | { kind: 'absolute'; capture: boolean };
+
+/**
+ * Routes a pointer event for a stream surface:
+ * - Mouse `pointerdown` when pointer lock is preferred but unlocked requests lock (skipping
+ *   `setPointerCapture` to avoid browser engine conflicts).
+ * - Mouse events while pointer-locked emit relative `mouse-move` deltas on `pointermove` (even
+ *   without buttons held) plus button changes, never `mouse-position`.
+ * - Unlocked mouse events and all touch/pen events preserve the absolute coordinate path.
+ */
+export function routePointer(
+  event: Pick<PointerEvent, 'type' | 'pointerType' | 'movementX' | 'movementY' | 'buttons'>,
+  previousButtons: number,
+  state: PointerState,
+): PointerRoute {
+  const isMouse = event.pointerType === 'mouse';
+  if (event.type === 'pointerdown' && state.pointerLockPref && !state.pointerLocked && isMouse) {
+    return { kind: 'request-lock' };
+  }
+  if (state.pointerLocked && isMouse) {
+    return {
+      kind: 'relative',
+      move: event.type === 'pointermove' ? moveMessage(event.movementX, event.movementY) : null,
+      buttons: buttonChanges(previousButtons, event.buttons),
+      mask: event.buttons,
+    };
+  }
+  return {
+    kind: 'absolute',
+    capture: event.type === 'pointerdown' && !state.pointerLocked,
+  };
 }
 
 /** WheelEvent.deltaMode: pixels, lines, pages. */

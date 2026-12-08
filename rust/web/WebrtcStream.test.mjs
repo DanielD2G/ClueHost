@@ -478,3 +478,216 @@ test('ConsoleStream answers host-initiated ICE restart offers on the existing pe
   assert.equal(sent.sessionId, 42);
   assert.match(sent.sdp, /stereo=1;sprop-stereo=1/);
 });
+
+test('moveMessage emits relative mouse deltas and drops zero or non-finite values', () => {
+  assert.deepEqual(input.moveMessage(5, -3), { v: 1, type: 'mouse-move', dx: 5, dy: -3 });
+  assert.deepEqual(input.moveMessage(0.25, 0), { v: 1, type: 'mouse-move', dx: 0.25, dy: 0 });
+  assert.deepEqual(input.moveMessage(-0, 4), { v: 1, type: 'mouse-move', dx: 0, dy: 4 });
+  assert.equal(input.moveMessage(0, 0), null);
+  assert.equal(input.moveMessage(-0, -0), null);
+  for (const [dx, dy] of [
+    [NaN, 1],
+    [1, NaN],
+    [Infinity, 0],
+    [0, -Infinity],
+  ]) {
+    assert.equal(input.moveMessage(dx, dy), null, `${dx},${dy}`);
+  }
+});
+
+test('requestPointerLock tries unadjustedMovement first and falls back across sync throws and async rejections', async () => {
+  // Void return (older browsers) succeeds on the first call with `this === el`.
+  {
+    const calls = [];
+    const el = {
+      requestPointerLock(...args) {
+        assert.equal(this, el);
+        calls.push(args);
+      },
+    };
+    assert.equal(await input.requestPointerLock(el), true);
+    assert.deepEqual(calls, [[{ unadjustedMovement: true }]]);
+  }
+
+  // Resolved Promise return succeeds on the first call.
+  {
+    const calls = [];
+    const el = {
+      requestPointerLock(...args) {
+        calls.push(args);
+        return Promise.resolve();
+      },
+    };
+    assert.equal(await input.requestPointerLock(el), true);
+    assert.deepEqual(calls, [[{ unadjustedMovement: true }]]);
+  }
+
+  // Synchronous throw on options bag falls back to no-arg requestPointerLock() (both void and Promise).
+  for (const fallbackReturn of [undefined, Promise.resolve()]) {
+    const calls = [];
+    const el = {
+      requestPointerLock(...args) {
+        calls.push(args);
+        if (args.length > 0) throw new TypeError('options unsupported');
+        return fallbackReturn;
+      },
+    };
+    assert.equal(await input.requestPointerLock(el), true);
+    assert.deepEqual(calls, [[{ unadjustedMovement: true }], []]);
+  }
+
+  // Async NotSupportedError rejection (Safari / older Firefox / Linux) falls back to no-arg call.
+  for (const fallbackReturn of [undefined, Promise.resolve()]) {
+    const calls = [];
+    const el = {
+      requestPointerLock(...args) {
+        calls.push(args);
+        if (args.length > 0) {
+          return Promise.reject(Object.assign(new Error('unadjustedMovement unsupported'), { name: 'NotSupportedError' }));
+        }
+        return fallbackReturn;
+      },
+    };
+    assert.equal(await input.requestPointerLock(el), true);
+    assert.deepEqual(calls, [[{ unadjustedMovement: true }], []]);
+  }
+
+  // Denied / aborted lock does not spam a second request.
+  for (const name of ['NotAllowedError', 'SecurityError', 'AbortError']) {
+    const calls = [];
+    const el = {
+      requestPointerLock(...args) {
+        calls.push(args);
+        return Promise.reject(Object.assign(new Error(name), { name }));
+      },
+    };
+    assert.equal(await input.requestPointerLock(el), false);
+    assert.equal(calls.length, 1, name);
+  }
+
+  // Fallback failure and missing API return false cleanly.
+  assert.equal(
+    await input.requestPointerLock({
+      requestPointerLock() {
+        return Promise.reject(new Error('failed'));
+      },
+    }),
+    false,
+  );
+  assert.equal(await input.requestPointerLock({}), false);
+  assert.equal(await input.requestPointerLock(null), false);
+});
+
+test('exitPointerLock exits only when a pointer lock element is active', () => {
+  let exited = 0;
+  const unlocked = { pointerLockElement: null, exitPointerLock: () => exited++ };
+  input.exitPointerLock(unlocked);
+  assert.equal(exited, 0);
+
+  const locked = { pointerLockElement: {}, exitPointerLock: () => exited++ };
+  input.exitPointerLock(locked);
+  assert.equal(exited, 1);
+
+  assert.doesNotThrow(() =>
+    input.exitPointerLock({
+      pointerLockElement: {},
+      exitPointerLock() {
+        throw new Error('detached');
+      },
+    }),
+  );
+  assert.doesNotThrow(() => input.exitPointerLock(undefined));
+});
+
+test('routePointer separates locked relative motion, unlocked absolute motion, and touch/pen bypass', () => {
+  const evt = (overrides) => ({ type: 'pointermove', pointerType: 'mouse', movementX: 0, movementY: 0, buttons: 0, ...overrides });
+
+  // Unlocked with preference off: absolute path with capture on pointerdown.
+  assert.deepEqual(
+    input.routePointer(evt({ type: 'pointerdown', buttons: 1 }), 0, { pointerLockPref: false, pointerLocked: false }),
+    { kind: 'absolute', capture: true },
+  );
+  assert.deepEqual(
+    input.routePointer(evt({ movementX: 10, movementY: -5 }), 0, { pointerLockPref: false, pointerLocked: false }),
+    { kind: 'absolute', capture: false },
+  );
+
+  // Unlocked with preference on: mouse pointerdown requests lock (no capture), touch/pen stays absolute.
+  assert.deepEqual(
+    input.routePointer(evt({ type: 'pointerdown', buttons: 1 }), 0, { pointerLockPref: true, pointerLocked: false }),
+    { kind: 'request-lock' },
+  );
+  for (const pointerType of ['touch', 'pen']) {
+    assert.deepEqual(
+      input.routePointer(evt({ type: 'pointerdown', pointerType, buttons: 1 }), 0, { pointerLockPref: true, pointerLocked: false }),
+      { kind: 'absolute', capture: true },
+      `${pointerType} never requests pointer lock`,
+    );
+  }
+
+  // Locked: mouse pointermove sends relative deltas even without buttons held, plus button transitions.
+  assert.deepEqual(
+    input.routePointer(evt({ movementX: 12, movementY: -4, buttons: 0 }), 0, { pointerLockPref: true, pointerLocked: true }),
+    { kind: 'relative', move: { v: 1, type: 'mouse-move', dx: 12, dy: -4 }, buttons: [], mask: 0 },
+  );
+  assert.deepEqual(
+    input.routePointer(evt({ movementX: 0, movementY: 0, buttons: 3 }), 1, { pointerLockPref: true, pointerLocked: true }),
+    { kind: 'relative', move: null, buttons: [{ v: 1, type: 'mouse-button', button: 2, down: true }], mask: 3 },
+  );
+  // Locked mouse pointerdown/pointerup emit button changes only, never absolute position or movement.
+  assert.deepEqual(
+    input.routePointer(evt({ type: 'pointerdown', movementX: 5, movementY: 5, buttons: 1 }), 0, { pointerLockPref: true, pointerLocked: true }),
+    { kind: 'relative', move: null, buttons: [{ v: 1, type: 'mouse-button', button: 0, down: true }], mask: 1 },
+  );
+  assert.deepEqual(
+    input.routePointer(evt({ type: 'pointerup', buttons: 0 }), 1, { pointerLockPref: true, pointerLocked: true }),
+    { kind: 'relative', move: null, buttons: [{ v: 1, type: 'mouse-button', button: 0, down: false }], mask: 0 },
+  );
+
+  // Locked: touch and pen still bypass relative mode and keep absolute coordinates without pointer capture.
+  for (const pointerType of ['touch', 'pen']) {
+    assert.deepEqual(
+      input.routePointer(evt({ type: 'pointerdown', pointerType, movementX: 8, buttons: 1 }), 0, { pointerLockPref: true, pointerLocked: true }),
+      { kind: 'absolute', capture: false },
+      `${pointerType} pointerdown stays absolute while locked`,
+    );
+    assert.deepEqual(
+      input.routePointer(evt({ type: 'pointermove', pointerType, movementX: 8, buttons: 1 }), 1, { pointerLockPref: true, pointerLocked: true }),
+      { kind: 'absolute', capture: false },
+      `${pointerType} pointermove stays absolute while locked`,
+    );
+  }
+});
+
+test('all three stream pages wire pointer lock, cursor suppression, unlock releaseAll, and cleanup invariants', () => {
+  for (const file of ['./src/play/Play.svelte', './src/pages/Stream.svelte', './src/guest/Guest.svelte']) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.match(src, /onpointerlockchange=\{syncPointerLock\}/, `${file} listens to pointerlockchange`);
+    assert.match(src, /onpointerlockerror=\{onPointerLockError\}/, `${file} listens to pointerlockerror`);
+    assert.match(src, /routePointer\(event, buttons, \{ pointerLockPref, pointerLocked \}\)/, `${file} routes pointer events through routePointer`);
+    assert.match(src, /if \(route\.capture\) surface\?\.setPointerCapture\(event\.pointerId\);/, `${file} skips setPointerCapture when locking or locked`);
+    assert.match(src, /pointerLocked \? 'none' :/, `${file} hides cursor on surface while locked`);
+    const syncBody = src.slice(src.indexOf('function syncPointerLock()'), src.indexOf('function onPointerLockError()'));
+    assert.match(syncBody, /stream\?\.releaseAll\(\);[\s\S]*?buttons = 0;/, `${file} releases held inputs on unlock`);
+    const keyBody = src.slice(src.indexOf('function key('), src.indexOf('function pointer('));
+    assert.match(keyBody, /event\.code === 'KeyZ'[\s\S]*?exitPointerLock\(\);[\s\S]*?surface\?\.blur\(\);/, `${file} exits pointer lock on Ctrl+Alt+Shift+Z`);
+    const blurBody = src.slice(src.indexOf('function blurred()'), src.indexOf('onDestroy('));
+    assert.match(blurBody, /exitPointerLock\(\);/, `${file} exits pointer lock on blur`);
+    const destroyBody = src.slice(src.indexOf('onDestroy('), src.indexOf('</script>'));
+    assert.match(destroyBody, /exitPointerLock\(\);/, `${file} exits pointer lock on destroy`);
+  }
+
+  const guestSrc = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
+  assert.match(guestSrc, /\{#if typing && canPointerLock\}/, 'Guest.svelte gates Lock mouse button on typing permission');
+  assert.match(guestSrc, /function togglePointerLock\(\)\s*\{\s*if \(!typing\) return;/, 'Guest.svelte guards togglePointerLock on typing');
+  assert.match(guestSrc, /overlayCursor && phase === 'streaming' && !pointerLocked/, 'Guest.svelte suppresses overlay cursor while locked');
+  assert.match(guestSrc, /function stagePointerMove[\s\S]*?if \(pointerLocked\) return;/, 'Guest.svelte keeps floating bar hidden while locked');
+  const stoppedBody = guestSrc.slice(guestSrc.indexOf('function stopped()'), guestSrc.indexOf('function over('));
+  assert.match(stoppedBody, /exitPointerLock\(\);/, 'Guest.svelte exits pointer lock on stop/leave');
+
+  const streamSrc = readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8');
+  const leaveBody = streamSrc.slice(streamSrc.indexOf('function leave()'), streamSrc.indexOf('function disconnect()'));
+  assert.match(leaveBody, /exitPointerLock\(\);/, 'Stream.svelte exits pointer lock on disconnect/quit');
+  const endedBody = streamSrc.slice(streamSrc.indexOf('function ended('), streamSrc.indexOf('async function refreshApps()'));
+  assert.match(endedBody, /exitPointerLock\(\);/, 'Stream.svelte exits pointer lock on stream end');
+});

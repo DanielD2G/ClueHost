@@ -21,11 +21,14 @@
     stats,
     fullscreen,
     canFullscreen,
+    pointerLock = false,
+    canPointerLock = false,
     source,
     box = $bindable(),
     onresume,
     oncodec,
     onfullscreen,
+    onpointerlock,
     onmute,
     onstats,
     ondisconnect,
@@ -45,6 +48,10 @@
     fullscreen: boolean;
     /** False where the browser has no full screen (an iPhone). */
     canFullscreen: boolean;
+    /** Whether clicking the picture locks the mouse for relative FPS motion. */
+    pointerLock?: boolean;
+    /** False where the browser has no Pointer Lock API. */
+    canPointerLock?: boolean;
     /** The input in the player's hands, for the hints under the controls. */
     source: InputSource;
     /** The dock's element, for the page's focus moves. */
@@ -52,6 +59,7 @@
     onresume: () => void;
     oncodec?: (id: string) => void;
     onfullscreen: () => void;
+    onpointerlock?: () => void;
     onmute: () => void;
     onstats: () => void;
     ondisconnect: () => void;
@@ -114,6 +122,9 @@
       </button>
       {#if canFullscreen}
         {@render control('fullscreen', 'Full screen', fullscreen ? 'On' : 'Off', onfullscreen, fullscreen)}
+      {/if}
+      {#if canPointerLock && source !== 'touch' && onpointerlock}
+        {@render control('lock', 'Lock mouse', pointerLock ? 'On' : 'Off', onpointerlock, pointerLock)}
       {/if}
       {@render control(muted ? 'mute' : 'sound', 'Sound', muted ? 'Off' : 'On', onmute, !muted)}
       {@render control('stats', 'Stats', stats ? 'On' : 'Off', onstats, stats)}

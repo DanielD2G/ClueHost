@@ -11,6 +11,7 @@
     href,
     disabled = false,
     busy = false,
+    pressed,
     title,
     onclick,
     children,
@@ -22,6 +23,7 @@
     href?: string;
     disabled?: boolean;
     busy?: boolean;
+    pressed?: boolean;
     title?: string;
     onclick?: (event: MouseEvent) => void;
     children?: Snippet;
@@ -34,7 +36,7 @@
     {@render children?.()}
   </a>
 {:else}
-  <button class="button {variant} {size}" {type} {title} disabled={disabled || busy} aria-busy={busy} {onclick}>
+  <button class="button {variant} {size}" {type} {title} disabled={disabled || busy} aria-busy={busy} aria-pressed={pressed} {onclick}>
     {#if busy}<span class="spinner" aria-hidden="true"></span>{:else if icon}<Icon
         name={icon}
         size={size === 'sm' ? 15 : 17}

@@ -17,7 +17,7 @@
   import { activePad, firstSource, hints, keySource, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
-  import { buttonChanges, cropPadding, keyMessage, positionMessage, shownSize, Wheel } from '../lib/webrtc/input';
+  import { buttonChanges, cropPadding, exitPointerLock, keyMessage, positionMessage, requestPointerLock, routePointer, shownSize, Wheel } from '../lib/webrtc/input';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
   import { RefusedError, SignallingError } from '../lib/webrtc/signalling';
   import { readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
@@ -49,6 +49,10 @@
   let playingApp = $state.raw<AppEntry | null>(null);
   let fullscreen = $state(false);
   let canFullscreen = $state(false);
+  let canPointerLock = $state(false);
+  let pointerLocked = $state(false);
+  let pointerLockPref = $state(false);
+  let pointerLockNotice = $state('');
   let statsOn = $state(savedStats());
   let stats = $state.raw<StreamStats | null>(null);
   const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
@@ -116,10 +120,10 @@
   const pointing = $derived(source === 'touch' || source === 'mouse');
   /** Keep the CSS cursor and floating overlay strictly mutually exclusive so keystrokes never show both. */
   const showCssCursor = $derived(
-    phase === 'stream' && !menu && surfaceFocused && Boolean(cursorCss) && (source === 'mouse' || source === 'keyboard'),
+    phase === 'stream' && !menu && !pointerLocked && surfaceFocused && Boolean(cursorCss) && (source === 'mouse' || source === 'keyboard'),
   );
   const showOverlayCursor = $derived(
-    Boolean(overlayCursor) && phase === 'stream' && !menu && !showCssCursor && source !== 'mouse',
+    Boolean(overlayCursor) && phase === 'stream' && !menu && !pointerLocked && !showCssCursor && source !== 'mouse',
   );
 
   const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -315,6 +319,9 @@
     playing = app.title;
     playingApp = app;
     stats = null;
+    exitPointerLock();
+    pointerLocked = false;
+    pointerLockNotice = '';
     cursor.reset();
     if (typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches) {
       stream.requestCursorShapes(true, true);
@@ -361,6 +368,31 @@
 
   const toggleFullscreen = () => (document.fullscreenElement ? leaveFullscreen() : enterFullscreen());
 
+  function syncPointerLock() {
+    const wasLocked = pointerLocked;
+    pointerLocked = surface != null && document.pointerLockElement === surface;
+    if (pointerLocked) {
+      pointerLockNotice = '';
+      if (document.activeElement !== surface) surface?.focus();
+    } else if (wasLocked) {
+      stream?.releaseAll();
+      buttons = 0;
+    }
+  }
+
+  function onPointerLockError() {
+    syncPointerLock();
+    if (pointerLockPref && !pointerLocked) {
+      pointerLockNotice = 'Mouse lock could not start. Click the picture to try again.';
+    }
+  }
+
+  function togglePointerLock() {
+    pointerLockPref = !pointerLockPref;
+    pointerLockNotice = '';
+    if (!pointerLockPref) exitPointerLock();
+  }
+
   function toggleMute() {
     if (!video) return;
     video.muted = muted = !muted;
@@ -397,6 +429,9 @@
 
   function ended(from: PlayStream, reason: string, closed: boolean) {
     if (stream !== from || gone) return;
+    exitPointerLock();
+    pointerLocked = false;
+    pointerLockNotice = '';
     cursor.reset();
     libraryRun++;
     attempt = null;
@@ -412,6 +447,7 @@
   }
 
   async function openMenu() {
+    exitPointerLock();
     stream?.releaseAll();
     buttons = 0;
     // The focus moves to the menu, so the picture never sees this key let go.
@@ -424,9 +460,13 @@
   function closeMenu() {
     menu = false;
     surface?.focus();
+    if (pointerLockPref && source === 'mouse' && surface) void requestPointerLock(surface);
   }
 
   function disconnect() {
+    exitPointerLock();
+    pointerLocked = false;
+    pointerLockNotice = '';
     cursor.reset();
     stream?.requestCursorShapes(false, false);
     libraryRun++;
@@ -442,6 +482,9 @@
   async function quit() {
     const from = stream;
     if (quitting || !from || from.closed) return;
+    exitPointerLock();
+    pointerLocked = false;
+    pointerLockNotice = '';
     cursor.reset();
     from.requestCursorShapes(false, false);
     quitting = true;
@@ -542,6 +585,7 @@
     // Ctrl+Alt+Shift+Z gives the keyboard and mouse back to the page, as in Moonlight.
     if (down && event.ctrlKey && event.altKey && event.shiftKey && event.code === 'KeyZ') {
       event.preventDefault();
+      exitPointerLock();
       surface?.blur();
       return;
     }
@@ -562,10 +606,21 @@
       event.preventDefault();
       unmute();
       surface?.focus();
-      surface?.setPointerCapture(event.pointerId);
     } else if (document.activeElement !== surface) {
       return;
     }
+    const route = routePointer(event, buttons, { pointerLockPref, pointerLocked });
+    if (route.kind === 'request-lock') {
+      if (surface) void requestPointerLock(surface);
+      return;
+    }
+    if (route.kind === 'relative') {
+      stream?.send(route.move);
+      for (const change of route.buttons) stream?.send(change);
+      buttons = route.mask;
+      return;
+    }
+    if (route.capture) surface?.setPointerCapture(event.pointerId);
     const size = { width: video.videoWidth, height: video.videoHeight };
     const shown = choice ? shownSize(size, choice) : size;
     stream?.send(positionMessage(event.clientX, event.clientY, video.getBoundingClientRect(), size, shown));
@@ -585,6 +640,7 @@
 
   function blurred() {
     surfaceFocused = false;
+    exitPointerLock();
     stream?.releaseAll();
     if (phase === 'stream') stream?.pollPads(navigator.getGamepads?.() ?? [], performance.now(), true);
     buttons = 0;
@@ -601,6 +657,7 @@
     const xbox = navigator as Navigator & { gamepadInputEmulation?: string };
     if ('gamepadInputEmulation' in xbox) xbox.gamepadInputEmulation = 'gamepad';
     canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
+    canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
     source = firstSource(agent, matchMedia('(pointer: coarse)').matches);
     frame = requestAnimationFrame(loop);
     void connect();
@@ -609,6 +666,7 @@
   onDestroy(() => {
     gone = true;
     attempt = null;
+    exitPointerLock();
     cursor.reset();
     if (frame) cancelAnimationFrame(frame);
     clearTimeout(hintTimer);
@@ -617,12 +675,14 @@
   });
 </script>
 
-<svelte:window onkeydown={windowKey} onkeyup={windowKeyUp} onblur={blurred} onpointerdown={pointed} onpointermove={pointed} onresize={syncCursor} onpagehide={() => stream?.close()} />
+<svelte:window onkeydown={windowKey} onkeyup={windowKeyUp} onblur={blurred} onpointerdown={pointed} onpointermove={pointed} onresize={syncCursor} onpagehide={() => { exitPointerLock(); stream?.close(); }} />
 <svelte:document
   onfullscreenchange={() => {
     fullscreen = !!document.fullscreenElement;
     syncCursor();
   }}
+  onpointerlockchange={syncPointerLock}
+  onpointerlockerror={onPointerLockError}
   onvisibilitychange={() => {
     if (document.hidden) blurred();
   }}
@@ -670,7 +730,7 @@
       tabindex="0"
       role="application"
       aria-label="Game picture"
-      style:cursor={showCssCursor ? cursorCss : null}
+      style:cursor={pointerLocked ? 'none' : showCssCursor ? cursorCss : null}
       onfocus={() => (surfaceFocused = true)}
       onkeydown={(event) => key(event, true)}
       onkeyup={(event) => key(event, false)}
@@ -700,20 +760,27 @@
     {/if}
     {#if phase === 'stream' && !menu}
       <!-- Nothing but the game shows once the first seconds have passed. -->
-      {#if muted}<p class="sound" role="status">Sound is off. Press a key or click to hear it.</p>{/if}
+      {#if muted}
+        <p class="sound" role="status">Sound is off. Press a key or click to hear it.</p>
+      {:else if pointerLockNotice}
+        <p class="sound" role="status">{pointerLockNotice}</p>
+      {:else if pointerLockPref && !pointerLocked && source === 'mouse'}
+        <p class="sound" role="status">Mouse lock is on. Click the picture to lock; press Esc to release.</p>
+      {/if}
       {#if hint}<PlayGlyphBar {source} context="stream" floating />{/if}
       {#if statsOn}<PlayStatsCapsule {stats} codec={picture} />{/if}
     {/if}
     {#if live && !menu}
       <!-- The pointer's way to the dock (during launch too); a key or a pad holds Back or Select instead. -->
-      <button class="handle" class:peek={(phase === 'starting' || hint) && pointing} tabindex="-1" aria-label="Stream menu" onclick={openMenu}>
+      <button class="handle" class:peek={(phase === 'starting' || hint) && pointing && !pointerLocked} tabindex="-1" aria-label="Stream menu" onclick={openMenu}>
         <span aria-hidden="true"></span>
       </button>
     {/if}
     {#if menu}
       <PlayDock bind:box={menuBox} title={playing} {picture} {codecs} codec={choice?.codec ?? ''} {muted} stats={statsOn}
-        {fullscreen} {canFullscreen} {source} onresume={closeMenu} oncodec={switchCodec} onfullscreen={toggleFullscreen}
-        onmute={toggleMute} onstats={toggleStats} ondisconnect={disconnect} onquit={quit} />
+        {fullscreen} {canFullscreen} pointerLock={pointerLockPref} {canPointerLock} {source} onresume={closeMenu} oncodec={switchCodec}
+        onfullscreen={toggleFullscreen} onpointerlock={togglePointerLock} onmute={toggleMute} onstats={toggleStats}
+        ondisconnect={disconnect} onquit={quit} />
     {/if}
   </section>
 </main>
