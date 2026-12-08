@@ -28,10 +28,12 @@ public final class GlassPanelDrawable extends Drawable {
     private final float[] radii;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint topHighlight = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hairline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path shape = new Path();
     private final Path rimShape = new Path();
+    private final Path innerRimShape = new Path();
     // Set only for the stream menu, whose recipe can change while it is open.
     private Context menuContext;
     // Over a stream: the menu's recipes, or the HUD's.
@@ -50,6 +52,8 @@ public final class GlassPanelDrawable extends Drawable {
         fill.setColor(fillOn(canvas(context, look), spec.fill));
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(spec.rimWidth);
+        topHighlight.setStyle(Paint.Style.STROKE);
+        topHighlight.setStrokeWidth(Math.max(1f, context.getResources().getDisplayMetrics().density * 0.75f));
         hairline.setStyle(Paint.Style.STROKE);
         hairline.setStrokeWidth(Math.max(1f, context.getResources().getDisplayMetrics().density * 0.5f));
         hairline.setColor(spec.hairline);
@@ -61,6 +65,8 @@ public final class GlassPanelDrawable extends Drawable {
         overStream = true;
         useMenuRecipe(overBlur);
         rim.setStyle(Paint.Style.STROKE);
+        topHighlight.setStyle(Paint.Style.STROKE);
+        topHighlight.setStrokeWidth(Math.max(1f, context.getResources().getDisplayMetrics().density * 0.75f));
         hairline.setStyle(Paint.Style.STROKE);
     }
 
@@ -71,6 +77,8 @@ public final class GlassPanelDrawable extends Drawable {
         setFill(spec.fill);
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(spec.rimWidth);
+        topHighlight.setStyle(Paint.Style.STROKE);
+        topHighlight.setStrokeWidth(Math.max(1f, context.getResources().getDisplayMetrics().density * 0.75f));
         hairline.setStyle(Paint.Style.STROKE);
         hairline.setStrokeWidth(Math.max(1f, context.getResources().getDisplayMetrics().density * 0.5f));
         hairline.setColor(spec.hairline);
@@ -134,6 +142,7 @@ public final class GlassPanelDrawable extends Drawable {
         setFill(baseFill);
         int alpha = Math.round(255 * effectiveOpacityScale());
         sheen.setAlpha(alpha);
+        topHighlight.setAlpha(alpha);
         rim.setAlpha(alpha);
         if (spec != null) hairline.setColor(scaled(spec.hairline));
     }
@@ -234,11 +243,21 @@ public final class GlassPanelDrawable extends Drawable {
         rimShape.reset();
         rimShape.addRoundRect(new RectF(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset),
                 inner, Path.Direction.CW);
+        float innerInset = spec.rimWidth + Math.max(0.5f, topHighlight.getStrokeWidth() * 0.5f);
+        float[] innerHighlightRadii = new float[8];
+        for (int i = 0; i < 8; i++) innerHighlightRadii[i] = Math.max(0f, radii[i] - innerInset);
+        innerRimShape.reset();
+        if (bounds.width() > innerInset * 2f && bounds.height() > innerInset * 2f) {
+            innerRimShape.addRoundRect(new RectF(bounds.left + innerInset, bounds.top + innerInset,
+                    bounds.right - innerInset, bounds.bottom - innerInset), innerHighlightRadii, Path.Direction.CW);
+        }
         int h = bounds.height();
         if (h == 0) return;
         sheen.setShader(spec.sheenEnd <= 0f ? null : new LinearGradient(0, bounds.top, 0, bounds.bottom,
                 new int[] {spec.sheenTop, spec.sheenTop & 0xFFFFFF, spec.sheenTop & 0xFFFFFF}, new float[] {0f, spec.sheenEnd, 1f},
                 Shader.TileMode.CLAMP));
+        topHighlight.setShader(spec.solid ? null : new LinearGradient(0, bounds.top, 0, bounds.top + Math.max(1f, h * 0.25f),
+                new int[] {0x1AFFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
         // Lit from above and slightly from the left, as the glass surfaces are.
         double angle = Math.toRadians(168);
         float dx = (float) Math.sin(angle);
@@ -254,6 +273,7 @@ public final class GlassPanelDrawable extends Drawable {
     public void draw(Canvas canvas) {
         canvas.drawPath(shape, fill);
         if (spec.sheenEnd > 0f) canvas.drawPath(shape, sheen);
+        if (!spec.solid && topHighlight.getShader() != null) canvas.drawPath(innerRimShape, topHighlight);
         canvas.drawPath(rimShape, rim);
         if (spec.hairline != 0) canvas.drawPath(shape, hairline);
     }

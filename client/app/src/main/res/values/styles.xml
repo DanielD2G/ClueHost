@@ -25,6 +25,7 @@
         <item name="glassOk">@color/glass_ok</item>
         <item name="nightjarFace">sans-serif</item>
         <item name="nightjarFaceStrong">sans-serif-medium</item>
+        <item name="nightjarFaceBold">sans-serif-medium</item>
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
 
@@ -171,6 +172,7 @@
         <item name="glassOk">@color/night_glass_ok</item>
         <item name="nightjarFace">sans-serif</item>
         <item name="nightjarFaceStrong">sans-serif-medium</item>
+        <item name="nightjarFaceBold">sans-serif-medium</item>
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
 
@@ -345,6 +347,7 @@
     <style name="ThemeOverlay.Nightjar.Figtree" parent="">
         <item name="nightjarFace">@font/figtree</item>
         <item name="nightjarFaceStrong">@font/figtree_600</item>
+        <item name="nightjarFaceBold">@font/figtree_700</item>
         <!-- Not android:fontFamily on the theme: a TextView reads that after its text appearance, and every strong
              heading would come out regular. Text with no appearance of its own gets the face through this one. -->
         <item name="android:textViewStyle">@style/Widget.Nightjar.FigtreeText</item>

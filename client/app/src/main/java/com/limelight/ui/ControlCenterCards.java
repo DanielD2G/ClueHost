@@ -11,10 +11,12 @@ import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.View;
@@ -80,9 +82,11 @@ final class ControlCenterCards {
         enum Kind { CARD, RAIL, PRIMARY }
 
         private final Kind kind;
+        private final boolean highContrast;
         private final float radius, rimWidth, ringWidth;
         private final int fillRest, fillOn, rimRest, rimOn, lift, ringColor;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint cardSheen = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
         private boolean on, focused, active;
 
@@ -90,7 +94,7 @@ final class ControlCenterCards {
             this.kind = kind;
             this.radius = radius;
             Resources res = context.getResources();
-            boolean highContrast = AppTheme.isHighContrast(context);
+            this.highContrast = AppTheme.isHighContrast(context);
             float density = res.getDisplayMetrics().density;
             rimWidth = highContrast ? 2 * density : Math.max(1f, density);
             ringWidth = res.getDimension(highContrast ? R.dimen.nj_hc_focus_ring_width
@@ -167,6 +171,11 @@ final class ControlCenterCards {
             if (fill() != 0) {
                 paint.setColor(fill());
                 canvas.drawRoundRect(rect, corner(0), corner(0), paint);
+                if (!highContrast && kind == Kind.CARD && rect.height() > 0f) {
+                    cardSheen.setShader(new LinearGradient(0f, rect.top, 0f, rect.top + rect.height() * 0.34f,
+                            new int[] {on ? 0x1AFFFFFF : 0x10FFFFFF, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
+                    canvas.drawRoundRect(rect, corner(0), corner(0), cardSheen);
+                }
             }
             if (active) {
                 paint.setColor(lift);

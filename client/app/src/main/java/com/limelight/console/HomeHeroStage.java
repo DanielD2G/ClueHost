@@ -192,9 +192,20 @@ final class HomeHeroStage {
         if (card == null) return;
         CoverLoaders loaders = covers.get();
         ComputerDetails host = CoverLoaders.coverHost(hosts.apply(card.hostUuid), card.source);
+        ComputerDetails rawHost = hosts.apply(card.hostUuid);
         NvApp app = CoverLoaders.appOf(card.title, card.appId, card.source);
-        Bitmap cover = loaders == null ? null : loaders.peek(host, app);
+        Bitmap heroArt = loaders == null ? null : loaders.heroArt().peek(rawHost, app, card.source);
+        Bitmap cover = heroArt != null ? heroArt : (loaders == null ? null : loaders.peek(host, app));
         boolean animate = stage.isShown() && !Motion.reduced(activity);
+        if (heroArt == null && loaders != null) {
+            final String targetKey = card.key;
+            loaders.heroArt().load(rawHost, app, card.source, ready -> {
+                if (wanted != null && wanted.key.equals(targetKey) && ready != null) {
+                    shownKey = targetKey;
+                    stage.show(ready, stage.isShown() && !Motion.reduced(activity));
+                }
+            });
+        }
         if (cover == null) {
             if (loaders == null || !loaders.lacksArt(host, app)) {
                 // Still loading: another game's picture does not stay behind this one's name.

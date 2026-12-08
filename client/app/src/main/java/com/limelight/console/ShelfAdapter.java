@@ -95,7 +95,8 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
 
         Env(Context context, CoverLoaders covers, Function<String, ComputerDetails> hosts, ConsoleHomeAdapter.Listener listener) {
             this.context = context;
-            captions = com.limelight.ui.GlassForm.of(context) != com.limelight.ui.GlassForm.HANDHELD;
+            // Edge-to-edge cover cards stay pure art + corner store micro-badge; focused/hovered covers reveal title scrim.
+            captions = false;
             this.covers = covers;
             this.hosts = hosts;
             this.listener = listener;
@@ -259,6 +260,7 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
          * installed or what adding takes at the start. The phone's cover has none of them.
          */
         final ImageView star;
+        final ImageView storeBadge;
         final TextView store;
         /** An "All N" tile's count, the row's name and the store's glyph. */
         final TextView allCount;
@@ -284,6 +286,7 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
             badge = view.findViewById(R.id.console_badge);
             more = view.findViewById(R.id.console_more);
             star = view.findViewById(R.id.console_star);
+            storeBadge = view.findViewById(R.id.console_store_badge);
             store = view.findViewById(R.id.console_store);
             allCount = view.findViewById(R.id.console_all_count);
             allName = view.findViewById(R.id.console_all_name);
@@ -352,6 +355,7 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
                 com.limelight.ui.CoverCard cover = (com.limelight.ui.CoverCard) itemView;
                 cover.setGroup(env.coverGroup);
                 cover.setInstant(() -> env.travel.isActive(SystemClock.uptimeMillis()));
+                cover.setFocusTitle(card.title);
                 cover.reset();
             }
             setFrameHeight();
@@ -387,6 +391,11 @@ final class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.CardHolder> {
                 badge.setCompoundDrawablesRelativeWithIntrinsicBounds(
                         state != null && card.badge == HomeModel.Badge.RUNNING ? R.drawable.ic_live_dot : 0, 0, 0, 0);
                 star.setVisibility(card.favourite ? View.VISIBLE : View.GONE);
+            }
+            if (storeBadge != null) {
+                int glyph = Stores.badgeGlyph(card.source == null ? null : card.source.storeSource);
+                storeBadge.setImageResource(glyph);
+                storeBadge.setVisibility(View.VISIBLE);
             }
             if (store != null) bindStore(context, card);
             itemView.setContentDescription(describe(context, card, where, state));

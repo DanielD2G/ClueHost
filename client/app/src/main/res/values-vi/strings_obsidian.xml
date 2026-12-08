@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="console_filter_all_platforms">Tất cả nền tảng</string>
+    <string name="detail_more_details">Chi tiết thêm</string>
+    <string name="game_info_synopsis">Tóm tắt</string>
+    <string name="game_info_ratings">Đánh giá</string>
+    <string name="game_info_members">Thành viên</string>
+    <string name="game_info_critics">Giới phê bình</string>
+    <string name="game_info_released">Phát hành</string>
+    <string name="game_info_publisher">Nhà phát hành</string>
+</resources>

@@ -42,6 +42,9 @@ final class HomeSearch {
     private final View bar;
     private final EditText field;
     private final View clear;
+    private final View searchSky;
+    private final View filtersScroll;
+    private final android.widget.LinearLayout quickFilters;
     private final RecyclerView results;
     private final View none;
     private final View list;
@@ -53,6 +56,7 @@ final class HomeSearch {
     private final Runnable onOpen;
     private final Runnable onClose;
     private final GridLayoutManager grid;
+    private String activeQuickFilter = HomeModel.FILTER_ALL;
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
             close();
@@ -77,6 +81,9 @@ final class HomeSearch {
         bar = activity.findViewById(R.id.home_search_bar);
         field = activity.findViewById(R.id.home_search_field);
         clear = activity.findViewById(R.id.home_search_clear);
+        searchSky = activity.findViewById(R.id.home_search_sky);
+        filtersScroll = activity.findViewById(R.id.home_search_filters_scroll);
+        quickFilters = activity.findViewById(R.id.home_search_quick_filters);
         results = activity.findViewById(R.id.home_search_results);
         none = activity.findViewById(R.id.home_search_none);
         list = activity.findViewById(R.id.console_list);
@@ -138,11 +145,19 @@ final class HomeSearch {
         if (bottomRow != null) bottomRow.setVisibility(View.GONE);
         if (footFade != null) footFade.setVisibility(View.GONE);
         list.setVisibility(View.INVISIBLE);
+        activeQuickFilter = HomeModel.FILTER_ALL;
+        if (searchSky != null) {
+            if (com.limelight.ui.AppTheme.isHighContrast(activity)) searchSky.setBackgroundColor(android.graphics.Color.BLACK);
+            searchSky.setVisibility(View.VISIBLE);
+        }
+        rebuildQuickFilters();
         bar.setVisibility(View.VISIBLE);
         results.setVisibility(View.VISIBLE);
         back.setEnabled(true);
         showMatches();
         comeIn(bar);
+        if (searchSky != null) comeIn(searchSky);
+        if (filtersScroll != null && filtersScroll.getVisibility() == View.VISIBLE) comeIn(filtersScroll);
         comeIn(results);
         field.requestFocus();
         keyboard(true);
@@ -157,6 +172,8 @@ final class HomeSearch {
         results.getViewTreeObserver().removeOnGlobalLayoutListener(keyboard);
         back.setEnabled(false);
         bar.setVisibility(View.GONE);
+        if (searchSky != null) searchSky.setVisibility(View.GONE);
+        if (filtersScroll != null) filtersScroll.setVisibility(View.GONE);
         results.setVisibility(View.GONE);
         none.setVisibility(View.GONE);
         topRow.setVisibility(View.VISIBLE);
@@ -178,9 +195,22 @@ final class HomeSearch {
      */
     void place(int left, int fieldFoot, int gap, int right, int bottom) {
         restBottom = bottom;
+        int filtersExtra = 0;
+        if (filtersScroll != null) {
+            ViewGroup.MarginLayoutParams flp = (ViewGroup.MarginLayoutParams) filtersScroll.getLayoutParams();
+            int fTop = fieldFoot + Math.round(10f * activity.getResources().getDisplayMetrics().density);
+            if (flp.topMargin != fTop) {
+                flp.topMargin = fTop;
+                filtersScroll.setLayoutParams(flp);
+            }
+            if (filtersScroll.getVisibility() == View.VISIBLE) {
+                filtersExtra = Math.round(48f * activity.getResources().getDisplayMetrics().density);
+            }
+        }
         ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) results.getLayoutParams();
-        if (params.topMargin != fieldFoot) {
-            params.topMargin = fieldFoot;
+        int top = fieldFoot + filtersExtra;
+        if (params.topMargin != top) {
+            params.topMargin = top;
             results.setLayoutParams(params);
         }
         firstRowGap = gap;
@@ -188,11 +218,42 @@ final class HomeSearch {
         results.invalidateItemDecorations();
     }
 
+    private void rebuildQuickFilters() {
+        if (filtersScroll == null || quickFilters == null) return;
+        HomeModel m = model.get();
+        if (m == null || m.filters.size() <= 1) {
+            filtersScroll.setVisibility(View.GONE);
+            return;
+        }
+        quickFilters.removeAllViews();
+        android.view.LayoutInflater inflater = android.view.LayoutInflater.from(activity);
+        int limit = Math.min(m.filters.size(), 6);
+        for (int i = 0; i < limit; i++) {
+            HomeModel.Filter f = m.filters.get(i);
+            com.google.android.material.button.MaterialButton chip =
+                    (com.google.android.material.button.MaterialButton) inflater.inflate(R.layout.view_filter_chip, quickFilters, false);
+            chip.setText(AllGamesActivity.labelOf(activity, f));
+            chip.setSelected(f.key.equals(activeQuickFilter));
+            String store = f.key.startsWith(HomeModel.STORE_FILTER) ? f.key.substring(HomeModel.STORE_FILTER.length()) : null;
+            int glyph = Stores.glyph(store);
+            if (glyph != 0) chip.setIconResource(glyph);
+            chip.setOnClickListener(v -> {
+                activeQuickFilter = f.key;
+                for (int c = 0; c < quickFilters.getChildCount(); c++) {
+                    quickFilters.getChildAt(c).setSelected(quickFilters.getChildAt(c) == v);
+                }
+                showMatches();
+            });
+            quickFilters.addView(chip);
+        }
+        filtersScroll.setVisibility(View.VISIBLE);
+    }
+
     private void showMatches() {
         String query = field.getText().toString();
         clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
         List<ShelfAdapter.Item> items = new ArrayList<>();
-        for (HomeModel.GameCard card : matches(model.get().cardsUnder(HomeModel.FILTER_ALL), query)) {
+        for (HomeModel.GameCard card : matches(model.get().cardsUnder(activeQuickFilter), query)) {
             items.add(new ShelfAdapter.Item(card.key, card, null));
         }
         adapter.setItems(SHELF, items);

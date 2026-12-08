@@ -323,6 +323,23 @@ public final class GameInfo {
         }
     }
 
+    /** A cached wide SteamGridDB hero artwork file on disk if present, without starting any network request. */
+    public File cachedHero(Game game) {
+        if (game == null) return null;
+        try {
+            GameInfoModel.Cleaned c = GameInfoModel.clean(game.name, game.gameId, game.storeSource, game.storeId);
+            JSONObject record = read(c.key, new File(dir, GameInfoModel.files(c.key, null)[0]));
+            if (record == null || record.isNull("hero")) return null;
+            String url = record.optString("hero", null);
+            if (url == null || url.isEmpty()) return null;
+            String name = GameInfoModel.files(c.key + "-hero", url)[1];
+            File file = new File(new File(dir, "img"), name);
+            return file.isFile() && file.length() > 0 ? file : null;
+        } catch (JSONException | RuntimeException | LinkageError e) {
+            return null;
+        }
+    }
+
     private JSONObject cachedRecord(Game game) {
         try {
             GameInfoModel.Cleaned c = GameInfoModel.clean(game.name, game.gameId, game.storeSource, game.storeId);

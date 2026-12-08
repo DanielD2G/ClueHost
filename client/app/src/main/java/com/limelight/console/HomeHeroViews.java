@@ -329,16 +329,8 @@ abstract class HomeHeroViews {
             quit.setVisibility(View.GONE);
             int lines = rows.getAdapter() == null ? 0 : rows.getAdapter().getItemCount();
             panel.setVisibility(lines > 0 ? View.VISIBLE : View.GONE);
-            // Three lines stand beside the hero, more scroll inside the panel.
-            android.view.ViewGroup.LayoutParams height = rows.getLayoutParams();
-            int wanted = lines > PANEL_LINES ? Math.round(PANEL_LINES * PANEL_LINE_DP * context.getResources().getDisplayMetrics().density)
-                    : android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
-            if (height.height != wanted) {
-                height.height = wanted;
-                rows.setLayoutParams(height);
-            }
             if (animate && changed) {
-                // A panel line came to the hero: focus goes with it to Play, and the new game comes in.
+                // A strip card came to the hero: focus goes with it to Play, and the new game comes in.
                 if (rows.hasFocus()) play.requestFocus();
                 enter();
             }

@@ -132,8 +132,9 @@ public abstract class NightjarActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Back on this screen: L1 and R1 may step again.
+        // Back on this screen: L1/R1 and L2/R2 may step again.
         shoulderStepping = false;
+        resetTriggers();
         refreshAppearance();
         followForm();
         hideBarsOnForcedTelevision();
@@ -152,6 +153,7 @@ public abstract class NightjarActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         dpadEchoes.reset();
+        resetTriggers();
         super.onPause();
     }
 
@@ -165,12 +167,21 @@ public abstract class NightjarActivity extends AppCompatActivity {
 
     /** The shell bar's destination this screen belongs to, once {@link ShellBar#install} put the bar on it. */
     private ShellBar.Destination shellDestination;
-    /** L1 or R1 has opened another destination and this screen has not come back since: a second press waits. */
+    /** L1/R1 or L2/R2 has opened another destination and this screen has not come back since: a second press waits. */
     private boolean shoulderStepping;
+    /** Trigger state across digital key (L2/R2) and analog axes (LTRIGGER/BRAKE, RTRIGGER/GAS): one pull steps once. */
+    private final boolean[] triggerKey = new boolean[2];
+    private final Boolean[] triggerAxis = new Boolean[2];
 
     void setShellDestination(ShellBar.Destination destination) {
         shellDestination = destination;
         shoulderStepping = false;
+        resetTriggers();
+    }
+
+    private void resetTriggers() {
+        triggerKey[0] = triggerKey[1] = false;
+        triggerAxis[0] = triggerAxis[1] = null;
     }
 
     /** A pad that reports its D-pad as keys and as a hat must not move the focus twice. */
@@ -179,28 +190,78 @@ public abstract class NightjarActivity extends AppCompatActivity {
         return dpadEchoes.drop(event) || shoulderStep(event) || super.dispatchKeyEvent(event);
     }
 
+    /** Analog LT/RT triggers switch top-level main menu tabs with edge-trigger hysteresis (nightjar#330). */
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        if (shellDestination != null && !(getCurrentFocus() instanceof android.widget.EditText)
+                && (event.getSource() & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK
+                && event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
+            stepTriggerAxis(0, Math.max(
+                    event.getAxisValue(android.view.MotionEvent.AXIS_LTRIGGER),
+                    event.getAxisValue(android.view.MotionEvent.AXIS_BRAKE)));
+            stepTriggerAxis(1, Math.max(
+                    event.getAxisValue(android.view.MotionEvent.AXIS_RTRIGGER),
+                    event.getAxisValue(android.view.MotionEvent.AXIS_GAS)));
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    private void stepTriggerAxis(int side, float value) {
+        if (triggerAxis[side] == null) {
+            triggerAxis[side] = value >= 0.5f;
+        } else if (value >= 0.5f && !triggerAxis[side]) {
+            pullTrigger(side, false, true);
+        } else if (value <= 0.25f && triggerAxis[side]) {
+            pullTrigger(side, false, false);
+        }
+    }
+
+    private void pullTrigger(int side, boolean fromKey, boolean pressed) {
+        boolean was = triggerKey[side] || Boolean.TRUE.equals(triggerAxis[side]);
+        if (fromKey) triggerKey[side] = pressed;
+        else triggerAxis[side] = pressed;
+        if (pressed && !was && !shoulderStepping && shellDestination != null) {
+            shoulderStepping = ShellBar.step(this, shellDestination, side == 1);
+        }
+    }
+
     /**
-     * L1 and R1 switch to the shell bar's destination left or right of this one, round at the ends. A dialog has
-     * its own window, so its keys never come here; a text field keeps them for itself.
+     * L1/R1 (LB/RB) and L2/R2 (LT/RT, nightjar#330) switch to the shell bar's destination left or right of this one,
+     * wrapping at the ends. A dialog has its own window, so its keys never come here; a text field keeps them.
      */
     private boolean shoulderStep(android.view.KeyEvent event) {
-        int code = event.getKeyCode();
-        if (shellDestination == null || (code != android.view.KeyEvent.KEYCODE_BUTTON_L1 && code != android.view.KeyEvent.KEYCODE_BUTTON_R1)
-                || getCurrentFocus() instanceof android.widget.EditText) {
+        if (shellDestination == null || getCurrentFocus() instanceof android.widget.EditText) {
             return false;
         }
-        // A quick second press lands before the opened screen takes the keys; it would open the same tab again.
-        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && !shoulderStepping) {
-            shoulderStepping = ShellBar.step(this, shellDestination, code == android.view.KeyEvent.KEYCODE_BUTTON_R1);
+        int code = event.getKeyCode();
+        if (code == android.view.KeyEvent.KEYCODE_BUTTON_L1 || code == android.view.KeyEvent.KEYCODE_BUTTON_R1) {
+            // A quick second press lands before the opened screen takes the keys; it would open the same tab again.
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && !shoulderStepping) {
+                shoulderStepping = ShellBar.step(this, shellDestination, code == android.view.KeyEvent.KEYCODE_BUTTON_R1);
+            }
+            return true;
         }
-        return true;
+        if (code == android.view.KeyEvent.KEYCODE_BUTTON_L2 || code == android.view.KeyEvent.KEYCODE_BUTTON_R2) {
+            int side = code == android.view.KeyEvent.KEYCODE_BUTTON_R2 ? 1 : 0;
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                pullTrigger(side, true, true);
+            } else if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                pullTrigger(side, true, false);
+            }
+            return true;
+        }
+        return false;
     }
 
     /** Releases that arrive while another window has focus never reach this one. */
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
-        if (!hasFocus) dpadEchoes.reset();
-        else hideBarsOnForcedTelevision();
+        if (!hasFocus) {
+            dpadEchoes.reset();
+            resetTriggers();
+        } else {
+            hideBarsOnForcedTelevision();
+        }
         super.onWindowFocusChanged(hasFocus);
         // A pairing's dialogs closed: a form change it held can go ahead now.
         if (hasFocus) followForm();

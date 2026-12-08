@@ -43,12 +43,14 @@ public class GlassSurface extends FrameLayout {
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint specularPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hairlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint bakedPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Path shape = new Path();
     private final Path rimShape = new Path();
+    private final Path innerBevelShape = new Path();
 
     private Object glassNode;
     private boolean nodesStale = true;
@@ -68,6 +70,7 @@ public class GlassSurface extends FrameLayout {
         setClipChildren(false);
         setClipToPadding(false);
         rimPaint.setStyle(Paint.Style.STROKE);
+        specularPaint.setStyle(Paint.Style.STROKE);
         hairlinePaint.setStyle(Paint.Style.STROKE);
         setOutlineProvider(null);
     }
@@ -169,11 +172,25 @@ public class GlassSurface extends FrameLayout {
         float inset = spec.rimWidth / 2f;
         rimShape.reset();
         rimShape.addRoundRect(inset, inset, w - inset, h - inset, Math.max(0f, r - inset), Math.max(0f, r - inset), Path.Direction.CW);
+        float bevelInset = spec.rimWidth + Math.max(0.5f, getResources().getDisplayMetrics().density * 0.5f);
+        innerBevelShape.reset();
+        if (w > bevelInset * 2f && h > bevelInset * 2f) {
+            innerBevelShape.addRoundRect(bevelInset, bevelInset, w - bevelInset, h - bevelInset,
+                    Math.max(0f, r - bevelInset), Math.max(0f, r - bevelInset), Path.Direction.CW);
+        }
         if (spec.sheenEnd > 0f) {
             sheenPaint.setShader(new LinearGradient(0, 0, 0, h, new int[] {spec.sheenTop, spec.sheenTop & 0xFFFFFF, spec.sheenTop & 0xFFFFFF},
                     new float[] {0f, spec.sheenEnd, 1f}, Shader.TileMode.CLAMP));
         } else {
             sheenPaint.setShader(null);
+        }
+        if (!spec.solid) {
+            int topSpec = day ? 0x55FFFFFF : 0x22FFFFFF;
+            specularPaint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density * 0.75f));
+            specularPaint.setShader(new LinearGradient(0, 0, 0, Math.max(1f, h * 0.35f),
+                    new int[] {topSpec, 0x00FFFFFF}, new float[] {0f, 1f}, Shader.TileMode.CLAMP));
+        } else {
+            specularPaint.setShader(null);
         }
         // The rim is lit from above and slightly from the left, as CSS 168deg: mostly vertical.
         double angle = Math.toRadians(168);
@@ -199,6 +216,7 @@ public class GlassSurface extends FrameLayout {
         drawBack(canvas);
         canvas.drawPath(shape, fillPaint);
         if (spec.sheenEnd > 0f) canvas.drawPath(shape, sheenPaint);
+        if (specularPaint.getShader() != null) canvas.drawPath(innerBevelShape, specularPaint);
         canvas.drawPath(rimShape, rimPaint);
         if (spec.hairline != 0) canvas.drawPath(shape, hairlinePaint);
     }

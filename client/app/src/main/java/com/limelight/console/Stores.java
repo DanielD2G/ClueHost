@@ -24,6 +24,10 @@ final class Stores {
         add("ubisoft", "Ubisoft Connect", R.drawable.ic_store_ubisoft);
         add("battlenet", "Battle.net", R.drawable.ic_store_battlenet);
         add("microsoft", "Xbox", R.drawable.ic_store_xbox);
+        add("xbox", "Xbox", R.drawable.ic_store_xbox);
+        add("playstation", "PlayStation", R.drawable.ic_store_playstation);
+        add("psn", "PlayStation", R.drawable.ic_store_playstation);
+        add("playnite", "Playnite", R.drawable.ic_store_playnite);
     }
 
     private Stores() {
@@ -38,14 +42,21 @@ final class Stores {
     static String name(String key, String hostName) {
         if (hostName != null && !hostName.isEmpty()) return hostName;
         if (key == null) return null;
-        String known = NAMES.get(key);
+        String known = NAMES.get(key.toLowerCase(java.util.Locale.ROOT));
         return known != null ? known : key;
     }
 
     /** The store's glyph, or 0 for a store without one (its chip is its name). */
     @DrawableRes
     static int glyph(String key) {
-        Integer glyph = key == null ? null : GLYPHS.get(key);
+        Integer glyph = key == null ? null : GLYPHS.get(key.toLowerCase(java.util.Locale.ROOT));
         return glyph == null ? 0 : glyph;
+    }
+
+    /** Uniform corner micro-badge glyph for a game card: store vector glyph or PC monitor glyph fallback. */
+    @DrawableRes
+    static int badgeGlyph(String key) {
+        int found = glyph(key);
+        return found != 0 ? found : R.drawable.ic_computer;
     }
 }

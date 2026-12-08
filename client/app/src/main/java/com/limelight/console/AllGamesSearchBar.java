@@ -38,6 +38,7 @@ final class AllGamesSearchBar {
     private EditText searchField;
     private View searchClear;
     private View searchButton;
+    private View searchSky;
     private final OnBackPressedCallback closeSearchOnBack = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
             close();
@@ -60,6 +61,7 @@ final class AllGamesSearchBar {
         searchField = activity.findViewById(R.id.home_search_field);
         searchClear = activity.findViewById(R.id.home_search_clear);
         searchButton = activity.findViewById(R.id.all_games_search);
+        searchSky = activity.findViewById(R.id.all_games_search_sky);
         searchButton.setOnClickListener(v -> open());
         activity.getOnBackPressedDispatcher().addCallback(activity, closeSearchOnBack);
         searchField.setOnFocusChangeListener((v, focused) -> searchBar.setFocusShown(focused && !v.isInTouchMode()));
@@ -111,6 +113,11 @@ final class AllGamesSearchBar {
         searchClear.setVisibility(View.GONE);
         topRow.setVisibility(View.INVISIBLE);
         tools.setVisibility(View.INVISIBLE);
+        if (searchSky != null) {
+            if (com.limelight.ui.AppTheme.isHighContrast(activity)) searchSky.setBackgroundColor(android.graphics.Color.BLACK);
+            searchSky.setVisibility(View.VISIBLE);
+            comeIn(searchSky);
+        }
         searchBar.setVisibility(View.VISIBLE);
         closeSearchOnBack.setEnabled(true);
         comeIn(searchBar);
@@ -124,6 +131,7 @@ final class AllGamesSearchBar {
         keyboard(false);
         closeSearchOnBack.setEnabled(false);
         searchBar.setVisibility(View.GONE);
+        if (searchSky != null) searchSky.setVisibility(View.GONE);
         topRow.setVisibility(View.VISIBLE);
         tools.setVisibility(View.VISIBLE);
         query = "";

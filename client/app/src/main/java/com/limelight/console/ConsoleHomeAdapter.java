@@ -154,6 +154,9 @@ final class ConsoleHomeAdapter extends RecyclerView.Adapter<ConsoleHomeAdapter.S
         int cover = HomeHero.coverWidth(context);
         heroEnv.cardWidthPx = cover;
         heroEnv.coverHeightPx = cover * 3 / 2;
+        float density = context.getResources().getDisplayMetrics().density;
+        panelEnv.cardWidthPx = Math.round(92f * density);
+        panelEnv.coverHeightPx = Math.round(124f * density);
         env.focus = (shelf, item, card) -> {
             remembered.put(shelf, item.key);
             if (focusListener != null) focusListener.onCardFocus(shelf, item, card);
@@ -629,15 +632,14 @@ final class ConsoleHomeAdapter extends RecyclerView.Adapter<ConsoleHomeAdapter.S
             // Moving down into a shelf announces it by its name.
             title.setLabelFor(R.id.shelf_cards);
             adapter = type == HERO_PHONE ? new ShelfAdapter(heroEnv, ShelfAdapter.HERO_COVER)
-                    : type == HERO_WIDE ? new ShelfAdapter(panelEnv, ShelfAdapter.ROW_GAME) : new ShelfAdapter(env);
-            layout = new ShelfLayoutManager(view.getContext(), type == HERO_WIDE ? LinearLayoutManager.VERTICAL : LinearLayoutManager.HORIZONTAL,
+                    : type == HERO_WIDE ? new ShelfAdapter(panelEnv, ShelfAdapter.COVER_GAME) : new ShelfAdapter(env);
+            layout = new ShelfLayoutManager(view.getContext(), LinearLayoutManager.HORIZONTAL,
                     () -> isFastTravel() || Motion.reduced(view.getContext()));
             layout.setRecycleChildrenOnDetach(true);
             layout.setItemPrefetchEnabled(true);
             cards.setLayoutManager(layout);
             // As Home's list: a finger leaves the keys' focus nowhere, never on a strip whose shelf would scroll under the tap.
             cards.setFocusableInTouchMode(false);
-            if (type == HERO_WIDE) cards.addItemDecoration(new HomeHeroViews.PanelLines(view.getContext()));
             hero = type == HERO_PHONE ? HomeHeroViews.phone(view, cards, layout, adapter, listener, ConsoleHomeAdapter.this::onCarouselMiddle)
                     : type == HERO_WIDE ? HomeHeroViews.wide(view, env.context, listener, () -> heroEnv.covers, env.hosts) : null;
             if (type == ROW && form == com.limelight.ui.GlassForm.HANDHELD) {

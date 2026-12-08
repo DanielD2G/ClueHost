@@ -1,10 +1,12 @@
 package com.limelight.console;
 
+import android.graphics.Bitmap;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
@@ -18,6 +20,9 @@ import com.limelight.preferences.StreamProfilePicker;
 import com.limelight.ui.ActionSheet;
 import com.limelight.ui.AppTheme;
 import com.limelight.ui.BackdropView;
+import com.limelight.ui.GlassButton;
+import com.limelight.ui.HeroStageView;
+import com.limelight.ui.Motion;
 import com.limelight.ui.TopAppBar;
 
 /**
@@ -40,6 +45,9 @@ final class GameDetailView {
     private MaterialButton play;
     private MaterialButton end;
     private MaterialButton favourite;
+    private MaterialButton topFavPill;
+    private HeroStageView heroStage;
+    private GameDetailFactsBinder factsBinder;
     private View profileRow;
     private TextView profileValues;
     private TextView profileLayers;
@@ -68,10 +76,28 @@ final class GameDetailView {
                 View.NO_ID, v -> activity.getOnBackPressedDispatcher().onBackPressed());
         View back = activity.findViewById(R.id.detail_back);
         if (back != null) {
+            if (back instanceof GlassButton) {
+                GlassButton backBtn = (GlassButton) back;
+                backBtn.setOverArt();
+                backBtn.setText(activity.getString(R.string.sheet_back) + " · B");
+            }
             back.setOnClickListener(v -> {
                 v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                com.limelight.ui.UiSoundscape.play(v.getContext(), com.limelight.ui.Haptics.Event.BACK);
                 activity.getOnBackPressedDispatcher().onBackPressed();
             });
+        }
+        topFavPill = activity.findViewById(R.id.detail_top_fav_pill);
+        if (topFavPill != null) {
+            if (topFavPill instanceof GlassButton) ((GlassButton) topFavPill).setOverArt();
+            topFavPill.setOnClickListener(v -> onFavourite.run());
+        }
+        heroStage = activity.findViewById(R.id.detail_hero_stage);
+        factsBinder = new GameDetailFactsBinder(activity);
+        if (activity.findViewById(R.id.detail_sheet) != null) {
+            ScrollView scroller = activity.findViewById(R.id.detail_scroll);
+            View root = activity.findViewById(R.id.detail_root);
+            DetailSwipeDismissHelper.attach(activity, scroller, root);
         }
         loading = activity.findViewById(R.id.detail_loading);
         cover = activity.findViewById(R.id.detail_cover);
@@ -166,16 +192,74 @@ final class GameDetailView {
         backdrop.setDim(AppTheme.isHighContrast(activity) ? 0.85f : 1f);
         backdrop.setOnCovered(() -> activity.getWindow().setBackgroundDrawable(null));
         backdrop.adopt(HomeAmbience.gameKey(hostUuid, appId, titleExtra));
+        if (heroStage != null) {
+            heroStage.setCanvasColor(canvas);
+            heroStage.setHeroShare(tv || sideways ? 0.56f : 0.34f);
+            if (tv) heroStage.setInk(ContextCompat.getColor(activity, R.color.nj_color_label));
+            View sheet = activity.findViewById(R.id.detail_sheet);
+            if (sheet != null && !tv && !sideways) {
+                sheet.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                    int stageH = heroStage.getHeight();
+                    if (stageH <= 0) return;
+                    int[] sheetAt = new int[2];
+                    int[] stageAt = new int[2];
+                    v.getLocationInWindow(sheetAt);
+                    heroStage.getLocationInWindow(stageAt);
+                    // Dissolve the sharp top hero cleanly into the obsidian sheet's top edge so no sharp art cuts behind the title.
+                    int targetBottom = (sheetAt[1] - stageAt[1])
+                            + Math.round(32f * activity.getResources().getDisplayMetrics().density);
+                    float share = Math.max(0.22f, Math.min(0.46f, targetBottom / (float) stageH));
+                    heroStage.setHeroShare(share);
+                });
+            }
+        }
     }
 
-    /** Asks the backdrop for this game's cover; a cover still loading asks again when it arrives (see the art listener). */
+    /** Asks the backdrop and full-bleed sharp hero stage for this game's artwork. */
     void askBackdrop() {
         GameDetailModel m = activity.model;
         if (backdrop == null || activity.covers == null || m == null) return;
         NvApp app = CoverLoaders.appOf(m.title, m.appId, m.source);
         ComputerDetails from = CoverLoaders.coverHost(shownComputer, m.source);
+        Bitmap coverArt = activity.covers.peek(from, app);
         backdrop.focus(HomeAmbience.gameKey(activity.hostUuid, activity.appId, activity.titleExtra),
-                activity.covers.peek(from, app), activity.covers.lacksArt(from, app), m.title, false);
+                coverArt, activity.covers.lacksArt(from, app), m.title, false);
+        if (heroStage != null) {
+            Bitmap heroArt = activity.covers.heroArt().peek(shownComputer, app, m.source);
+            if (heroArt != null) {
+                heroStage.show(heroArt, false);
+            } else {
+                if (coverArt != null) heroStage.show(coverArt, false);
+                final int expectedAppId = m.appId;
+                activity.covers.heroArt().load(shownComputer, app, m.source, ready -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed()
+                            && activity.model != null && activity.model.appId == expectedAppId && ready != null) {
+                        heroStage.show(ready, !Motion.reduced(activity));
+                    }
+                });
+            }
+        }
+    }
+
+    HeroStageView heroStage() {
+        return heroStage;
+    }
+
+    /** Directly binds an IGDB facts JSON object into the modular detail cards (used by async lookup & tests). */
+    void applyFacts(org.json.JSONObject facts) {
+        if (factsBinder != null) factsBinder.bind(facts);
+        if (factsView != null) {
+            if (factsBinder != null) {
+                // Modular cards replace the legacy inline facts text block.
+                factsView.setVisibility(View.GONE);
+            } else {
+                java.util.List<String> lines = GameInfo.describe(activity, facts);
+                if (!lines.isEmpty()) {
+                    factsView.setText(android.text.TextUtils.join("\n", lines));
+                    factsView.setVisibility(View.VISIBLE);
+                }
+            }
+        }
     }
 
     void render(GameDetailModel m, ComputerDetails computer) {
@@ -300,12 +384,10 @@ final class GameDetailView {
         if (id.equals(factsShownFor)) return;
         factsShownFor = id;
         factsView.setVisibility(View.GONE);
+        if (factsBinder != null) factsBinder.clear();
         java.util.function.Consumer<org.json.JSONObject> show = facts -> {
             if (activity.isFinishing() || activity.isDestroyed() || !id.equals(factsShownFor)) return;
-            java.util.List<String> lines = GameInfo.describe(activity, facts);
-            if (lines.isEmpty()) return;
-            factsView.setText(android.text.TextUtils.join("\n", lines));
-            factsView.setVisibility(View.VISIBLE);
+            applyFacts(facts);
         };
         GameInfo info = GameInfo.get(activity);
         Thread thread = new Thread(() -> {
@@ -388,5 +470,10 @@ final class GameDetailView {
     void renderFavourite(boolean favouriteCache) {
         favourite.setText(favouriteCache ? R.string.console_favourite_remove : R.string.console_favourite_add);
         favourite.setIconResource(favouriteCache ? R.drawable.ic_star_filled : R.drawable.ic_star);
+        if (topFavPill != null) {
+            topFavPill.setIconResource(favouriteCache ? R.drawable.ic_star_filled : R.drawable.ic_star);
+            topFavPill.setContentDescription(activity.getString(
+                    favouriteCache ? R.string.console_favourite_remove : R.string.console_favourite_add));
+        }
     }
 }

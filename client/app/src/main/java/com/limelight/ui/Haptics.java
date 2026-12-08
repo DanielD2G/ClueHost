@@ -81,12 +81,20 @@ public final class Haptics {
     private static final boolean[] MIRROR_FELT = new boolean[Event.values().length];
 
     /**
-     * Answers an interface event with its touch, unless a stream is on the screen {@code view} belongs to. The system's
-     * touch feedback setting still decides whether anything is felt.
+     * Answers an interface event with its touch and subtle UI chime, unless a stream is on the screen {@code view}
+     * belongs to. The system's touch feedback setting still decides whether anything is felt, and
+     * {@code checkbox_ui_sounds} controls the synthesized soundscape.
      */
     public static void feedback(View view, Event event) {
-        String haptic = haptic(event, streamOnScreen(view.getContext()), SystemClock.uptimeMillis());
-        if (haptic != null) view.performHapticFeedback(constant(haptic, Build.VERSION.SDK_INT));
+        if (view == null || event == null) return;
+        boolean streaming = streamOnScreen(view.getContext());
+        String haptic = haptic(event, streaming, SystemClock.uptimeMillis());
+        if (haptic != null) {
+            view.performHapticFeedback(constant(haptic, Build.VERSION.SDK_INT));
+            if (!streaming) {
+                UiSoundscape.play(view.getContext(), event);
+            }
+        }
     }
 
     /** The policy's haptic key for {@code event} at {@code nowMs}, or null for nothing. */

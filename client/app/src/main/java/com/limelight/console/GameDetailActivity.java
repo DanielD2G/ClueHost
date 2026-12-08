@@ -179,6 +179,16 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
         openPlay.stopAutoLimit();
     }
 
+    @VisibleForTesting
+    void bindFactsForTest(org.json.JSONObject facts) {
+        views.applyFacts(facts);
+    }
+
+    @VisibleForTesting
+    com.limelight.ui.HeroStageView heroStageForTest() {
+        return views.heroStage();
+    }
+
     /** Why Play cannot start the game on this page. */
     String whyNot(GameDetailModel m) {
         if (m.blockedNote() != 0) return getString(m.blockedNote(), m.hostName);

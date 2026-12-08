@@ -348,9 +348,13 @@ public class GameDetailShellTest {
             assertTrue(page.findViewById(R.id.detail_favourite) instanceof com.limelight.ui.GlassButton);
             assertTrue(play.isEnabled());
             assertEquals(1f, play.getAlpha(), 0f);
+            int enabledTextAlpha = android.graphics.Color.alpha(((android.widget.TextView) play).getCurrentTextColor());
             page.render(portal(",\"installed\":false,\"store\":{\"source\":\"steam\",\"id\":\"400\"}"), tower());
             assertFalse(play.isEnabled());
-            assertTrue("a Play that does nothing does not glow like one that starts", play.getAlpha() < 0.6f);
+            assertEquals("disabled glass button uses muted surface + rim rather than raw view-alpha dimming",
+                    1f, play.getAlpha(), 0f);
+            assertTrue("disabled text ink is clearly muted",
+                    android.graphics.Color.alpha(((android.widget.TextView) play).getCurrentTextColor()) < enabledTextAlpha);
         } finally {
             controller.pause().stop().destroy();
         }

@@ -31,6 +31,7 @@ import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.nativeapi.ConsoleSnapshot;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.ui.ActionSheet;
+import com.limelight.ui.GlassFilterPopover;
 import com.limelight.ui.GlassForm;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.ui.NightjarActivity;
@@ -82,6 +83,10 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
     private AllGamesFactFilter factFilter;
     private RecyclerView list;
     private LinearLayout filterRow;
+    private View dropdownRow;
+    private MaterialButton platformTrigger;
+    private MaterialButton sortTrigger;
+    private GlassFilterPopover activePopover;
     private View loading;
     private View empty;
     private TextView focusMeta;
@@ -197,6 +202,10 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
         loading = findViewById(R.id.all_games_loading);
         empty = findViewById(R.id.all_games_empty);
         filterRow = findViewById(R.id.all_games_filters);
+        dropdownRow = findViewById(R.id.all_games_dropdown_row);
+        platformTrigger = findViewById(R.id.all_games_platform_trigger);
+        sortTrigger = findViewById(R.id.all_games_sort_trigger);
+        setUpFilterDropdowns();
         focusMeta = findViewById(R.id.all_games_focus_meta);
         focusTitle = findViewById(R.id.all_games_focus_title);
         list = findViewById(R.id.all_games_grid);
@@ -271,6 +280,14 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
             findViewById(R.id.all_games_top_spacer).setVisibility(View.GONE);
             row.removeView(tools);
             ((ViewGroup) findViewById(R.id.all_games_title_row)).addView(tools);
+            TextView title = findViewById(R.id.all_games_title);
+            if (title != null) {
+                androidx.core.widget.TextViewCompat.setTextAppearance(title, R.style.TextAppearance_Nightjar_Glass_PaneTitle);
+                title.setTextColor(com.google.android.material.color.MaterialColors.getColor(
+                        title, com.google.android.material.R.attr.colorOnSurface));
+                title.setMaxLines(1);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            }
             // The title's line is narrower than a TV's row: a long name leaves the title its room.
             ((TextView) tools.findViewById(R.id.home_pc_name)).setMaxWidth(
                     getResources().getDimensionPixelSize(R.dimen.glass_capsule) * 3);
@@ -279,6 +296,103 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
         HomeChrome.styleTabs(this, form);
         HomeChrome.keepRingUnclipped(bar, findViewById(R.id.shell_bar_items));
         ShellBar.linkTopRow(this, R.id.all_games_pc, R.id.all_games_sort, R.id.all_games_search);
+    }
+
+    private void setUpFilterDropdowns() {
+        if (dropdownRow == null || platformTrigger == null || sortTrigger == null) return;
+        boolean useDropdowns = !isTelevision();
+        dropdownRow.setVisibility(useDropdowns ? View.VISIBLE : View.GONE);
+        View chipScroll = findViewById(R.id.all_games_filters_scroll);
+        if (chipScroll != null && useDropdowns) chipScroll.setVisibility(View.GONE);
+        if (!useDropdowns) return;
+        GlassFilterPopover.styleTrigger(platformTrigger, true);
+        GlassFilterPopover.styleTrigger(sortTrigger, false);
+        platformTrigger.setOnClickListener(v -> openPlatformPopover());
+        sortTrigger.setOnClickListener(v -> openSortPopover());
+    }
+
+    /** Opens the inverted-white Platform filter popover anchored to the platform trigger pill. */
+    void openPlatformPopover() {
+        if (activePopover != null) {
+            activePopover.dismiss();
+            activePopover = null;
+        }
+        if (model == null || model.filters.isEmpty()) return;
+        List<GlassFilterPopover.Option> options = new ArrayList<>(model.filters.size());
+        for (HomeModel.Filter f : model.filters) {
+            CharSequence label = HomeModel.FILTER_ALL.equals(f.key)
+                    ? getString(R.string.console_filter_all_platforms)
+                    : labelOf(this, f);
+            String store = f.key.startsWith(HomeModel.STORE_FILTER)
+                    ? f.key.substring(HomeModel.STORE_FILTER.length()) : null;
+            int icon = HomeModel.FILTER_ALL.equals(f.key) ? R.drawable.ic_glass_grid : Stores.glyph(store);
+            options.add(new GlassFilterPopover.Option(f.key, label, "(" + f.count + ")", icon, filter.equals(f.key)));
+        }
+        activePopover = GlassFilterPopover.show(this, platformTrigger, options,
+                chosen -> choose(chosen.key), () -> activePopover = null);
+    }
+
+    /** Opens the inverted-white Sort popover anchored to the sort trigger pill. */
+    void openSortPopover() {
+        if (activePopover != null) {
+            activePopover.dismiss();
+            activePopover = null;
+        }
+        boolean forUnadded = HomeModel.FILTER_UNADDED.equals(filter);
+        HomeView current = forUnadded ? HomeModel.effectiveSortForFilter(filter, view, unaddedSortOverride) : view;
+        List<HomeView.Sort> sorts = new ArrayList<>();
+        sorts.add(HomeView.Sort.LAST_PLAYED);
+        sorts.add(HomeView.Sort.TITLE);
+        if (model.hasPlaytime()) sorts.add(HomeView.Sort.PLAYTIME);
+        sorts.add(HomeView.Sort.HOST_ORDER);
+
+        List<GlassFilterPopover.Option> options = new ArrayList<>();
+        for (HomeView.Sort s : sorts) {
+            boolean selected = current.sort == s;
+            String dir = selected ? (current.order == HomeView.Order.ASCENDING ? "↑" : "↓") : "";
+            options.add(new GlassFilterPopover.Option(s.name(), sortLabel(s), dir, 0, selected));
+        }
+        activePopover = GlassFilterPopover.show(this, sortTrigger, options, chosen -> {
+            HomeView.Sort picked = HomeView.Sort.valueOf(chosen.key);
+            HomeView next = picked == current.sort
+                    ? new HomeView(current.layout, current.group, current.size, picked,
+                            current.order == HomeView.Order.ASCENDING ? HomeView.Order.DESCENDING : HomeView.Order.ASCENDING)
+                    : current.with(picked);
+            if (forUnadded) {
+                unaddedSortOverride = next;
+            } else {
+                view = next;
+                view.save(PreferenceManager.getDefaultSharedPreferences(this));
+                model = unsortedModel.sorted(view);
+            }
+            updateDropdownLabels();
+            bindGrid(false);
+        }, () -> activePopover = null);
+    }
+
+    private CharSequence sortLabel(HomeView.Sort sort) {
+        switch (sort) {
+            case TITLE: return getString(R.string.home_view_sort_title);
+            case PLAYTIME: return getString(R.string.home_view_sort_playtime);
+            case HOST_ORDER: return getString(R.string.home_view_sort_host_order);
+            case LAST_PLAYED:
+            default: return getString(R.string.home_view_sort_last_played);
+        }
+    }
+
+    private void updateDropdownLabels() {
+        if (platformTrigger == null || sortTrigger == null) return;
+        HomeModel.Filter active = filterOf(model, filter);
+        if (active != null) {
+            CharSequence name = HomeModel.FILTER_ALL.equals(active.key)
+                    ? getString(R.string.console_filter_all_platforms) : labelOf(this, active);
+            platformTrigger.setText(name + " (" + active.count + ")");
+        } else {
+            platformTrigger.setText(R.string.console_filter_all_platforms);
+        }
+        boolean forUnadded = HomeModel.FILTER_UNADDED.equals(filter);
+        HomeView current = forUnadded ? HomeModel.effectiveSortForFilter(filter, view, unaddedSortOverride) : view;
+        sortTrigger.setText(sortLabel(current.sort));
     }
 
     private void showSortSheet() {
@@ -371,6 +485,10 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
         if (sortSheet != null) {
             sortSheet.dismiss();
             sortSheet = null;
+        }
+        if (activePopover != null) {
+            activePopover.dismiss();
+            activePopover = null;
         }
         handler.removeCallbacksAndMessages(null);
         if (factFilter != null) factFilter.destroy();
@@ -553,6 +671,7 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
             chip.setSelected(filter.equals(chip.getTag()));
         }
         factFilter.bindFactChips();
+        updateDropdownLabels();
     }
 
     /** The name, then the count a shade lighter. */

@@ -5,9 +5,12 @@
      the tabs in glass, then the PC capsule and Search, whose field takes the row's place. A phone keeps its tabs across the
      top, and the capsule and Search stand at the end of the title's line. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent">
 <com.limelight.ui.StageView android:id="@+id/all_games_stage" android:layout_width="match_parent" android:layout_height="match_parent"
     android:importantForAccessibility="no" android:visibility="gone" />
+<View android:id="@+id/all_games_search_sky" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/bg_search_sky" android:importantForAccessibility="no" android:visibility="gone" />
 <LinearLayout android:id="@+id/all_games_page"
     android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
     android:clipChildren="false" android:clipToPadding="false"
@@ -62,7 +65,30 @@
         <TextView android:id="@+id/all_games_title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
             android:paddingStart="@dimen/space_s" android:paddingEnd="@dimen/space_s"
             android:text="@string/console_all_games_title" android:accessibilityHeading="true"
-            android:textAppearance="@style/TextAppearance.Nightjar.ScreenTitle" android:textColor="?attr/colorOnSurface" />
+            android:textAppearance="@style/TextAppearance.Nightjar.Glass.LargeTitle" android:textColor="?attr/colorOnSurface" />
+    </LinearLayout>
+    <!-- Crisp inverted-white Platform & Sort dropdown triggers on Phone/Handheld (TV keeps D-pad chip bar below). -->
+    <LinearLayout android:id="@+id/all_games_dropdown_row" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="@dimen/space_s"
+        android:paddingStart="@dimen/space_s" android:paddingEnd="@dimen/space_s"
+        android:clipChildren="false" android:clipToPadding="false" android:visibility="gone">
+        <com.google.android.material.button.MaterialButton android:id="@+id/all_games_platform_trigger"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content" android:layout_height="40dp" android:minHeight="40dp"
+            android:insetTop="0dp" android:insetBottom="0dp" android:paddingStart="16dp" android:paddingEnd="12dp"
+            android:textAllCaps="false" android:maxLines="1" android:ellipsize="end"
+            android:textAppearance="@style/TextAppearance.Nightjar.Label"
+            app:icon="@drawable/ic_glass_down" app:iconGravity="textEnd" app:iconPadding="6dp" app:iconSize="16dp"
+            android:text="@string/console_filter_all_platforms" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/all_games_sort_trigger"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content" android:layout_height="40dp" android:minHeight="40dp"
+            android:layout_marginStart="8dp" android:insetTop="0dp" android:insetBottom="0dp"
+            android:paddingStart="14dp" android:paddingEnd="10dp" android:textAllCaps="false"
+            android:maxLines="1" android:ellipsize="end"
+            android:textAppearance="@style/TextAppearance.Nightjar.Label"
+            app:icon="@drawable/ic_glass_down" app:iconGravity="textEnd" app:iconPadding="4dp" app:iconSize="16dp"
+            android:text="@string/home_view_sort" />
     </LinearLayout>
     <HorizontalScrollView android:id="@+id/all_games_filters_scroll"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="@dimen/space_s"

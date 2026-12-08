@@ -68,6 +68,12 @@ public class CoverCard extends LinearLayout {
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Paint focusScrim = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint focusTitlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint focusCuePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path playTriangle = new Path();
+    private final Path focusClip = new Path();
+    private CharSequence focusTitle;
     private float shadowBlur;
     private float shadowY;
     private final float dimAlpha;
@@ -118,6 +124,19 @@ public class CoverCard extends LinearLayout {
         focusScale = focusScaleUsual;
         pressScale = reduced ? 1f : 0.97f;
         focusRing = new FocusRing(this, false);
+        float density = res.getDisplayMetrics().density;
+        focusTitlePaint.setColor(ResourcesCompat.getColor(res, highContrast ? R.color.nj_hc_color_label : R.color.nj_color_label, null));
+        focusTitlePaint.setTextSize(13f * res.getDisplayMetrics().scaledDensity);
+        focusTitlePaint.setFakeBoldText(true);
+        focusTitlePaint.setShadowLayer(4f * density, 0f, density, 0xB3000000);
+        focusCuePaint.setColor(ResourcesCompat.getColor(res, highContrast ? R.color.nj_hc_color_moon : R.color.nj_color_moon, null));
+        focusCuePaint.setStyle(Paint.Style.FILL);
+    }
+
+    /** Sets the bold title shown inside the bottom focus scrim when this cover card is focused or hovered. */
+    public void setFocusTitle(CharSequence title) {
+        this.focusTitle = title;
+        invalidate();
     }
 
     /** The group that steps back together. */
@@ -320,8 +339,48 @@ public class CoverCard extends LinearLayout {
             if (shadow != null) shadow.draw(canvas, l, t + shadowY, r, b + shadowY, shadowPaint);
         }
         super.dispatchDraw(canvas);
+        if ((focused || isHovered()) && focusTitle != null && focusTitle.length() > 0) {
+            drawFocusOverlay(canvas, l, t, r, b);
+        }
         drawFinish(canvas, l, t, r, b);
         if (focused) focusRing.drawRing(canvas, l, t, r, b, radius);
+    }
+
+    /** Bottom focus scrim revealing bold game title + subtle Ruby play cue without cluttering unfocused covers. */
+    private void drawFocusOverlay(Canvas canvas, float l, float t, float r, float b) {
+        float w = r - l;
+        float h = b - t;
+        if (w <= 0f || h <= 0f) return;
+        float density = getResources().getDisplayMetrics().density;
+        float band = Math.min(h * 0.44f, 68f * density);
+        focusScrim.setShader(new LinearGradient(0f, b - band, 0f, b,
+                new int[] {0x00090A0D, 0xC8090A0D, 0xF0090A0D}, new float[] {0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        int save = canvas.save();
+        focusClip.rewind();
+        softRect.set(l, t, r, b);
+        focusClip.addRoundRect(softRect, radius, radius, Path.Direction.CW);
+        canvas.clipPath(focusClip);
+        canvas.drawRect(l, b - band, r, b, focusScrim);
+        float padX = 10f * density;
+        float padBottom = 10f * density;
+        float tri = 8f * density;
+        float baseline = b - padBottom;
+        float triCenterY = baseline - focusTitlePaint.getTextSize() * 0.34f;
+        playTriangle.rewind();
+        playTriangle.moveTo(l + padX, triCenterY - tri * 0.55f);
+        playTriangle.lineTo(l + padX + tri * 0.85f, triCenterY);
+        playTriangle.lineTo(l + padX, triCenterY + tri * 0.55f);
+        playTriangle.close();
+        canvas.drawPath(playTriangle, focusCuePaint);
+        float textStart = l + padX + tri + 5f * density;
+        // Reserve bottom-end space for the corner store micro-badge.
+        float avail = Math.max(0f, (r - 34f * density) - textStart);
+        if (avail > 16f * density) {
+            CharSequence ellipsized = android.text.TextUtils.ellipsize(focusTitle,
+                    new android.text.TextPaint(focusTitlePaint), avail, android.text.TextUtils.TruncateAt.END);
+            canvas.drawText(ellipsized, 0, ellipsized.length(), textStart, baseline, focusTitlePaint);
+        }
+        canvas.restoreToCount(save);
     }
 
     /** The sheen across the top and the rim, lit from above. */

@@ -743,4 +743,100 @@ public class ShellNavigationTest {
             assertEquals("activity_game_detail_tv", keyline, contentLeft(detailHost, poster) - poster.getPaddingStart());
         }
     }
+
+    private static android.view.MotionEvent triggerMotion(int axis, float value) {
+        android.view.MotionEvent.PointerProperties props = new android.view.MotionEvent.PointerProperties();
+        props.id = 0;
+        android.view.MotionEvent.PointerCoords coords = new android.view.MotionEvent.PointerCoords();
+        coords.setAxisValue(axis, value);
+        return android.view.MotionEvent.obtain(0L, 0L, android.view.MotionEvent.ACTION_MOVE, 1,
+                new android.view.MotionEvent.PointerProperties[] {props},
+                new android.view.MotionEvent.PointerCoords[] {coords},
+                0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_JOYSTICK, 0);
+    }
+
+    /** Nightjar #330: digital LT/RT and analog triggers switch main menu tabs while LB/RB still work identically. */
+    @Test
+    public void triggersAndBumpersBothSwitchMainMenuTabs() throws Exception {
+        cacheALibrary();
+        // Digital R2 steps forward (PCs -> Settings).
+        ActivityController<PcViewLifecycleTest.Library> controller = pcs();
+        try {
+            PcViewLifecycleTest.Library screen = controller.get();
+            assertTrue(screen.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,
+                    android.view.KeyEvent.KEYCODE_BUTTON_R2)));
+            Intent opened = nextStarted(screen);
+            assertNotNull("R2 opens Settings from PCs", opened);
+            assertEquals(StreamSettings.class.getName(), opened.getComponent().getClassName());
+        } finally {
+            controller.pause().stop().destroy();
+        }
+
+        // Digital L2 steps backward (PCs -> Home).
+        controller = pcs();
+        try {
+            PcViewLifecycleTest.Library screen = controller.get();
+            assertTrue(screen.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,
+                    android.view.KeyEvent.KEYCODE_BUTTON_L2)));
+            Intent opened = nextStarted(screen);
+            assertNotNull("L2 opens Home from PCs", opened);
+            assertEquals(com.limelight.console.ConsoleHomeActivity.class.getName(), opened.getComponent().getClassName());
+        } finally {
+            controller.pause().stop().destroy();
+        }
+
+        // Analog AXIS_RTRIGGER with edge hysteresis: already-held first sample does not step; release then pull steps once.
+        controller = pcs();
+        try {
+            PcViewLifecycleTest.Library screen = controller.get();
+            android.view.MotionEvent held = triggerMotion(android.view.MotionEvent.AXIS_RTRIGGER, 0.9f);
+            screen.dispatchGenericMotionEvent(held);
+            held.recycle();
+            assertNull("already-held trigger on open must not step", nextStarted(screen));
+
+            android.view.MotionEvent release = triggerMotion(android.view.MotionEvent.AXIS_RTRIGGER, 0.1f);
+            screen.dispatchGenericMotionEvent(release);
+            release.recycle();
+            assertNull("releasing does not step", nextStarted(screen));
+
+            android.view.MotionEvent pull = triggerMotion(android.view.MotionEvent.AXIS_RTRIGGER, 0.8f);
+            screen.dispatchGenericMotionEvent(pull);
+            pull.recycle();
+            Intent opened = nextStarted(screen);
+            assertNotNull("fresh analog RT pull opens Settings", opened);
+            assertEquals(StreamSettings.class.getName(), opened.getComponent().getClassName());
+        } finally {
+            controller.pause().stop().destroy();
+        }
+
+        // Analog AXIS_LTRIGGER / AXIS_BRAKE steps backward (PCs -> Home) and LB/RB continue working.
+        controller = pcs();
+        try {
+            PcViewLifecycleTest.Library screen = controller.get();
+            android.view.MotionEvent rest = triggerMotion(android.view.MotionEvent.AXIS_BRAKE, 0f);
+            screen.dispatchGenericMotionEvent(rest);
+            rest.recycle();
+            android.view.MotionEvent pull = triggerMotion(android.view.MotionEvent.AXIS_BRAKE, 0.7f);
+            screen.dispatchGenericMotionEvent(pull);
+            pull.recycle();
+            Intent opened = nextStarted(screen);
+            assertNotNull("analog LT/BRAKE pull opens Home", opened);
+            assertEquals(com.limelight.console.ConsoleHomeActivity.class.getName(), opened.getComponent().getClassName());
+        } finally {
+            controller.pause().stop().destroy();
+        }
+
+        // LB/RB still work identically.
+        controller = pcs();
+        try {
+            PcViewLifecycleTest.Library screen = controller.get();
+            assertTrue(screen.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,
+                    android.view.KeyEvent.KEYCODE_BUTTON_R1)));
+            Intent opened = nextStarted(screen);
+            assertNotNull("R1 still opens Settings from PCs", opened);
+            assertEquals(StreamSettings.class.getName(), opened.getComponent().getClassName());
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
 }

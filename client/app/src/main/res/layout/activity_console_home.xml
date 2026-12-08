@@ -12,6 +12,8 @@
             android:layout_width="match_parent" android:layout_height="match_parent"
             android:clipToPadding="false" android:clipChildren="false" android:scrollbars="none"
             android:focusable="false" android:descendantFocusability="afterDescendants" />
+        <View android:id="@+id/home_search_sky" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:background="@drawable/bg_search_sky" android:visibility="gone" android:importantForAccessibility="no" />
         <com.limelight.console.SearchResultsView android:id="@+id/home_search_results"
             android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone"
             android:clipToPadding="false" android:clipChildren="false" android:scrollbars="none"
@@ -78,6 +80,13 @@
     </LinearLayout>
     <!-- Search on the page: takes the top row's place while it is open. -->
     <include layout="@layout/view_home_search_bar" />
+    <HorizontalScrollView android:id="@+id/home_search_filters_scroll" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:visibility="gone" android:scrollbars="none"
+        android:overScrollMode="never" android:clipToPadding="false" android:paddingStart="@dimen/glass_edge"
+        android:paddingEnd="@dimen/glass_edge">
+        <LinearLayout android:id="@+id/home_search_quick_filters" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" />
+    </HorizontalScrollView>
     <!-- The keys of what has focus, for the device in the hand; gone for touch and a mouse. -->
     <TextView android:id="@+id/home_hints" android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:gravity="center" android:paddingStart="8dp" android:paddingEnd="12dp" android:paddingTop="4dp" android:paddingBottom="4dp"
