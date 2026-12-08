@@ -172,12 +172,26 @@ iddcx_ddi!(
     ) @ IddCxMonitorQueryHardwareCursor3TableIndex as PFN_IDDCXMONITORQUERYHARDWARECURSOR3
 );
 iddcx_ddi!(
-    /// Bind a D3D device to an assigned swap chain. HRESULT-shaped; a failure means the OS
-    /// already unassigned it.
+    /// Bind a D3D device to an assigned swap chain (IddCx 1.0+, D3D11 fallback). HRESULT-shaped;
+    /// a failure means the OS already unassigned it.
     IddCxSwapChainSetDevice(
         swap_chain: iddcx::IDDCX_SWAPCHAIN,
         in_args: *const iddcx::IDARG_IN_SWAPCHAINSETDEVICE,
     ) @ IddCxSwapChainSetDeviceTableIndex as PFN_IDDCXSWAPCHAINSETDEVICE
+);
+iddcx_ddi!(
+    /// Bind a D3D12 (or DXGI) device to an assigned swap chain (IddCx 1.11+). Check
+    /// [`available`] on `IddCxSwapChainSetDevice2TableIndex` before calling.
+    IddCxSwapChainSetDevice2(
+        swap_chain: iddcx::IDDCX_SWAPCHAIN,
+        in_args: *const iddcx::IDARG_IN_SWAPCHAINSETDEVICE2,
+    ) @ IddCxSwapChainSetDevice2TableIndex as PFN_IDDCXSWAPCHAINSETDEVICE2
+);
+iddcx_ddi!(
+    /// Query OS feature support (IddCx 1.11+, including D3D12 swap chains). Must run before any
+    /// adapter is created, and only when [`available`] confirms the DDI exists.
+    IddCxCheckOsFeatureSupport(out_args: *mut iddcx::IDARG_OUT_FEATURES_SUPPORTED)
+        @ IddCxCheckOsFeatureSupportTableIndex as PFN_IDDCXCHECKOSFEATURESUPPORT
 );
 iddcx_ddi!(
     /// Release the previous frame and acquire the next (FP16-capable variant).
@@ -329,59 +343,15 @@ pub unsafe fn query_hardware_cursor2_available() -> bool {
     unsafe { table_slot_available(iddcx::_IDDFUNCENUM::IddCxMonitorQueryHardwareCursor2TableIndex) }
 }
 
-/// `IDARG_OUT_FEATURES_SUPPORTED` from the IddCx 1.11 header, which the WDK these bindings
-/// come from (IddCx 1.10) does not have.
-#[repr(C)]
-#[derive(Default)]
-pub struct FeaturesSupported {
-    pub size: u32,
-    /// `IDDCX_DEVICE_FEATURES_1_11`.
-    pub features_1_11: u32,
-}
-
-/// `IDDCX_DEVICE_FEATURES_1_11_D3D12`: the OS supports D3D12 swap chains.
-pub const FEATURES_1_11_D3D12: u32 = 0x1;
-
-/// `IddCxCheckOsFeatureSupportTableIndex` in the IddCx 1.11 header.
-const CHECK_OS_FEATURE_SUPPORT_INDEX: u32 = 36;
-
-/// `IddCxCheckOsFeatureSupport` (IddCx 1.11), or `None` when the driver cannot call it or the
-/// running framework has no such DDI. IddCx requires the call before any adapter is created.
-///
-/// `stub_has_slot` says the linked `IddCxStub.lib` is IddCx 1.11 or newer, so its table has
-/// the slot. The default build links the 1.10 stub, whose table ends at slot 35: reading slot
-/// 36 there would run past it, so with `false` this returns `None` without touching the table.
+/// Whether the running framework provides the DDI at `index` (`IDD_IS_FUNCTION_AVAILABLE`)
+/// and its slot is populated.
 ///
 /// # Safety
-/// Only valid once the IddCx runtime has loaded the driver, before `IddCxAdapterInitAsync`.
-/// `stub_has_slot` must be true only for a stub whose table holds slot 36.
-pub unsafe fn check_os_feature_support(
-    stub_has_slot: bool,
-) -> Option<(NTSTATUS, FeaturesSupported)> {
-    type Pfn = Option<
-        unsafe extern "C" fn(iddcx::PIDD_DRIVER_GLOBALS, *mut FeaturesSupported) -> NTSTATUS,
-    >;
-    if !stub_has_slot {
-        return None;
-    }
+/// Only valid once the IddCx runtime has loaded the driver.
+#[must_use]
+pub unsafe fn available(index: iddcx::_IDDFUNCENUM::Type) -> bool {
     // SAFETY: valid after load (this function's contract).
-    let (newer, count) = unsafe { (client_newer_than_framework(), function_count()) };
-    if !function_available(CHECK_OS_FEATURE_SUPPORT_INDEX, newer, count) {
-        return None;
-    }
-    let mut out = FeaturesSupported {
-        size: core::mem::size_of::<FeaturesSupported>() as u32,
-        features_1_11: 0,
-    };
-    // SAFETY: the stub's table holds the slot (`stub_has_slot`) and the framework provides it
-    // (checked above); the 1.11 header pins its type to `PFN_IDDCXCHECKOSFEATURESUPPORT`,
-    // which `Pfn` matches.
-    let f: Pfn = unsafe { ddi(CHECK_OS_FEATURE_SUPPORT_INDEX as i32) };
-    // SAFETY: reads the stub-provided globals pointer; valid after load.
-    let g = unsafe { globals() };
-    // SAFETY: a populated DDI called with the stub globals and a valid out block.
-    let status = unsafe { (f?)(g, &mut out) };
-    Some((status, out))
+    unsafe { table_slot_available(index) }
 }
 
 #[cfg(test)]
@@ -465,6 +435,9 @@ assert_sized!(
     IDARG_IN_RELEASEANDACQUIREBUFFER2,
     IDARG_OUT_RELEASEANDACQUIREBUFFER2,
     IDDCX_METADATA2,
+    IDARG_IN_SWAPCHAINSETDEVICE2,
+    IDARG_OUT_FEATURES_SUPPORTED,
+    IDARG_OUT_GETVERSION,
     IDDCX_CURSOR_CAPS,
     IDARG_IN_SETUP_HWCURSOR,
     IDDCX_CURSOR_SHAPE_INFO,

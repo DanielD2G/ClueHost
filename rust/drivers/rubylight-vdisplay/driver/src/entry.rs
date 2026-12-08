@@ -2,14 +2,67 @@
 //!
 //! From punktfunk's pf-vdisplay `entry.rs` by Enrico Bühler (unom), MIT OR Apache-2.0.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use wdk_iddcx::nt_success;
 use wdk_sys::{
     GUID, NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT, PWDFDEVICE_INIT, ULONG, WDF_DRIVER_CONFIG,
     WDF_NO_HANDLE, WDF_NO_OBJECT_ATTRIBUTES, WDF_PNPPOWER_EVENT_CALLBACKS, WDFDEVICE, WDFDRIVER,
     call_unsafe_wdf_function_binding, iddcx,
 };
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+    ProcessPowerThrottling, SetProcessInformation,
+};
 
 use crate::callbacks;
+
+/// `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION` (Windows 11): keep our own timer
+/// resolution even while `WUDFHost.exe` has no foreground window.
+const PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION: u32 = 0x4;
+
+/// True when the OS reports IddCx 1.11 D3D12 swap-chain support (and `RLVD_FORCE_D3D11` is not
+/// set). Selected once in `DriverEntry` before any adapter or swap chain exists.
+static D3D12_SWAP_CHAIN: AtomicBool = AtomicBool::new(false);
+
+/// Whether this driver instance runs on IddCx 1.11's D3D12 Copy Engine swap chain (`true`) or
+/// falls back to IddCx 1.10's D3D11 swap chain (`false`).
+pub fn d3d12_mode() -> bool {
+    D3D12_SWAP_CHAIN.load(Ordering::Acquire)
+}
+
+/// Opt `WUDFHost.exe` out of EcoQoS efficiency-core throttling and background timer coalescing.
+fn opt_out_ecoqos() {
+    let apply = |mask: u32| -> windows::core::Result<()> {
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: mask,
+            StateMask: 0,
+        };
+        // SAFETY: `GetCurrentProcess()` is a valid pseudo-handle and `state` matches the
+        // `ProcessPowerThrottling` contract with exact byte size.
+        unsafe {
+            SetProcessInformation(
+                GetCurrentProcess(),
+                ProcessPowerThrottling,
+                (&raw const state).cast(),
+                core::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            )
+        }
+    };
+    let full =
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    if let Err(e) = apply(full) {
+        if let Err(e2) = apply(PROCESS_POWER_THROTTLING_EXECUTION_SPEED) {
+            dbglog!("[rlvd] EcoQoS opt-out failed ({e:?}; fallback {e2:?})");
+        } else {
+            dbglog!("[rlvd] EcoQoS opt-out active (execution speed)");
+        }
+    } else {
+        dbglog!("[rlvd] EcoQoS opt-out active (execution speed + timer resolution)");
+    }
+}
 
 #[unsafe(export_name = "DriverEntry")]
 pub unsafe extern "system" fn driver_entry(
@@ -21,6 +74,7 @@ pub unsafe extern "system" fn driver_entry(
         env!("CARGO_PKG_VERSION"),
         rubylight_vdisplay_proto::PROTOCOL_VERSION
     );
+    opt_out_ecoqos();
     let mut config = WDF_DRIVER_CONFIG {
         Size: core::mem::size_of::<WDF_DRIVER_CONFIG>() as ULONG,
         EvtDriverDeviceAdd: Some(driver_add),
@@ -38,7 +92,10 @@ pub unsafe extern "system" fn driver_entry(
         )
     };
     dbglog!("[rlvd] WdfDriverCreate -> {st:#x}");
-    log_framework();
+    if nt_success(st) {
+        let d3d12 = probe_d3d12_swap_chain();
+        D3D12_SWAP_CHAIN.store(d3d12, Ordering::Release);
+    }
     st
 }
 
@@ -76,8 +133,20 @@ extern "C" fn driver_add(_driver: WDFDRIVER, mut init: PWDFDEVICE_INIT) -> NTSTA
         );
     }
 
+    // Match the running IddCx framework's `IDD_CX_CLIENT_CONFIG` size: IddCx 1.11 added
+    // `EvtIddCxMonitorI2CTransmitAndReceive` at the end, so on an IddCx 1.10 OS (Windows 11
+    // 23H2) pass the exact 1.10 prefix size so `IddCxDeviceInitConfig` succeeds cleanly.
+    // SAFETY: IddCx loaded this driver.
+    let cfg_size = if unsafe { wdk_iddcx::client_newer_than_framework() } {
+        core::mem::offset_of!(
+            iddcx::IDD_CX_CLIENT_CONFIG,
+            EvtIddCxMonitorI2CTransmitAndReceive
+        ) as u32
+    } else {
+        core::mem::size_of::<iddcx::IDD_CX_CLIENT_CONFIG>() as u32
+    };
     let cfg = iddcx::IDD_CX_CLIENT_CONFIG {
-        Size: core::mem::size_of::<iddcx::IDD_CX_CLIENT_CONFIG>() as u32,
+        Size: cfg_size,
         EvtIddCxAdapterInitFinished: Some(callbacks::adapter_init_finished),
         EvtIddCxParseMonitorDescription: Some(callbacks::parse_monitor_description),
         EvtIddCxMonitorGetDefaultDescriptionModes: Some(callbacks::monitor_get_default_modes),
@@ -157,10 +226,10 @@ extern "C" fn driver_add(_driver: WDFDRIVER, mut init: PWDFDEVICE_INIT) -> NTSTA
     status
 }
 
-/// Log the IddCx framework version and whether the OS reports D3D12 swap chains (IddCx 1.11's
-/// `IddCxCheckOsFeatureSupport`, which must run before any adapter exists: the adapter comes
-/// with the device's first D0 entry, long after `DriverEntry`).
-fn log_framework() {
+/// Log the IddCx framework version and select IddCx 1.11 D3D12 swap chains when both the OS
+/// (`IddCxCheckOsFeatureSupport`) and DDI table (`IddCxSwapChainSetDevice2`) support them,
+/// falling back cleanly to IddCx 1.10 D3D11 otherwise (or when `RLVD_FORCE_D3D11` is set).
+fn probe_d3d12_swap_chain() -> bool {
     let mut version = iddcx::IDARG_OUT_GETVERSION::default();
     // SAFETY: IddCx loaded the driver; `version` is a valid out block.
     let status = unsafe { wdk_iddcx::IddCxGetVersion(&mut version) };
@@ -172,26 +241,46 @@ fn log_framework() {
     } else {
         String::new()
     };
-    // The IddCx 1.11 stub (`RLVD_IDDCX_LIB`, see build.rs) is the only one with the DDI's slot.
-    // SAFETY: as above, no adapter exists yet, and only that stub sets the cfg.
-    let d3d12 = match unsafe { wdk_iddcx::check_os_feature_support(cfg!(rlvd_iddcx_newer_stub)) } {
-        None if !cfg!(rlvd_iddcx_newer_stub) => {
-            "unknown: this build links the IddCx 1.10 stub, which cannot call IddCxCheckOsFeatureSupport".into()
+    let check_idx = iddcx::_IDDFUNCENUM::IddCxCheckOsFeatureSupportTableIndex;
+    let set2_idx = iddcx::_IDDFUNCENUM::IddCxSwapChainSetDevice2TableIndex;
+    // SAFETY: IddCx loaded the driver; no adapter exists yet.
+    let ddis_ok = unsafe { wdk_iddcx::available(check_idx) && wdk_iddcx::available(set2_idx) };
+    let (reported, d3d12_desc) = if ddis_ok {
+        let mut features = iddcx::IDARG_OUT_FEATURES_SUPPORTED {
+            Size: core::mem::size_of::<iddcx::IDARG_OUT_FEATURES_SUPPORTED>() as ULONG,
+            ..Default::default()
+        };
+        // SAFETY: `IddCxCheckOsFeatureSupport` is populated (checked above) and no adapter exists.
+        let st = unsafe { wdk_iddcx::IddCxCheckOsFeatureSupport(&mut features) };
+        let flag = iddcx::IDDCX_DEVICE_FEATURES_1_11::IDDCX_DEVICE_FEATURES_1_11_D3D12;
+        if !nt_success(st) {
+            (
+                false,
+                format!("unknown: IddCxCheckOsFeatureSupport -> {st:#x}"),
+            )
+        } else if features.Features_1_11 & flag != 0 {
+            (true, "reported".into())
+        } else {
+            (false, "not reported".into())
         }
-        None => "unknown: the framework has no IddCxCheckOsFeatureSupport (IddCx 1.11)".into(),
-        Some((st, _)) if !nt_success(st) => {
-            format!("unknown: IddCxCheckOsFeatureSupport -> {st:#x}")
-        }
-        Some((_, out)) => {
-            if out.features_1_11 & wdk_iddcx::FEATURES_1_11_D3D12 != 0 {
-                "reported".into()
-            } else {
-                "not reported".into()
-            }
-        }
+    } else {
+        (
+            false,
+            "unavailable: framework predates IddCx 1.11 (using D3D11 fallback)".into(),
+        )
     };
+    let force_d3d11 = crate::log::knob("RLVD_FORCE_D3D11").is_some();
+    let enabled = reported && !force_d3d11;
     dbglog!(
-        "[rlvd] IddCx framework version {:#x} (IddCxGetVersion -> {status:#x}{count}); D3D12 swap chain: {d3d12}",
-        version.IddCxVersion
+        "[rlvd] IddCx framework version {:#x} (IddCxGetVersion -> {status:#x}{count}); D3D12 swap chain: {d3d12_desc}; mode: {}",
+        version.IddCxVersion,
+        if enabled {
+            "D3D12 copy queue (IddCx 1.11)"
+        } else if force_d3d11 {
+            "D3D11 (forced via RLVD_FORCE_D3D11)"
+        } else {
+            "D3D11 fallback (IddCx 1.10)"
+        }
     );
+    enabled
 }

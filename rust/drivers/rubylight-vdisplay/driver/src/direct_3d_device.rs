@@ -1,13 +1,18 @@
-//! The render-side D3D11 device bound to IddCx swap chains, and the device the frame ring's
-//! textures open on.
+//! The render-side D3D device bound to IddCx swap chains, and the device the frame ring's
+//! textures and fences open on.
 //!
 //! From punktfunk's pf-vdisplay `direct_3d_device.rs` by Enrico Bühler (unom), MIT OR
 //! Apache-2.0.
 //!
+//! Dual-mode:
+//! - On Windows 11 24H2/25H2+ with IddCx 1.11 (`crate::entry::d3d12_mode()`), creates a pooled
+//!   free-threaded `ID3D12Device` so each swap-chain worker runs on its own hardware DMA Copy
+//!   Engine queue (`Copier`) with zero 3D graphics queue contention against games.
+//! - On Windows 11 23H2 / IddCx 1.10 (or `RLVD_FORCE_D3D11`), creates a pooled `ID3D11Device`
+//!   with `SetGPUThreadPriority(7)`, `SetMaximumFrameLatency(1)`, and multithread protection.
+//!
 //! One device per render LUID, pooled across every swap-chain assignment ([`pooled_device`]):
 //! creating one per assignment leaked a vendor driver thread set and VRAM on every reconnect.
-//! Because two monitors' workers share it, it is created without `SINGLETHREADED` and its
-//! immediate context is multithread-protected.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,16 +22,19 @@ use windows::{
     Win32::{
         Foundation::{BOOL, E_FAIL, LUID},
         Graphics::{
-            Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
+            Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0},
             Direct3D11::{
                 D3D11_ASYNC_GETDATA_DONOTFLUSH, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 D3D11_CREATE_DEVICE_FLAG,
                 D3D11_CREATE_DEVICE_PREVENT_ALTERING_LAYER_SETTINGS_FROM_REGISTRY,
-                D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_QUERY_DESC, D3D11_QUERY_EVENT,
-                D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
-                ID3D11Multithread, ID3D11Query,
+                D3D11_QUERY_DESC, D3D11_QUERY_EVENT, D3D11_SDK_VERSION, D3D11CreateDevice,
+                ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Query,
             },
-            Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1, IDXGIFactory5},
+            Direct3D12::{D3D12CreateDevice, ID3D12Device},
+            Dxgi::{
+                CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1, IDXGIDevice,
+                IDXGIDevice1, IDXGIFactory5,
+            },
         },
     },
     core::{Error, Interface},
@@ -37,11 +45,21 @@ use windows::{
 /// control-plane IOCTL times out.
 const GPU_DRAIN_BUDGET: Duration = Duration::from_millis(1500);
 
+/// Underlying D3D backend held by a pooled [`Direct3DDevice`].
+pub enum DeviceBackend {
+    /// IddCx 1.11 D3D12 device (paired with per-worker `D3D12_COMMAND_LIST_TYPE_COPY` queues).
+    D3d12(ID3D12Device),
+    /// IddCx 1.10 fallback D3D11 device + multithread-protected immediate context.
+    D3d11 {
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+    },
+}
+
 pub struct Direct3DDevice {
     _dxgi_factory: IDXGIFactory5,
     _adapter: IDXGIAdapter1,
-    pub device: ID3D11Device,
-    pub device_context: ID3D11DeviceContext,
+    pub backend: DeviceBackend,
     /// The adapter this device was created on.
     pub luid: LUID,
     /// Minted per successful `init`, so a TDR recreate on the same LUID is a new epoch.
@@ -68,17 +86,40 @@ impl Direct3DDevice {
         }
     }
 
-    /// Flush the immediate context and wait (bounded) for a `D3D11_QUERY_EVENT` query to
-    /// complete on the GPU so all prior commands referencing shared ring textures or fences
-    /// have finished before those resources are dropped. `cached_query` is owned per worker
-    /// thread so two monitors sharing one [`Direct3DDevice`] never collide on a query object.
-    pub fn drain_gpu(&self, cached_query: &mut Option<ID3D11Query>) {
+    /// Whether the underlying D3D12 or D3D11 device is still healthy (not removed).
+    pub fn is_alive(&self) -> bool {
+        if self.is_removed() {
+            return false;
+        }
+        match &self.backend {
+            DeviceBackend::D3d12(d) => {
+                // SAFETY: plain status query on the live D3D12 device.
+                unsafe { d.GetDeviceRemovedReason() }.is_ok()
+            }
+            DeviceBackend::D3d11 { device, .. } => {
+                // SAFETY: plain status query on the live D3D11 device.
+                unsafe { device.GetDeviceRemovedReason() }.is_ok()
+            }
+        }
+    }
+
+    /// Flush the D3D11 immediate context and wait (bounded) for a `D3D11_QUERY_EVENT` query to
+    /// complete on the GPU before releasing shared ring textures or fences. No-op on D3D12
+    /// (where `Copier::drain_gpu` drains the worker's copy queue fence directly).
+    pub fn drain_d3d11_gpu(&self, cached_query: &mut Option<ID3D11Query>) {
+        let DeviceBackend::D3d11 {
+            device,
+            context: device_context,
+        } = &self.backend
+        else {
+            return;
+        };
         if self.is_removed() {
             *cached_query = None;
             return;
         }
         // SAFETY: a plain status query on the live device.
-        if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
+        if unsafe { device.GetDeviceRemovedReason() }.is_err() {
             self.mark_removed();
             *cached_query = None;
             return;
@@ -89,17 +130,17 @@ impl Direct3DDevice {
                 MiscFlags: 0,
             };
             let mut query = None;
-            // SAFETY: `desc` and `query` are live locals; `self.device` is live.
-            match unsafe { self.device.CreateQuery(&desc, Some(&mut query)) } {
+            // SAFETY: `desc` and `query` are live locals; `device` is live.
+            match unsafe { device.CreateQuery(&desc, Some(&mut query)) } {
                 Ok(()) => *cached_query = query,
                 Err(e) => {
                     dbglog!("[rlvd] D3D11 CreateQuery(EVENT) failed: {e:?}");
                     // SAFETY: a plain status query on the live device.
-                    if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
+                    if unsafe { device.GetDeviceRemovedReason() }.is_err() {
                         self.mark_removed();
                     } else {
                         // SAFETY: plain flush of the multithread-protected immediate context.
-                        unsafe { self.device_context.Flush() };
+                        unsafe { device_context.Flush() };
                     }
                     return;
                 }
@@ -107,14 +148,14 @@ impl Direct3DDevice {
         }
         let Some(query) = cached_query.as_ref() else {
             // SAFETY: plain flush of the multithread-protected immediate context.
-            unsafe { self.device_context.Flush() };
+            unsafe { device_context.Flush() };
             return;
         };
-        // SAFETY: `query` belongs to `self.device`, and `self.device_context` is
-        // multithread-protected; `End` + `Flush` submits all prior work and the event query.
+        // SAFETY: `query` belongs to `device`, and `device_context` is multithread-protected;
+        // `End` + `Flush` submits all prior work and the event query.
         unsafe {
-            self.device_context.End(query);
-            self.device_context.Flush();
+            device_context.End(query);
+            device_context.Flush();
         }
         let started = Instant::now();
         let mut spins: u32 = 0;
@@ -123,7 +164,7 @@ impl Direct3DDevice {
             // SAFETY: `query` is a live `D3D11_QUERY_EVENT` on this device; `GetData` writes
             // one `BOOL` into the live local `done` only when it returns `S_OK`.
             let res = unsafe {
-                self.device_context.GetData(
+                device_context.GetData(
                     query,
                     Some((&raw mut done).cast()),
                     size_of::<BOOL>() as u32,
@@ -136,7 +177,7 @@ impl Direct3DDevice {
                 Err(e) => {
                     dbglog!("[rlvd] D3D11 GetData(EVENT) failed: {e:?}");
                     // SAFETY: a plain status query on the live device.
-                    if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
+                    if unsafe { device.GetDeviceRemovedReason() }.is_err() {
                         self.mark_removed();
                         *cached_query = None;
                     }
@@ -160,7 +201,7 @@ impl Direct3DDevice {
                 std::thread::yield_now();
             } else {
                 // SAFETY: a plain status query on the live device.
-                if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
+                if unsafe { device.GetDeviceRemovedReason() }.is_err() {
                     self.mark_removed();
                     *cached_query = None;
                     return;
@@ -170,59 +211,47 @@ impl Direct3DDevice {
         }
     }
 
-    fn init(adapter_luid: LUID) -> Result<Self, Error> {
-        // SAFETY: a plain DXGI factory creation.
-        let dxgi_factory =
-            unsafe { CreateDXGIFactory2::<IDXGIFactory5>(DXGI_CREATE_FACTORY_FLAGS(0))? };
-        // SAFETY: `dxgi_factory` is the live factory; the LUID is passed by value.
-        let adapter = unsafe { dxgi_factory.EnumAdapterByLuid::<IDXGIAdapter1>(adapter_luid)? };
+    fn init_d3d12(adapter: &IDXGIAdapter1) -> Result<ID3D12Device, Error> {
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: `adapter` is live; `device` is a live out-param checked below.
+        unsafe { D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &mut device)? };
+        device.ok_or_else(|| Error::new(E_FAIL, "ID3D12Device not found"))
+    }
+
+    fn init_d3d11(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext), Error> {
         let mut device = None;
         let mut device_context = None;
-        // Request VIDEO_SUPPORT so AMF/NVENC can run directly on the swap chain's pooled device;
-        // fall back to BGRA_SUPPORT alone if an adapter declines VIDEO_SUPPORT.
-        let base_flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT.0
-            | D3D11_CREATE_DEVICE_PREVENT_ALTERING_LAYER_SETTINGS_FROM_REGISTRY.0;
-        let video_flags =
-            D3D11_CREATE_DEVICE_FLAG(base_flags | D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0);
-        // SAFETY: `adapter` is a live adapter; the out-params are live locals checked below;
-        // flags and SDK version are valid constants.
-        let created = unsafe {
+        // Drop unused VIDEO_SUPPORT (in-driver encode was retired) to avoid extra video-engine
+        // context allocations on the render adapter.
+        let flags = D3D11_CREATE_DEVICE_FLAG(
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT.0
+                | D3D11_CREATE_DEVICE_PREVENT_ALTERING_LAYER_SETTINGS_FROM_REGISTRY.0,
+        );
+        // SAFETY: `adapter` is live; out-params are live locals checked below.
+        unsafe {
             D3D11CreateDevice(
-                &adapter,
+                adapter,
                 D3D_DRIVER_TYPE_UNKNOWN,
                 None,
-                video_flags,
+                flags,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
                 None,
                 Some(&mut device_context),
-            )
-        };
-        if let Err(video_err) = created {
-            dbglog!(
-                "[rlvd] D3D11CreateDevice(VIDEO_SUPPORT) failed ({video_err:?}); retrying without VIDEO_SUPPORT"
-            );
-            device = None;
-            device_context = None;
-            // SAFETY: same as above, without VIDEO_SUPPORT.
-            unsafe {
-                D3D11CreateDevice(
-                    &adapter,
-                    D3D_DRIVER_TYPE_UNKNOWN,
-                    None,
-                    D3D11_CREATE_DEVICE_FLAG(base_flags),
-                    None,
-                    D3D11_SDK_VERSION,
-                    Some(&mut device),
-                    None,
-                    Some(&mut device_context),
-                )?;
-            }
+            )?;
         }
         let device = device.ok_or_else(|| Error::new(E_FAIL, "ID3D11Device not found"))?;
         let device_context =
             device_context.ok_or_else(|| Error::new(E_FAIL, "ID3D11DeviceContext not found"))?;
+        if let Ok(dxgi) = device.cast::<IDXGIDevice>() {
+            // SAFETY: plain priority setter on the live DXGI device.
+            let _ = unsafe { dxgi.SetGPUThreadPriority(7) };
+        }
+        if let Ok(dxgi1) = device.cast::<IDXGIDevice1>() {
+            // SAFETY: plain frame-latency setter on the live DXGI device.
+            let _ = unsafe { dxgi1.SetMaximumFrameLatency(1) };
+        }
         match device_context.cast::<ID3D11Multithread>() {
             Ok(mt) => {
                 // SAFETY: a plain setter on the live context's multithread interface.
@@ -234,13 +263,31 @@ impl Direct3DDevice {
                 "[rlvd] ID3D11Multithread unavailable ({e:?}); immediate context unprotected"
             ),
         }
+        Ok((device, device_context))
+    }
+
+    fn init(adapter_luid: LUID) -> Result<Self, Error> {
+        // SAFETY: a plain DXGI factory creation.
+        let dxgi_factory =
+            unsafe { CreateDXGIFactory2::<IDXGIFactory5>(DXGI_CREATE_FACTORY_FLAGS(0))? };
+        // SAFETY: `dxgi_factory` is the live factory; the LUID is passed by value.
+        let adapter = unsafe { dxgi_factory.EnumAdapterByLuid::<IDXGIAdapter1>(adapter_luid)? };
+        let backend = if crate::entry::d3d12_mode() {
+            DeviceBackend::D3d12(Self::init_d3d12(&adapter)?)
+        } else {
+            let (device, context) = Self::init_d3d11(&adapter)?;
+            DeviceBackend::D3d11 { device, context }
+        };
         let epoch = DEVICE_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
-        dbglog!("[rlvd] Direct3DDevice::init OK, epoch {epoch}");
+        let kind = match &backend {
+            DeviceBackend::D3d12(_) => "D3D12",
+            DeviceBackend::D3d11 { .. } => "D3D11",
+        };
+        dbglog!("[rlvd] Direct3DDevice::init OK ({kind}), epoch {epoch}");
         Ok(Self {
             _dxgi_factory: dxgi_factory,
             _adapter: adapter,
-            device,
-            device_context,
+            backend,
             luid: adapter_luid,
             epoch,
             removed: AtomicBool::new(false),
@@ -280,9 +327,7 @@ pub fn pooled_device(luid: LUID) -> Option<Arc<Direct3DDevice>> {
     }
     if let Some(pos) = pool.iter().position(|(k, _)| *k == key) {
         let dev = &pool[pos].1;
-        // SAFETY: a plain status query on the live pooled device.
-        let alive = !dev.is_removed() && unsafe { dev.device.GetDeviceRemovedReason() }.is_ok();
-        if alive {
+        if dev.is_alive() {
             return Some(dev.clone());
         }
         dev.mark_removed();

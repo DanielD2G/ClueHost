@@ -385,7 +385,7 @@ impl Media {
             let mut lost_cleanup: Option<Capture> = None;
             let mut active_capture: Option<Capture> = None;
             let result = (|| -> Result<()> {
-                let _priority = Priority::new();
+                let _priority = Priority::input();
                 let _display_awake = butterpollo_win_graphics::timing::DisplayAwake::enter()
                     .inspect_err(
                         |error| tracing::warn!(%error, "capture cannot keep the display awake"),

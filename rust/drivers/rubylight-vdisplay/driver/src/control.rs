@@ -43,18 +43,23 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
     crate::watchdog::ping(owner, request.file_object());
     match ioctl_code {
         control::IOCTL_GET_INFO => {
+            let mut caps = CAP_HDR
+                | CAP_UPDATE_MODES
+                | CAP_SCOPED_CLEAR
+                | CAP_FENCE_RING
+                | CAP_HARDWARE_CURSOR;
+            // Keyed-mutex D3D11 rings only exist in the IddCx 1.10 D3D11 fallback mode; in
+            // IddCx 1.11 D3D12 copy-queue mode, all hosts use CAP_FENCE_RING.
+            if !crate::entry::d3d12_mode() {
+                caps |= CAP_FRAME_RING;
+            }
             let reply = InfoReply {
                 magic: INFO_MAGIC,
                 protocol_version: PROTOCOL_VERSION,
                 watchdog_timeout_ms: crate::watchdog::WATCHDOG_TIMEOUT_S * 1000,
                 max_monitors: modes::MAX_MONITOR_ID,
                 max_ring_slots: ring::MAX_SLOTS as u32,
-                caps: CAP_FRAME_RING
-                    | CAP_HDR
-                    | CAP_UPDATE_MODES
-                    | CAP_SCOPED_CLEAR
-                    | CAP_FENCE_RING
-                    | CAP_HARDWARE_CURSOR,
+                caps,
                 driver_version: driver_version(),
             };
             reply_with(request, &reply.encode());
@@ -124,15 +129,19 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
                 Err(st) => request.complete(st),
             }
         }
-        // The default keyed-mutex transport, also used by hosts before CAP_FENCE_RING.
+        // The keyed-mutex transport only runs in the IddCx 1.10 D3D11 fallback mode.
         control::IOCTL_SET_FRAME_RING => {
-            match read(
-                &request,
-                SetFrameRingRequest::SIZE,
-                SetFrameRingRequest::decode,
-            ) {
-                Ok(r) => set_ring(owner, request, &r, None),
-                Err(st) => request.complete(st),
+            if crate::entry::d3d12_mode() {
+                request.complete(STATUS_NOT_SUPPORTED);
+            } else {
+                match read(
+                    &request,
+                    SetFrameRingRequest::SIZE,
+                    SetFrameRingRequest::decode,
+                ) {
+                    Ok(r) => set_ring(owner, request, &r, None),
+                    Err(st) => request.complete(st),
+                }
             }
         }
         control::IOCTL_CLEAR_FRAME_RING => {

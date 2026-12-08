@@ -23,21 +23,21 @@ struct Query {
 struct Close {
     adapter: u32,
 }
-/// High GPU scheduling for the host's process. Process-wide realtime would also raise the encoder
-/// and graphics queues, even when realtime compute queues are disabled.
+/// High GPU scheduling fallback when realtime is unavailable or disabled.
 const HIGH: i32 = 4;
-/// Realtime GPU scheduling, for NVENC on an NVIDIA adapter.
+/// Realtime GPU scheduling, for AMD and NVIDIA capture/encode pipelines.
 const REALTIME: i32 = 5;
 /// `KMTQAITYPE_WDDM_2_7_CAPS`, whose bit 1 says hardware-accelerated GPU
 /// scheduling is on.
 const WDDM_2_7_CAPS: u32 = 70;
-/// The process's GPU scheduling class. An NVIDIA adapter runs at realtime,
-/// Sunshine's NVENC policy that Rubylight carried before 3.0, unless
-/// `nvenc_realtime_hags` is off while hardware-accelerated GPU scheduling is
-/// on: at high, NVENC falls behind a game that fills the GPU. Every other
-/// adapter, AMD included, stays at high.
+/// The process's GPU scheduling class. Both AMD and NVIDIA adapters request
+/// realtime (class 5) so capture, compute conversion, and hardware encoding
+/// stay ahead of a GPU-saturating game (unless `nvenc_realtime_hags` is off
+/// under HAGS on NVIDIA). Unelevated processes fall back cleanly to high (4).
 fn priority(vendor: u32, hags: bool, realtime_hags: bool) -> i32 {
-    if butterpollo_media_policy::encoder_gpu::is_nvidia(vendor) && (!hags || realtime_hags) {
+    if butterpollo_media_policy::encoder_gpu::is_amd(vendor)
+        || (butterpollo_media_policy::encoder_gpu::is_nvidia(vendor) && (!hags || realtime_hags))
+    {
         REALTIME
     } else {
         HIGH
@@ -219,7 +219,13 @@ pub fn configure(
         )?;
         state.previous.get_or_insert(original);
         state.configured = Some(priority);
-        tracing::debug!(hags, priority, "GPU process scheduling configured");
+        tracing::info!(
+            vendor = format!("{:#x}", gpu.vendor),
+            hags,
+            wanted,
+            priority,
+            "GPU process scheduling configured"
+        );
         Ok(())
     }
 }
@@ -227,10 +233,15 @@ pub fn configure(
 mod tests {
     use super::*;
     #[test]
-    fn amd_and_other_adapters_stay_high_never_realtime() {
-        // Realtime (5) would raise AMF's and the game's queues process-wide.
+    fn amd_requests_realtime_and_other_adapters_stay_high() {
         assert_eq!(HIGH, 4);
-        for vendor in [0x1002, 0x8086, 0] {
+        assert_eq!(REALTIME, 5);
+        for hags in [false, true] {
+            for realtime_hags in [false, true] {
+                assert_eq!(priority(0x1002, hags, realtime_hags), REALTIME);
+            }
+        }
+        for vendor in [0x8086, 0] {
             for hags in [false, true] {
                 for realtime_hags in [false, true] {
                     assert_eq!(priority(vendor, hags, realtime_hags), HIGH);

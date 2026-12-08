@@ -182,6 +182,15 @@ fn static_capture_sleeps_longer_only_without_a_pending_gpu_handoff() {
         notification_wait_interval(Duration::from_secs(1), true, poll),
         poll
     );
+    assert_eq!(
+        event_driven_wait_interval(false, poll),
+        Duration::from_millis(10)
+    );
+    assert_eq!(event_driven_wait_interval(true, poll), poll);
+    assert_eq!(
+        event_driven_wait_interval(false, Duration::from_millis(25)),
+        Duration::from_millis(25)
+    );
 }
 #[test]
 fn another_window_extends_the_focus_picture_only_while_the_focus_changes() {

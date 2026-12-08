@@ -348,7 +348,8 @@ fn prepare_source_views(
         *dirty = true;
     }
     let source = source_view(sources, gpu, image)?;
-    Ok([Some(source), pointer.map(|c| c.view.clone())])
+    let pointer_view = pointer.map(|c| c.d3d11_view(gpu)).transpose()?;
+    Ok([Some(source), pointer_view])
 }
 impl Converter {
     pub fn new(

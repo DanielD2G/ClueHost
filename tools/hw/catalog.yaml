@@ -916,7 +916,7 @@ cases:
       }
       Remove-Item -Recurse -Force $w -ErrorAction SilentlyContinue
       exit $code
-    preconditions: [idle, isolated-ports, system, gpu-lock]
+    preconditions: [isolated-ports, system, gpu-lock]
     verdict: review
     pass: exit 0 or review timing metrics under 99% GPU load; exit 3 is an encoder hang
     output: '{{out}}\e2e-perf-vdd-hevc-1440p120-load\result.json'
@@ -948,7 +948,7 @@ cases:
       }
       Remove-Item -Recurse -Force $w -ErrorAction SilentlyContinue
       exit $code
-    preconditions: [idle, isolated-ports, system, gpu-lock]
+    preconditions: [isolated-ports, system, gpu-lock]
     verdict: review
     pass: exit 0 or review timing metrics under 99% GPU load; exit 3 is an encoder hang
     output: '{{out}}\e2e-perf-vdd-hevc-4k120-load\result.json'
@@ -980,7 +980,7 @@ cases:
       }
       Remove-Item -Recurse -Force $w -ErrorAction SilentlyContinue
       exit $code
-    preconditions: [idle, isolated-ports, system, gpu-lock]
+    preconditions: [isolated-ports, system, gpu-lock]
     verdict: review
     pass: exit 0 or review timing metrics under 99% GPU load; exit 3 is an encoder hang
     output: '{{out}}\e2e-perf-vdd-av1-1440p240-load\result.json'
@@ -1012,7 +1012,7 @@ cases:
       }
       Remove-Item -Recurse -Force $w -ErrorAction SilentlyContinue
       exit $code
-    preconditions: [idle, isolated-ports, system, gpu-lock]
+    preconditions: [isolated-ports, system, gpu-lock]
     verdict: review
     pass: exit 0 or review 240 Hz timing metrics; exit 3 is an encoder hang
     output: '{{out}}\e2e-perf-vdd-hevc-1440p240-idle\result.json'
@@ -1022,7 +1022,7 @@ cases:
     device: desktop
     title: 'Perf ABBA: PyroWave 1440p120 2000 Mbps with full-frame noise and timing record (20 s)'
     command: '& {{python}} rust\release\e2e.py --package {{package}} --work {{out}} --client {{fixtures}}\moonlight-pyrowave-client.exe --codec pyrowave --mode 2560x1440x120 --bitrate 2000000 --noise-height 1440 --config pacing_max_bitrate_kbps=0 --seconds 20 --name perf-pyrowave-1440p120-2g --record'
-    preconditions: [idle, isolated-ports, gpu-lock]
+    preconditions: [isolated-ports, gpu-lock]
     verdict: review
     pass: exit 0 or review 2 Gbps PyroWave timing metrics; exit 3 is an encoder hang
     output: '{{out}}\e2e-perf-pyrowave-1440p120-2g\result.json'

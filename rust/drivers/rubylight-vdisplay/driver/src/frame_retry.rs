@@ -3,11 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-/// Minimum interval between retained-texture snapshots during continuous presentation
-/// (at most 2 extra copies/s instead of duplicating every published frame).
-pub const RETAINED_REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 /// Gap since the last published frame above which a published frame is retained immediately,
-/// keeping sparse idle desktop updates (clock ticks, clicks, menus) fresh.
+/// keeping sparse idle desktop updates (clock ticks, clicks, menus) fresh while avoiding any
+/// extra full-frame GPU copy during active gaming presentation.
 pub const RETAINED_IDLE_GAP: Duration = Duration::from_millis(50);
 
 /// Policy deciding whether a `Pushed::Published` frame should also update the driver-owned
@@ -25,10 +23,7 @@ impl RetainedSnapshotPolicy {
         if !shape_matches || had_pending {
             return true;
         }
-        let Some(retained_at) = last_retained else {
-            return true;
-        };
-        if now.saturating_duration_since(retained_at) >= RETAINED_REFRESH_INTERVAL {
+        if last_retained.is_none() {
             return true;
         }
         last_published
@@ -347,7 +342,8 @@ mod tests {
             true, false, t0, None, None
         ));
 
-        // Continuous frames 8 ms apart skip extra GPU copies until RETAINED_REFRESH_INTERVAL.
+        // Continuous active presentation (8 ms apart) skips all extra snapshot GPU copies so
+        // 60-480 Hz gaming never pays periodic full-frame copies.
         let mut last_pub = t0;
         let mut last_ret = t0;
         let mut snapshots = 1u32;
@@ -366,19 +362,7 @@ mod tests {
                 snapshots += 1;
             }
         }
-        // Over 1000 ms (t=0..=1000ms): snapshots at t=0 and t=504ms (at t=1000ms only 496ms
-        // elapsed since t=504ms), then t=1008ms triggers the next refresh -> <= 2/s steady.
-        assert_eq!(snapshots, 2);
-        let at_1008 = t0 + Duration::from_millis(126 * 8);
-        assert!(RetainedSnapshotPolicy::should_snapshot(
-            true,
-            false,
-            at_1008,
-            Some(last_pub),
-            Some(last_ret),
-        ));
-        last_pub = at_1008;
-        last_ret = at_1008;
+        assert_eq!(snapshots, 1);
 
         // Sparse desktop update after >= 50 ms idle gap snapshots immediately.
         let after_gap = last_pub + RETAINED_IDLE_GAP;

@@ -22,7 +22,10 @@ use rubylight_vdisplay_proto::cursor::{self, Header, ShapeMeta, ShapeType};
 use wdk_sys::{NTSTATUS, iddcx};
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Memory::{FILE_MAP_READ, FILE_MAP_WRITE, MapViewOfFile};
-use windows::Win32::System::Threading::{INFINITE, SetEvent, WaitForMultipleObjects};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, INFINITE, SetEvent, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+    WaitForMultipleObjects,
+};
 
 use crate::cursor_arm::{
     ArmControl, ArmSnapshot, CommitDecision, DISARM_CURSOR_MAX_DIM, is_path_inactive_status,
@@ -299,6 +302,7 @@ struct WorkerState {
     last_x: i32,
     last_y: i32,
     last_pos_valid: bool,
+    last_visible: bool,
 }
 
 impl WorkerState {
@@ -312,6 +316,7 @@ impl WorkerState {
             last_x: 0,
             last_y: 0,
             last_pos_valid: false,
+            last_visible: true,
         }
     }
 }
@@ -403,7 +408,7 @@ fn query_and_publish(
     handles: &CursorHandles,
     state: &mut WorkerState,
     scratch: &mut [u8],
-) -> Result<(), NTSTATUS> {
+) -> Result<bool, NTSTATUS> {
     let Some(_ddi) = monitor.ddi() else {
         return Err(crate::STATUS_NOT_FOUND);
     };
@@ -479,7 +484,12 @@ fn query_and_publish(
         res.query_version,
         res.sdr_white_level,
     );
-    Ok(())
+    let was_visible = state.last_visible;
+    state.last_visible = res.is_visible;
+    // Skip waking the host's frame event on hidden-to-hidden mouse-look queries (1000-4000 Hz
+    // gaming mice) when nothing visible changed.
+    let should_signal = res.is_visible || was_visible || res.shape_updated;
+    Ok(should_signal)
 }
 
 fn sync_arm(
@@ -624,6 +634,8 @@ fn run_worker(
     rearm_event: Arc<OwnedHandle>,
     stop_event: Arc<OwnedHandle>,
 ) {
+    // SAFETY: `GetCurrentThread()` is the live cursor worker thread.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
     let mut state = WorkerState::new();
     let mut scratch = vec![0u8; cursor::SLOT_BYTES];
     let wait_handles: [HANDLE; 3] = [
@@ -676,9 +688,11 @@ fn run_worker(
                 continue;
             }
             match query_and_publish(&m, &handles, &mut state, &mut scratch) {
-                Ok(()) => {
+                Ok(should_signal) => {
                     if arm_ctrl.matches_active(armed_at) {
-                        handles.signal();
+                        if should_signal {
+                            handles.signal();
+                        }
                     } else {
                         state.armed_at = None;
                         m.stats

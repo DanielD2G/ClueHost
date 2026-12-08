@@ -17,6 +17,7 @@ mod log;
 mod adapter;
 mod callbacks;
 mod control;
+mod copier;
 mod cursor_arm;
 mod direct_3d_device;
 mod entry;

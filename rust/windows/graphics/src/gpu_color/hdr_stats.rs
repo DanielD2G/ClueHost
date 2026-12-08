@@ -284,10 +284,13 @@ impl HdrStats {
             .unwrap_or(0);
         // On this device, as the conversion that read it was.
         let source = source_view(&mut self.sources, &self.gpu, &queued.image)?;
-        let views = [
-            Some(source),
-            queued.image.cursor.as_ref().map(|c| c.view.clone()),
-        ];
+        let cursor_view = queued
+            .image
+            .cursor
+            .as_ref()
+            .map(|c| c.d3d11_view(&self.gpu))
+            .transpose()?;
+        let views = [Some(source), cursor_view];
         let lock = self.lock.as_ref().context("no D3D11 multithread lock")?;
         let grid = queued.grid;
         // SAFETY: The context is held from Enter to Leave with no early return between, every

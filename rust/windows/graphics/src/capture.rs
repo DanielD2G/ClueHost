@@ -4,7 +4,9 @@
 
 use crate::text::from_wide;
 use anyhow::{Context, Result, bail, ensure};
-use butterpollo_media_policy::capture_policy::notification_wait_interval;
+use butterpollo_media_policy::capture_policy::{
+    event_driven_wait_interval, notification_wait_interval,
+};
 use butterpollo_media_policy::encoder_gpu;
 use std::time::{Duration, Instant};
 #[cfg(test)]
@@ -255,15 +257,20 @@ impl Capture {
     /// Avoid empty polls on a static source, but never sleep past a pending GPU
     /// handoff: a frame announcement can precede keyed-mutex readiness, and local
     /// WGC keeps short active polls while active or holding a frame because pure
-    /// event waits measured slower detection under GPU load.
+    /// event waits measured slower detection under GPU load. `idd-push` signals its
+    /// manual-reset event synchronously on every frame/cursor publish, so it waits
+    /// event-driven whenever nothing is pending.
     pub fn wait_interval(&self, idle: Duration, poll: Duration) -> Duration {
-        let pending = match self {
-            Self::Wgc(wgc) if wgc.frame_signal().is_some() => wgc.held.is_some(),
-            Self::WgcWorker(worker) => worker.pending_frame(),
-            Self::IddPush(session) => session.pending_frame(),
-            _ => return poll,
-        };
-        notification_wait_interval(idle, pending, poll)
+        match self {
+            Self::Wgc(wgc) if wgc.frame_signal().is_some() => {
+                notification_wait_interval(idle, wgc.held.is_some(), poll)
+            }
+            Self::WgcWorker(worker) => {
+                notification_wait_interval(idle, worker.pending_frame(), poll)
+            }
+            Self::IddPush(session) => event_driven_wait_interval(session.pending_frame(), poll),
+            _ => poll,
+        }
     }
     /// Opt in to local WGC notifications for capture probes (idempotent when
     /// already enabled). Local WGC uses hybrid notifications with short active

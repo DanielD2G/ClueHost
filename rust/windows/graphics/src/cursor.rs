@@ -116,9 +116,51 @@ fn decode(info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO, bytes: &[u8]) -> Result<Shape>
     };
     decode_raw(kind, info.Width, info.Height, info.Pitch, bytes)
 }
+fn create_d3d11_view(
+    gpu: &Device,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+) -> Result<ID3D11ShaderResourceView> {
+    let mut texture = None;
+    let mut view = None;
+    // SAFETY: `pixels` holds `width * height` RGBA pixels (it comes from decode or a Cursor
+    // built from it) and outlives the call, and the out-parameters are live locals.
+    unsafe {
+        gpu.device.CreateTexture2D(
+            &D3D11_TEXTURE2D_DESC {
+                Width: width,
+                Height: height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_IMMUTABLE,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                ..Default::default()
+            },
+            Some(&D3D11_SUBRESOURCE_DATA {
+                pSysMem: pixels.as_ptr().cast(),
+                SysMemPitch: width * 4,
+                SysMemSlicePitch: 0,
+            }),
+            Some(&mut texture),
+        )?;
+        gpu.device
+            .CreateShaderResourceView(texture.as_ref().unwrap(), None, Some(&mut view))?;
+    }
+    Ok(view.unwrap())
+}
+
 #[derive(Clone)]
 pub(crate) struct Cursor {
-    pub view: ID3D11ShaderResourceView,
+    /// Lazily created D3D11 SRV (plus the raw `ID3D11Device` pointer it belongs to).
+    /// D3D12 compute reads `pixels` directly and never pays D3D11 texture/SRV allocation
+    /// or device lock contention on cursor shape updates.
+    d3d11: std::sync::Arc<std::sync::OnceLock<(usize, ID3D11ShaderResourceView)>>,
     pub width: u32,
     pub height: u32,
     pub position: [i32; 2],
@@ -132,74 +174,34 @@ pub(crate) struct Cursor {
 }
 impl Cursor {
     #[cfg(test)]
-    pub fn new(gpu: &Device, info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO, bytes: &[u8]) -> Result<Self> {
+    pub fn new(
+        _gpu: &Device,
+        info: &DXGI_OUTDUPL_POINTER_SHAPE_INFO,
+        bytes: &[u8],
+    ) -> Result<Self> {
         let shape = decode(info, bytes)?;
         Ok(Self {
             hotspot: [info.HotSpot.x, info.HotSpot.y],
-            ..Self::upload(
-                gpu,
-                shape.width,
-                shape.height,
-                shape.logic,
-                shape.pixels.into(),
-            )?
+            ..Self::from_pixels(shape.width, shape.height, shape.logic, shape.pixels.into())
         })
     }
-    /// Constructs a 1x1 white RGBA cursor on `gpu` for unit tests.
+    /// Constructs a 1x1 white RGBA cursor for unit tests.
     #[cfg(test)]
     pub(crate) fn test_rgba(
-        gpu: &Device,
+        _gpu: &Device,
         position: [i32; 2],
         sdr_white_nits: Option<f32>,
     ) -> Result<Self> {
-        let mut cursor = Self::upload(gpu, 1, 1, false, std::sync::Arc::from([255u8; 4]))?;
+        let mut cursor = Self::from_pixels(1, 1, false, std::sync::Arc::from([255u8; 4]));
         cursor.position = position;
         cursor.sdr_white_nits = sdr_white_nits;
         Ok(cursor)
     }
-    /// A decoded shape as a texture on `gpu`.
-    fn upload(
-        gpu: &Device,
-        width: u32,
-        height: u32,
-        logic: bool,
-        pixels: std::sync::Arc<[u8]>,
-    ) -> Result<Self> {
-        let mut texture = None;
-        let mut view = None;
-        // SAFETY: `pixels` holds `width * height` RGBA pixels (it comes from decode or a Cursor
-        // built from it) and outlives the call, and the out-parameters are live locals.
-        unsafe {
-            gpu.device.CreateTexture2D(
-                &D3D11_TEXTURE2D_DESC {
-                    Width: width,
-                    Height: height,
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    Usage: D3D11_USAGE_IMMUTABLE,
-                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                    ..Default::default()
-                },
-                Some(&D3D11_SUBRESOURCE_DATA {
-                    pSysMem: pixels.as_ptr().cast(),
-                    SysMemPitch: width * 4,
-                    SysMemSlicePitch: 0,
-                }),
-                Some(&mut texture),
-            )?;
-            gpu.device.CreateShaderResourceView(
-                texture.as_ref().unwrap(),
-                None,
-                Some(&mut view),
-            )?;
-        }
-        Ok(Self {
-            view: view.unwrap(),
+    /// A decoded cursor shape ready for D3D12 compute; D3D11 texture upload is deferred
+    /// until [`Self::d3d11_view`] is requested by the D3D11 fallback converter.
+    fn from_pixels(width: u32, height: u32, logic: bool, pixels: std::sync::Arc<[u8]>) -> Self {
+        Self {
+            d3d11: std::sync::Arc::new(std::sync::OnceLock::new()),
             width,
             height,
             position: [0; 2],
@@ -207,7 +209,19 @@ impl Cursor {
             logic,
             sdr_white_nits: None,
             pixels,
-        })
+        }
+    }
+    /// Returns the immutable D3D11 SRV on `gpu`, creating and caching it on first use.
+    pub(crate) fn d3d11_view(&self, gpu: &Device) -> Result<ID3D11ShaderResourceView> {
+        let device_ptr = windows::core::Interface::as_raw(&gpu.device) as usize;
+        if let Some((cached_ptr, view)) = self.d3d11.get()
+            && *cached_ptr == device_ptr
+        {
+            return Ok(view.clone());
+        }
+        let view = create_d3d11_view(gpu, self.width, self.height, &self.pixels)?;
+        let _ = self.d3d11.set((device_ptr, view.clone()));
+        Ok(view)
     }
     pub fn blend(&self, image: &mut crate::capture::Image) {
         use crate::capture::Pixel;
@@ -303,13 +317,8 @@ impl State {
         {
             return Ok(Cursor { hotspot, ..cursor });
         }
-        let cursor = Cursor::upload(
-            gpu,
-            shape.width,
-            shape.height,
-            shape.logic,
-            shape.pixels.into(),
-        )?;
+        let cursor =
+            Cursor::from_pixels(shape.width, shape.height, shape.logic, shape.pixels.into());
         self.shapes.insert(
             shape.width,
             shape.height,
@@ -353,12 +362,13 @@ impl State {
             self.cursor = Some(Cursor {
                 hotspot: shape.hotspot,
                 sdr_white_nits: None,
-                ..Cursor::upload(gpu, shape.width, shape.height, shape.logic, shape.pixels)?
+                ..Cursor::from_pixels(shape.width, shape.height, shape.logic, shape.pixels)
             });
             self.position = carried.position;
             self.visible = carried.visible;
             self.sdr_white_nits = None;
         }
+        let _ = gpu;
         Ok(())
     }
     /// Update pointer state from a non-DXGI backend (`rubylight-vdisplay` hardware cursor).
@@ -529,8 +539,13 @@ mod tests {
         let first = state.shape(&gpu, &info, &[0; 16])?;
         let second = state.shape(&gpu, &info, &[255; 16])?;
         let repeated = state.shape(&gpu, &info, &[0; 16])?;
-        assert_eq!(first.view.as_raw(), repeated.view.as_raw());
-        assert_ne!(first.view.as_raw(), second.view.as_raw());
+        // D3D12 compute never allocates a D3D11 SRV until `d3d11_view` is requested.
+        assert!(first.d3d11.get().is_none());
+        let first_view = first.d3d11_view(&gpu)?;
+        let repeated_view = repeated.d3d11_view(&gpu)?;
+        let second_view = second.d3d11_view(&gpu)?;
+        assert_eq!(first_view.as_raw(), repeated_view.as_raw());
+        assert_ne!(first_view.as_raw(), second_view.as_raw());
         let compute = crate::compute::Compute::for_device(&gpu.device)?;
         let mut converter = crate::compute::Converter::new(compute, 64, 64, false)?;
         let a = converter.pointer(&first)?;
@@ -542,7 +557,7 @@ mod tests {
         assert_ne!(a.as_raw(), b.as_raw());
         let other_gpu = Device::new("")?;
         let moved = state.shape(&other_gpu, &info, &[0; 16])?;
-        assert_ne!(first.view.as_raw(), moved.view.as_raw());
+        assert_ne!(first_view.as_raw(), moved.d3d11_view(&other_gpu)?.as_raw());
         Ok(())
     }
     #[test]

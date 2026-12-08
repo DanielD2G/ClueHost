@@ -12,6 +12,19 @@ pub fn notification_wait_interval(idle: Duration, pending: bool, poll: Duration)
     }
 }
 
+/// Wait interval for capture backends whose kernel event is signaled synchronously
+/// on every published frame or cursor update (e.g. `idd-push`), where the event is
+/// reset before reading. Sleeps up to 10 ms when nothing is pending so the capture
+/// thread avoids empty 500 µs timer wakeups between frames while waking immediately
+/// on the next frame arrival and still servicing stop/policy checks within 10 ms.
+pub fn event_driven_wait_interval(pending: bool, poll: Duration) -> Duration {
+    if pending {
+        poll
+    } else {
+        poll.max(Duration::from_millis(10))
+    }
+}
+
 /// How long a display's Windows Graphics Capture may deliver no picture while an
 /// exclusive-fullscreen app is in front before Desktop Duplication takes over. Long enough
 /// that a game leaving fullscreen, a mode change or a busy GPU is not mistaken for a
