@@ -73,7 +73,8 @@ if ((Get-Process -Id $PID).SessionId -eq 0) {
         -Argument "--headless `"$((Get-Process -Id $PID).Path)`" -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded"
     # The console's own account name: over ssh USERDOMAIN may name no account.
     $principal = New-ScheduledTaskPrincipal -UserId $console -LogonType Interactive
-    Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Force | Out-Null
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force | Out-Null
     # The laptop-host rig (tools/hw/laptop-host.ps1) streams from this laptop's own test host: the
     # two take the same lock and exclude each other. Taken atomically (the folder is created, as the
     # rig creates it, so neither runs unlocked); waits up to 30 minutes while it or the old
