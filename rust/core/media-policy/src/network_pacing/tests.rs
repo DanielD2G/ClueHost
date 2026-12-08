@@ -450,7 +450,7 @@ fn gf16_video_frame_wire_rate_tracks_full_parity_past_four_block_limit() {
             );
             let fec = crate::fec_gf16::Gf16Fec::of(&packetizer);
             let packets = packetizer
-                .encode_gf16(&vec![0; payload], true, false, 0, 0, fec)
+                .encode_gf16(&vec![0u8; payload], true, false, 0, 0, fec)
                 .unwrap();
             let wire_bytes: usize = packets.iter().map(|p| p.len() + overhead(ipv6)).sum();
             assert_eq!(
