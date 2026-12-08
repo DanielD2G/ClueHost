@@ -163,7 +163,11 @@ pub fn virtual_refresh(config: &Config) -> VirtualRefresh {
             VirtualRefresh::Enabled
         }
         _ => {
-            butterpollo_config::config::invalid("virtual_display_refresh", value);
+            butterpollo_config::config::refused(
+                "virtual_display_refresh",
+                value,
+                "accepted values are legacy (2x stream rate), enabled (4x), 480hz, vrr (1000 Hz), or disabled (match stream rate); arbitrary Hz strings such as 120hz are unsupported",
+            );
             VirtualRefresh::Legacy
         }
     }

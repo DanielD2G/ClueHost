@@ -415,6 +415,8 @@ fn virtual_refresh_reads_vibepollo_spellings() {
         Rate(60_000)
     );
     assert_eq!(advertised(&c480, true), (true, true, 0));
+    let unsupported = Config::parse("virtual_display_refresh=120hz").unwrap();
+    assert_eq!(virtual_refresh(&unsupported), VirtualRefresh::Legacy);
 }
 
 #[test]

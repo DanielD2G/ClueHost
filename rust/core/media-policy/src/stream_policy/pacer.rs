@@ -4,127 +4,209 @@ use super::source_phase::SourcePhase;
 use butterpollo_config::config::Config;
 use std::time::{Duration, Instant};
 
-/// Smoothly aligns a fixed-grid [`Cadence`] to a regular source's presentation
-/// phase (such as WGC compositions) so fresh frames do not wait up to a full
-/// stream period for an arbitrarily phased slot, while keeping irregular or
-/// variable-rate sources at the exact stream period.
+/// Signed slack `due_before - ready` in nanoseconds (`>= 0` when the frame was
+/// ready on or before `due_before`, `< 0` on a late miss after `due_before`).
+fn signed_slack_ns(due_before: Instant, ready: Instant) -> i64 {
+    if due_before >= ready {
+        due_before
+            .duration_since(ready)
+            .as_nanos()
+            .min(i64::MAX as u128) as i64
+    } else {
+        let late = ready
+            .duration_since(due_before)
+            .as_nanos()
+            .min(i64::MAX as u128) as i64;
+        -late
+    }
+}
+
+/// Smoothly aligns a fixed-grid [`Cadence`] to a regular source's host-ready
+/// phase (including 480 Hz quantized WGC captures with acquisition jitter and
+/// fractional refresh drift) so fresh frames do not wait up to a full stream
+/// period or collapse into unpaced immediate dispatch on late misses, while
+/// keeping irregular or unlocked-rate sources at the exact stream period.
 struct GridPhase {
-    samples: [Duration; Self::WINDOW],
-    count: usize,
+    /// Sliding ring buffer of signed slacks (`due_before - ready`, in ns),
+    /// shifted alongside every `due` slew so entries stay in the active grid's
+    /// frame of reference.
+    samples: [i64; Self::WINDOW],
+    head: usize,
+    len: usize,
     last_fresh: Option<Instant>,
-    /// Learned safe age floor above capture/detection latency; starts at
-    /// `base_margin` and rises only when a regular source hits a missed-frame
-    /// cliff.
-    effective_margin: Duration,
-    /// Remaining pull-earlier shift to apply across upcoming fresh frames.
-    pending_early: Duration,
-    /// Remaining push-later shift to apply across upcoming fresh frames.
-    pending_late: Duration,
-    /// Set after applying a nonzero early step so the immediately following
-    /// frame (including after the final step) is verified for a cliff jump.
-    slew_verifying: bool,
-    /// Bounds tracked during `pending_early` to detect a missed-frame cliff on
-    /// 1x/2x/4x sources (where age jumps upward instead of shrinking).
-    slew_start_max: Duration,
-    slew_applied: Duration,
-    slew_last_good: Duration,
-    slew_last_step: Duration,
+    /// Fresh frames remaining before gentle early slewing may resume after a
+    /// raw late miss (`ready > due_before`).
+    miss_cooldown: usize,
+    /// Hysteresis latch for gentle early slewing: engages above
+    /// `target_headroom + early_deadband` and releases once `p05_slack` reaches
+    /// `target_headroom`.
+    pulling_early: bool,
 }
 impl GridPhase {
-    const WINDOW: usize = 8;
+    const WINDOW: usize = 32;
+    const FAST_WINDOW: usize = 8;
 
-    fn new(period: Duration) -> Self {
+    fn new() -> Self {
         Self {
-            samples: [Duration::ZERO; Self::WINDOW],
-            count: 0,
+            samples: [0; Self::WINDOW],
+            head: 0,
+            len: 0,
             last_fresh: None,
-            effective_margin: Self::base_margin(period),
-            pending_early: Duration::ZERO,
-            pending_late: Duration::ZERO,
-            slew_verifying: false,
-            slew_start_max: Duration::ZERO,
-            slew_applied: Duration::ZERO,
-            slew_last_good: Duration::ZERO,
-            slew_last_step: Duration::ZERO,
+            miss_cooldown: 0,
+            pulling_early: false,
         }
     }
 
-    /// Target headroom after capture presentation so small WGC or timer jitter
-    /// does not miss a slot and add a full period of latency.
-    fn base_margin(period: Duration) -> Duration {
-        Duration::from_millis(1).min(period / 10)
-    }
-
-    /// Tolerance above `effective_margin` where no phase correction runs.
-    fn deadband(period: Duration) -> Duration {
-        Self::base_margin(period) / 2
-    }
-
-    /// Cap on the adaptive safety margin learned from missed-frame cliffs.
-    fn max_margin(period: Duration) -> Duration {
-        period / 3
+    /// Target 5th-percentile slack (`p05_slack`) between frame readiness and
+    /// the grid tick: `min(0.75 ms, period / 16)`.
+    fn target_headroom_ns(period_ns: i64) -> i64 {
+        750_000.min(period_ns / 16)
     }
 
     /// Maximum per-frame phase shift (6.25% of one period), keeping inter-slot
     /// intervals close to `period` without bursts or judder.
-    fn max_step(period: Duration) -> Duration {
-        period / 16
+    fn max_step_ns(period_ns: i64) -> i64 {
+        period_ns / 16
     }
 
-    /// Maximum peak-to-peak age spread over [`Self::WINDOW`] unadjusted frames
-    /// for a source to qualify as phase-stable.
-    fn stable_spread(period: Duration) -> Duration {
-        Duration::from_millis(3).min(period / 5)
+    /// Gentle steady-state early slew cap (`<= 0.15 ms`/frame, clamped by
+    /// `max_step` at very high refresh rates).
+    fn early_gentle_step_ns(period_ns: i64) -> i64 {
+        150_000.min(Self::max_step_ns(period_ns))
     }
 
-    /// Maximum mean shift between the first and second halves of the observe
-    /// window, rejecting unlocked sources near the stream rate while still
-    /// tracking small refresh tolerances (such as 59.94 vs 60.00 Hz).
-    fn max_half_drift(period: Duration) -> Duration {
-        Duration::from_micros(750).min(period / 16)
+    /// Tolerance below `target_headroom` before pushing the grid later.
+    fn late_deadband_ns(period_ns: i64) -> i64 {
+        250_000.min(Self::target_headroom_ns(period_ns) / 3)
+    }
+
+    /// Tolerance above `target_headroom` before engaging gentle early slewing.
+    fn early_deadband_ns(period_ns: i64) -> i64 {
+        500_000.min(Self::target_headroom_ns(period_ns) * 2 / 3)
+    }
+
+    /// Interquartile range ceiling for steady-state stability, wide enough to
+    /// accept 480 Hz `±2.08 ms` quantization steps plus WGC acquisition jitter
+    /// while rejecting unlocked/beating rates such as 90 Hz or 144 Hz on 60 fps.
+    fn max_iqr_ns(period_ns: i64) -> i64 {
+        2_400_000.min(period_ns / 6)
+    }
+
+    /// Maximum mean shift between the first and second halves of the window,
+    /// rejecting unlocked sources near the stream rate while tracking small
+    /// refresh tolerances (such as 59.94 or 59.997 vs 60.00 Hz).
+    fn max_half_drift_ns(period_ns: i64) -> i64 {
+        750_000.min(period_ns / 16)
     }
 
     fn reset_window(&mut self) {
-        self.count = 0;
+        self.head = 0;
+        self.len = 0;
         self.last_fresh = None;
-        self.pending_early = Duration::ZERO;
-        self.pending_late = Duration::ZERO;
-        self.slew_verifying = false;
-        self.slew_start_max = Duration::ZERO;
-        self.slew_applied = Duration::ZERO;
-        self.slew_last_good = Duration::ZERO;
-        self.slew_last_step = Duration::ZERO;
+        self.miss_cooldown = 0;
+        self.pulling_early = false;
     }
 
-    fn reset_all(&mut self, period: Duration) {
-        *self = Self::new(period);
-    }
-
-    fn raise_margin(&mut self, floor: Duration, period: Duration) {
-        let bounded = floor.min(Self::max_margin(period));
-        if bounded > self.effective_margin {
-            self.effective_margin = bounded;
+    fn push(&mut self, slack_ns: i64) {
+        self.samples[self.head] = slack_ns;
+        self.head = (self.head + 1) % Self::WINDOW;
+        if self.len < Self::WINDOW {
+            self.len += 1;
         }
     }
 
-    fn is_stable(
-        samples: &[Duration; Self::WINDOW],
-        max_spread: Duration,
-        max_half_drift: Duration,
-    ) -> Option<(Duration, Duration)> {
-        let min = samples.iter().copied().min()?;
-        let max = samples.iter().copied().max()?;
-        if max.saturating_sub(min) > max_spread {
-            return None;
+    fn shift_samples(&mut self, delta_ns: i64) {
+        if delta_ns == 0 {
+            return;
         }
-        let half = Self::WINDOW / 2;
-        let first_sum: u128 = samples[..half].iter().map(Duration::as_nanos).sum();
-        let second_sum: u128 = samples[half..].iter().map(Duration::as_nanos).sum();
-        let half_diff = first_sum.abs_diff(second_sum) / half as u128;
-        if half_diff > max_half_drift.as_nanos() {
-            return None;
+        let start = (self.head + Self::WINDOW - self.len) % Self::WINDOW;
+        for i in 0..self.len {
+            let idx = (start + i) % Self::WINDOW;
+            self.samples[idx] = self.samples[idx].saturating_add(delta_ns);
         }
-        Some((min, max))
+    }
+
+    fn last_sample(&self) -> Option<i64> {
+        (self.len > 0).then(|| self.samples[(self.head + Self::WINDOW - 1) % Self::WINDOW])
+    }
+
+    fn ordered(&self) -> ([i64; Self::WINDOW], usize) {
+        let mut out = [0i64; Self::WINDOW];
+        let start = (self.head + Self::WINDOW - self.len) % Self::WINDOW;
+        for (i, slot) in out.iter_mut().take(self.len).enumerate() {
+            *slot = self.samples[(start + i) % Self::WINDOW];
+        }
+        (out, self.len)
+    }
+
+    fn half_drift_ns(chron: &[i64]) -> i64 {
+        let half = chron.len() / 2;
+        if half == 0 {
+            return 0;
+        }
+        let first_sum: i128 = chron[..half].iter().map(|&s| i128::from(s)).sum();
+        let second_sum: i128 = chron[chron.len() - half..]
+            .iter()
+            .map(|&s| i128::from(s))
+            .sum();
+        let diff = first_sum.abs_diff(second_sum) / half as u128;
+        diff.min(i64::MAX as u128) as i64
+    }
+
+    /// Whether the collected samples clearly belong to an unlocked or beating
+    /// source rate rather than a locked/harmonic source (even one straddling
+    /// its availability edge).
+    fn is_unlocked_sweep(&self, period_ns: i64) -> bool {
+        if self.len < 4 {
+            return false;
+        }
+        let (chron, n) = self.ordered();
+        let slice = &chron[..n];
+        let max_drift = Self::max_half_drift_ns(period_ns);
+        let max_iqr = Self::max_iqr_ns(period_ns);
+        if Self::half_drift_ns(slice) > max_drift {
+            return true;
+        }
+        let mut sorted = chron;
+        sorted[..n].sort_unstable();
+        let iqr = sorted[(n * 3) / 4].saturating_sub(sorted[n / 4]);
+        if iqr <= max_iqr {
+            return false;
+        }
+        // Check whether wide spread is merely a regular 1x or 2x source
+        // straddling the availability edge (alternating near 0 and period or
+        // period/2).
+        let half_p = period_ns / 2;
+        let mut folded1 = chron;
+        for sample in &mut folded1[..n] {
+            if *sample >= half_p {
+                *sample -= period_ns;
+            }
+        }
+        let mut s1 = folded1;
+        s1[..n].sort_unstable();
+        let iqr1 = s1[(n * 3) / 4].saturating_sub(s1[n / 4]);
+        if iqr1 <= max_iqr && Self::half_drift_ns(&folded1[..n]) <= max_drift {
+            return false;
+        }
+        if half_p > 0 {
+            let quarter_p = half_p / 2;
+            let mut folded2 = chron;
+            for sample in &mut folded2[..n] {
+                if *sample >= quarter_p {
+                    *sample -= half_p;
+                }
+            }
+            let mut s2 = folded2;
+            s2[..n].sort_unstable();
+            let iqr2 = s2[(n * 3) / 4].saturating_sub(s2[n / 4]);
+            if iqr2 <= max_iqr.min(period_ns / 8)
+                && Self::half_drift_ns(&folded2[..n]) <= max_drift
+            {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -141,7 +223,7 @@ impl Cadence {
             due: now,
             period,
             smooth,
-            phase: GridPhase::new(period),
+            phase: GridPhase::new(),
         }
     }
     pub fn deadline(&self) -> Instant {
@@ -150,7 +232,7 @@ impl Cadence {
     /// Clears learned phase-alignment state so cadence re-settles cleanly after
     /// capture recovery or when leaving client Phase Lock.
     pub fn reset_phase(&mut self) {
-        self.phase.reset_all(self.period);
+        self.phase.reset_window();
     }
     pub fn submitted(&mut self, now: Instant) {
         let anchored = self.due + self.period;
@@ -174,15 +256,18 @@ impl Cadence {
             now + interval
         };
     }
-    /// Like [`Self::submitted`], for a fresh desktop capture presented at
-    /// `captured` when client Phase Lock is not driving the grid. Smoothly
-    /// slews the fixed grid behind a phase-stable source so frames do not sit
-    /// idle waiting for an arbitrary startup phase, while keeping irregular or
-    /// variable-rate sources at the exact stream period.
-    pub fn submitted_captured(&mut self, now: Instant, captured: Instant) {
+    /// Like [`Self::submitted`], for a fresh desktop capture that became ready
+    /// to claim at `ready` (host acquisition instant) when client Phase Lock is
+    /// not driving the grid. Tracks signed slack (`due_before - ready`) over a
+    /// 32-frame sliding window, immediately slewing later on late misses within
+    /// half a period so Fixed Grid never collapses into unpaced immediate
+    /// dispatch, while keeping irregular or unlocked-rate sources at the exact
+    /// stream period.
+    pub fn submitted_captured(&mut self, now: Instant, ready: Instant) {
         let due_before = self.due;
         let anchored = due_before + self.period;
-        if !self.smooth || anchored <= now || self.period.is_zero() {
+        let period_ns = self.period.as_nanos().min(i64::MAX as u128) as i64;
+        if !self.smooth || anchored <= now || period_ns <= 0 {
             self.due = if self.smooth && anchored > now {
                 anchored
             } else {
@@ -191,23 +276,15 @@ impl Cadence {
             self.phase.reset_window();
             return;
         }
-        let base_margin = GridPhase::base_margin(self.period);
-        // A capture significantly after `due_before` came from a delayed grab
-        // (such as encoder backpressure), not an on-time grid tick.
-        if captured > due_before + base_margin {
+        let slack_ns = signed_slack_ns(due_before, ready);
+        // Only reset/discard on genuine multi-frame stalls (`ready - due_before >= period / 2`)
+        // or stale captures older than 1.5 periods.
+        if slack_ns <= -(period_ns / 2) || slack_ns >= period_ns + period_ns / 2 {
             self.due = anchored;
             self.phase.reset_window();
             return;
         }
-        let age = due_before.saturating_duration_since(captured);
-        // Ignore stale frames older than 1.5 periods (startup or post-stall).
-        if age >= self.period + self.period / 2 {
-            self.due = anchored;
-            self.phase.reset_window();
-            return;
-        }
-        // A long static stretch invalidates earlier observations without
-        // discarding the learned margin floor.
+        // A long static stretch invalidates earlier phase observations.
         if let Some(prev) = self.phase.last_fresh
             && now.saturating_duration_since(prev) > self.period * 4
         {
@@ -215,199 +292,121 @@ impl Cadence {
         }
         self.phase.last_fresh = Some(now);
 
-        if !self.phase.pending_early.is_zero() || self.phase.slew_verifying {
-            let start_max = self.phase.slew_start_max;
-            let applied = self.phase.slew_applied;
-            let expected_max = start_max.saturating_sub(applied) + base_margin;
-            let max_margin = GridPhase::max_margin(self.period);
-            if age >= self.period {
-                // Crossed the capture/detection latency cliff on a 1x source.
-                let phi = age - self.period;
-                let from_phi = phi + self.phase.slew_last_step + base_margin;
-                let from_good = self.phase.slew_last_good + base_margin / 2;
-                let safe_floor = from_phi.max(from_good);
-                self.phase.raise_margin(safe_floor, self.period);
-                self.phase.pending_early = Duration::ZERO;
-                self.phase.slew_verifying = false;
-                let recover = self.phase.slew_last_step + base_margin;
-                self.phase.pending_late = recover.min(self.period / 4);
-                self.phase.count = 0;
-            } else if age > expected_max {
-                if self.phase.slew_last_good <= max_margin {
-                    // Crossed the cliff on a faster harmonic source (e.g.
-                    // 120/240 Hz), where a miss falls back to the previous
-                    // sub-period frame.
-                    let safe_floor = self.phase.slew_last_good + base_margin;
-                    self.phase.raise_margin(safe_floor, self.period);
-                    self.phase.pending_early = Duration::ZERO;
-                    self.phase.slew_verifying = false;
-                    let recover = self.phase.slew_last_step + base_margin;
-                    self.phase.pending_late = recover.min(self.period / 4);
-                } else {
-                    // Source phase or rate jumped mid-slew; abort and re-observe.
-                    self.phase.pending_early = Duration::ZERO;
-                    self.phase.slew_verifying = false;
-                }
-                self.phase.count = 0;
-            } else if age <= self.phase.effective_margin {
-                // Already reached target headroom; stop without overshoot.
-                self.phase.pending_early = Duration::ZERO;
-                self.phase.slew_verifying = false;
-                self.phase.count = 0;
-                self.due = anchored;
-                return;
-            } else {
-                self.phase.slew_last_good = age;
-                self.phase.slew_verifying = false;
-                if !self.phase.pending_early.is_zero() {
-                    self.apply_early_step(anchored, now);
-                } else {
-                    self.due = anchored;
-                }
-                return;
-            }
-        }
+        let prev_sample = self.phase.last_sample();
+        self.phase.push(slack_ns);
 
-        if !self.phase.pending_late.is_zero() {
-            self.apply_late_step(anchored);
-            return;
-        }
+        let target_ns = GridPhase::target_headroom_ns(period_ns);
+        let max_step_ns = GridPhase::max_step_ns(period_ns);
 
-        let idx = self.phase.count;
-        self.phase.samples[idx] = age;
-        self.phase.count = idx + 1;
-        if self.phase.count < GridPhase::WINDOW {
-            self.due = anchored;
-            return;
-        }
-        self.phase.count = 0;
-        self.plan_from_window(anchored, now);
-    }
-    fn apply_early_step(&mut self, anchored: Instant, now: Instant) {
-        let max_step = GridPhase::max_step(self.period);
-        let step = self.phase.pending_early.min(max_step);
-        let target = anchored.checked_sub(step).unwrap_or(anchored);
-        let min_due = (now + self.period / 2).min(anchored);
-        self.due = target.max(min_due);
-        let applied = anchored.saturating_duration_since(self.due);
-        self.phase.pending_early = self.phase.pending_early.saturating_sub(applied);
-        self.phase.slew_applied += applied;
-        self.phase.slew_last_step = applied;
-        self.phase.slew_verifying = !applied.is_zero();
-    }
-    fn apply_late_step(&mut self, anchored: Instant) {
-        let max_step = GridPhase::max_step(self.period);
-        let step = self.phase.pending_late.min(max_step);
-        self.due = anchored + step;
-        self.phase.pending_late = self.phase.pending_late.saturating_sub(step);
-    }
-    fn plan_from_window(&mut self, anchored: Instant, now: Instant) {
-        let period = self.period;
-        let base_margin = GridPhase::base_margin(period);
-        let deadband = GridPhase::deadband(period);
-        let max_margin = GridPhase::max_margin(period);
-        let stable_spread = GridPhase::stable_spread(period);
-        let max_half_drift = GridPhase::max_half_drift(period);
-        let samples = self.phase.samples;
-
-        let stable = GridPhase::is_stable(&samples, stable_spread, max_half_drift);
-        if let Some((min_age, max_age)) = stable {
-            if max_age >= period {
-                // Sustained cliff zone: every sample missed the current slot by
-                // less than capture/detection latency. Step later to escape.
-                let phi = max_age - period;
-                let escape = (base_margin * 2).min(period / 4);
-                self.phase.raise_margin(phi + base_margin, period);
-                self.phase.pending_late = escape;
-                self.apply_late_step(anchored);
-                return;
-            }
-            let margin = self.phase.effective_margin;
-            if min_age > margin + deadband {
-                self.phase.pending_early = min_age - margin;
-                self.phase.slew_start_max = max_age;
-                self.phase.slew_applied = Duration::ZERO;
-                self.phase.slew_last_good = min_age;
-                self.phase.slew_last_step = Duration::ZERO;
-                self.apply_early_step(anchored, now);
-                return;
-            }
-            if min_age < margin.saturating_sub(deadband) {
-                self.phase.pending_late = (margin - min_age).min(period / 4);
-                self.apply_late_step(anchored);
+        // Normal late miss (`0 < ready - due_before < period / 2`): record the
+        // negative slack and slew `due` later immediately (bounded by `max_step`),
+        // bypassing the full-window stability gate unless the prior samples already
+        // prove an unlocked/drifting rate wrapping past zero.
+        if slack_ns < 0 {
+            self.phase.miss_cooldown = GridPhase::WINDOW;
+            self.phase.pulling_early = false;
+            let wrapped_from_high = prev_sample.is_some_and(|prev| prev > period_ns / 2);
+            if !wrapped_from_high && !self.phase.is_unlocked_sweep(period_ns) {
+                let need_ns = target_ns.saturating_sub(slack_ns);
+                self.apply_late_step(anchored, need_ns.min(max_step_ns));
                 return;
             }
             self.due = anchored;
             return;
         }
 
-        // Handle a regular 1x or 2x source straddling its availability edge at
-        // startup (alternating between ~0 and ~period or ~period/2).
-        let raw_min = samples.iter().copied().min().unwrap_or(Duration::ZERO);
-        let raw_max = samples.iter().copied().max().unwrap_or(Duration::ZERO);
-        let limit = self.phase.effective_margin.max(base_margin * 2);
-        if raw_max >= period && raw_min < max_margin {
-            let mut folded = samples;
-            for sample in &mut folded {
-                if *sample >= period {
-                    *sample -= period;
-                }
-            }
-            let stable = GridPhase::is_stable(&folded, stable_spread, max_half_drift);
-            if let Some((_, max_phi)) = stable
-                && max_phi < max_margin
-            {
-                let escape = (base_margin * 2).min(period / 4);
-                self.phase.raise_margin(max_phi + base_margin, period);
-                self.phase.pending_late = escape;
-                self.apply_late_step(anchored);
+        self.phase.miss_cooldown = self.phase.miss_cooldown.saturating_sub(1);
+
+        if self.phase.len < GridPhase::FAST_WINDOW {
+            self.due = anchored;
+            return;
+        }
+
+        let (chron, n) = self.phase.ordered();
+        let half_drift_ns = GridPhase::half_drift_ns(&chron[..n]);
+        let mut sorted = chron;
+        sorted[..n].sort_unstable();
+        let min_slack_ns = sorted[0];
+        let max_slack_ns = sorted[n - 1];
+        let p05_slack_ns = sorted[n / 20];
+        let iqr_ns = sorted[(n * 3) / 4].saturating_sub(sorted[n / 4]);
+
+        if !self.phase.is_unlocked_sweep(period_ns)
+            && p05_slack_ns < target_ns - GridPhase::late_deadband_ns(period_ns)
+        {
+            self.phase.pulling_early = false;
+            let need_ns = target_ns.saturating_sub(p05_slack_ns);
+            self.apply_late_step(anchored, need_ns.min(max_step_ns));
+            return;
+        }
+
+        // Fast startup / post-pause acquisition when a tightly locked source
+        // sits far behind the grid with zero misses; stops with a safe cushion
+        // so initial acquisition never overshoots into late misses.
+        if self.phase.miss_cooldown == 0
+            && half_drift_ns <= 500_000.min(period_ns / 20)
+            && max_slack_ns.saturating_sub(min_slack_ns) <= 1_500_000.min(period_ns / 10)
+        {
+            let cushion_ns = target_ns + 1_000_000.min(period_ns / 10);
+            if min_slack_ns > cushion_ns {
+                let step_ns = (min_slack_ns - cushion_ns).min(max_step_ns);
+                self.apply_early_step(anchored, now, step_ns);
                 return;
             }
-        } else if raw_max < period && raw_min < limit {
-            let half = period / 2;
-            let quarter = period / 4;
-            if raw_max >= half {
-                let mut folded = samples;
-                for sample in &mut folded {
-                    if *sample >= half {
-                        *sample -= half;
-                    }
-                }
-                // `period / 8` is strictly below the `period / 6` folded gap of a
-                // 3:2 beat (e.g. 90 fps on 60 fps), preventing false triggers.
-                let spread_cap = stable_spread.min(period / 8);
-                let stable = GridPhase::is_stable(&folded, spread_cap, max_half_drift);
-                if let Some((_, max_phi)) = stable
-                    && max_phi < limit
-                {
-                    let escape = (base_margin * 2).min(period / 4);
-                    self.phase.raise_margin(max_phi + base_margin, period);
-                    self.phase.pending_late = escape;
-                    self.apply_late_step(anchored);
-                    return;
-                }
-            } else if raw_max >= quarter && quarter > base_margin * 2 {
-                let mut folded = samples;
-                for sample in &mut folded {
-                    if *sample >= quarter {
-                        *sample -= quarter;
-                    }
-                }
-                let spread_cap = stable_spread.min(quarter / 4);
-                let stable = GridPhase::is_stable(&folded, spread_cap, max_half_drift);
-                if let Some((_, max_phi)) = stable
-                    && max_phi < limit.min(quarter / 2)
-                {
-                    let escape = (base_margin * 2).min(period / 4);
-                    self.phase.raise_margin(max_phi + base_margin, period);
-                    self.phase.pending_late = escape;
-                    self.apply_late_step(anchored);
-                    return;
-                }
-            }
+        }
+
+        // Gentle steady-state early slew: requires a full 32-frame window,
+        // zero misses, and steady IQR/drift spread.
+        let steady = self.phase.len >= GridPhase::WINDOW
+            && self.phase.miss_cooldown == 0
+            && min_slack_ns >= 0
+            && iqr_ns <= GridPhase::max_iqr_ns(period_ns)
+            && half_drift_ns <= GridPhase::max_half_drift_ns(period_ns);
+        if !steady {
+            self.phase.pulling_early = false;
+            self.due = anchored;
+            return;
+        }
+
+        if p05_slack_ns > target_ns + GridPhase::early_deadband_ns(period_ns) {
+            self.phase.pulling_early = true;
+        } else if p05_slack_ns <= target_ns {
+            self.phase.pulling_early = false;
+        }
+
+        if self.phase.pulling_early {
+            let step_ns = p05_slack_ns
+                .saturating_sub(target_ns)
+                .min(GridPhase::early_gentle_step_ns(period_ns));
+            self.apply_early_step(anchored, now, step_ns);
+            return;
         }
 
         self.due = anchored;
+    }
+    fn apply_early_step(&mut self, anchored: Instant, now: Instant, step_ns: i64) {
+        if step_ns <= 0 {
+            self.due = anchored;
+            return;
+        }
+        let step = Duration::from_nanos(step_ns as u64);
+        let target = anchored.checked_sub(step).unwrap_or(anchored);
+        let min_due = (now + self.period / 2).min(anchored);
+        self.due = target.max(min_due);
+        let applied_ns = anchored
+            .saturating_duration_since(self.due)
+            .as_nanos()
+            .min(i64::MAX as u128) as i64;
+        self.phase.shift_samples(-applied_ns);
+    }
+    fn apply_late_step(&mut self, anchored: Instant, step_ns: i64) {
+        if step_ns <= 0 {
+            self.due = anchored;
+            return;
+        }
+        let step = Duration::from_nanos(step_ns as u64);
+        self.due = anchored + step;
+        self.phase.shift_samples(step_ns);
     }
 }
 /// How the encoder chooses when to claim a captured frame.
@@ -1079,4 +1078,149 @@ pub fn counts_toward_rate(fresh: bool, recovery: bool) -> bool {
 /// `frame_pacing_source_phase` set either way wins.
 pub fn source_phase(config: &Config, backend: &str) -> bool {
     config.boolean("frame_pacing_source_phase", backend == "wgc")
+}
+
+#[cfg(test)]
+mod grid_phase_tests {
+    use super::*;
+
+    fn percentile_ns(sorted: &[u64], num: usize, den: usize) -> u64 {
+        let idx = ((sorted.len() - 1) * num) / den;
+        sorted[idx]
+    }
+
+    #[test]
+    fn fixed_grid_sustains_tight_pacing_on_59_997_fps_480hz_wgc_without_immediate_collapse() {
+        // Reproduces VirtualGIT20's 59.997 FPS game on a 480 Hz WGC virtual display:
+        // 480 Hz composition ticks (2.083 ms) produce 14.58 / 16.67 / 18.75 ms
+        // quantized present intervals, plus 0.35-1.80 ms WGC acquire delay and
+        // +833 ns/frame drift against a 60.000 Hz stream grid with limit_static_rate=true.
+        const PERIOD_NS: u64 = 16_666_667;
+        const REFRESH_480_NS: u64 = 2_083_333;
+        const FRAME_COUNT: usize = 1_500;
+        const WARMUP: usize = 120;
+        const HICCUP_AT: usize = 800;
+
+        let period = Duration::from_nanos(PERIOD_NS);
+        for initial_offset_us in [0_u64, 4_000, 8_000, 12_000, 15_500] {
+            let origin = Instant::now();
+            let mut cadence = Cadence::new(origin + period, period, true);
+            let mut rng: u64 = 0x5EED_1440_0000_0001 ^ initial_offset_us.wrapping_mul(0x9E37_79B9);
+            let mut next_rand = || {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                rng
+            };
+
+            let mut last_begin: Option<Instant> = None;
+            let mut sub_jitter_ns = Vec::with_capacity(FRAME_COUNT);
+            let mut waits_ns = Vec::with_capacity(FRAME_COUNT);
+            let mut late_count = 0usize;
+            let mut steady_count = 0usize;
+
+            let mut hiccup_ns = 0u64;
+            for frame in 0..FRAME_COUNT {
+                if frame == HICCUP_AT {
+                    // Mid-stream genuine frame stall (> period / 2).
+                    hiccup_ns += 24_000_000;
+                }
+                let ideal_present_ns = (initial_offset_us * 1_000)
+                    + (frame as u64) * 16_667_500
+                    + hiccup_ns;
+                // Deterministic RTSS wobble (-0.95 ms..+0.95 ms) quantized to 480 Hz.
+                let wobble_ns = ((next_rand() % 1_900_001) as i64) - 950_000;
+                let wobbled_ns = (ideal_present_ns as i64 + wobble_ns).max(0) as u64;
+                let quantized_present_ns =
+                    ((wobbled_ns + REFRESH_480_NS / 2) / REFRESH_480_NS) * REFRESH_480_NS;
+                // WGC present -> acquired delay in [0.35 ms, 1.80 ms].
+                let acquire_delay_ns = 350_000 + (next_rand() % 1_450_001);
+                let ready = origin + Duration::from_nanos(quantized_present_ns + acquire_delay_ns);
+
+                let due_before = cadence.deadline();
+                let begin = due_before.max(ready);
+                cadence.submitted_captured(begin, ready);
+
+                let in_steady =
+                    frame >= WARMUP && !(HICCUP_AT..HICCUP_AT + 40).contains(&frame);
+                if in_steady {
+                    steady_count += 1;
+                    if ready > due_before {
+                        late_count += 1;
+                    }
+                    waits_ns.push(begin.saturating_duration_since(ready).as_nanos() as u64);
+                    if let Some(prev) = last_begin {
+                        let dt_ns = begin.saturating_duration_since(prev).as_nanos() as u64;
+                        sub_jitter_ns.push(dt_ns.abs_diff(PERIOD_NS));
+                    }
+                }
+                last_begin = Some(begin);
+            }
+
+            sub_jitter_ns.sort_unstable();
+            waits_ns.sort_unstable();
+            let sub_p95_ns = percentile_ns(&sub_jitter_ns, 95, 100);
+            let wait_p50_ns = percentile_ns(&waits_ns, 50, 100);
+            assert!(
+                sub_p95_ns < 600_000,
+                "offset={initial_offset_us}us: submission jitter p95 was {} us (expected < 600 us)",
+                sub_p95_ns / 1_000
+            );
+            assert!(
+                (800_000..=3_200_000).contains(&wait_p50_ns),
+                "offset={initial_offset_us}us: median acq->sub wait was {} us (expected 800..=3200 us)",
+                wait_p50_ns / 1_000
+            );
+            assert!(
+                late_count * 20 < steady_count,
+                "offset={initial_offset_us}us: too many late immediate dispatches ({late_count}/{steady_count})"
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_grid_recovers_from_late_miss_step_instead_of_trapping_in_black_hole() {
+        let period = Duration::from_nanos(16_666_667);
+        let origin = Instant::now();
+        let mut cadence = Cadence::new(origin + period, period, true);
+
+        // Lock cleanly for 40 frames at 1.0 ms ahead of due.
+        let mut ready_ns = 0u64;
+        for frame in 0..40_u64 {
+            ready_ns = frame * 16_666_667 + 15_666_667;
+            let ready = origin + Duration::from_nanos(ready_ns);
+            let begin = cadence.deadline().max(ready);
+            cadence.submitted_captured(begin, ready);
+        }
+
+        // Inject a permanent +2.5 ms arrival step (previously trapped forever in the
+        // `captured > due + base_margin` reset black hole).
+        let mut recovered_in = None;
+        for step in 1..=20_u64 {
+            ready_ns += 16_666_667 + if step == 1 { 2_500_000 } else { 0 };
+            let ready = origin + Duration::from_nanos(ready_ns);
+            let due_before = cadence.deadline();
+            let begin = due_before.max(ready);
+            cadence.submitted_captured(begin, ready);
+            if ready <= due_before && recovered_in.is_none() {
+                recovered_in = Some(step);
+            }
+        }
+
+        let steps = recovered_in.expect("grid phase must slew later and recover from late misses");
+        assert!(
+            steps <= 8,
+            "recovery after +2.5 ms step took {steps} frames (expected <= 8)"
+        );
+    }
+
+    #[test]
+    fn fixed_grid_preserves_phase_lock_precedence() {
+        let period = Duration::from_millis(16);
+        let origin = Instant::now();
+        let mut cadence = Cadence::new(origin, period, true);
+        let interval = Duration::from_millis(18);
+        cadence.submitted_after(origin, interval);
+        assert_eq!(cadence.deadline(), origin + interval);
+    }
 }

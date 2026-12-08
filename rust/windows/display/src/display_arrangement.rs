@@ -377,6 +377,7 @@ fn apply(state: &mut State, arrangement: Arrangement, leaving: Option<&str>) -> 
     let targets: Vec<_> = state.owners.iter().map(|(t, _)| t.clone()).collect();
     // Windows can drop a virtual display that has just arrived beside another
     // one while it rearranges them: on again, or there is nothing to lay out.
+    let mut switched_on = false;
     let off = targets_off(&current.nodes, &targets);
     if !off.is_empty() {
         tracing::info!(displays = ?off, "switching a stream's display back on before laying it out");
@@ -384,6 +385,7 @@ fn apply(state: &mut State, arrangement: Arrangement, leaving: Option<&str>) -> 
         ids.extend(off);
         Topology::set_active(&ids.into_iter().collect::<Vec<_>>())?;
         current = Snapshot::capture()?;
+        switched_on = true;
     }
     let physical = physical_displays()?;
     let (mut desired, arriving) =
@@ -408,7 +410,7 @@ fn apply(state: &mut State, arrangement: Arrangement, leaving: Option<&str>) -> 
     } else {
         None
     };
-    let laid = match kept {
+    let (laid, mutated) = match kept {
         Some(kept) => lay_out(state, kept, &current.nodes).or_else(|error| {
             // Never the reason a stream fails: the next stream lays them out as usual too.
             tracing::warn!(error = %format!("{error:#}"), displays = ?targets, "Windows refused the kept arrangement of a device's two screens; forgetting it and laying them out as usual");
@@ -417,14 +419,38 @@ fn apply(state: &mut State, arrangement: Arrangement, leaving: Option<&str>) -> 
         })?,
         None => lay_out(state, desired, &current.nodes)?,
     };
-    settle_layout(state, laid, leaving, &arriving, Topology::save_current);
+    settle_layout(
+        state,
+        laid,
+        leaving,
+        &arriving,
+        mutated || switched_on,
+        Topology::save_current,
+    );
     Ok(())
 }
-/// Put `desired` on the displays (on from `current`) and record it for recovery; what it put.
-fn lay_out(state: &State, mut desired: Vec<Node>, current: &[Node]) -> Result<Vec<Node>> {
+/// Whether the active display IDs and each active display's desktop position in
+/// `current` already match `desired`, so no `SetDisplayConfig` mutation is needed.
+pub(super) fn layout_matches_current(current: &[Node], desired: &[Node]) -> bool {
+    if active_ids(desired) != active_ids(current) {
+        return false;
+    }
+    desired.iter().filter(|n| n.active).all(|want| {
+        current
+            .iter()
+            .find(|cur| cur.active && cur.device_id == want.device_id)
+            .is_some_and(|cur| cur.desired_position == want.desired_position)
+    })
+}
+/// Put `desired` on the displays (on from `current`) and record it for recovery;
+/// returns what it put and whether any `SetDisplayConfig` change was committed.
+fn lay_out(state: &State, mut desired: Vec<Node>, current: &[Node]) -> Result<(Vec<Node>, bool)> {
     keep_switched_off(&mut desired, &state.applied);
     if let Some(before) = &state.before {
         crate::display_recovery::arrangement(Some((before.clone(), desired.clone())))?;
+    }
+    if layout_matches_current(current, &desired) {
+        return Ok((desired, false));
     }
     let ids = active_ids(&desired);
     if ids != active_ids(current) {
@@ -437,7 +463,7 @@ fn lay_out(state: &State, mut desired: Vec<Node>, current: &[Node]) -> Result<Ve
             .map(|n| (n.device_id.clone(), n.desired_position))
             .collect(),
     )?;
-    Ok(desired)
+    Ok((desired, true))
 }
 /// The connected displays known to be physical (see [`arriving_displays`]).
 fn physical_displays() -> Result<Vec<String>> {
@@ -494,11 +520,13 @@ fn settle_layout(
     mut desired: Vec<Node>,
     leaving: Option<&str>,
     arriving: &[String],
+    mutated: bool,
     save: impl FnOnce() -> Result<()>,
 ) {
     desired.retain(|n| !arriving.contains(&n.device_id));
     state.applied = desired;
-    if arriving.is_empty()
+    if mutated
+        && arriving.is_empty()
         && saves_layout(state, leaving)
         && let Err(error) = save()
     {

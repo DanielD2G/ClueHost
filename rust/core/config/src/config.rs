@@ -291,6 +291,11 @@ impl Config {
             }
         }
     }
+    /// How long a disconnected stream's display or idle audio route stays
+    /// retained before reverting (`dd_config_revert_delay`, default 3 s).
+    pub fn dd_config_revert_delay(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.integer("dd_config_revert_delay", 3000).max(0) as u64)
+    }
     /// How long a disconnected stream may keep its display. Exclusive layouts
     /// must release even when an older profile disables restoration: otherwise
     /// the local user's physical displays can remain off for hours. Keeping the
@@ -300,9 +305,7 @@ impl Config {
     pub fn display_disconnect_delay(&self, exclusive: bool) -> Option<std::time::Duration> {
         let forced = exclusive && !self.boolean("dd_hold_layout_while_paused", false);
         if forced || !self.keeps_display_while_paused() {
-            Some(std::time::Duration::from_millis(
-                self.integer("dd_config_revert_delay", 3000).max(0) as u64,
-            ))
+            Some(self.dd_config_revert_delay())
         } else {
             let seconds = self
                 .integer("dd_paused_virtual_display_timeout_secs", 7200)

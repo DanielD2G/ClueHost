@@ -265,7 +265,7 @@ impl Prepared {
         Ok(())
     }
 
-    fn remote_monitors(&self) -> Vec<String> {
+    pub(super) fn remote_monitors(&self) -> Vec<String> {
         self.host
             .upgrade()
             .map(|h| crate::remote_display::outputs(&h))

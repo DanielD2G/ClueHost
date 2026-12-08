@@ -44,7 +44,10 @@ use microphone::{
 #[cfg(test)]
 use policy::PolicyVtbl;
 pub use policy::{Endpoint, endpoints};
-use policy::{Policy, ROLES, all_endpoints, defaults_for, device_name, device_names, host_owned};
+use policy::{
+    Policy, ROLES, all_endpoints, all_endpoints_with_render, defaults_for, device_name,
+    device_names, host_owned,
+};
 pub(crate) use policy::{defaults, device_id, find};
 pub use watch::PendingRestoreWatch;
 
@@ -323,66 +326,87 @@ fn restore_with_logging(
     }
     let mut journal_dirty = false;
     if let Some(format) = &journal.format {
-        match backend.format(&format.id) {
-            Ok(current) if current == format.before => {
-                // Already in the original format (including when before == applied):
-                // skip set_format so Windows does not emit property-change notifications
-                // and clear the format entry even if default-device restore still fails.
-                journal.format = None;
-                journal_dirty = true;
-            }
-            Ok(current) if current == format.applied => {
-                // Never reformat an endpoint that is still an active default playback
-                // device because restoring the previous speakers failed (e.g. HDMI TV off
-                // while a game is still running on Steam Streaming Speakers): changing the
-                // mix format invalidates running games' WASAPI clients (#226). When no
-                // playback default restore failed (e.g. a headless PC, a custom virtual
-                // sink that was already default, or a role that had no prior default),
-                // restore the saved format immediately so the journal clears cleanly.
-                let still_default = playback_failed
-                    && playback_after.as_ref().is_none_or(|defaults| {
-                        defaults
-                            .iter()
-                            .flatten()
-                            .any(|id| id.eq_ignore_ascii_case(&format.id))
-                    });
-                if still_default {
-                    if quiet_retry {
-                        tracing::debug!(
-                            device = %device_name(all, Some(&format.id)),
-                            "deferring virtual audio format restore while endpoint is still an active default"
-                        );
-                    } else {
-                        tracing::info!(
-                            device = %device_name(all, Some(&format.id)),
-                            "deferring virtual audio format restore while endpoint is still an active default"
-                        );
-                    }
-                    failed.get_or_insert_with(|| {
-                        anyhow::anyhow!(
-                            "deferred audio format restore while endpoint is still an active default"
-                        )
-                    });
-                } else {
-                    match backend.set_format(&format.id, &format.before) {
-                        Ok(()) => {
-                            journal.format = None;
-                            journal_dirty = true;
+        let is_virtual = all.iter().any(|endpoint| {
+            endpoint.id.eq_ignore_ascii_case(&format.id)
+                && (endpoint.virtual_sink
+                    || butterpollo_media_policy::audio_defaults::host_owned(
+                        &endpoint.name,
+                        &endpoint.adapter,
+                    ))
+        });
+        if is_virtual {
+            // Host-owned virtual sinks (e.g. Steam Streaming Speakers) stay idle once
+            // Windows defaults return to the user's real speakers. Keeping their 48 kHz
+            // mix format avoids the ~2 s `IPolicyConfig::SetDeviceFormat` stall on
+            // teardown and lets the next launch hit the <1 ms format-match fast path.
+            tracing::debug!(
+                device = %device_name(all, Some(&format.id)),
+                "retaining 48 kHz mix format on host-owned virtual sink across teardown"
+            );
+            journal.format = None;
+            journal_dirty = true;
+        } else {
+            match backend.format(&format.id) {
+                Ok(current) if current == format.before => {
+                    // Already in the original format (including when before == applied):
+                    // skip set_format so Windows does not emit property-change notifications
+                    // and clear the format entry even if default-device restore still fails.
+                    journal.format = None;
+                    journal_dirty = true;
+                }
+                Ok(current) if current == format.applied => {
+                    // Never reformat an endpoint that is still an active default playback
+                    // device because restoring the previous speakers failed (e.g. HDMI TV off
+                    // while a game is still running on the sink): changing the mix format
+                    // invalidates running games' WASAPI clients (#226). When no playback
+                    // default restore failed (e.g. a headless PC, a custom virtual sink that
+                    // was already default, or a role that had no prior default), restore the
+                    // saved format immediately so the journal clears cleanly.
+                    let still_default = playback_failed
+                        && playback_after.as_ref().is_none_or(|defaults| {
+                            defaults
+                                .iter()
+                                .flatten()
+                                .any(|id| id.eq_ignore_ascii_case(&format.id))
+                        });
+                    if still_default {
+                        if quiet_retry {
+                            tracing::debug!(
+                                device = %device_name(all, Some(&format.id)),
+                                "deferring audio format restore while endpoint is still an active default"
+                            );
+                        } else {
+                            tracing::info!(
+                                device = %device_name(all, Some(&format.id)),
+                                "deferring audio format restore while endpoint is still an active default"
+                            );
                         }
-                        Err(error) => {
-                            failed.get_or_insert(error);
+                        failed.get_or_insert_with(|| {
+                            anyhow::anyhow!(
+                                "deferred audio format restore while endpoint is still an active default"
+                            )
+                        });
+                    } else {
+                        match backend.set_format(&format.id, &format.before) {
+                            Ok(()) => {
+                                journal.format = None;
+                                journal_dirty = true;
+                            }
+                            Err(error) => {
+                                failed.get_or_insert(error);
+                            }
                         }
                     }
                 }
-            }
-            Ok(_) => {
-                // Format was changed externally away from what this host applied; leave it
-                // untouched and stop tracking format restore on retries.
-                journal.format = None;
-                journal_dirty = true;
-            }
-            Err(error) => {
-                failed.get_or_insert(error);
+                Ok(_) => {
+                    // Format was changed externally away from what this host applied; leave it
+                    // untouched and stop tracking format restore on retries.
+                    journal.format = None;
+                    journal_dirty = true;
+                }
+                Err(error) => {
+                    failed.get_or_insert(error);
+                }
             }
         }
     }
@@ -1366,8 +1390,8 @@ impl Route {
                 id: NEXT_ROUTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             });
         }
-        let mut available = endpoints()?;
         if capture_only {
+            let available = endpoints()?;
             return acquire_capture_only(
                 &mut active,
                 config,
@@ -1383,9 +1407,10 @@ impl Route {
         // back before it cleared its state, so endpoints and defaults are always
         // the user's.
         let pending = pending(directory);
-        let (current_defaults, before, all) = {
+        let (mut available, current_defaults, before, all) = {
             let install = STEAM_INSTALL.lock().unwrap();
-            let all = all_endpoints();
+            let available = endpoints()?;
+            let all = all_endpoints_with_render(&available);
             let current_defaults = defaults()?;
             let before = prefer_pre_display(
                 snapshot_defaults(
@@ -1396,7 +1421,7 @@ impl Route {
                 ),
                 pre_display.map(|s| &s.playback),
             );
-            (current_defaults, before, all)
+            (available, current_defaults, before, all)
         };
         let owned = |id: &str| host_owned(&all, id);
         let capture_before = if microphone_owns_recording(directory) {

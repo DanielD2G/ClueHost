@@ -700,3 +700,53 @@ fn dedicated_nvenc_output_thread_harvests_async_frames_and_stops_cleanly() -> Re
     assert_clean();
     Ok(())
 }
+
+#[test]
+fn dedicated_nvenc_output_thread_drain_and_close_return_immediately_after_fatal_exit() -> Result<()>
+{
+    reset();
+    state(|d| {
+        d.asynchronous = true;
+        d.lock_status = Some(_NVENCSTATUS_NV_ENC_ERR_GENERIC);
+    });
+    let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
+    assert!(encoder.start_output_thread()?);
+
+    let slot0 = input(&mut encoder, 601)?;
+    let slot1 = input(&mut encoder, 602)?;
+    encoder.submit(slot0, None, true, Instant::now())?;
+    encoder.submit(slot1, None, false, Instant::now())?;
+
+    // First drain observes the fatal lock error from the output worker.
+    let err = encoder.drain().unwrap_err();
+    assert!(
+        format!("{err:#}").contains("lock completed output"),
+        "{err:#}"
+    );
+
+    // Subsequent drain while pending frames remain must fail immediately instead
+    // of stalling for DRAIN_TIMEOUT (100 ms) waiting on a dead worker's event.
+    let drain_started = Instant::now();
+    let second = encoder.drain().unwrap_err();
+    assert!(
+        drain_started.elapsed() < Duration::from_millis(50),
+        "drain stalled {:?} after output thread fatal exit",
+        drain_started.elapsed()
+    );
+    assert!(
+        format!("{second:#}").contains("exited with pending frames"),
+        "{second:#}"
+    );
+
+    // Teardown must also return immediately without stalling 100 ms in post-EOS drain.
+    let close_started = Instant::now();
+    let _ = encoder.close_with_wait(Duration::from_millis(100));
+    assert!(
+        close_started.elapsed() < Duration::from_millis(50),
+        "close_with_wait stalled {:?} after output thread fatal exit",
+        close_started.elapsed()
+    );
+    drop(encoder);
+    state(|d| assert!(d.active.is_empty()));
+    Ok(())
+}

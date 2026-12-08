@@ -234,7 +234,7 @@ impl Converter {
                 return Ok(index);
             }
         }
-        if self.targets.len() >= MAX_TARGETS {
+        if self.targets.len() >= self.max_targets {
             // AMF can release its surface reference just before its GPU
             // completion signal. Wait for such a target instead of declaring
             // the bounded pool exhausted and triggering keyframe recovery.

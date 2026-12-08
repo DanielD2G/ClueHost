@@ -45,8 +45,8 @@ export const settings: Setting[] = [
   {
     key: 'virtual_display_refresh',
     label: 'Virtual display refresh rate',
-    description: 'Refresh rate for virtual displays (default 2x stream rate; 480 Hz or 1000 Hz smooths capped games). Off matches the stream rate and disables automatic FPS capping.',
-    details: 'All modes except Off enable automatic FPS capping when Frame limiter is set to Automatic, and use 1000 Hz for VRR clients. Falls back to the highest supported rate if a mode is rejected.',
+    description: 'Refresh rate for virtual displays. Accepted values: legacy (2× stream rate, default), enabled (4× stream rate), 480hz (fixed 480 Hz), vrr (fixed 1000 Hz), or disabled (match stream rate and disable automatic FPS capping). Arbitrary Hz strings such as 120hz are unsupported.',
+    details: 'All modes except disabled enable automatic FPS capping when Frame limiter is set to Automatic, and use 1000 Hz for VRR clients. Arbitrary Hz strings like 120hz are unsupported—use disabled to match the stream rate or legacy for 2×. Falls back to the highest supported rate if a mode is rejected.',
     category: 'frame-limiting',
     group: 'Frame limiter',
     control: { kind: 'select', options: [{ value: 'legacy', label: '2× stream rate' }, { value: 'enabled', label: '4× stream rate' }, { value: '480hz', label: '480 Hz' }, { value: 'vrr', label: '1000 Hz' }, { value: 'disabled', label: 'Off (match stream rate)' }] },

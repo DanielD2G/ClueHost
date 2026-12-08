@@ -4,7 +4,8 @@ use super::{
     FollowStep, LeftWatch, Released, State, WakeEnd, active_ids, add_owner, applied_primary_for,
     apply, beside_the_streams, connected, disabled_original_displays, display_left,
     displays_to_watch, first_baseline, first_layout, forget_saved_layout, joins_a_cut_watch,
-    lay_out_after_wake, left_as_applied, note_device, persist, physical_displays, recall_to_undo,
+    lay_out_after_wake, layout_matches_current, left_as_applied, note_device, persist,
+    physical_displays, recall_to_undo,
     release_owner, remembered, remove_added_owner, repair_saves, settle_layout, settled,
     start_left_watch, start_post_unplug_watch, start_wake_watch, state, switch_off_strays,
     unchanged, undo_recall_after_departure, wake_follow,
@@ -230,7 +231,10 @@ impl Lease {
             virtual_target,
         )?;
         crate::display_recovery::arrangement(Some((before.clone(), desired.clone())))?;
-        let apply = (|| -> Result<()> {
+        let apply = (|| -> Result<bool> {
+            if layout_matches_current(&current.nodes, &desired) {
+                return Ok(false);
+            }
             let ids = active_ids(&desired);
             if ids != active_ids(&current.nodes) {
                 Topology::set_active(&ids.into_iter().collect::<Vec<_>>())?;
@@ -241,18 +245,22 @@ impl Lease {
                     .filter(|n| n.active)
                     .map(|n| (n.device_id.clone(), n.desired_position))
                     .collect(),
-            )
+            )?;
+            Ok(true)
         })();
-        if let Err(error) = apply {
-            // A pending recovery may have supplied an older, healthy baseline.
-            // Only restoring that baseline permits clearing its journal, and with a
-            // display of it away that isn't done: see `left_watch`.
-            before.restore()?;
-            if !was_pending || before.displays_connected() {
-                crate::display_recovery::arrangement(None)?;
+        let mutated = match apply {
+            Ok(mutated) => mutated,
+            Err(error) => {
+                // A pending recovery may have supplied an older, healthy baseline.
+                // Only restoring that baseline permits clearing its journal, and with a
+                // display of it away that isn't done: see `left_watch`.
+                before.restore()?;
+                if !was_pending || before.displays_connected() {
+                    crate::display_recovery::arrangement(None)?;
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
+        };
         let after_cut = following.is_some();
         state.following = following;
         state.before = Some(before);
@@ -265,7 +273,14 @@ impl Lease {
         add_owner(&mut state, &target_id, virtual_target);
         state.arrangement = Some(arrangement);
         state.retained = retained;
-        settle_layout(&mut state, desired, None, &[], Topology::save_current);
+        settle_layout(
+            &mut state,
+            desired,
+            None,
+            &[],
+            mutated,
+            Topology::save_current,
+        );
         Ok(Self {
             arrangement,
             target: Mutex::new(target_id),
@@ -385,6 +400,41 @@ impl Lease {
         }
         let arrangement = state.arrangement.unwrap_or(self.arrangement);
         apply(&mut state, arrangement, None)
+    }
+    /// Whether the active desktop topology `current` (queried from `monitors`) already
+    /// matches this lease's applied layout, target display, and retained set so resume
+    /// can skip re-running `apply` / `SetDisplayConfig`.
+    pub fn matches_current(
+        &self,
+        current: &[butterpollo_media_policy::topology::Node],
+        monitors: &[crate::display::Monitor],
+        output: &str,
+        retained: &[String],
+    ) -> bool {
+        let Some(target_monitor) = monitors.iter().find(|m| m.display_name == output) else {
+            return false;
+        };
+        let state = crate::lock_unpoisoned(state());
+        if state.users == 0
+            || state.applied.is_empty()
+            || state.following.as_ref().is_some_and(|f| !f.done)
+        {
+            return false;
+        }
+        let target = crate::lock_unpoisoned(&self.target);
+        if *target != target_monitor.device_id
+            || !state.owners.iter().any(|(id, _)| id == &*target)
+        {
+            return false;
+        }
+        let retained_known = monitors
+            .iter()
+            .filter(|m| retained.contains(&m.display_name) || retained.contains(&m.device_id))
+            .all(|m| state.retained.contains(&m.device_id));
+        if !retained_known {
+            return false;
+        }
+        layout_matches_current(current, &state.applied)
     }
     /// [`Self::reapply`] once another stream's display has left and Windows has
     /// settled ([`departures`]). What it recalled for the displays that remain is

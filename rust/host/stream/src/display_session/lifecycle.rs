@@ -19,7 +19,7 @@ use butterpollo_media_policy::{
 };
 use butterpollo_session::session::{Preparation, Warnings};
 use butterpollo_win_display::{
-    display::{Guard, Retained},
+    display::{self, Guard, Retained},
     display_arrangement, hdr_profile,
 };
 use butterpollo_win_io::limiter;
@@ -337,16 +337,28 @@ impl Ready {
         retry_refused_layout(|| {
             butterpollo_win_io::input::on_input_desktop(|| -> Result<()> {
                 let mut prepared = self._state.lock().unwrap();
-                let fed = prepared.display.as_mut().map_or(Ok(false), Guard::resume);
-                prepared.finish_feed_with(fed, false)?;
-                if prepared._arrangement.is_some() {
-                    prepared.lay_out_again()?;
-                    if let Some(display) = &prepared.display {
-                        display.apply_virtual_mode("after resume layout");
-                    }
-                    self.mode_report.publish(applied_mode(&prepared.output));
-                }
-                prepared.put_scale_back()?;
+                let has_arrangement = prepared._arrangement.is_some();
+                let warm = prepared.try_warm_resume();
+                resume_or_fallback(
+                    warm,
+                    |applied| {
+                        if has_arrangement {
+                            self.mode_report.publish(Ok(applied));
+                        }
+                    },
+                    || {
+                        let fed = prepared.display.as_mut().map_or(Ok(false), Guard::resume);
+                        prepared.finish_feed_with(fed, false)?;
+                        if prepared._arrangement.is_some() {
+                            prepared.lay_out_again()?;
+                            if let Some(display) = &prepared.display {
+                                display.apply_virtual_mode("after resume layout");
+                            }
+                            self.mode_report.publish(applied_mode(&prepared.output));
+                        }
+                        prepared.put_scale_back()
+                    },
+                )?;
                 if self.clears_override_on_drop.load(Ordering::Acquire) {
                     self.target.set_monitor_override(None);
                 }
@@ -560,6 +572,218 @@ impl Ready {
 
     pub fn capture(&self) -> String {
         self.framegen.lock().unwrap().capture.clone()
+    }
+}
+
+/// Expected vs observed live state of a paused virtual display on resume.
+struct WarmResumeMatch {
+    layout_matches: bool,
+    expected_mode: (u32, u32, u32),
+    actual_mode: (u32, u32, u32),
+    expected_hdr: Option<bool>,
+    actual_hdr: bool,
+    expected_scale: Option<u32>,
+    actual_scale: Option<u32>,
+}
+
+impl WarmResumeMatch {
+    fn is_warm_noop(&self) -> bool {
+        if !self.layout_matches {
+            return false;
+        }
+        if !display::timing_matches(self.expected_mode, self.actual_mode) {
+            return false;
+        }
+        if let Some(expected_hdr) = self.expected_hdr
+            && self.actual_hdr != expected_hdr
+        {
+            return false;
+        }
+        if let Some(expected_scale) = self.expected_scale
+            && self.actual_scale != Some(expected_scale)
+        {
+            return false;
+        }
+        true
+    }
+}
+
+fn resume_or_fallback(
+    warm: Option<super::AppliedMode>,
+    on_warm: impl FnOnce(super::AppliedMode),
+    fallback: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    if let Some(applied) = warm {
+        on_warm(applied);
+        Ok(true)
+    } else {
+        fallback()?;
+        Ok(false)
+    }
+}
+
+impl Prepared {
+    /// Checks in a single `Topology::query()` + `monitors()` pass whether a paused
+    /// virtual display is already active in the exact target layout, mode, HDR, and
+    /// DPI scale. If so, renews only the driver lease and skips redundant layout,
+    /// mode, and DPI mutations.
+    fn try_warm_resume(&mut self) -> Option<super::AppliedMode> {
+        if self._retained.is_some()
+            || self.machine.recovery.pending
+            || self
+                .machine
+                .departure_unsettled(display_arrangement::departures())
+        {
+            return None;
+        }
+        let guard = self.display.as_ref()?;
+        if !guard.is_virtual() {
+            return None;
+        }
+        let topology = display::Topology::query().ok()?;
+        let monitors = topology.monitors();
+        let (monitor, expected_mode, expected_hdr) = guard.virtual_warm_state(&monitors)?;
+        let layout_matches = if let Some(arrangement) = &self._arrangement {
+            let current_nodes = topology.nodes_of_monitors(&monitors).ok()?;
+            let mut retained = self.remote_monitors();
+            retained.extend(self.machine.layout_watch.kept().iter().cloned());
+            arrangement.matches_current(&current_nodes, &monitors, &self.output, &retained)
+        } else {
+            true
+        };
+        let devmode = display::mode(&monitor.display_name).ok()?;
+        let refresh = topology.refresh(&monitor.device_id).ok()?;
+        let actual_mode = (devmode.dmPelsWidth, devmode.dmPelsHeight, refresh.0);
+        let actual_hdr = monitor.hdr_enabled;
+        let expected_scale_cfg = self.scale_baseline.map_or(self.recovery_scale, i64::from);
+        let (expected_scale, actual_scale) = if expected_scale_cfg == 0 {
+            (None, None)
+        } else {
+            let want = display::scale_percent(
+                expected_scale_cfg,
+                self.recovery_dimensions.0,
+                self.recovery_dimensions.1,
+            )
+            .ok()?;
+            let actual = display::dpi_scale(monitor).ok();
+            (Some(want), actual)
+        };
+        let check = WarmResumeMatch {
+            layout_matches,
+            expected_mode,
+            actual_mode,
+            expected_hdr,
+            actual_hdr,
+            expected_scale,
+            actual_scale,
+        };
+        if !check.is_warm_noop() {
+            return None;
+        }
+        if let Err(error) = self.display.as_mut()?.renew_virtual() {
+            tracing::debug!(
+                output = %self.output,
+                error = %format!("{error:#}"),
+                "warm resume renewal failed; falling back to full display resume"
+            );
+            return None;
+        }
+        tracing::info!(
+            output = %self.output,
+            width = actual_mode.0,
+            height = actual_mode.1,
+            refresh_millihz = actual_mode.2,
+            hdr = actual_hdr,
+            "resumed virtual display via warm no-op fast path"
+        );
+        Some((actual_mode.0, actual_mode.1, actual_mode.2, actual_hdr))
+    }
+}
+
+#[cfg(test)]
+mod warm_resume_tests {
+    use super::*;
+
+    fn matched() -> WarmResumeMatch {
+        WarmResumeMatch {
+            layout_matches: true,
+            expected_mode: (2560, 1440, 120_000),
+            actual_mode: (2560, 1440, 119_880),
+            expected_hdr: Some(true),
+            actual_hdr: true,
+            expected_scale: Some(150),
+            actual_scale: Some(150),
+        }
+    }
+
+    #[test]
+    fn warm_resume_matches_exact_state_including_rational_refresh_and_skips_fallback() {
+        assert!(matched().is_warm_noop());
+
+        let mut published = None;
+        let mut fallback_called = false;
+        let used_fast = resume_or_fallback(
+            Some((2560, 1440, 119_880, true)),
+            |applied| published = Some(applied),
+            || {
+                fallback_called = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(used_fast);
+        assert_eq!(published, Some((2560, 1440, 119_880, true)));
+        assert!(!fallback_called);
+    }
+
+    #[test]
+    fn warm_resume_falls_back_on_any_layout_mode_hdr_or_scale_mismatch() {
+        let mut layout_bad = matched();
+        layout_bad.layout_matches = false;
+        assert!(!layout_bad.is_warm_noop());
+
+        let mut res_bad = matched();
+        res_bad.actual_mode = (1920, 1080, 120_000);
+        assert!(!res_bad.is_warm_noop());
+
+        let mut rate_bad = matched();
+        rate_bad.actual_mode = (2560, 1440, 60_000);
+        assert!(!rate_bad.is_warm_noop());
+
+        let mut hdr_bad = matched();
+        hdr_bad.actual_hdr = false;
+        assert!(!hdr_bad.is_warm_noop());
+
+        let mut scale_bad = matched();
+        scale_bad.actual_scale = Some(125);
+        assert!(!scale_bad.is_warm_noop());
+
+        let mut scale_missing = matched();
+        scale_missing.actual_scale = None;
+        assert!(!scale_missing.is_warm_noop());
+
+        // When no HDR or DPI scale is enforced, either live value still passes.
+        let mut unpinned = matched();
+        unpinned.expected_hdr = None;
+        unpinned.actual_hdr = false;
+        unpinned.expected_scale = None;
+        unpinned.actual_scale = None;
+        assert!(unpinned.is_warm_noop());
+
+        let mut published = None;
+        let mut fallback_called = false;
+        let used_fast = resume_or_fallback(
+            None,
+            |applied| published = Some(applied),
+            || {
+                fallback_called = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(!used_fast);
+        assert!(published.is_none());
+        assert!(fallback_called);
     }
 }
 

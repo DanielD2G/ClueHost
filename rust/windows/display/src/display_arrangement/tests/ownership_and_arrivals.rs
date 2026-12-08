@@ -127,12 +127,45 @@ fn saving_state(first: &str) -> State {
 }
 /// Lay out as `apply` ends: true when the layout was saved.
 fn saves(state: &mut State, leaving: Option<&str>) -> bool {
+    saves_with_mutated(state, leaving, true)
+}
+fn saves_with_mutated(state: &mut State, leaving: Option<&str>, mutated: bool) -> bool {
     let saved = std::cell::Cell::new(false);
-    settle_layout(state, Vec::new(), leaving, &[], || {
+    settle_layout(state, Vec::new(), leaving, &[], mutated, || {
         saved.set(true);
         Ok(())
     });
     saved.get()
+}
+#[test]
+fn noop_layout_skips_save_current_and_detects_active_or_position_changes() {
+    let mut state = saving_state("a");
+    assert!(
+        !saves_with_mutated(&mut state, None, false),
+        "unchanged topology must not call SetDisplayConfig(SDC_SAVE_TO_DATABASE)"
+    );
+    assert!(
+        saves_with_mutated(&mut state, None, true),
+        "mutated topology must still save the entry"
+    );
+
+    let mut cur_a = node("a", true, true);
+    cur_a.desired_position = Position { x: 0, y: 0 };
+    let mut cur_b = node("b", true, false);
+    cur_b.desired_position = Position { x: 1920, y: 0 };
+    let desired_same = vec![cur_a.clone(), cur_b.clone(), node("off", false, false)];
+    assert!(layout_matches_current(&[cur_a.clone(), cur_b.clone()], &desired_same));
+
+    let mut moved_b = cur_b.clone();
+    moved_b.desired_position = Position { x: 2560, y: 0 };
+    assert!(!layout_matches_current(
+        &[cur_a.clone(), cur_b.clone()],
+        &[cur_a.clone(), moved_b]
+    ));
+    assert!(!layout_matches_current(
+        &[cur_a.clone(), cur_b],
+        &[cur_a]
+    ));
 }
 #[test]
 fn a_layout_without_a_display_on_its_way_out_is_not_saved_under_its_entry() {

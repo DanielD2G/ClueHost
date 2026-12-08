@@ -339,7 +339,7 @@ pub(super) fn advance_pacing(
     vrr: bool,
     phase_lock_enabled: bool,
     fresh: bool,
-    fresh_captured: Option<Instant>,
+    fresh_ready: Option<Instant>,
     recovering: bool,
     pacing: &capture::PacingSnapshot,
     display_hz: Option<u32>,
@@ -419,13 +419,13 @@ pub(super) fn advance_pacing(
                 *grid_period = interval;
             }
             None => {
-                if let Some(captured) = fresh_captured {
-                    // `raw_image.captured` is the pre-deferral presentation timestamp
-                    // (sampled before any `ClaimGrid` hold in WGC/bridge, and
+                if let Some(ready) = fresh_ready {
+                    // `raw_image.acquired` is the host acquisition instant (capturing
+                    // WGC `present -> acquired` delay before any grid wait; note
                     // `Capture::set_claim_grid` only feeds `idd-push`'s rate hint), so
-                    // aligning `Cadence` to it cannot form a feedback loop with
-                    // `update_claim_grid(..., cadence.deadline())` on >1.67x displays.
-                    cadence.submitted_captured(begin, captured);
+                    // aligning `Cadence` to it keeps Fixed Grid just behind frame
+                    // readiness without forming a feedback loop with `update_claim_grid`.
+                    cadence.submitted_captured(begin, ready);
                 } else {
                     cadence.submitted(begin);
                 }

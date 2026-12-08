@@ -214,24 +214,44 @@ fn ten_bit_native_444_stays_on_d3d11_and_cuda_never_d3d12() -> Result<()> {
 }
 
 #[test]
-fn d3d12_readback_buffer_accounts_for_full_chroma_without_changing_420() {
-    let sdr_420 = Negotiated::default();
-    assert_eq!(readback_size(&sdr_420), 1920 * 1080 * 3);
-    let hdr_420 = Negotiated {
+fn d3d12_readback_buffer_is_right_sized_from_bitrate_vbv_and_clamped_to_2_to_8_mib() {
+    const MIB: u32 = 1024 * 1024;
+    // Standard 20 Mbps 60 fps and 100 Mbps 60 fps clamp to the 2 MiB floor
+    // instead of pinning 6–16 MiB per slot from uncompressed dimensions.
+    let sdr_20m = Negotiated::default();
+    assert_eq!(readback_size(&sdr_20m), 2 * MIB);
+    let uhd_hdr_100m = Negotiated {
+        width: 3840,
+        height: 2160,
+        fps: 60,
+        bitrate_kbps: 100_000,
         hdr: true,
         ..Default::default()
     };
-    assert_eq!(readback_size(&hdr_420), 1920 * 1080 * 6);
-    let sdr_444 = Negotiated {
-        yuv444: true,
-        ..Default::default()
-    };
-    assert_eq!(readback_size(&sdr_444), 1920 * 1080 * 6);
-    let uhd_444 = Negotiated {
-        width: 3456,
+    assert_eq!(readback_size(&uhd_hdr_100m), 2 * MIB);
+
+    // High-bitrate 250 Mbps 60 fps scales proportionally (8x one-frame VBV ≈ 4.17 MiB).
+    let high_250m = Negotiated {
+        width: 3840,
         height: 2160,
+        fps: 60,
+        bitrate_kbps: 250_000,
         yuv444: true,
         ..Default::default()
     };
-    assert_eq!(readback_size(&uhd_444), MAX_FRAME_BYTES as u32);
+    let expected_250m =
+        (u64::from(Tuning::vbv_bits(250_000, 60_000, 0)).div_ceil(8) * 8) as u32;
+    assert_eq!(readback_size(&high_250m), expected_250m);
+    assert!(readback_size(&high_250m) > 4 * MIB && readback_size(&high_250m) < 5 * MIB);
+
+    // Very high bitrate (600 Mbps 60 fps) clamps cleanly at 8 MiB (cutting 16 MiB slots in half).
+    let ultra_600m = Negotiated {
+        width: 3840,
+        height: 2160,
+        fps: 60,
+        bitrate_kbps: 600_000,
+        yuv444: true,
+        ..Default::default()
+    };
+    assert_eq!(readback_size(&ultra_600m), 8 * MIB);
 }

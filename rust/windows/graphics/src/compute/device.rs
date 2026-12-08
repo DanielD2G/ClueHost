@@ -13,23 +13,35 @@ pub fn shareable(texture: &ID3D11Texture2D) -> bool {
 }
 
 /// Maximum number of shared D3D11/D3D12 texture pairs retained in [`Compute::opened`].
-/// Sized above multi-stream capture pools + enhancers so active working sets never thrash,
-/// while single-entry LRU eviction keeps stale 4K HDR textures from pinning gigabytes of VRAM.
-pub(super) const OPENED_CACHE_CAPACITY: usize = 64;
+/// Sized above active multi-stream capture pools + enhancers so steady working sets
+/// never thrash, while LRU + idle eviction keeps stale 4K HDR textures from pinning VRAM.
+pub(super) const OPENED_CACHE_CAPACITY: usize = 16;
 
-/// Bounded single-eviction LRU map keyed by raw COM pointer (`usize`).
+/// Number of cache opens after which an untouched [`Compute::opened`] entry is
+/// proactively evicted so stale textures from resized or closed pools are freed
+/// promptly even when steady-state capture hits the cache every frame.
+pub(super) const OPENED_CACHE_IDLE: u64 = 120;
+
+/// Bounded single-eviction LRU map keyed by raw COM pointer (`usize`), with
+/// idle-age eviction matching `gpu_color::view_cache`.
 pub(super) struct OpenedCache<V> {
     entries: HashMap<usize, (V, u64)>,
     tick: u64,
     capacity: usize,
+    idle_limit: u64,
 }
 
 impl<V> OpenedCache<V> {
     pub(super) fn new(capacity: usize) -> Self {
+        Self::with_idle_limit(capacity, OPENED_CACHE_IDLE)
+    }
+
+    pub(super) fn with_idle_limit(capacity: usize, idle_limit: u64) -> Self {
         Self {
             entries: HashMap::with_capacity(capacity),
             tick: 0,
             capacity: capacity.max(1),
+            idle_limit: idle_limit.max(1),
         }
     }
 
@@ -57,9 +69,29 @@ impl<V> OpenedCache<V> {
         Some(&entry.0)
     }
 
+    /// Evict entries untouched for at least `idle_limit` opens, excluding `keep`.
+    pub(super) fn evict_idle(&mut self, keep: Option<usize>) -> Vec<(usize, V)> {
+        let now = self.tick;
+        let stale: Vec<usize> = self
+            .entries
+            .iter()
+            .filter_map(|(&k, (_, used))| {
+                (Some(k) != keep && now.wrapping_sub(*used) >= self.idle_limit).then_some(k)
+            })
+            .collect();
+        let mut evicted = Vec::with_capacity(stale.len());
+        for k in stale {
+            if let Some((val, _)) = self.entries.remove(&k) {
+                evicted.push((k, val));
+            }
+        }
+        evicted
+    }
+
     /// Insert `(key, value)`, evicting only the single least-recently-used entry
     /// if the cache is already at capacity. Returns the evicted `(key, value)`
     /// when an eviction occurred (or `None` when no existing entry was evicted).
+    #[cfg(test)]
     pub(super) fn insert(&mut self, key: usize, value: V) -> Option<(usize, V)> {
         let mut evicted = None;
         if !self.entries.contains_key(&key)
@@ -70,6 +102,24 @@ impl<V> OpenedCache<V> {
             evicted = Some((oldest_key, old_val));
         }
         let used = self.next_tick();
+        self.entries.insert(key, (value, used));
+        evicted
+    }
+
+    /// Insert `(key, value)`, proactively evicting entries idle for at least
+    /// `idle_limit` opens and then the single least-recently-used entry if still
+    /// at capacity. Returns every evicted `(key, value)` so the caller can drop
+    /// them outside the cache lock and after advancing `cache_epoch`.
+    pub(super) fn insert_and_evict(&mut self, key: usize, value: V) -> Vec<(usize, V)> {
+        let used = self.next_tick();
+        let mut evicted = self.evict_idle(Some(key));
+        if !self.entries.contains_key(&key)
+            && self.entries.len() >= self.capacity
+            && let Some((&oldest_key, _)) = self.entries.iter().min_by_key(|(_, (_, u))| *u)
+            && let Some((old_val, _)) = self.entries.remove(&oldest_key)
+        {
+            evicted.push((oldest_key, old_val));
+        }
         self.entries.insert(key, (value, used));
         evicted
     }
@@ -375,7 +425,14 @@ impl Compute {
         }
         let mut opened = self.opened.lock().unwrap();
         if let Some((_, resource)) = opened.get(&key) {
-            return Ok(resource.clone());
+            let resource = resource.clone();
+            let evicted = opened.evict_idle(Some(key));
+            if !evicted.is_empty() {
+                self.cache_epoch.fetch_add(1, Ordering::Release);
+            }
+            drop(opened);
+            drop(evicted);
+            return Ok(resource);
         }
         // SAFETY: `texture` is a live D3D11 texture on this GPU, the NT handle is closed exactly
         // once after OpenSharedHandle has used it, and `resource` is a live local.
@@ -438,13 +495,20 @@ impl Compute {
     pub(crate) fn forget(&self, texture: &ID3D11Texture2D) {
         let _ = self.take_forgotten(texture);
     }
+    /// Forget a cached entry by its raw COM pointer key without requiring a
+    /// live `ID3D11Texture2D` reference. Never dereferences `key`.
+    pub(crate) fn forget_key(&self, key: usize) {
+        let _ = self.take_forgotten_key(key);
+    }
     /// Remove `texture` from this device's caches and return any cached D3D11/D3D12
     /// pairs so teardown can retain them until queued GPU work completes.
     pub(crate) fn take_forgotten(
         &self,
         texture: &ID3D11Texture2D,
     ) -> Vec<(ID3D11Texture2D, ID3D12Resource)> {
-        let key = texture.as_raw() as usize;
+        self.take_forgotten_key(texture.as_raw() as usize)
+    }
+    fn take_forgotten_key(&self, key: usize) -> Vec<(ID3D11Texture2D, ID3D12Resource)> {
         let mut removed = Vec::new();
         if let Some(pair) = self.opened.lock().unwrap().remove(&key) {
             removed.push(pair);
@@ -503,8 +567,8 @@ fn insert_opened_and_release<V>(
     key: usize,
     value: V,
 ) {
-    let evicted = opened.insert(key, value);
-    if evicted.is_some() {
+    let evicted = opened.insert_and_evict(key, value);
+    if !evicted.is_empty() {
         cache_epoch.fetch_add(1, Ordering::Release);
     }
     drop(opened);
@@ -750,5 +814,34 @@ mod shared_cache_tests {
         );
         assert_eq!(cache_epoch.load(Ordering::Acquire), 1);
         assert!(checked.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn opened_cache_capacity_is_bounded_and_idle_entries_evict_on_hit_and_miss() {
+        assert_eq!(OPENED_CACHE_CAPACITY, 16);
+        assert_eq!(OPENED_CACHE_IDLE, 120);
+
+        let mut cache = OpenedCache::with_idle_limit(8, 4);
+        assert!(cache.insert_and_evict(1, "stale-a").is_empty());
+        assert!(cache.insert_and_evict(2, "active").is_empty());
+        assert!(cache.insert_and_evict(3, "stale-b").is_empty());
+
+        // Repeated hits on key 2 age out keys 1 and 3 once tick - used >= 4.
+        assert_eq!(cache.get(&2), Some(&"active"));
+        assert!(cache.evict_idle(Some(2)).is_empty());
+        assert_eq!(cache.get(&2), Some(&"active"));
+        let evicted = cache.evict_idle(Some(2));
+        assert_eq!(evicted, vec![(1, "stale-a")]);
+        assert!(!cache.contains_key(&1));
+        assert!(cache.contains_key(&2));
+        assert!(cache.contains_key(&3));
+
+        // Another hit + insert_and_evict evicts key 3 even though capacity (8) is not full.
+        assert_eq!(cache.get(&2), Some(&"active"));
+        let evicted = cache.insert_and_evict(4, "fresh");
+        assert_eq!(evicted, vec![(3, "stale-b")]);
+        assert!(!cache.contains_key(&3));
+        assert!(cache.contains_key(&2));
+        assert!(cache.contains_key(&4));
     }
 }

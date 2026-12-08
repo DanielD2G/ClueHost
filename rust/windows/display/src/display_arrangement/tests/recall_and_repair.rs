@@ -396,7 +396,7 @@ fn a_physical_display_windows_recalled_is_not_an_arriving_display() {
         compose_around_arrivals(&state, Arrangement::Exclusive, &current, &physical).unwrap();
     assert!(arriving.is_empty());
     let saved = std::cell::Cell::new(false);
-    settle_layout(&mut state, desired, None, &arriving, || {
+    settle_layout(&mut state, desired, None, &arriving, true, || {
         saved.set(true);
         Ok(())
     });
@@ -521,7 +521,7 @@ fn a_layout_lays_out_around_what_is_arriving_and_keeps_it_out_of_its_record() {
     assert!(on("a") && on("c"));
     assert!(!on("monitor"));
     let saved = std::cell::Cell::new(false);
-    settle_layout(&mut state, desired.clone(), None, &arriving, || {
+    settle_layout(&mut state, desired.clone(), None, &arriving, true, || {
         saved.set(true);
         Ok(())
     });

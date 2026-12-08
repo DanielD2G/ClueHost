@@ -110,7 +110,7 @@ pub fn virtual_scale(output: &str, configured: i64, width: u32, height: u32) -> 
 /// The percent `dd_virtual_display_scale` asks of a display of this size: the
 /// value itself, or for a negative one the scale nearest to what Windows
 /// recommends.
-pub(super) fn scale_percent(configured: i64, width: u32, height: u32) -> Result<u32> {
+pub fn scale_percent(configured: i64, width: u32, height: u32) -> Result<u32> {
     Ok(if configured < 0 {
         let ideal = f64::from(width.min(height)) * 100.0 / 864.0;
         *SCALES
@@ -195,7 +195,7 @@ pub(super) fn commit_rotated_mode(display_name: &str, ccd_rotation: u32) -> Resu
 pub(super) type Timing = (u32, u32, u32);
 /// Whether a display shows a mode: the same size, and a refresh within half a
 /// hertz, as Windows reports rational rates such as 59.94 Hz.
-pub(super) fn timing_matches(requested: Timing, actual: Timing) -> bool {
+pub fn timing_matches(requested: (u32, u32, u32), actual: (u32, u32, u32)) -> bool {
     (requested.0, requested.1) == (actual.0, actual.1) && requested.2.abs_diff(actual.2) <= 500
 }
 pub(super) fn format_timing((width, height, rate): Timing) -> String {

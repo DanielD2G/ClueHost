@@ -219,7 +219,13 @@ pub(super) fn defaults_for(flow: EDataFlow) -> Result<[Option<String>; 3]> {
 /// Playback and recording endpoints, to tell the host's own apart and to name
 /// devices in the log. Empty where they cannot be listed: a restore still runs.
 pub(super) fn all_endpoints() -> Vec<Endpoint> {
-    let mut all = endpoints_for(eRender).unwrap_or_default();
+    let render = endpoints_for(eRender).unwrap_or_default();
+    all_endpoints_with_render(&render)
+}
+/// Combines already-enumerated playback endpoints with active recording endpoints,
+/// avoiding a redundant `eRender` COM enumeration during audio acquisition.
+pub(super) fn all_endpoints_with_render(render: &[Endpoint]) -> Vec<Endpoint> {
+    let mut all = render.to_vec();
     all.extend(endpoints_for(eCapture).unwrap_or_default());
     all
 }

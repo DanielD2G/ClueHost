@@ -183,11 +183,13 @@ impl Session {
         }
         // Drain pending frames through the output worker if present, then stop
         // and join it before EOS or any resource teardown touches `self.raw`.
+        let mut output_worker_failed = false;
         if self.output_thread.is_some() {
-            if !self.pending.is_empty() {
-                let _ = self.drain();
+            if !self.pending.is_empty() && self.drain().is_err() {
+                output_worker_failed = true;
             }
             if let Some(mut worker) = self.output_thread.take() {
+                output_worker_failed |= worker.has_exited();
                 worker.stop();
             }
         }
@@ -278,7 +280,7 @@ impl Session {
                 );
                 false
             };
-            if !self.pending.is_empty() {
+            if !self.pending.is_empty() && !output_worker_failed {
                 let _ = self.drain();
             }
             if eos_submitted && let Some(handle) = eos_wait_handle {

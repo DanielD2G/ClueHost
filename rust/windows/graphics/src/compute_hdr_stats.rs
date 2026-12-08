@@ -307,11 +307,11 @@ impl Converter {
     /// [`Converter::latest_hdr_stats`]. `convert` only: PyroWave's planes
     /// carry no dynamic metadata.
     pub fn enable_hdr_stats(&mut self) -> Result<()> {
-        if let Some(stats) = &self.hdr_stats {
-            anyhow::ensure!(
-                !stats.stopped,
-                "HDR statistics were stopped after a failed pass"
-            );
+        anyhow::ensure!(
+            !self.hdr_stats_stopped,
+            "HDR statistics were stopped after a failed pass"
+        );
+        if self.hdr_stats.is_some() {
             return Ok(());
         }
         self.compute.ensure_active()?;
@@ -371,17 +371,39 @@ impl Converter {
     /// No more statistics passes: dynamic metadata is off for the rest of
     /// the stream. Passes left queued are dropped, so their slots hand the
     /// capture back once the conversion has run; submitted ones keep their
-    /// fence, and their resources stay alive until the converter retires them.
+    /// fence, and `self.hdr_stats` is unmapped and dropped once in-flight
+    /// passes complete.
     pub fn stop_hdr_stats(&mut self) {
-        let Some(stats) = self.hdr_stats.as_deref_mut() else {
-            return;
-        };
-        stats.stopped = true;
-        stats.last_desktop = None;
-        for (slot, pass) in self.slots.iter_mut().zip(&mut stats.slots) {
-            if pass.queued.take().is_some() {
-                slot.stats = 0;
+        self.hdr_stats_stopped = true;
+        if let Some(stats) = self.hdr_stats.as_deref_mut() {
+            stats.stopped = true;
+            stats.last_desktop = None;
+            for (slot, pass) in self.slots.iter_mut().zip(&mut stats.slots) {
+                if pass.queued.take().is_some() {
+                    slot.stats = 0;
+                }
             }
+        }
+        self.release_completed();
+    }
+    /// Unmap and drop `self.hdr_stats` once [`Self::stop_hdr_stats`] has been
+    /// called and every already-submitted statistics pass has finished on the GPU.
+    pub(super) fn reclaim_stopped_hdr_stats(&mut self) {
+        if !self.hdr_stats_stopped || self.hdr_stats.is_none() {
+            return;
+        }
+        let all_done = self
+            .slots
+            .iter()
+            .all(|slot| slot.stats == 0 || self.compute.completed(slot.stats));
+        if !all_done {
+            return;
+        }
+        for slot in &mut self.slots {
+            slot.stats = 0;
+        }
+        if let Some(stats) = self.hdr_stats.take() {
+            stats.unmap();
         }
     }
     /// `slot` converts again: its last pass has finished (`Slot::last`) and a
@@ -431,6 +453,7 @@ impl Converter {
     /// records, submits or waits for a pass. A pass not submitted before its
     /// slot converts again is dropped.
     pub fn submit_hdr_stats(&mut self) -> Result<()> {
+        self.release_completed();
         loop {
             let Some(stats) = self.hdr_stats.as_deref_mut() else {
                 return Ok(());

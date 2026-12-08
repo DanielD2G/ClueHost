@@ -63,11 +63,14 @@ struct Shared {
     jobs: Mutex<VecDeque<OutputJob>>,
     job_available: Condvar,
     done: Mutex<VecDeque<Result<ExtractedBitstream>>>,
-    /// Manual-reset event set while `done` is non-empty; wakes the stream thread.
+    /// Manual-reset event set while `done` is non-empty or after `exited` is set.
     ready: crate::timing::Signal,
     /// Manual-reset event set by [`OutputThread::stop`] so in-flight waits abort promptly.
     stop_event: crate::timing::Signal,
     stop: AtomicBool,
+    /// Set once `worker_loop` terminates (fatal error, stop, or unwind) so `drain()`
+    /// never stalls waiting on a worker that will not produce more outputs.
+    exited: AtomicBool,
 }
 
 /// Raw NVENC session pointer and function pointers passed to the output worker.
@@ -107,6 +110,7 @@ impl OutputThread {
             ready: crate::timing::Signal::new()?,
             stop_event: crate::timing::Signal::new()?,
             stop: AtomicBool::new(false),
+            exited: AtomicBool::new(false),
         });
         let worker_shared = shared.clone();
         let session = WorkerSession {
@@ -143,8 +147,13 @@ impl OutputThread {
         &self.shared.ready
     }
 
+    /// Whether the worker loop has exited (fatal error, stop, or unwind).
+    pub(super) fn has_exited(&self) -> bool {
+        self.shared.exited.load(Ordering::SeqCst)
+    }
+
     /// Pop the next extracted bitstream without blocking, clearing `ready`
-    /// atomically when the queue empties.
+    /// atomically when the queue empties unless the worker has already exited.
     pub(super) fn try_pop(&self) -> Option<Result<ExtractedBitstream>> {
         let mut done = self
             .shared
@@ -152,7 +161,7 @@ impl OutputThread {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let item = done.pop_front();
-        if done.is_empty() {
+        if done.is_empty() && !self.shared.exited.load(Ordering::SeqCst) {
             let _ = self.shared.ready.reset();
         }
         item
@@ -184,7 +193,22 @@ impl Drop for OutputThread {
     }
 }
 
+struct ExitGuard<'a>(&'a Shared);
+
+impl Drop for ExitGuard<'_> {
+    fn drop(&mut self) {
+        let _done = self
+            .0
+            .done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.0.exited.store(true, Ordering::SeqCst);
+        let _ = self.0.ready.set();
+    }
+}
+
 fn worker_loop(shared: &Shared, session: &WorkerSession) {
+    let _exit = ExitGuard(shared);
     loop {
         let job = {
             let mut jobs = shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -210,7 +234,10 @@ fn worker_loop(shared: &Shared, session: &WorkerSession) {
             let mut done = shared.done.lock().unwrap_or_else(PoisonError::into_inner);
             let was_empty = done.is_empty();
             done.push_back(result);
-            if was_empty {
+            if fatal {
+                shared.exited.store(true, Ordering::SeqCst);
+            }
+            if was_empty || fatal {
                 let _ = shared.ready.set();
             }
         }

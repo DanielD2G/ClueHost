@@ -325,6 +325,9 @@ impl D3d11Signal {
     pub(crate) fn forget(&self, texture: &ID3D11Texture2D) {
         self.compute.forget(texture);
     }
+    pub(crate) fn forget_key(&self, key: usize) {
+        self.compute.forget_key(key);
+    }
 }
 
 /// Lends compute work textures another process writes, in place, and hands
@@ -553,10 +556,12 @@ pub struct Handoff {
 unsafe impl Send for Handoff {}
 impl Handoff {
     pub(crate) fn forget(&mut self, texture: &ID3D11Texture2D) {
-        let key = texture.as_raw() as usize;
+        self.forget_key(texture.as_raw() as usize);
+    }
+    pub(crate) fn forget_key(&mut self, key: usize) {
         self.readers.remove(&key);
         self.opened.remove(&key);
-        self.compute.forget(texture);
+        self.compute.forget_key(key);
     }
     pub(crate) fn device_removed(&self) -> Option<crate::device_loss::DeviceLost> {
         crate::device_loss::DeviceLost::d3d12(&self.compute.device)

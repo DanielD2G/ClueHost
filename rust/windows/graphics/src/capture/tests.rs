@@ -55,7 +55,7 @@ fn a_target_change_on_the_same_display_keeps_the_capture_device() {
 #[test]
 fn snapshot_backpressure_keeps_final_native_update_until_consumers_release_space() -> Result<()> {
     use std::{collections::VecDeque, sync::Arc};
-    // Shared capture supports more consumers than the eight snapshot slots.
+    // Shared capture supports more consumers than the bounded snapshot pool.
     // Model consumers holding distinct earlier frames while their senders lag.
     let textures: Vec<_> = (0..GPU_SNAPSHOT_CAPACITY).map(Arc::new).collect();
     let mut consumers = textures.clone();

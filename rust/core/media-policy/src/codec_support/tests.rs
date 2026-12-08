@@ -44,9 +44,52 @@ fn names_map_to_engines() {
         ("AMD Radeon RX 9060 XT", Engine::Vcn5),
         ("AMD Radeon(TM) Graphics", Engine::Unknown),
         ("AMD Radeon Pro W6800", Engine::Unknown),
+        ("NVIDIA GeForce RTX 3050", Engine::Unknown),
+        ("NVIDIA GeForce GTX 680M", Engine::Unknown),
+        ("Intel(R) Arc(TM) A770 Graphics", Engine::Unknown),
     ] {
         assert_eq!(engine(name), want, "{name}");
     }
+}
+
+#[test]
+fn nvidia_refusal_names_nvenc_driver_instead_of_amf() {
+    let outcomes = [
+        (H264, Outcome::Available),
+        (HEVC, Outcome::Available),
+        (HEVC10, Outcome::Available),
+        (
+            AV1,
+            Outcome::Failed("NVENC could not start AV1: codec unsupported".into()),
+        ),
+    ];
+    for backend in ["nvenc", ""] {
+        let missing = explain_all_with_backend("NVIDIA GeForce RTX 3050", backend, &outcomes);
+        assert_eq!(missing.len(), 1);
+        assert!(
+            missing[0]
+                .reason
+                .contains("the NVENC driver refused it on NVIDIA GeForce RTX 3050"),
+            "backend={backend}: {}",
+            missing[0].reason
+        );
+        assert!(
+            !missing[0].reason.contains("AMF"),
+            "backend={backend}: {}",
+            missing[0].reason
+        );
+    }
+
+    // Even an NVIDIA laptop GPU with a 680M model number must never match AMD VCN 3.x.
+    let mobile = explain_with_backend(
+        "NVIDIA GeForce GTX 680M",
+        "nvenc",
+        AV1,
+        &Outcome::Failed("NV_ENC_ERR_UNSUPPORTED_DEVICE".into()),
+    )
+    .unwrap();
+    assert!(mobile.reason.contains("NVENC driver refused it"), "{}", mobile.reason);
+    assert!(!mobile.reason.contains("AMD"), "{}", mobile.reason);
 }
 
 #[test]

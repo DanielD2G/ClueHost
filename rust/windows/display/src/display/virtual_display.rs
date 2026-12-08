@@ -513,9 +513,19 @@ impl VirtualDisplay {
             .load(std::sync::atomic::Ordering::Relaxed)
             .then_some((self.mode.0, self.mode.1))
     }
+    pub(super) fn expected_mode(&self) -> (u32, u32, u32) {
+        self.mode
+    }
     fn renew(&mut self) -> Result<()> {
         self.last_renew = Instant::now();
         self.driver.renew(self.id)
+    }
+    /// Renew a warm virtual display lease whose active Windows state was already
+    /// verified, advancing `last_feed` so the heartbeat does not re-probe right away.
+    pub(super) fn renew_warm(&mut self) -> Result<()> {
+        self.renew()?;
+        self.last_feed = Instant::now();
+        Ok(())
     }
     /// Keep a paused game's driver lease alive without changing the desktop.
     pub(super) fn keep_alive(&mut self) -> Result<()> {

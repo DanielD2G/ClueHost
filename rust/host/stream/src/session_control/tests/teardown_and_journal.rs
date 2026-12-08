@@ -165,12 +165,21 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
     const OFF: &str = "hold_sink_while_paused=false";
     const ON: &str = "hold_sink_while_paused=true";
 
-    // Explicitly off: the next reap drops it and Windows gets its device back.
-    let setup = Setup::new(OFF);
+    // Explicitly off with zero revert delay: the next reap drops it immediately.
+    let setup = Setup::new(&format!("{OFF}\ndd_config_revert_delay=0"));
     let _session = setup.suspended();
     route(&setup);
     setup.host().reap_paused_display();
     assert!(!held(&setup));
+    assert!(setup.game_running());
+
+    // Explicitly off with a revert delay: the route stays retained during the
+    // grace window so rapid reconnects reuse it without endpoint churn.
+    let setup = Setup::new(&format!("{OFF}\ndd_config_revert_delay=3000"));
+    let _session = setup.suspended();
+    route(&setup);
+    setup.host().reap_paused_display();
+    assert!(held(&setup));
     assert!(setup.game_running());
 
     // Default (on) and explicit on: stays while the game runs, also after the
@@ -216,8 +225,8 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
     setup.host().stop_app(crate::state::AppStop::Test);
     assert!(!held(&setup));
 
-    // Without a game nothing holds it.
-    let setup = Setup::new(ON);
+    // Without a game nothing holds it past the revert grace delay.
+    let setup = Setup::new(&format!("{ON}\ndd_config_revert_delay=0"));
     route(&setup);
     setup.host().reap_paused_display();
     assert!(!held(&setup));

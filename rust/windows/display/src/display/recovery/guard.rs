@@ -521,6 +521,35 @@ impl Guard {
         }
         self.feed()
     }
+    /// If this guard owns a virtual display still at the same generation with no
+    /// pending recovery restore and currently active in `monitors` under
+    /// `self.output`, returns its active monitor, expected `(width, height, refresh_millihz)`
+    /// timing, and expected HDR state.
+    pub fn virtual_warm_state<'a>(
+        &self,
+        monitors: &'a [Monitor],
+    ) -> Option<(&'a Monitor, (u32, u32, u32), Option<bool>)> {
+        if self.restore_pending {
+            return None;
+        }
+        let display = self.virtual_display.as_ref()?;
+        let display = crate::lock_unpoisoned(display);
+        if display.generation != self.generation {
+            return None;
+        }
+        let monitor = monitors
+            .iter()
+            .find(|m| m.display_name == self.output && display.owns_monitor(m))?;
+        Some((monitor, display.expected_mode(), self.hdr))
+    }
+    /// Renew an already-verified warm virtual display lease without probing or
+    /// mutating Windows display configuration.
+    pub fn renew_virtual(&mut self) -> Result<()> {
+        if let Some(display) = &self.virtual_display {
+            crate::lock_unpoisoned(display).renew_warm()?;
+        }
+        Ok(())
+    }
 }
 /// Replaces the leased applied scale with what Windows actually landed on
 /// (`read_back.unwrap_or(requested)`), keeping the original scale intact.

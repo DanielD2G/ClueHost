@@ -403,6 +403,13 @@ impl Session {
                 Some(Ok(extracted)) => extracted,
                 Some(Err(error)) => return Err(error),
                 None => {
+                    if self
+                        .output_thread
+                        .as_ref()
+                        .is_some_and(output_thread::OutputThread::has_exited)
+                    {
+                        bail!("NVENC output thread exited with pending frames");
+                    }
                     if front.submitted.elapsed() > COMPLETION_TIMEOUT {
                         bail!("NVENC completion timed out");
                     }
@@ -547,6 +554,9 @@ impl Session {
             return Ok(drain::DrainWait::Waited);
         }
         if let Some(worker) = &self.output_thread {
+            if worker.has_exited() {
+                return Ok(drain::DrainWait::Ready);
+            }
             let ready = worker.ready_signal();
             if ready.is_set() {
                 return Ok(drain::DrainWait::Ready);

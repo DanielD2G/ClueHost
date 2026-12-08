@@ -537,6 +537,9 @@ unsafe extern "C" fn lock(raw: *mut c_void, parameters: *mut NV_ENC_LOCK_BITSTRE
     let d = &mut *d;
     {
         d.lock_do_not_wait.push(p.doNotWait());
+        if let Some(status) = d.lock_status {
+            return status;
+        }
         if d.lock_busy > 0 {
             d.lock_busy -= 1;
             return _NVENCSTATUS_NV_ENC_ERR_LOCK_BUSY;

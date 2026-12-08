@@ -740,10 +740,11 @@ fn simulate_grid_frames(
         let begin = wake + encode_lead;
         if fresh {
             let captured = start + Duration::from_nanos(captured_ns);
+            let ready = start + Duration::from_nanos(published_ns);
             if tick >= steady_from {
                 ages.push(wake.saturating_duration_since(captured).as_secs_f64() * 1000.);
             }
-            cadence.submitted_captured(begin, captured);
+            cadence.submitted_captured(begin, ready);
         } else {
             if tick >= steady_from {
                 steady_repeats += 1;
@@ -1044,14 +1045,22 @@ fn fixed_grid_unsmooth_and_out_of_window_captures_do_not_corrupt_cadence() {
     unsmooth.submitted_captured(now, start);
     assert_eq!(unsmooth.deadline(), now + period);
 
-    // Delayed captures (`captured > due + base_margin`) and stale captures
-    // (`age >= 1.5 * period`) keep exact `period` without shifting the grid.
+    // Normal late misses (`0 < ready - due < period / 2`) slew `due` later
+    // immediately (bounded by `period / 16`) instead of getting trapped in
+    // unpaced dispatch; genuine multi-frame stalls (`ready - due >= period / 2`)
+    // and stale captures (`due - ready >= 1.5 * period`) keep exact `period`.
     let mut cadence = Cadence::new(start + Duration::from_millis(40), period, true);
     let due0 = cadence.deadline();
-    let delayed_now = due0 + Duration::from_millis(5);
-    let delayed_cap = due0 + Duration::from_millis(4);
-    cadence.submitted_captured(delayed_now, delayed_cap);
-    assert_eq!(cadence.deadline(), due0 + period);
+    let late_now = due0 + Duration::from_millis(5);
+    let late_ready = due0 + Duration::from_millis(4);
+    cadence.submitted_captured(late_now, late_ready);
+    assert_eq!(cadence.deadline(), due0 + period + period / 16);
+
+    let due_stall = cadence.deadline();
+    let stall_now = due_stall + Duration::from_millis(10);
+    let stall_ready = due_stall + Duration::from_millis(9);
+    cadence.submitted_captured(stall_now, stall_ready);
+    assert_eq!(cadence.deadline(), due_stall + period);
 
     let due1 = cadence.deadline();
     let stale_now = due1 + Duration::from_micros(200);

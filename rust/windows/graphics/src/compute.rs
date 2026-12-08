@@ -78,6 +78,10 @@ pub struct Converter {
     height: u32,
     layout: OutputLayout,
     targets: Vec<Target>,
+    /// Active cap on pooled YUV targets (`1..=MAX_TARGETS`). Defaults to
+    /// `MAX_TARGETS` for AMF (`AMF_SURFACE_LIMIT = 8`); NVENC lowers this to
+    /// `d3d12_max_in_flight() + 2` to avoid pinning 8 targets + READBACK buffers.
+    max_targets: usize,
     /// Bounded cache of immutable pointer textures for recurring animation shapes.
     pointers: crate::cursor::ShapeCache<ID3D12Resource>,
     /// Bumped whenever a new pointer shape is inserted (which may evict an older one).
@@ -94,6 +98,9 @@ pub struct Converter {
     menu: menu::Menu,
     /// HDR statistics, once [`Converter::enable_hdr_stats`] made them.
     hdr_stats: Option<Box<hdr_stats::HdrStats>>,
+    /// Set by [`Converter::stop_hdr_stats`] so statistics stay disabled even
+    /// after `hdr_stats` resources are reclaimed once in-flight passes finish.
+    hdr_stats_stopped: bool,
 }
 // SAFETY: `mapped` and the focus and HDR statistics readback pointers point into buffers this
 // converter owns, the D3D12 objects are free-threaded, and the command allocators and lists are
@@ -257,6 +264,7 @@ impl Converter {
                 height,
                 layout,
                 targets: vec![],
+                max_targets: MAX_TARGETS,
                 pointers: Default::default(),
                 pointer_epoch: 0,
                 pointer_upload: None,
@@ -265,8 +273,13 @@ impl Converter {
                 packs_chroma: false,
                 menu: Default::default(),
                 hdr_stats: None,
+                hdr_stats_stopped: false,
             })
         }
+    }
+    /// Cap the converter's YUV target pool to `max_targets` (clamped to `1..=MAX_TARGETS`).
+    pub(crate) fn set_max_targets(&mut self, max_targets: usize) {
+        self.max_targets = max_targets.clamp(1, MAX_TARGETS);
     }
     pub fn compute(&self) -> &Arc<Compute> {
         &self.compute
@@ -303,6 +316,7 @@ impl Converter {
                 slot.pointer_uploads.clear();
             }
         }
+        self.reclaim_stopped_hdr_stats();
     }
     pub(crate) fn log_stall(&self) {
         // SAFETY: These live devices and fences are only queried, never waited on.

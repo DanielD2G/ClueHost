@@ -818,7 +818,7 @@ impl SessionThread<'_> {
                 vrr,
                 config::phase_lock_enabled(&runtime_config),
                 fresh,
-                (fresh && raw_image.desktop_updated).then_some(raw_image.captured),
+                (fresh && raw_image.desktop_updated).then_some(raw_image.acquired),
                 recovering,
                 &pacing,
                 raw_image.gpu.refresh_hz(),

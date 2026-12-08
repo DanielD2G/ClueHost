@@ -213,6 +213,10 @@ pub struct Host {
     pub session_history: crate::session_history::History,
     pub confirmations: Mutex<butterpollo_session::remote::Confirmations>,
     pub app_audio: Mutex<Option<Arc<butterpollo_win_io::audio_route::Route>>>,
+    /// When the current `app_audio` route first became idle (`strong_count == 1`),
+    /// so `reap_idle_audio` honors `dd_config_revert_delay` across rapid reconnects.
+    pub(crate) app_audio_idle_since:
+        Mutex<Option<(std::sync::Weak<butterpollo_win_io::audio_route::Route>, Instant)>>,
     /// Each client's game display, kept between its streams while the app runs.
     pub app_display: Mutex<BTreeMap<String, RetainedDisplay>>,
     /// Active primary streams eligible for live monitor switching, keyed by launch ID.

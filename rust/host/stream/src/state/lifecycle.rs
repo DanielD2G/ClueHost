@@ -264,20 +264,45 @@ impl Host {
         // running keeps the virtual speakers as the default until a device
         // returns, End session or the game stops, avoiding Windows endpoint
         // churn across reconnects and keeping PC speakers silent meanwhile.
-        let hold_audio = {
+        // When not held, wait out `dd_config_revert_delay` before tearing down
+        // so a rapid disconnect/reconnect reuses the active route in <1 ms.
+        let (hold_audio, revert_delay) = {
             let config = self.config.read().unwrap();
-            config.boolean("hold_sink_while_paused", true)
-        } && self.current_app.lock().unwrap().is_some();
+            (
+                config.boolean("hold_sink_while_paused", true),
+                config.dd_config_revert_delay(),
+            )
+        };
+        let hold_audio = hold_audio && self.current_app.lock().unwrap().is_some();
+        let now = Instant::now();
         let audio = {
             let mut audio = self.app_audio.lock().unwrap();
-            if !hold_audio
-                && audio
-                    .as_ref()
-                    .is_some_and(|route| Arc::strong_count(route) == 1)
-            {
-                audio.take()
-            } else {
-                None
+            let mut idle_since = self.app_audio_idle_since.lock().unwrap();
+            match audio.as_ref() {
+                Some(route) if !hold_audio && Arc::strong_count(route) == 1 => {
+                    let started = match idle_since.as_ref() {
+                        Some((prev, since))
+                            if prev.strong_count() > 0
+                                && std::ptr::eq(prev.as_ptr(), Arc::as_ptr(route)) =>
+                        {
+                            *since
+                        }
+                        _ => {
+                            *idle_since = Some((Arc::downgrade(route), now));
+                            now
+                        }
+                    };
+                    if now.saturating_duration_since(started) >= revert_delay {
+                        *idle_since = None;
+                        audio.take()
+                    } else {
+                        None
+                    }
+                }
+                _ => {
+                    *idle_since = None;
+                    None
+                }
             }
         };
         drop(audio);
@@ -665,6 +690,7 @@ impl Host {
             party_audio: Arc::new(crate::stream::party_audio::PartyHub::new()),
             confirmations: Mutex::new(Default::default()),
             app_audio: Mutex::new(None),
+            app_audio_idle_since: Mutex::new(None),
             app_display: Mutex::new(BTreeMap::new()),
             monitor_targets: Mutex::new(HashMap::new()),
             monitor_overrides: Mutex::new(HashMap::new()),
@@ -890,5 +916,46 @@ mod drop_outside_lock_tests {
         f.host.release_displays_for_shutdown();
         assert!(!f.host.has_displays_to_release());
         assert!(f.host.app_display.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reap_idle_audio_honors_revert_delay_grace_window_for_rapid_reconnects() {
+        let f = crate::state::test_support::Fixture::new();
+        *f.host.config.write().unwrap() =
+            Config::parse("hold_sink_while_paused=false\ndd_config_revert_delay=80").unwrap();
+        let route = Arc::new(butterpollo_win_io::audio_route::Route::detached(
+            &f.host.directory,
+        ));
+        *f.host.app_audio.lock().unwrap() = Some(route.clone());
+
+        // While a stream still shares the route, idle grace does not start.
+        f.host.reap_paused_display();
+        assert!(f.host.app_audio.lock().unwrap().is_some());
+        assert!(f.host.app_audio_idle_since.lock().unwrap().is_none());
+
+        // Stream drops its handle -> first reap starts grace timer and keeps the route.
+        drop(route);
+        f.host.reap_paused_display();
+        assert!(
+            f.host.app_audio.lock().unwrap().is_some(),
+            "idle audio route must stay alive during dd_config_revert_delay grace window"
+        );
+        assert!(f.host.app_audio_idle_since.lock().unwrap().is_some());
+
+        // Reconnect before grace expires -> timer resets.
+        let reconnected = f.host.app_audio.lock().unwrap().clone().unwrap();
+        f.host.reap_paused_display();
+        assert!(f.host.app_audio_idle_since.lock().unwrap().is_none());
+        drop(reconnected);
+
+        // Disconnect again and wait past the grace window -> route is reaped cleanly.
+        f.host.reap_paused_display();
+        assert!(f.host.app_audio.lock().unwrap().is_some());
+        std::thread::sleep(Duration::from_millis(100));
+        f.host.reap_paused_display();
+        assert!(
+            f.host.app_audio.lock().unwrap().is_none(),
+            "idle audio route must be reaped once dd_config_revert_delay elapses"
+        );
     }
 }

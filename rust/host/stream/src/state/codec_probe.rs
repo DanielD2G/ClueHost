@@ -503,7 +503,10 @@ impl Host {
         )],
         any_codec: bool,
     ) {
-        let missing = butterpollo_media_policy::codec_support::explain_all(adapter, outcomes);
+        let backend = *self.probed_encoder.lock().unwrap();
+        let missing = butterpollo_media_policy::codec_support::explain_all_with_backend(
+            adapter, backend, outcomes,
+        );
         for m in &missing {
             // A setting is the user's choice, not a fault, and most GPUs
             // encode 4:2:0 only.

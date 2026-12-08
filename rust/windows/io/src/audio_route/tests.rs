@@ -1662,6 +1662,17 @@ impl RestoreBackend for FormatTrackingRestoreBackend {
     }
 }
 
+fn user_sink_endpoint(id: &str) -> Endpoint {
+    Endpoint {
+        id: id.into(),
+        name: "VB-Audio Virtual Cable".into(),
+        description: "CABLE Input".into(),
+        adapter: "VB-Audio Virtual Cable".into(),
+        default: false,
+        virtual_sink: false,
+    }
+}
+
 #[test]
 fn restore_skips_noop_format_and_clears_journal_format_on_partial_failure() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -1674,14 +1685,14 @@ fn restore_skips_noop_format_and_clears_journal_format_on_partial_failure() -> R
             default: false,
             virtual_sink: false,
         },
-        steam_endpoint("{steam}"),
+        user_sink_endpoint("{vb-cable}"),
     ];
     let stereo_48k = virtual_format(2, Sample::Pcm24In32, false);
     let journal = Journal {
         before: std::array::from_fn(|_| Some("{usb-headset}".into())),
-        applied: "{steam}".into(),
+        applied: "{vb-cable}".into(),
         format: Some(FormatChange {
-            id: "{steam}".into(),
+            id: "{vb-cable}".into(),
             before: stereo_48k.clone(),
             applied: stereo_48k.clone(),
         }),
@@ -1690,7 +1701,7 @@ fn restore_skips_noop_format_and_clears_journal_format_on_partial_failure() -> R
     save(dir.path(), &journal)?;
 
     let backend = FormatTrackingRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
+        playback: Mutex::new(std::array::from_fn(|_| Some("{vb-cable}".into()))),
         capture: Mutex::new(Default::default()),
         missing: Mutex::new(vec!["{usb-headset}".into()]),
         unplugged: Mutex::new(Vec::new()),
@@ -1702,7 +1713,7 @@ fn restore_skips_noop_format_and_clears_journal_format_on_partial_failure() -> R
 
     // Attempt 1: default restore fails with Element not found, but format is
     // already equal to `before` (before == applied) -> must skip `set_format`
-    // and persist `journal.format = None` so retries never poke Steam Speakers.
+    // and persist `journal.format = None` so retries never poke the endpoint.
     let err = restore_with(dir.path(), &all, false, &backend).unwrap_err();
     assert!(
         err.to_string()
@@ -1723,7 +1734,7 @@ fn restore_skips_noop_format_and_clears_journal_format_on_partial_failure() -> R
         persisted.format.is_none(),
         "journal.format must be cleared on disk even when default restore fails"
     );
-    assert_eq!(persisted.applied, "{steam}");
+    assert_eq!(persisted.applied, "{vb-cable}");
     assert_eq!(persisted.before, journal.before);
 
     // Attempt 2: journal.format is already None -> does not even query format.
@@ -1757,7 +1768,7 @@ fn restore_persists_cleared_format_after_successful_set_format_and_keeps_on_set_
             default: true,
             virtual_sink: false,
         },
-        steam_endpoint("{steam}"),
+        user_sink_endpoint("{vb-cable}"),
         Endpoint {
             id: "{steam-mic}".into(),
             name: "Microphone (Steam Streaming Microphone)".into(),
@@ -1779,9 +1790,9 @@ fn restore_persists_cleared_format_after_successful_set_format_and_keeps_on_set_
     let surround = virtual_format(6, Sample::Float32, false);
     let journal = Journal {
         before: std::array::from_fn(|_| Some("{hdmi-tv}".into())),
-        applied: "{steam}".into(),
+        applied: "{vb-cable}".into(),
         format: Some(FormatChange {
-            id: "{steam}".into(),
+            id: "{vb-cable}".into(),
             before: stereo.clone(),
             applied: surround.clone(),
         }),
@@ -1789,7 +1800,7 @@ fn restore_persists_cleared_format_after_successful_set_format_and_keeps_on_set_
     };
     save(dir.path(), &journal)?;
 
-    // Playback defaults have already left `{steam}`, while recording default
+    // Playback defaults have already left `{vb-cable}`, while recording default
     // `{usb-mic}` is missing so restore still fails partially.
     let backend = FormatTrackingRestoreBackend {
         playback: Mutex::new(std::array::from_fn(|_| Some("{hdmi-tv}".into()))),
@@ -1826,6 +1837,67 @@ fn restore_persists_cleared_format_after_successful_set_format_and_keeps_on_set_
     // Attempt 3: still missing recording device -> set_format is NOT called again.
     assert!(restore_with(dir.path(), &all, false, &backend).is_err());
     assert_eq!(backend.set_format_calls.lock().unwrap().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn restore_retains_mix_format_on_host_owned_virtual_sink_to_avoid_teardown_stall() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let all = vec![
+        Endpoint {
+            id: "{hdmi-tv}".into(),
+            name: "LG TV".into(),
+            description: "LG TV".into(),
+            adapter: "AMD HDMI".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        steam_endpoint("{steam}"),
+    ];
+    let stereo_44k = {
+        let mut bytes = virtual_format(2, Sample::Pcm16, false);
+        bytes[4..8].copy_from_slice(&44_100u32.to_le_bytes());
+        bytes
+    };
+    let surround_48k = virtual_format(6, Sample::Float32, false);
+    let journal = Journal {
+        before: std::array::from_fn(|_| Some("{hdmi-tv}".into())),
+        applied: "{steam}".into(),
+        format: Some(FormatChange {
+            id: "{steam}".into(),
+            before: stereo_44k,
+            applied: surround_48k.clone(),
+        }),
+        capture_before: Default::default(),
+    };
+    save(dir.path(), &journal)?;
+
+    let backend = FormatTrackingRestoreBackend {
+        playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
+        capture: Mutex::new(Default::default()),
+        missing: Mutex::new(Vec::new()),
+        unplugged: Mutex::new(Vec::new()),
+        current_format: Mutex::new(surround_48k.clone()),
+        fail_set_format: Mutex::new(false),
+        format_reads: std::sync::atomic::AtomicUsize::new(0),
+        set_format_calls: Mutex::new(Vec::new()),
+    };
+
+    // Restoring defaults back to HDMI TV must leave Steam Streaming Speakers in
+    // its 48 kHz format with zero `format()` / `set_format()` calls and clear the journal.
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert!(backend.set_format_calls.lock().unwrap().is_empty());
+    assert_eq!(
+        backend
+            .format_reads
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    assert_eq!(*backend.current_format.lock().unwrap(), surround_48k);
+    assert!(!has_pending_playback(dir.path()));
+
+    // Next stream launch sees the retained 48 kHz format and hits the <1 ms fast path.
+    assert!(is_usable_virtual_format(&surround_48k, 6));
     Ok(())
 }
 
@@ -2025,7 +2097,7 @@ fn apply_virtual_format_skips_set_format_when_already_matching_48khz_and_preserv
 }
 
 #[test]
-fn restore_defers_format_change_while_virtual_sink_remains_active_default() -> Result<()> {
+fn restore_defers_format_change_while_non_virtual_sink_remains_active_default() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let all = vec![
         Endpoint {
@@ -2044,7 +2116,7 @@ fn restore_defers_format_change_while_virtual_sink_remains_active_default() -> R
             default: false,
             virtual_sink: false,
         },
-        steam_endpoint("{steam}"),
+        user_sink_endpoint("{vb-cable}"),
     ];
     let stereo = virtual_format(2, Sample::Pcm16, false);
     let surround = virtual_format(6, Sample::Float32, false);
@@ -2054,9 +2126,9 @@ fn restore_defers_format_change_while_virtual_sink_remains_active_default() -> R
             Some("{hdmi-tv}".into()),
             Some("{headset}".into()),
         ],
-        applied: "{steam}".into(),
+        applied: "{vb-cable}".into(),
         format: Some(FormatChange {
-            id: "{steam}".into(),
+            id: "{vb-cable}".into(),
             before: stereo.clone(),
             applied: surround.clone(),
         }),
@@ -2065,11 +2137,11 @@ fn restore_defers_format_change_while_virtual_sink_remains_active_default() -> R
     save(dir.path(), &journal)?;
 
     // Attempt 1: HDMI TV is unplugged (Windows silently keeps Console/Multimedia
-    // on `{steam}` while Communications restores to `{headset}`). Because `{steam}`
+    // on `{vb-cable}` while Communications restores to `{headset}`). Because `{vb-cable}`
     // is still an active default playback role, `set_format` MUST NOT be called
     // and `journal.format` MUST stay pending on disk (#226).
     let backend = FormatTrackingRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
+        playback: Mutex::new(std::array::from_fn(|_| Some("{vb-cable}".into()))),
         capture: Mutex::new(Default::default()),
         missing: Mutex::new(Vec::new()),
         unplugged: Mutex::new(vec!["{hdmi-tv}".into()]),
@@ -2096,13 +2168,13 @@ fn restore_defers_format_change_while_virtual_sink_remains_active_default() -> R
     );
     assert_eq!(persisted.format.as_ref().unwrap().before, stereo);
 
-    // Attempt 2: HDMI TV returns and all playback roles leave `{steam}` ->
+    // Attempt 2: HDMI TV returns and all playback roles leave `{vb-cable}` ->
     // `set_format` restores stereo once and the journal clears completely.
     backend.unplugged.lock().unwrap().clear();
     restore_with(dir.path(), &all, false, &backend)?;
     assert_eq!(
         *backend.set_format_calls.lock().unwrap(),
-        vec![("{steam}".to_owned(), stereo.clone())]
+        vec![("{vb-cable}".to_owned(), stereo.clone())]
     );
     assert_eq!(*backend.current_format.lock().unwrap(), stereo);
     assert!(!has_pending_playback(dir.path()));
@@ -2112,49 +2184,49 @@ fn restore_defers_format_change_while_virtual_sink_remains_active_default() -> R
     // so format restore runs immediately and the journal clears instead of leaking forever.
     let headless_journal = Journal {
         before: Default::default(),
-        applied: "{steam}".into(),
+        applied: "{vb-cable}".into(),
         format: Some(FormatChange {
-            id: "{steam}".into(),
+            id: "{vb-cable}".into(),
             before: stereo.clone(),
             applied: surround.clone(),
         }),
         capture_before: Default::default(),
     };
     save(dir.path(), &headless_journal)?;
-    *backend.playback.lock().unwrap() = std::array::from_fn(|_| Some("{steam}".into()));
+    *backend.playback.lock().unwrap() = std::array::from_fn(|_| Some("{vb-cable}".into()));
     *backend.current_format.lock().unwrap() = surround.clone();
     backend.set_format_calls.lock().unwrap().clear();
 
     restore_with(dir.path(), &all, false, &backend)?;
     assert_eq!(
         *backend.set_format_calls.lock().unwrap(),
-        vec![("{steam}".to_owned(), stereo.clone())]
+        vec![("{vb-cable}".to_owned(), stereo.clone())]
     );
     assert_eq!(*backend.current_format.lock().unwrap(), stereo);
     assert!(!has_pending_playback(dir.path()));
 
     // Edge case 2: Console/Multimedia restore cleanly while Communications had no prior
-    // default (`None`) -> Communications stays on `{steam}`, no playback restore failed,
+    // default (`None`) -> Communications stays on `{vb-cable}`, no playback restore failed,
     // so format restore completes and the journal clears cleanly.
     let partial_journal = Journal {
         before: [Some("{hdmi-tv}".into()), Some("{hdmi-tv}".into()), None],
-        applied: "{steam}".into(),
+        applied: "{vb-cable}".into(),
         format: Some(FormatChange {
-            id: "{steam}".into(),
+            id: "{vb-cable}".into(),
             before: stereo.clone(),
             applied: surround.clone(),
         }),
         capture_before: Default::default(),
     };
     save(dir.path(), &partial_journal)?;
-    *backend.playback.lock().unwrap() = std::array::from_fn(|_| Some("{steam}".into()));
+    *backend.playback.lock().unwrap() = std::array::from_fn(|_| Some("{vb-cable}".into()));
     *backend.current_format.lock().unwrap() = surround.clone();
     backend.set_format_calls.lock().unwrap().clear();
 
     restore_with(dir.path(), &all, false, &backend)?;
     assert_eq!(
         *backend.set_format_calls.lock().unwrap(),
-        vec![("{steam}".to_owned(), stereo.clone())]
+        vec![("{vb-cable}".to_owned(), stereo.clone())]
     );
     assert_eq!(*backend.current_format.lock().unwrap(), stereo);
     assert!(!has_pending_playback(dir.path()));

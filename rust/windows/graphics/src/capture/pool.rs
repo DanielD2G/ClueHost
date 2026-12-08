@@ -327,7 +327,7 @@ impl Default for GpuPool {
         }
     }
 }
-pub(super) const GPU_SNAPSHOT_CAPACITY: usize = 8;
+pub(super) const GPU_SNAPSHOT_CAPACITY: usize = 4;
 
 pub(super) fn snapshot_capacity<T>(textures: &[std::sync::Arc<T>]) -> bool {
     textures.len() < GPU_SNAPSHOT_CAPACITY
@@ -414,6 +414,25 @@ impl GpuPool {
         }
         self.textures.clear();
         self.shape = None;
+    }
+
+    /// Forget capture-owned source texture keys (such as WGC frame-pool surfaces)
+    /// from shared D3D12 compute/signal caches before the source pool closes or
+    /// resizes, without pinning extra COM references to those textures.
+    pub(super) fn forget_source_keys(&mut self, keys: &[usize]) {
+        if keys.is_empty() {
+            return;
+        }
+        if let Some(handoff) = &mut self.compute {
+            for &key in keys {
+                handoff.forget_key(key);
+            }
+        }
+        if let Some(Some(signal)) = &self.d3d11_signal {
+            for &key in keys {
+                signal.forget_key(key);
+            }
+        }
     }
 
     fn acquire_texture_on(

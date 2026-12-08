@@ -54,6 +54,11 @@ impl Engine {
 /// `AMD Radeon RX 6800 XT` or `AMD Radeon(TM) 780M Graphics`.
 pub fn engine(name: &str) -> Engine {
     let upper = name.to_ascii_uppercase();
+    // AMD's VCN/VCE multimedia table applies only to AMD Radeon adapters.
+    // Guard against matching NVIDIA or Intel mobile model numbers (e.g. GTX 680M).
+    if upper.contains("NVIDIA") || upper.contains("GEFORCE") || upper.contains("INTEL") {
+        return Engine::Unknown;
+    }
     let tokens: Vec<&str> = upper
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| !t.is_empty())
@@ -254,9 +259,47 @@ pub struct Unavailable {
     pub reason: String,
 }
 
+fn encoder_driver_label(backend: &str, adapter: &str, driver: &str) -> &'static str {
+    let backend_lower = backend.trim().to_ascii_lowercase();
+    if backend_lower == "nvenc" {
+        return "NVENC driver";
+    }
+    if backend_lower == "amf" {
+        return "AMF driver";
+    }
+    let adapter_upper = adapter.to_ascii_uppercase();
+    let driver_upper = driver.to_ascii_uppercase();
+    if adapter_upper.contains("NVIDIA")
+        || adapter_upper.contains("GEFORCE")
+        || driver_upper.contains("NVENC")
+        || driver_upper.contains("NV_ENC")
+    {
+        return "NVENC driver";
+    }
+    if adapter_upper.contains("AMD")
+        || adapter_upper.contains("RADEON")
+        || driver_upper.contains("AMF")
+    {
+        return "AMF driver";
+    }
+    "encoder driver"
+}
+
 /// The reason `codec` is not advertised, given the probe `outcome` on
 /// `adapter`. None when it is available.
 pub fn explain(adapter: &str, codec: Codec, outcome: &Outcome) -> Option<Unavailable> {
+    explain_with_backend(adapter, "", codec, outcome)
+}
+
+/// [`explain`] with the active encoder backend (`"amf"`, `"nvenc"`, or `""`)
+/// so driver refusal wording names the actual encoder backend instead of
+/// misreporting NVENC refusals as AMF.
+pub fn explain_with_backend(
+    adapter: &str,
+    backend: &str,
+    codec: Codec,
+    outcome: &Outcome,
+) -> Option<Unavailable> {
     let (cause, reason) = match outcome {
         Outcome::Available => return None,
         Outcome::Disabled => (
@@ -273,8 +316,13 @@ pub fn explain(adapter: &str, codec: Codec, outcome: &Outcome) -> Option<Unavail
             format!("{} is not available: {}", codec.label(), error.trim()),
         ),
         Outcome::Failed(error) => {
-            let engine = engine(adapter);
+            let engine = if backend.trim().eq_ignore_ascii_case("nvenc") {
+                Engine::Unknown
+            } else {
+                engine(adapter)
+            };
             let driver = error.trim();
+            let driver_label = encoder_driver_label(backend, adapter, driver);
             let text = match expected(engine, codec) {
                 Some(false) => format!(
                     "{} encoding is not available on this GPU: {} has no {} encoder in AMD's multimedia table. Driver: {driver}",
@@ -292,7 +340,7 @@ pub fn explain(adapter: &str, codec: Codec, outcome: &Outcome) -> Option<Unavail
                     engine.label(),
                 ),
                 None => format!(
-                    "{} encoding is not available: the AMF driver refused it{}. Driver: {driver}",
+                    "{} encoding is not available: the {driver_label} refused it{}. Driver: {driver}",
                     codec.label(),
                     if adapter.is_empty() {
                         String::new()
@@ -313,9 +361,18 @@ pub fn explain(adapter: &str, codec: Codec, outcome: &Outcome) -> Option<Unavail
 
 /// The unavailable codecs for a full probe pass, in `Codec::ALL` order.
 pub fn explain_all(adapter: &str, outcomes: &[(Codec, Outcome)]) -> Vec<Unavailable> {
+    explain_all_with_backend(adapter, "", outcomes)
+}
+
+/// [`explain_all`] with the probed encoder backend (`"amf"`, `"nvenc"`, or `""`).
+pub fn explain_all_with_backend(
+    adapter: &str,
+    backend: &str,
+    outcomes: &[(Codec, Outcome)],
+) -> Vec<Unavailable> {
     outcomes
         .iter()
-        .filter_map(|(codec, outcome)| explain(adapter, *codec, outcome))
+        .filter_map(|(codec, outcome)| explain_with_backend(adapter, backend, *codec, outcome))
         .collect()
 }
 

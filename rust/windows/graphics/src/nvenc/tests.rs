@@ -57,6 +57,8 @@ struct Driver {
     preset_fallback: bool,
     preset_hdr_metadata: bool,
     lock_busy: usize,
+    /// When set, `nvEncLockBitstream` immediately returns this error status.
+    lock_status: Option<NVENCSTATUS>,
     /// Locks of a keyframe that return busy first.
     keyframe_busy: usize,
     need_more_input: bool,

@@ -82,6 +82,10 @@ pub struct Wgc {
     /// Whether the compositions since the last published picture changed
     /// the foreground window (the frame pool's closures borrow `self`).
     focus: std::sync::Mutex<focus::Focus>,
+    /// Raw COM pointer keys of WGC's own frame-pool source textures observed by
+    /// `next_gpu`, forgotten from `Compute::opened` before `pool.Close()` on
+    /// resize or teardown so stale 16-66 MB FP16 surfaces never stay pinned.
+    source_keys: Vec<usize>,
     future_stamps: FutureStampFilter,
 }
 
@@ -522,6 +526,7 @@ impl Wgc {
                     }
                     Source::Window(_) => None,
                 })),
+                source_keys: Vec::new(),
                 future_stamps: FutureStampFilter::default(),
             };
             // Own the pool/session before starting so failure closes them
@@ -660,6 +665,10 @@ impl Wgc {
             let access: IDirect3DDxgiInterfaceAccess = surface.cast()?;
             // SAFETY: `access` is the surface of `frame`, which is closed only after this closure.
             let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
+            let source_key = texture.as_raw() as usize;
+            if !self.source_keys.contains(&source_key) {
+                self.source_keys.push(source_key);
+            }
             let crop = self.crop(&texture);
             let mut image = self.owned.copy(&self.gpu, &texture, crop)?;
             if let Some(image) = image.as_mut() {
@@ -742,6 +751,10 @@ impl Wgc {
         }
         Ok(None)
     }
+    fn forget_source_textures(&mut self) {
+        self.owned.forget_source_keys(&self.source_keys);
+        self.source_keys.clear();
+    }
     /// Restarts the capture at the window's new size. Recreating the frame
     /// pool in place is not enough: WGC sends a window's next frame only when
     /// the window changes again, so a game that stopped drawing (paused,
@@ -752,8 +765,9 @@ impl Wgc {
         if let Some((frame, _, _, _)) = self.held.take() {
             let _ = frame.Close();
         }
-        // Release old-size pooled capture textures immediately instead of holding
-        // stale VRAM until a resized window renders its next frame.
+        // Release old-size pooled capture textures and forget WGC's own source
+        // textures from `Compute::opened` before closing the old frame pool.
+        self.forget_source_textures();
         self.owned.clear_textures();
         let (pool, session) = open_session(
             &self.gpu,
@@ -883,6 +897,7 @@ impl Wgc {
         if let Some((frame, _, _, _)) = self.held.take() {
             let _ = frame.Close();
         }
+        self.forget_source_textures();
         self.owned.clear_textures();
         self.staging = None;
         let _ = self.session.Close();

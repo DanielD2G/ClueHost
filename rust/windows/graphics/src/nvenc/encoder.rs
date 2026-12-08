@@ -63,17 +63,19 @@ fn stats<'a>(
         None => graphics.map(HdrStatsBox::as_dyn_mut),
     }
 }
-/// A D3D12 session's READBACK buffer: twice an uncompressed picture, within
-/// the largest frame collected.
+/// Minimum and maximum per-slot D3D12 READBACK buffer size for encoded bitstreams.
+const READBACK_MIN_BYTES: u64 = 2 * 1024 * 1024;
+const READBACK_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// A D3D12 session's READBACK buffer: sized to 8x the one-frame VBV budget
+/// (clamped to 2–8 MiB), giving headroom for IDR and scene-cut spikes without
+/// pinning 16 MiB per conversion slot at 4K.
 pub(super) fn readback_size(stream: &Negotiated) -> u32 {
-    let pixels = u64::from(stream.width) * u64::from(stream.height);
-    let samples = if stream.yuv444 {
-        pixels * 3
-    } else {
-        pixels * 3 / 2
-    };
-    let bytes = samples * if stream.ten_bit() { 2 } else { 1 } * 2;
-    bytes.min(MAX_FRAME_BYTES as u64) as u32
+    let one_frame_vbv_bytes =
+        u64::from(Tuning::vbv_bits(stream.bitrate_kbps, stream.fps_millihz(), 0)).div_ceil(8);
+    one_frame_vbv_bytes
+        .saturating_mul(8)
+        .clamp(READBACK_MIN_BYTES, READBACK_MAX_BYTES) as u32
 }
 /// Extra buffer headroom reserved for static HDR10 SEI/OBU fallback when
 /// dynamic HDR metadata is disabled (64 bytes comfortably covers Mastering
@@ -206,6 +208,7 @@ impl Encoder {
                         converter_ten_bit,
                     )?
                 };
+                converter.set_max_targets(tuning.d3d12_max_in_flight() + 2);
                 if config.chroma_packing != 0 {
                     converter.pack_chroma()?;
                 }
@@ -272,6 +275,7 @@ impl Encoder {
                 coded.height,
                 config.ten_bit() && !actual_av1_8_to_10,
             )?;
+            rebuilt.set_max_targets(tuning.d3d12_max_in_flight() + 2);
             if config.chroma_packing != 0 {
                 rebuilt.pack_chroma()?;
             }

@@ -95,6 +95,13 @@ impl Topology {
     pub fn nodes(&self) -> Result<Vec<butterpollo_media_policy::topology::Node>> {
         self.nodes_of(self.basic_monitors())
     }
+    /// [`Self::nodes`] using monitors already queried from this [`Topology`].
+    pub fn nodes_of_monitors(
+        &self,
+        monitors: &[Monitor],
+    ) -> Result<Vec<butterpollo_media_policy::topology::Node>> {
+        self.nodes_of(monitors.to_vec())
+    }
     /// [`Self::nodes`] for monitors already listed, which cost a DXGI enumeration.
     pub(super) fn nodes_of(
         &self,
