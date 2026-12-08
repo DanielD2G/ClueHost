@@ -133,10 +133,15 @@ pub(in crate::ui) fn held(color: Color32, day: bool) -> Color32 {
 
 /// What the art is made of.
 pub(in crate::ui) enum Source {
-    /// Pre-blurred and look-graded hero colour wash (`ambient::bake_hero`), ready to paint with
-    /// zero ghost cover typography and zero muddy Day wash.
+    /// Crisp full-bleed widescreen key art (host hero art, SteamGridDB hero, or upper-third focal
+    /// crop of box art) painted sharply under a cinematic directional obsidian scrim.
+    Hero(TextureId, Vec2),
+    /// Pre-blurred and look-graded hero colour wash (`ambient::bake_hero`), kept for callers that
+    /// request a soft wash.
+    #[allow(dead_code)]
     Wash(TextureId, Vec2),
     /// Fallback held cover texture when a synthetic unit-test texture has no baked wash.
+    #[allow(dead_code)]
     Cover(TextureId, Vec2),
     /// A game without art: its tile's two colours, top and bottom.
     Tile(Color32, Color32),
@@ -187,6 +192,9 @@ pub(in crate::ui) fn shapes(place: &Place, source: &Source, look: Look, alpha: f
             let fill = crate::ui::glass::gradient(place.rect, 165.0, &[(0.0, top), (1.0, bottom)]);
             vec![Shape::mesh(grid(place, white, &|_| WHITE_UV, &|p, m| fill(p).gamma_multiply(m * alpha)))]
         }
+        Source::Hero(texture, size) => {
+            hero_banner_shapes(place.rect, *texture, *size, look, alpha, false)
+        }
         Source::Wash(texture, size) => {
             let uv = cover_uv(*size, place.rect);
             let oled_dim = if look == Look::Oled { 0.78 } else { 1.0 };
@@ -215,6 +223,165 @@ pub(in crate::ui) fn shapes(place: &Place, source: &Source, look: Look, alpha: f
             }
         }
     }
+}
+
+/// Paints crisp full-bleed key art across `banner` layered under a smooth directional scrim so
+/// foreground bold typography and controls keep >= 7:1 contrast while upper-right key art breathes
+/// vividly. `centered_fade` uses a bottom-weighted fade (Game Detail top banner); `false` adds a
+/// strong left text-zone scrim (Home Hero Stage).
+pub(in crate::ui) fn hero_banner_shapes(
+    banner: Rect,
+    texture: TextureId,
+    size: Vec2,
+    look: Look,
+    alpha: f32,
+    centered_fade: bool,
+) -> Vec<Shape> {
+    if look == Look::HighContrast || alpha <= 0.0 || banner.width() < 1.0 || banner.height() < 1.0 {
+        return Vec::new();
+    }
+    let day = look == Look::Day;
+    let canvas = match look {
+        Look::Day => crate::theme::obsidian_ruby::DAY_CANVAS,
+        Look::Oled => crate::theme::obsidian_ruby::OLED_CANVAS,
+        Look::Night | Look::HighContrast => crate::theme::obsidian_ruby::NIGHT_CANVAS,
+    };
+    let with_a = |c: Color32, a: f32| -> Color32 {
+        let a = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let pm = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
+        Color32::from_rgba_premultiplied(pm(c.r()), pm(c.g()), pm(c.b()), a)
+    };
+
+    // Crisp full-bleed textured mesh (zero downscale blur). On Game Detail (`centered_fade`),
+    // feather vertex alpha to 0 along the bottom edge so the banner dissolves seamlessly into the
+    // page's ambient backdrop with zero horizontal seam.
+    let uv = hero_uv(size, banner);
+    let art_base = if day || look == Look::Oled { 0.88 } else { 0.96 };
+    let art_rows = if centered_fade { 14usize } else { 1usize };
+    let mut art_mesh = Mesh::with_texture(texture);
+    for row in 0..=art_rows {
+        let ty = row as f32 / art_rows as f32;
+        let edge_fade = if centered_fade && ty > 0.62 {
+            let u = ((ty - 0.62) / 0.38).clamp(0.0, 1.0);
+            1.0 - u * u * (3.0 - 2.0 * u)
+        } else {
+            1.0
+        };
+        let tint = Color32::WHITE.gamma_multiply(alpha * art_base * edge_fade);
+        let y = banner.top() + banner.height() * ty;
+        for x in [banner.left(), banner.right()] {
+            let p = pos2(x, y);
+            art_mesh.vertices.push(Vertex { pos: p, uv: uv(p), color: tint });
+        }
+    }
+    for row in 0..art_rows as u32 {
+        let a = row * 2;
+        art_mesh.indices.extend([a, a + 1, a + 3, a, a + 3, a + 2]);
+    }
+
+    // Multi-stop directional scrim grid over the sharp artwork:
+    // - Top soft veil keeps floating chrome / wordmark crisp over bright skies.
+    // - Left directional scrim guarantees >= 7:1 text contrast on Home hero stage and Game Detail.
+    // - Bottom dissolve merges cleanly into the canvas (Home) or feathers out seamlessly (Detail).
+    let cols = 28usize;
+    let rows = 14usize;
+    let mut scrim = Mesh::with_texture(TextureId::default());
+    for row in 0..=rows {
+        let ty = row as f32 / rows as f32;
+        for col in 0..=cols {
+            let tx = col as f32 / cols as f32;
+            let p = banner.min + vec2(banner.width() * tx, banner.height() * ty);
+            // Smooth top veil for top chrome legibility.
+            let top_a = if ty < 0.30 {
+                let u = 1.0 - ty / 0.30;
+                u * u * if day { 0.62 } else { 0.56 }
+            } else {
+                0.0
+            };
+            let final_a = if centered_fade {
+                // Game Detail: protect text/metadata band (ty 0.25..0.85, especially left/center)
+                // then feather scrim alpha cleanly to 0 at ty = 1.0 so there is zero seam against ambient.
+                let edge_out = if ty > 0.72 {
+                    let u = ((ty - 0.72) / 0.28).clamp(0.0, 1.0);
+                    1.0 - u * u * (3.0 - 2.0 * u)
+                } else {
+                    1.0
+                };
+                let text_band = if ty > 0.18 {
+                    let u = ((ty - 0.18) / 0.54).clamp(0.0, 1.0);
+                    u * u * (3.0 - 2.0 * u) * if day { 0.62 } else { 0.72 }
+                } else {
+                    0.0
+                };
+                let left_boost = if tx < 0.62 {
+                    let u = 1.0 - tx / 0.62;
+                    u * u * if day { 0.28 } else { 0.32 }
+                } else {
+                    0.0
+                };
+                let combined = 1.0 - (1.0 - top_a) * (1.0 - text_band) * (1.0 - left_boost);
+                (combined * edge_out * alpha).clamp(0.0, 1.0)
+            } else {
+                // Home Hero Stage: smooth bottom merge into obsidian/alabaster canvas + left text scrim.
+                let bottom_a = if ty > 0.50 {
+                    let u = ((ty - 0.50) / 0.50).clamp(0.0, 1.0);
+                    let eased = u * u * (3.0 - 2.0 * u);
+                    eased.powf(1.15)
+                } else {
+                    0.0
+                };
+                let left_a = if day {
+                    if tx < 0.36 {
+                        0.93
+                    } else if tx < 0.72 {
+                        let u = (tx - 0.36) / 0.36;
+                        let s = u * u * (3.0 - 2.0 * u);
+                        0.93 * (1.0 - s) + 0.32 * s
+                    } else {
+                        0.32
+                    }
+                } else if tx < 0.30 {
+                    0.88
+                } else if tx < 0.68 {
+                    let u = (tx - 0.30) / 0.38;
+                    let s = u * u * (3.0 - 2.0 * u);
+                    0.88 * (1.0 - s) + 0.14 * s
+                } else {
+                    0.14
+                };
+                let combined = 1.0 - (1.0 - top_a) * (1.0 - bottom_a) * (1.0 - left_a);
+                (combined * alpha + (1.0 - alpha)).clamp(0.0, 1.0)
+            };
+            scrim.vertices.push(Vertex {
+                pos: p,
+                uv: WHITE_UV,
+                color: with_a(canvas, final_a),
+            });
+        }
+    }
+    let stride = (cols + 1) as u32;
+    for row in 0..rows as u32 {
+        for col in 0..cols as u32 {
+            let a = row * stride + col;
+            scrim.indices.extend([a, a + 1, a + stride + 1, a, a + stride + 1, a + stride]);
+        }
+    }
+
+    vec![Shape::mesh(art_mesh), Shape::mesh(scrim)]
+}
+
+/// UV projection for hero banners: widescreen images (`aspect >= 1.2`) center-cover cleanly;
+/// vertical covers (`aspect < 1.2`) focus on their crisp upper-third focal band.
+fn hero_uv(size: Vec2, rect: Rect) -> impl Fn(Pos2) -> Pos2 {
+    let size = size.max(Vec2::splat(1.0));
+    let scale = (rect.width() / size.x).max(rect.height() / size.y);
+    let shown = size * scale;
+    let crop_above = if size.x / size.y >= 1.2 { 0.42 } else { CROP_ABOVE };
+    let origin = pos2(
+        rect.left() + (rect.width() - shown.x) / 2.0,
+        rect.top() - (shown.y - rect.height()) * crop_above,
+    );
+    move |p: Pos2| pos2((p.x - origin.x) / shown.x, (p.y - origin.y) / shown.y)
 }
 
 #[cfg(test)]

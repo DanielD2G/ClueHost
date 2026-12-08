@@ -95,6 +95,19 @@ pub enum Event {
         image: egui::ColorImage,
         sized: Option<f32>,
     },
+    /// Wide hero key art fetched from SteamGridDB cache or the host's hero asset endpoint.
+    HeroArt {
+        id: u64,
+        app: i32,
+        version: String,
+        image: Option<egui::ColorImage>,
+    },
+    /// Hero key art fetch failed with a transient error; retried after [`ART_RETRY_INTERVAL`].
+    HeroArtFailed {
+        id: u64,
+        app: i32,
+        version: String,
+    },
     Native {
         id: u64,
         epoch: u64,

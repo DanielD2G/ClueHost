@@ -222,7 +222,7 @@ impl Launcher {
                 let brand = ui.painter().add(Shape::Noop);
                 x += 30.0 + 10.0;
                 if screen.width() >= WORDMARK_GOES_BELOW {
-                    x += measure(ui, "Nightjar", semibold(19.0)) + 6.0;
+                    x += measure(ui, "Nightjar", bold(19.0)) + 6.0;
                 }
                 x += CAPSULE_GAP;
                 if !blocked
@@ -298,7 +298,7 @@ impl Launcher {
         if screen.width() >= WORDMARK_GOES_BELOW {
             let ink = PAPER.gamma_multiply(alpha);
             let word =
-                ctx.fonts_mut(|f| f.layout_no_wrap("Nightjar".to_owned(), semibold(19.0), ink));
+                ctx.fonts_mut(|f| f.layout_no_wrap("Nightjar".to_owned(), bold(19.0), ink));
             let at = pos2(mark.right() + 10.0, mark.center().y - word.size().y / 2.0);
             shapes.push(Shape::galley(at, word, ink));
         }
@@ -313,9 +313,12 @@ impl Launcher {
         let ctx = page.ctx().clone();
         let safe = safe_area::safe_area(&ctx);
         self.back_slot = Some(slot.top());
+        let pad_pill = matches!(self.screen, Screen::Game { .. })
+            && matches!(self.input_source, crate::input_source::InputSource::Pad(_));
+        let pill_w = if pad_pill { BACK_SIZE + 30.0 } else { BACK_SIZE };
         let rect = Rect::from_min_size(
             pos2(slot.left(), back_top_with_safe(ctx.content_rect(), safe, slot.top())),
-            Vec2::splat(BACK_SIZE),
+            vec2(pill_w, BACK_SIZE),
         );
         let mut ui = Ui::new(
             ctx.clone(),
@@ -338,12 +341,28 @@ impl Launcher {
         glass::surface(&mut out, &ctx, rect, r, glass::Material::Chrome);
         extend(&ui, out);
         hover_lift(&ui, rect, r, feel);
-        icons::paint(
-            ui.painter(),
-            Icon::Back,
-            Rect::from_center_size(rect.center(), Vec2::splat(21.0)),
-            *ON_SURFACE,
-        );
+        if pad_pill {
+            let icon_c = pos2(rect.left() + 20.0, rect.center().y);
+            icons::paint(
+                ui.painter(),
+                Icon::Back,
+                Rect::from_center_size(icon_c, Vec2::splat(19.0)),
+                *ON_SURFACE,
+            );
+            let badge_r = Rect::from_center_size(pos2(rect.right() - 21.0, rect.center().y), vec2(26.0, 24.0));
+            ui.scope_builder(UiBuilder::new().max_rect(badge_r), |ui| {
+                ui.centered_and_justified(|ui| {
+                    crate::glyphs::show(ui, &self.input_source.back(self.settings.swap_face_buttons));
+                });
+            });
+        } else {
+            icons::paint(
+                ui.painter(),
+                Icon::Back,
+                Rect::from_center_size(rect.center(), Vec2::splat(21.0)),
+                *ON_SURFACE,
+            );
+        }
         focus_ring(&ui, rect, &response, r as u8);
         response.on_hover_text(said)
     }
@@ -422,8 +441,25 @@ impl Launcher {
                 glass::rim(&mut out, &ctx, pill, r, 1.5, &|_| crate::theme::obsidian_ruby::HC_RIM);
             } else {
                 glass::solid(&mut out, &ctx, pill, r, shade::TINT_SELECTED_FILL.get());
-                let hairline = shade::TINT_SELECTED_RIM_TOP.get();
-                glass::rim(&mut out, &ctx, pill, r, 1.0, &|_| hairline);
+                let sheen = glass::gradient(
+                    pill,
+                    180.0,
+                    &[
+                        (0.0, Color32::from_rgba_premultiplied(20, 20, 20, 20)),
+                        (0.55, Color32::TRANSPARENT),
+                        (1.0, Color32::TRANSPARENT),
+                    ],
+                );
+                glass::shaded(&mut out, &ctx, pill, r, &[0.55], &sheen);
+                let rim_grad = glass::gradient(
+                    pill,
+                    180.0,
+                    &[
+                        (0.0, Color32::from_rgba_unmultiplied(255, 117, 150, 96)),
+                        (1.0, shade::TINT_SELECTED_RIM_TOP.get()),
+                    ],
+                );
+                glass::rim(&mut out, &ctx, pill, r, 1.0, &rim_grad);
             }
             extend(ui, out);
         }

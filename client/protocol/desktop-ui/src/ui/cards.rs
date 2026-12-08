@@ -377,14 +377,28 @@ pub(super) enum Badge {
 /// A game's cover, `width` wide at 2:3, its title on one line under it. Pointed at it rises a
 /// little and its rim brightens; focus springs it bigger, over its neighbours, with the ring. Its
 /// slot never changes size.
+#[cfg(test)]
 pub(super) fn poster(ui: &mut Ui, cover_id: Id, name: &str, art: Option<&Art>, badge: Badge, width: f32) -> Response {
-    cover_slot(ui, cover_id, name, art, badge, width, true)
+    cover_slot(ui, cover_id, name, art, badge, None, width, true)
+}
+
+/// Like [`poster`], also painting a uniform bottom-right store micro-badge pill (`ui/store_badges.rs`).
+pub(super) fn poster_with_store(
+    ui: &mut Ui,
+    cover_id: Id,
+    name: &str,
+    art: Option<&Art>,
+    badge: Badge,
+    store_key: Option<&str>,
+    width: f32,
+) -> Response {
+    cover_slot(ui, cover_id, name, art, badge, Some(store_key), width, true)
 }
 
 /// A cover of an app grid: no label, as its art carries its title and so does a tile. Until the art
 /// comes the placeholder holds the name; a screen reader always hears it.
 pub(super) fn bare_poster(ui: &mut Ui, cover_id: Id, name: &str, art: Option<&Art>, badge: Badge, width: f32) -> Response {
-    cover_slot(ui, cover_id, name, art, badge, width, false)
+    cover_slot(ui, cover_id, name, art, badge, None, width, false)
 }
 
 /// A place in a grid while the list is on its way: where a cover will land, so nothing moves. Its
@@ -451,7 +465,17 @@ fn placeholder_title(ui: &Ui, out: &mut Vec<Shape>, rect: Rect, name: &str) {
     out.push(Shape::galley(rect.left_top() + Vec2::splat(inset), galley, *ON_SURFACE_VARIANT));
 }
 
-fn cover_slot(ui: &mut Ui, cover_id: Id, name: &str, art: Option<&Art>, badge: Badge, width: f32, captioned: bool) -> Response {
+#[allow(clippy::too_many_arguments)]
+fn cover_slot(
+    ui: &mut Ui,
+    cover_id: Id,
+    name: &str,
+    art: Option<&Art>,
+    badge: Badge,
+    store_badge: Option<Option<&str>>,
+    width: f32,
+    captioned: bool,
+) -> Response {
     let height = cover_height(width);
     let caption = if captioned { POSTER_CAPTION } else { 0.0 };
     let (rect, _) = ui.allocate_exact_size(vec2(width, height + caption), Sense::hover());
@@ -477,6 +501,30 @@ fn cover_slot(ui: &mut Ui, cover_id: Id, name: &str, art: Option<&Art>, badge: B
     if !captioned && matches!(art, Some(Art::Loading | Art::Dropped)) {
         placeholder_title(ui, &mut shapes, shown, name);
     }
+    let active = feel.hovered || feel.focused;
+    if active && badge == Badge::None && !high_contrast() {
+        // Subtle focus/hover bottom vignette + quick-play cue on focused/hovered covers.
+        let scrim_grad = glass::gradient(
+            shown,
+            180.0,
+            &[
+                (0.0, Color32::TRANSPARENT),
+                (0.58, Color32::TRANSPARENT),
+                (1.0, Color32::from_black_alpha(142)),
+            ],
+        );
+        glass::shaded(&mut shapes, &ctx, shown, t::RADIUS_COVER, &[0.58], &scrim_grad);
+        let play_pill = Rect::from_min_size(
+            pos2(shown.left() + 8.0, shown.bottom() - 8.0 - 24.0),
+            Vec2::splat(24.0),
+        );
+        shapes.push(Shape::circle_filled(play_pill.center(), 12.0, Color32::from_rgba_premultiplied(178, 25, 62, 224)));
+        shapes.extend(icons::shapes(
+            Icon::Play,
+            Rect::from_center_size(play_pill.center() + vec2(0.8, 0.0), Vec2::splat(11.5)),
+            Color32::WHITE,
+        ));
+    }
     match badge {
         Badge::None => {}
         Badge::Running => running_dot(&mut shapes, shown),
@@ -486,6 +534,21 @@ fn cover_slot(ui: &mut Ui, cover_id: Id, name: &str, art: Option<&Art>, badge: B
             let pill = Rect::from_min_size(shown.left_bottom() + vec2(space::S, -space::S - space::XL), vec2(words.size().x + 2.0 * space::M, space::XL));
             glass::solid(&mut shapes, &ctx, pill, space::XL / 2.0, SCRIM);
             shapes.push(Shape::galley(pill.center() - words.size() / 2.0, words, Color32::WHITE));
+        }
+    }
+    if let Some(store_key) = store_badge {
+        let badge_sz = super::store_badges::CORNER_BADGE_SIZE;
+        let dots_here = active && badge != Badge::Running;
+        if !dots_here {
+            let badge_pos = match badge {
+                // Keep clear of the bottom-right running status disc.
+                Badge::Running => pos2(shown.right() - 8.0 - badge_sz, shown.top() + 8.0),
+                Badge::None | Badge::NotInstalled => {
+                    pos2(shown.right() - 8.0 - badge_sz, shown.bottom() - 8.0 - badge_sz)
+                }
+            };
+            let badge_rect = Rect::from_min_size(badge_pos, Vec2::splat(badge_sz));
+            shapes.extend(super::store_badges::corner_badge_shapes(badge_rect, store_key));
         }
     }
     if feel.focused {

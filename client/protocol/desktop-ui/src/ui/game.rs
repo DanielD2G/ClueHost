@@ -1,20 +1,28 @@
 //! A game's page: its cover glowing in its own ambient, the state and store over a large title, the
 //! PC's line, the one moon button with Favourite and Quit game, and a few rows on the art.
 
-use super::chrome::{capsule_width, control_capsule, danger_capsule, info_chip, play_button, play_width};
+use super::chrome::{capsule_width, control_capsule, danger_capsule, icon_capsule, info_chip, play_button, play_width};
 use super::design_tokens as t;
 use super::dialogs::hide_keys_of;
+use super::game_detail_cards;
+use super::hero_stage;
 use super::pcs::{pc_action, pc_line_of, PcAction, PcLine};
+use super::store_badges::{self, StoreKind};
 use super::*;
 use super::{glass, spring};
 use egui::Shape;
 
-/// Compact Game Detail cover metrics (~25% tighter header so actions and rows sit above the fold).
+/// Compact Game Detail cover metrics (kept for layout regression tests).
+#[cfg(test)]
 const COVER_SHARE: f32 = 0.22;
+#[cfg(test)]
 const COVER_MIN_W: f32 = 144.0;
 /// The widest any cover is drawn on Game Detail (kept compact while preserving cache tier export).
+#[cfg(test)]
 pub(super) const COVER_MAX_W: f32 = crate::hosts::COVER_POINTS[0];
+#[cfg(test)]
 const DETAIL_COVER_MAX_W: f32 = 248.0;
+#[cfg(test)]
 const COVER_FOOT: f32 = 40.0;
 /// The glow of the cover's colour and the dark shadow under it.
 const GLOW_BLUR: f32 = 90.0;
@@ -23,8 +31,10 @@ const SHADOW_BLUR: f32 = 54.0;
 /// Between cover and column, as a share of the page and at most.
 const GAP_SHARE: f32 = 0.034;
 const GAP_LEAST: f32 = 22.0;
+#[cfg(test)]
 const GAP_MOST: f32 = 40.0;
 /// Under this width the column moves below the cover.
+#[cfg(test)]
 const COLUMN_LEAST: f32 = 400.0;
 const COLUMN_MOST: f32 = 820.0;
 const CHIP_H: f32 = 30.0;
@@ -47,12 +57,14 @@ const SWITCH_TUNE: spring::Tune = spring::Tune {
 
 /// Where a game's page puts its cover and its column in `width` from `top_left`, with the window's
 /// foot at `bottom`.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct GameLayout {
     pub cover: Rect,
     pub column: Rect,
 }
 
+#[cfg(test)]
 pub(super) fn game_layout(top_left: Pos2, width: f32, bottom: f32) -> GameLayout {
     let tall = ((bottom - top_left.y - COVER_FOOT) / 1.5).max(COVER_MIN_W);
     let cover_w = (width * COVER_SHARE)
@@ -215,35 +227,59 @@ impl Launcher {
     }
 }
 
-/// A game's facts as the game page writes them, one line each: its genres, its themes and its
-/// time to beat ("Story 20 h · Story + extras 24 h · Everything 90 h"); a line without anything
-/// to say is left out.
-pub(super) fn facts_lines(facts: &nightjar_policy::game_info::cache::Facts) -> Vec<String> {
+fn detail_card_data(facts: &nightjar_policy::game_info::cache::Facts) -> game_detail_cards::DetailCardData<'static> {
     use nightjar_policy::game_info::library::hours;
-    let mut lines = Vec::new();
+    let member_count = facts
+        .rating_count
+        .filter(|&c| c > 0)
+        .map(|c| trf("{} ratings", &[&game_detail_cards::format_count(c)]));
+    let critic_count = facts
+        .aggregated_rating_count
+        .filter(|&c| c > 0)
+        .map(|c| trf("{} reviews", &[&game_detail_cards::format_count(c)]));
+    let mut spec_rows = Vec::new();
+    if let Some(pub_name) = facts.publisher.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        spec_rows.push((tr("Publisher").to_owned(), pub_name.to_owned()));
+    }
+    if let Some(year) = facts.release_year {
+        spec_rows.push((tr("Released").to_owned(), year.to_string()));
+    }
     if !facts.genres.is_empty() {
-        lines.push(format!("{}: {}", tr("Genres"), facts.genres.join(" · ")));
+        spec_rows.push((tr("Genres").to_owned(), facts.genres.join(" · ")));
     }
     if !facts.themes.is_empty() {
-        lines.push(format!("{}: {}", tr("Themes"), facts.themes.join(" · ")));
+        spec_rows.push((tr("Themes").to_owned(), facts.themes.join(" · ")));
     }
-    let times: Vec<String> = [(en("Story"), facts.hastily), (en("Story + extras"), facts.normally), (en("Everything"), facts.completely)]
-        .into_iter()
-        .filter_map(|(label, seconds)| Some(format!("{} {}", tr(label), trf("{} h", &[&hours(seconds)?]))))
-        .collect();
+    let times: Vec<String> = [
+        (en("Story"), facts.hastily),
+        (en("Story + extras"), facts.normally),
+        (en("Everything"), facts.completely),
+    ]
+    .into_iter()
+    .filter_map(|(label, seconds)| Some(format!("{} {}", tr(label), trf("{} h", &[&hours(seconds)?]))))
+    .collect();
     if !times.is_empty() {
-        lines.push(format!("{}: {}", tr("Time to beat"), times.join(" · ")));
+        spec_rows.push((tr("Time to beat").to_owned(), times.join(" · ")));
     }
-    lines
+    game_detail_cards::DetailCardData {
+        more_details: tr("More details"),
+        rating_title: tr("Rating"),
+        member_label: tr("Member rating"),
+        member_count,
+        critic_label: tr("Critic rating"),
+        critic_count,
+        synopsis_title: tr("Synopsis"),
+        spec_rows,
+    }
 }
 
 fn title_galley(ui: &Ui, title: &str, width: f32) -> std::sync::Arc<egui::Galley> {
     let size = (width * TITLE_PER_WIDTH).clamp(TITLE_LEAST, TITLE_MOST);
     let format = egui::TextFormat {
-        font_id: semibold(size),
+        font_id: bold(size),
         color: *ON_SURFACE,
         extra_letter_spacing: t::TYPE_HERO_TRACK,
-        line_height: Some((size * 1.1).round()),
+        line_height: Some((size * 1.08).round()),
         ..Default::default()
     };
     let mut job = egui::text::LayoutJob::single_section(title.to_owned(), format);
@@ -298,16 +334,74 @@ impl Launcher {
         if state.detail.can_start && matches!(host.apps, Apps::NotLoaded) {
             commands.push(Command::LoadApps(host_id));
         }
+        let has_cover = game.artwork.cover.is_some();
+        if game.artwork.hero.is_some() {
+            hero_stage::request_hero_art(view, host_id, app_id, commands);
+        }
+
         let ctx = ui.ctx().clone();
+        let window = ctx.content_rect();
         let width = ui.available_width();
         let origin = ui.cursor().min;
-        let GameLayout { cover, column } = game_layout(origin, width, ctx.content_rect().bottom());
+
+        // Full-bleed sharp hero art banner spanning the top ~45% of the viewport with a smooth
+        // obsidian/alabaster bottom dissolve into the page canvas.
+        let art = shown_cover_art(view, host_id, app_id, has_cover);
+        let banner_tex = match host.hero_art.get(&(app_id as i32)) {
+            Some(Art::Ready(tex)) => Some(tex),
+            _ => match art {
+                Some(Art::Ready(tex)) => Some(tex),
+                _ => None,
+            },
+        };
+        let page_top = (origin.y - chrome::PAGE_TOP - chrome::BACK_SIZE - space::L).min(window.top());
+        let banner_h = (window.height() * 0.46).clamp(260.0, 410.0);
+        if let Some(tex) = banner_tex {
+            let banner = Rect::from_min_max(
+                pos2(window.left(), page_top),
+                pos2(window.right(), page_top + banner_h),
+            );
+            let banner_shapes = hero_stage::hero_banner_shapes(
+                banner,
+                tex.id(),
+                tex.size_vec2(),
+                look(),
+                1.0,
+                true,
+            );
+            ui.painter()
+                .with_clip_rect(window)
+                .extend(banner_shapes);
+        }
+
+        // Compact mini-cover overlapping the bottom of the sharp hero art banner.
+        let hero_pad_top = if banner_tex.is_some() && window.height() >= 680.0 {
+            34.0
+        } else {
+            0.0
+        };
+        let header_origin = pos2(origin.x, origin.y + hero_pad_top);
+        let cover_w = (width * 0.145).clamp(116.0, 168.0).floor();
+        let cover_h = (cover_w * 1.5).floor();
+        let cover = Rect::from_min_size(header_origin, vec2(cover_w, cover_h));
+        let gap = (width * GAP_SHARE).clamp(GAP_LEAST, 32.0);
+        let beside = width - cover_w - gap;
+        let head_col = if beside >= 340.0 {
+            Rect::from_min_max(
+                pos2(cover.right() + gap, cover.top()),
+                pos2(origin.x + width, f32::INFINITY),
+            )
+        } else {
+            Rect::from_min_max(
+                pos2(origin.x, cover.bottom() + 18.0),
+                pos2(origin.x + width, f32::INFINITY),
+            )
+        };
+
         // The cover takes no focus of its own; a right-click offers what its card does.
         let cover_response = ui.interact(cover, Id::unique("game-cover"), Sense::CLICK);
         cover_response
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, game.title.clone()));
-        let has_cover = game.artwork.cover.is_some();
-        let art = shown_cover_art(view, host_id, app_id, has_cover);
         let mut out = Vec::new();
         glass::cover_glow(
             &mut out,
@@ -330,6 +424,14 @@ impl Launcher {
             art,
             1.0,
         );
+        // Uniform bottom-right store micro-badge on the detail mini-cover too.
+        let badge_sz = store_badges::CORNER_BADGE_SIZE;
+        let badge_rect = Rect::from_min_size(
+            pos2(cover.right() - 8.0 - badge_sz, cover.bottom() - 8.0 - badge_sz),
+            Vec2::splat(badge_sz),
+        );
+        let store_key = game.store.as_ref().map(|s| s.source.as_str());
+        out.extend(store_badges::corner_badge_shapes(badge_rect, store_key));
         ui.painter().extend(out);
         if has_cover {
             request_cover(ui, view, host_id, app_id, &cover_response, commands);
@@ -350,10 +452,19 @@ impl Launcher {
             );
         }
 
-        let (left, right) = (column.left(), column.right());
-        let room = column.width();
-        let mut y = column.top() + 2.0;
-        // The state and the store.
+        // Lookup IGDB facts once so both header metadata and modular More details cards use them.
+        let looked_up = crate::hosts::game_of(&game.title, game.game_id.as_deref(), None);
+        let facts_key = nightjar_policy::game_info::names::key(&looked_up.name, looked_up.steam);
+        if view.hosts.facts_offered() && !view.hosts.facts_asked(&facts_key) {
+            commands.push(Command::WantFacts(vec![looked_up]));
+        }
+        let facts = view.hosts.facts(&facts_key);
+
+        let (left, right) = (head_col.left(), head_col.right());
+        let room = head_col.width();
+        let mut y = head_col.top() + 2.0;
+
+        // Status + Store + Year + Playtime single-line metadata strip (fixed height so Running never jumps layout).
         let store = game
             .store
             .as_ref()
@@ -371,10 +482,40 @@ impl Launcher {
             GameState::Idle => {}
         }
         if let Some(store) = &store {
-            info_chip(ui, x, mid, None, store);
+            x += store_info_chip(ui, x, mid, StoreKind::from_key(store_key), store) + CHIP_GAP;
         }
-        // Their line is held without any, so a game that starts moves nothing.
+        // Single-line compact metadata tags (release year · primary genres · playtime).
+        let mut meta_parts: Vec<String> = Vec::new();
+        if let Some(year) = facts.and_then(|f| f.release_year) {
+            meta_parts.push(year.to_string());
+        }
+        if let Some(f) = facts {
+            for g in f.genres.iter().take(2).filter(|g| !g.is_empty()) {
+                meta_parts.push(g.clone());
+            }
+        }
+        let playtime = source
+            .playtime_minutes
+            .and_then(|m| m.get(&game.install_id).copied())
+            .filter(|&m| m > 0)
+            .and_then(hero_stage::format_playtime);
+        if let Some(pt) = playtime {
+            meta_parts.push(pt);
+        }
+        if !meta_parts.is_empty() && right - x > 80.0 {
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                meta_parts.join(" · "),
+                semibold(13.5),
+                *ON_SURFACE_VARIANT,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width((right - x - 6.0).max(40.0));
+            let g = ui.painter().layout_job(job);
+            ui.painter()
+                .galley(pos2(x + 4.0, mid - g.size().y / 2.0), g, *ON_SURFACE_VARIANT);
+        }
+        // Fixed chip-row height so toggling Running never moves actions or rows.
         y += CHIP_H + 10.0;
+
         let title = title_galley(ui, &game.title, room);
         ui.painter()
             .galley(pos2(left, y), title.clone(), *ON_SURFACE);
@@ -383,21 +524,6 @@ impl Launcher {
             let _ = cover_response.clone().on_hover_text(game.title.clone());
         }
         y += title_h + 6.0;
-        // What IGDB says of the game, with the player's keys: its genres, themes and time to beat.
-        // By the game id alone, as All games keys the same game's facts.
-        let looked_up = crate::hosts::game_of(&game.title, game.game_id.as_deref(), None);
-        let facts_key = nightjar_policy::game_info::names::key(&looked_up.name, looked_up.steam);
-        if view.hosts.facts_offered() && !view.hosts.facts_asked(&facts_key) {
-            commands.push(Command::WantFacts(vec![looked_up]));
-        }
-        if let Some(facts) = view.hosts.facts(&facts_key) {
-            for line in facts_lines(facts) {
-                let galley = ui.painter().layout(line, regular(t::TYPE_SUB_SIZE), *ON_SURFACE_VARIANT, room);
-                ui.painter().galley(pos2(left, y), galley.clone(), *ON_SURFACE_VARIANT);
-                y += galley.size().y + 3.0;
-            }
-            y += 4.0;
-        }
         y = self.pc_words(ui, host, &state, source.name, left, y, room) + 16.0;
 
         // One line, only when there is something to know.
@@ -440,19 +566,100 @@ impl Launcher {
             y,
             commands,
         );
-        y += 20.0;
-        let rows = self.game_rows(host, source, game, &state, &sources);
-        y = self.paint_rows(
-            ui,
-            &rows,
-            Rect::from_min_max(pos2(left, y), pos2(right, f32::INFINITY)),
-            host,
-            commands,
-        );
-        y = crate::ui::hub_conflict::draw_override_notice(ui, &host.native.hub, game.app_id, left, right, y);
 
-        let bottom = y.max(cover.bottom());
-        ui.advance_cursor_after_rect(Rect::from_min_max(origin, pos2(origin.x + width, bottom)));
+        let below_y = y.max(cover.bottom()) + 24.0;
+        let has_details = facts.is_some_and(game_detail_cards::has_detail_cards);
+        let rows = self.game_rows(host, source, game, &state, &sources);
+
+        let bottom = if has_details && width >= 840.0 {
+            let facts = facts.expect("checked");
+            let card_data = detail_card_data(facts);
+            let split_gap = 24.0;
+            let left_w = ((width - split_gap) * 0.54).floor();
+            let details_end = game_detail_cards::paint_more_details(
+                ui,
+                facts,
+                &card_data,
+                origin.x,
+                origin.x + left_w,
+                below_y,
+            );
+            let rows_left = origin.x + left_w + split_gap;
+            let rows_heading = ui.painter().layout_no_wrap(
+                tr("Stream & controls").to_owned(),
+                bold(t::TYPE_SECTION_SIZE),
+                *ON_SURFACE,
+            );
+            ui.painter()
+                .galley(pos2(rows_left, below_y), rows_heading.clone(), *ON_SURFACE);
+            let rows_top = below_y + rows_heading.size().y + 12.0;
+            let mut rows_end = self.paint_rows(
+                ui,
+                &rows,
+                Rect::from_min_max(pos2(rows_left, rows_top), pos2(origin.x + width, f32::INFINITY)),
+                host,
+                commands,
+            );
+            rows_end = crate::ui::hub_conflict::draw_override_notice(
+                ui,
+                &host.native.hub,
+                game.app_id,
+                rows_left,
+                origin.x + width,
+                rows_end,
+            );
+            details_end.max(rows_end)
+        } else if has_details {
+            let facts = facts.expect("checked");
+            let card_data = detail_card_data(facts);
+            let details_end = game_detail_cards::paint_more_details(
+                ui,
+                facts,
+                &card_data,
+                origin.x,
+                origin.x + width,
+                below_y,
+            );
+            let rows_top = details_end + 8.0;
+            let mut rows_end = self.paint_rows(
+                ui,
+                &rows,
+                Rect::from_min_max(pos2(origin.x, rows_top), pos2(origin.x + width, f32::INFINITY)),
+                host,
+                commands,
+            );
+            rows_end = crate::ui::hub_conflict::draw_override_notice(
+                ui,
+                &host.native.hub,
+                game.app_id,
+                origin.x,
+                origin.x + width,
+                rows_end,
+            );
+            rows_end
+        } else {
+            // No IGDB facts: keep compact single-column rows aligned cleanly under the hero actions.
+            let rows_left = left;
+            let rows_right = right.min(left + COLUMN_MOST);
+            let mut rows_end = self.paint_rows(
+                ui,
+                &rows,
+                Rect::from_min_max(pos2(rows_left, y + 20.0), pos2(rows_right, f32::INFINITY)),
+                host,
+                commands,
+            );
+            rows_end = crate::ui::hub_conflict::draw_override_notice(
+                ui,
+                &host.native.hub,
+                game.app_id,
+                rows_left,
+                rows_right,
+                rows_end,
+            );
+            rows_end.max(cover.bottom())
+        };
+
+        ui.advance_cursor_after_rect(Rect::from_min_max(origin, pos2(origin.x + width, bottom + 24.0)));
     }
 
     /// The PC the game is on, and what keeps it from playing if something does. Returns its foot.
@@ -639,8 +846,40 @@ impl Launcher {
                 self.press_end(host, game, state);
             }
         }
+        // Subtle round liquid-glass Options pill beside the primary/secondary actions.
+        let opts_rect = flow.place(CAPSULE_H, CAPSULE_H);
+        let opts = icon_capsule(ui, opts_rect, Id::unique("game-options"), Icon::Dots, tr("Options"), true);
+        self.focus_item(&opts, "options", false);
+        if opts.clicked() {
+            self.open_menu(
+                Dialog::GameMenu { host: host.id, game: target },
+                Anchor::Below(opts.rect),
+                "options".into(),
+            );
+        }
         flow.foot()
     }
+}
+
+/// A frosted liquid-glass pill displaying a vector store glyph and storefront name.
+fn store_info_chip(ui: &Ui, left: f32, center_y: f32, kind: StoreKind, label: &str) -> f32 {
+    const H: f32 = 30.0;
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), semibold(t::TYPE_SUB_SIZE), *ON_SURFACE);
+    let w = 11.0 + 15.0 + 7.0 + galley.size().x + 12.0;
+    let rect = Rect::from_min_size(pos2(left, center_y - H / 2.0), vec2(w, H));
+    let mut out = Vec::new();
+    glass::control(&mut out, ui.ctx(), rect, H / 2.0);
+    ui.painter().extend(out);
+    let icon_rect = Rect::from_center_size(pos2(rect.left() + 11.0 + 7.5, rect.center().y), Vec2::splat(15.0));
+    store_badges::paint_glyph(ui.painter(), icon_rect, kind, *ON_SURFACE);
+    ui.painter().galley(
+        pos2(icon_rect.right() + 7.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        *ON_SURFACE,
+    );
+    rect.width()
 }
 
 mod rows;

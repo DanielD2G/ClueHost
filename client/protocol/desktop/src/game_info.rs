@@ -247,6 +247,15 @@ impl GameInfo {
         let record = self.kept(&names::key(&game.name, game.steam))?;
         std::fs::read(self.dir.join("img").join(cache::image_file(record.cover.as_deref()?))).ok()
     }
+
+    /// SteamGridDB's cached hero banner for `game` when its record and image are already on disk; asks nothing.
+    pub fn kept_hero(&self, game: &Game) -> Option<Vec<u8>> {
+        if !self.keys().art() {
+            return None;
+        }
+        let record = self.kept(&names::key(&game.name, game.steam))?;
+        std::fs::read(self.dir.join("img").join(cache::image_file(record.hero.as_deref()?))).ok()
+    }
 }
 
 /// The game a host lists, as a lookup takes it: its title and its Steam app id when the host gave

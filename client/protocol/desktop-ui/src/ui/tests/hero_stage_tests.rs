@@ -37,6 +37,7 @@ fn demo_without_art(size: Vec2) -> Frames {
     let mut f = demo_frames(size);
     let pc = &mut f.hosts.list[0];
     Arc::make_mut(&mut pc.art).insert(HERO_APP, Art::Missing);
+    Arc::make_mut(&mut pc.hero_art).remove(&HERO_APP);
     Arc::make_mut(&mut pc.ambient).remove(&HERO_APP);
     Arc::make_mut(&mut pc.ambient_glow).remove(&HERO_APP);
     f.settle();

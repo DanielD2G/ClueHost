@@ -38,6 +38,7 @@ mod power;
 mod self_update;
 mod startup;
 mod tray;
+mod ui_feedback;
 mod update_check;
 mod update_net;
 mod window_place;
@@ -155,6 +156,8 @@ struct App {
     cli_disable_ui_gamepad: bool,
     /// Optional OS system tray icon when Minimize to system tray is enabled.
     tray: tray::SystemTray,
+    /// Launcher tactile UI soundscape & gamepad menu micro-rumble (strictly suspended during streams).
+    ui_feedback: ui_feedback::UiFeedbackPlayer,
     /// True once an explicit quit (`SDL_EVENT_QUIT` or tray Quit) was requested, bypassing hide-to-tray.
     quit_requested: bool,
     /// Under gamescope, hidden while a controller is in use outside streams.
@@ -1049,6 +1052,7 @@ fn init_app_inner(
         nav_repeat: nav_repeat::NavRepeat::default(),
         cli_disable_ui_gamepad,
         tray: tray::SystemTray::new(waker),
+        ui_feedback: ui_feedback::UiFeedbackPlayer::new(),
         quit_requested: false,
         pointer: handheld::Pointer::new(handheld::gamescope()),
         hdr_note: false,

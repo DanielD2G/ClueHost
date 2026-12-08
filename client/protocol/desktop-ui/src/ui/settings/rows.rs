@@ -207,6 +207,7 @@ pub(in crate::ui) fn value_text_for(key: &str, s: &Settings, display: &Display, 
         "audio_haptics_scene" => tr(super::ios::audio_haptics_scene_name(s.audio_haptics_scene)).to_owned(),
         "audio_haptics_target" => tr(super::ios::audio_haptics_target_name(s.audio_haptics_target)).to_owned(),
         "audio_haptics_intensity" => format!("{}%", s.audio_haptics_intensity),
+        "ui_sounds" => if s.ui_sounds { tr("On") } else { tr("Off") }.to_owned(),
         // The rest are switches.
         _ => match s.bool_field(key) {
             Some(true) => tr("On").to_owned(),
@@ -587,14 +588,14 @@ impl Rows<'_> {
 /// A section's heading among search results.
 pub(super) fn search_heading(ui: &mut Ui, title: &str) {
     ui.add_space(space::L);
-    ui.label(RichText::new(tr(title)).font(semibold(text::SECTION)).color(ON_SURFACE));
+    ui.label(RichText::new(tr(title)).font(bold(text::SECTION)).color(ON_SURFACE));
     ui.add_space(space::XS);
 }
 
 /// A group's heading inside a section, `above` apart from what comes before it.
 pub(super) fn group_heading(ui: &mut Ui, title: &str, above: f32) {
     ui.add_space(above);
-    ui.label(RichText::new(tr(title)).font(semibold(text::SECTION)).color(ON_SURFACE));
+    ui.label(RichText::new(tr(title)).font(bold(text::SECTION)).color(ON_SURFACE));
     ui.add_space(space::XS);
 }
 

@@ -126,6 +126,96 @@ impl Hosts {
         });
     }
 
+    /// Fetches wide hero key art once per app when the library advertises `artwork.hero`, preferring
+    /// a cached SteamGridDB hero image first, then local disk cache, then `HostClient::hero_art`.
+    pub fn request_hero_art(&mut self, id: u64, app: i32, version: &str, store: &Store) {
+        let Some(identity) = self.identity.clone() else {
+            return;
+        };
+        let sgd_hero = self.get(id).and_then(|host| {
+            let info = self.game_info.clone().filter(|i| i.keys().art())?;
+            let game = host.library()?.games.iter().find(|g| g.app_id as i32 == app)?;
+            let store_ref = game.store.as_ref().map(|s| (s.source.as_str(), s.id.as_str()));
+            let lookup = crate::game_info::game_of(&game.title, game.game_id.as_deref(), store_ref);
+            Some((info, lookup))
+        });
+        let Some(host) = self.get_mut(id) else {
+            return;
+        };
+        let Some(version) = host.begin_hero_art(app, version) else {
+            return;
+        };
+        let away = host.reach != Reach::Online;
+        let record = host.connect_record();
+        let hero_ver = if version.is_empty() {
+            "hero".to_owned()
+        } else {
+            format!("hero-{version}")
+        };
+        let cache = store.art_path(&record.unique_id, app, &hero_ver);
+        self.load_art(move || {
+            if let Some((info, lookup)) = sgd_hero
+                && let Some(bytes) = info.kept_hero(&lookup)
+                && let Some(img) = decode_image(&bytes)
+            {
+                return Some(Event::HeroArt {
+                    id,
+                    app,
+                    version,
+                    image: Some(hero_sized(img)),
+                });
+            }
+            if let Ok(bytes) = std::fs::read(&cache) {
+                if let Some(img) = decode_image(&bytes) {
+                    return Some(Event::HeroArt {
+                        id,
+                        app,
+                        version,
+                        image: Some(hero_sized(img)),
+                    });
+                }
+                let _ = std::fs::remove_file(&cache);
+            }
+            if away {
+                return Some(Event::HeroArtFailed { id, app, version });
+            }
+            match client_for(&identity, &record, &record.address)
+                .and_then(|c| c.hero_art(app).map_err(|e| e.to_string()))
+            {
+                Ok(bytes) => {
+                    let Some(img) = decode_image(&bytes) else {
+                        return Some(Event::HeroArtFailed { id, app, version });
+                    };
+                    if let Some(dir) = cache.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    let part = cache.with_extension("part");
+                    if std::fs::write(&part, &bytes).is_ok()
+                        && std::fs::rename(&part, &cache).is_err()
+                    {
+                        let _ = std::fs::remove_file(&part);
+                    }
+                    Some(Event::HeroArt {
+                        id,
+                        app,
+                        version,
+                        image: Some(hero_sized(img)),
+                    })
+                }
+                Err(e) if e.starts_with("not found") => Some(Event::HeroArt {
+                    id,
+                    app,
+                    version,
+                    image: None,
+                }),
+                Err(e) => {
+                    eprintln!("nightjar: hero art for app {app}: {e}");
+                    Some(Event::HeroArtFailed { id, app, version })
+                }
+            }
+        });
+    }
+
     /// What the frame just drawn means for the covers. Call it after each launcher frame.
     ///
     /// The window's pixels per point are what covers are sized for from here on, and when they
@@ -369,4 +459,22 @@ pub(super) fn cover_sized(image: egui::ColorImage, scale: f32) -> (egui::ColorIm
 
 pub(super) fn decode_image(bytes: &[u8]) -> Option<egui::ColorImage> {
     image::load_from_memory(bytes).ok().map(color_image)
+}
+
+/// Caps a wide hero banner to 1920 px wide so 4K banners stay sharp without wasting VRAM.
+fn hero_sized(image: egui::ColorImage) -> egui::ColorImage {
+    const MAX_W: usize = 1920;
+    let [w, h] = image.size;
+    if w <= MAX_W || w == 0 || h == 0 {
+        return image;
+    }
+    let scale = MAX_W as f32 / w as f32;
+    let nw = MAX_W;
+    let nh = ((h as f32 * scale).round() as usize).max(1);
+    let bytes: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+    let Some(full) = image::RgbaImage::from_raw(w as u32, h as u32, bytes) else {
+        return image;
+    };
+    let small = image::imageops::resize(&full, nw as u32, nh as u32, image::imageops::FilterType::Lanczos3);
+    egui::ColorImage::from_rgba_premultiplied([nw, nh], small.as_raw())
 }

@@ -95,9 +95,10 @@ fn the_game_page_shows_the_facts_of_its_game() {
     let key = facts_key(&f, "Fortnite");
     f.hosts.put_facts(&key, game_facts(&["Shooter", "Battle royale"], &["Action"], 12));
     f.settle();
-    assert!(shows(&f, "Genres: Shooter · Battle royale"), "{:?}", f.drawn);
-    assert!(shows(&f, "Themes: Action"), "{:?}", f.drawn);
-    assert!(shows(&f, "Time to beat: Story 9 h · Story + extras 12 h · Everything 24 h"), "{:?}", f.drawn);
+    assert!(shows(&f, "More details"), "{:?}", f.drawn);
+    assert!(shows(&f, "Genres") && shows(&f, "Shooter · Battle royale"), "{:?}", f.drawn);
+    assert!(shows(&f, "Themes") && shows(&f, "Action"), "{:?}", f.drawn);
+    assert!(shows(&f, "Time to beat") && shows(&f, "Story 9 h · Story + extras 12 h · Everything 24 h"), "{:?}", f.drawn);
 }
 
 /// No keys: no lookups are asked for. With IGDB's keys, opening All games asks for each game's

@@ -347,16 +347,28 @@ pub fn without_backdrop(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32,
     finish(out, ctx, rect, r, &recipe);
 }
 
-/// What every glass surface has over its backdrop: fill and rim.
+/// What every glass surface has over its backdrop: fill, subtle top specular sheen, and luminous rim.
 fn finish(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32, recipe: &Recipe) {
     solid(out, ctx, rect, r, recipe.fill);
+    if recipe.sheen_top.a() > 0 {
+        let sheen = gradient(
+            rect,
+            180.0,
+            &[
+                (0.0, recipe.sheen_top),
+                (0.42, Color32::TRANSPARENT),
+                (1.0, Color32::TRANSPARENT),
+            ],
+        );
+        shaded(out, ctx, rect, r, &[0.42], &sheen);
+    }
     let rim_color = gradient(
         rect,
         168.0,
         &[
             (0.0, recipe.rim_top),
-            (0.34, recipe.rim_mid),
-            (0.62, recipe.rim_mid),
+            (0.32, recipe.rim_mid),
+            (0.68, recipe.rim_mid),
             (1.0, recipe.rim_bottom),
         ],
     );

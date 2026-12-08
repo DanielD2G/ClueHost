@@ -311,12 +311,14 @@ impl Launcher {
                             for (index, item) in starred.iter().enumerate() {
                                 let covered = has_cover(item.host, item.app_id);
                                 let art = shown_cover_art(view, item.host, item.app_id, covered);
-                                let response = poster(
+                                let store_key = entry_for(item.host, item.app_id).and_then(|e| e.best().store.as_deref());
+                                let response = poster_with_store(
                                     ui,
                                     Id::unique(("cover-in", item.host, item.app_id)),
                                     &item.title,
                                     art,
                                     Badge::None,
+                                    store_key,
                                     cover_w,
                                 );
                                 if covered {
@@ -349,12 +351,14 @@ impl Launcher {
                             ui.spacing_mut().item_spacing = vec2(POSTER_GAP, POSTER_GAP);
                             for item in &spill {
                                 let art = shown_cover_art(view, item.host, item.app, item.has_cover);
-                                let response = poster(
+                                let store_key = entry_for(item.host, item.app).and_then(|e| e.best().store.as_deref());
+                                let response = poster_with_store(
                                     ui,
                                     Id::unique(("cover-in", item.host, item.app)),
                                     &item.title,
                                     art,
                                     Badge::None,
+                                    store_key,
                                     cover_w,
                                 );
                                 if item.has_cover {
@@ -526,7 +530,7 @@ impl Launcher {
             ui.spacing_mut().item_spacing.x = space::S;
             ui.label(
                 RichText::new(name)
-                    .font(semibold(t::TYPE_SECTION_SIZE))
+                    .font(bold(t::TYPE_SECTION_SIZE))
                     .color(ON_SURFACE),
             );
             if let Some(count) = count {

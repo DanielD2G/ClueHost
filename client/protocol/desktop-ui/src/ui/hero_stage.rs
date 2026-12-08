@@ -216,10 +216,10 @@ fn played_line(
     parts.join(" · ")
 }
 
-/// The title on one line, cut with "…" when it does not fit.
+/// The title on one line in Figtree Bold, cut with "…" when it does not fit.
 fn hero_title(ui: &Ui, left: f32, top: f32, width: f32, title: &str) {
     let format = egui::TextFormat {
-        font_id: semibold(HERO_TITLE_SIZE),
+        font_id: bold(HERO_TITLE_SIZE),
         color: *ON_SURFACE,
         extra_letter_spacing: t::TYPE_HERO_TRACK,
         ..Default::default()
@@ -284,8 +284,13 @@ impl Launcher {
         let source = sources.iter().find(|s| s.id == hero.host);
         let game = source.and_then(|s| s.library).and_then(|l| l.games.iter().find(|g| g.app_id == hero.app));
         let has_cover = game.is_some_and(|g| g.artwork.cover.is_some());
-        // The art lies from the page's top to the hero's foot, under everything on the page.
-        let art_stage = Rect::from_x_y_ranges(at.stage.x_range(), under.page_top..=at.stage.bottom() + FOOT);
+        let has_hero_art = game.is_some_and(|g| g.artwork.hero.is_some());
+        if has_hero_art {
+            request_hero_art(view, hero.host, hero.app, commands);
+        }
+        // Full-bleed hero banner runs across the entire window width from the top edge under the
+        // floating chrome down past the hero foot so the directional scrim melts seamlessly into canvas.
+        let art_stage = Rect::from_x_y_ranges(at.stage.x_range(), under.page_top..=at.stage.bottom() + FOOT + 44.0);
         let art = self.hero_art(ui.ctx(), view, hero, has_cover, art_stage, window);
         ui.painter().set(under.slot, Shape::Vec(art));
         // The cover's glow spreads under the words: its slot comes first, its focus after Play's.
@@ -310,69 +315,35 @@ impl Launcher {
         ui.ctx().data_mut(|d| d.insert_temp(placed_id(), at));
     }
 
-    /// The art behind the hero: a wide multi-pass blurred directional wash of its cover held to
-    /// the stage light (zero legible cover text), its tile's gradient when it has none, nothing
-    /// while its cover is on its way. A cover that arrives while Home shows fades in.
+    /// Crisp full-bleed widescreen key art behind the hero: priority is SteamGridDB / host hero
+    /// art, then a crisp upper-third focal crop of the cover art, then the tile gradient when no
+    /// artwork exists. Never squashed or blurred to a muddy wash.
     fn hero_art(&self, ctx: &egui::Context, view: &View<'_>, hero: &Hero, has_cover: bool, stage: Rect, window: Rect) -> Vec<Shape> {
         let look = look();
-        let day = look == Look::Day;
         let host = view.hosts.list.iter().find(|h| h.id == hero.host);
         let app_i32 = hero.app as i32;
-        let ambient_tex = host.and_then(|h| h.ambient.get(&app_i32));
-        let glow = host.and_then(|h| h.ambient_glow.get(&app_i32).copied());
-        let source = match shown_cover_art(view, hero.host, hero.app, has_cover) {
-            Some(Art::Ready(texture)) => {
-                let name = format!("hero-wash-{}-{}-{day}", hero.host, hero.app);
-                let wash = crate::ambient::hero_wash_texture(
-                    ctx,
-                    &name,
-                    texture.id(),
-                    ambient_tex.map(|t| t.id()),
-                    glow,
-                    day,
-                );
-                match wash {
-                    Some(handle) => Some(art::Source::Wash(handle.id(), handle.size_vec2())),
-                    None => match ambient_tex.filter(|_| !day) {
-                        Some(amb) => Some(art::Source::Wash(amb.id(), amb.size_vec2())),
-                        None if texture.size_vec2().x <= 16.0 && texture.size_vec2().y <= 16.0 => {
-                            Some(art::Source::Cover(texture.id(), texture.size_vec2()))
-                        }
-                        None => {
-                            let pair = nightjar_policy::tile::tile_pair(
-                                nightjar_policy::tile::title_hash(&hero.title),
-                            );
-                            let (top, bottom) = super::cards::tile_colors(pair);
-                            Some(art::Source::Tile(top, bottom))
-                        }
-                    },
+        let host_hero = host.and_then(|h| h.hero_art.get(&app_i32));
+        let source = match host_hero {
+            Some(Art::Ready(texture)) => Some(art::Source::Hero(texture.id(), texture.size_vec2())),
+            _ => match shown_cover_art(view, hero.host, hero.app, has_cover) {
+                Some(Art::Ready(texture)) => Some(art::Source::Hero(texture.id(), texture.size_vec2())),
+                Some(Art::Missing) | None => {
+                    let pair = nightjar_policy::tile::tile_pair(nightjar_policy::tile::title_hash(&hero.title));
+                    let (top, bottom) = super::cards::tile_colors(pair);
+                    Some(art::Source::Tile(top, bottom))
                 }
-            }
-            Some(Art::Missing) | None => {
-                let pair = nightjar_policy::tile::tile_pair(nightjar_policy::tile::title_hash(&hero.title));
-                let (top, bottom) = super::cards::tile_colors(pair);
-                Some(art::Source::Tile(top, bottom))
-            }
-            Some(Art::Dropped) => ambient_tex.and_then(|amb| {
-                let name = format!("hero-wash-{}-{}-{day}", hero.host, hero.app);
-                let wash = crate::ambient::hero_wash_texture(
-                    ctx,
-                    &name,
-                    amb.id(),
-                    Some(amb.id()),
-                    glow,
-                    day,
-                );
-                wash.map(|h| art::Source::Wash(h.id(), h.size_vec2()))
-                    .or_else(|| (!day).then(|| art::Source::Wash(amb.id(), amb.size_vec2())))
-            }),
-            Some(Art::Loading) => None,
+                Some(Art::Loading | Art::Dropped) => None,
+            },
         };
         let seconds = if spring::motion(ctx) { t::MOTION_AMBIENT_MS as f32 / 1000.0 } else { 0.0 };
         let shown = ctx.animate_bool_with_time(Id::unique(("hero-art", hero.host, hero.app)), source.is_some(), seconds);
         #[cfg(test)]
         ctx.data_mut(|d| d.insert_temp(art_id(), source.as_ref().map(|s| matches!(s, art::Source::Tile(..)))));
         match source {
+            Some(art::Source::Hero(texture, size)) => {
+                let banner = Rect::from_min_max(pos2(window.left(), stage.top()), pos2(window.right(), stage.bottom()));
+                art::hero_banner_shapes(banner, texture, size, look, shown, false)
+            }
             Some(source) => art::shapes(&art::place(stage, window), &source, look, shown),
             None => Vec::new(),
         }
@@ -545,6 +516,26 @@ impl Launcher {
         if rest > 0.0 {
             ui.add_space(rest);
         }
+    }
+}
+
+pub(in crate::ui) use art::hero_banner_shapes;
+
+/// Requests wide hero art for `app` on `host` when the library advertises `artwork.hero`.
+pub(in crate::ui) fn request_hero_art(view: &View<'_>, host: u64, app: u32, commands: &mut Vec<Command>) {
+    let Some(pc) = view.hosts.get(host) else {
+        return;
+    };
+    if pc.reach != Reach::Online || !pc.has_hero_artwork(app) {
+        return;
+    }
+    let version = pc.cover_version(app as i32);
+    if pc.hero_art_wanted(app as i32, version) {
+        commands.push(Command::RequestHeroArt {
+            host,
+            app: app as i32,
+            version: version.to_owned(),
+        });
     }
 }
 

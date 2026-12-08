@@ -13,6 +13,8 @@ impl App {
         session: nightjar_core::session::Session,
         facts: stream::Facts,
     ) {
+        self.ui_feedback.suspend_for_stream();
+        ui::feedback_hook::set_stream_active(&self.gui.ctx, true);
         self.overlay = StreamOverlay::default();
         // The Control Center's hints start with what started the stream.
         self.overlay.input = self.launcher.input_source;

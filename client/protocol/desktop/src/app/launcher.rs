@@ -984,6 +984,12 @@ impl App {
                 },
             );
         });
+        let stream_active = self.streaming.is_some();
+        let feedback_batch = ui::feedback_hook::drain(&self.gui.ctx);
+        let pad_rumble_ok = !self.launcher.settings.disable_rumble
+            && matches!(self.launcher.input_source, crate::input_source::InputSource::Pad(_));
+        self.ui_feedback
+            .play_batch(&feedback_batch, stream_active, pad_rumble_ok);
         if self.launcher.screen == Screen::Settings && !self.hdr_probed_for_settings {
             self.refresh_hdr_display();
             self.hdr_probed_for_settings = true;
