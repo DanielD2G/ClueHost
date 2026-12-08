@@ -363,7 +363,7 @@ impl NdlVideo {
                 }
                 // Poll NDL render-buffer depth at ~4 Hz (every 30 frames) instead of every frame
                 // to avoid per-frame uMediaServer IPC overhead on the video decode thread.
-                if frame_count % 30 == 0
+                if frame_count.is_multiple_of(30)
                     && let Some(length) = ndl.render_buffer()
                 {
                     self.shared.render_now.store(length, Ordering::Relaxed);
