@@ -84,6 +84,10 @@ pub(super) fn switch_on_device_with_vdd(
         Ok(capture)
     })();
     Some(opened.map(|mut capture| {
+        // Release the retiring WGC session's source textures from `Compute::opened` BEFORE
+        // moving `current.owned` onto the new session; otherwise `Wgc::drop` sees an empty
+        // `owned` and leaks up to 16 pooled FP16 capture textures across target switches.
+        current.forget_source_textures();
         capture.owned = std::mem::take(&mut current.owned);
         capture.owned.warnings = warnings;
         Capture::Wgc(Box::new(capture))

@@ -138,12 +138,30 @@ impl SetFrameRingRequest {
         if (self.header_bytes as usize) < ring::HEADER_BYTES {
             return Err(WireError::Invalid("header size"));
         }
-        if self.header_section == 0 || self.event == 0 {
+        if self.header_section == 0
+            || self.event == 0
+            || self.header_section == u64::MAX
+            || self.event == u64::MAX
+        {
             return Err(WireError::Invalid("handle"));
         }
         let (used, unused) = self.textures.split_at(slots);
-        if used.contains(&0) || unused.iter().any(|&t| t != 0) {
+        if used.iter().any(|&t| t == 0 || t == u64::MAX) || unused.iter().any(|&t| t != 0) {
             return Err(WireError::Invalid("textures"));
+        }
+        // Reject duplicate raw handles before WUDFHost wraps each handle in an `OwnedHandle`,
+        // preventing double-close strict-handle crashes inside the UMDF driver host process.
+        let mut seen = [0u64; ring::MAX_SLOTS + 2];
+        let mut count = 0usize;
+        for h in [self.header_section, self.event]
+            .into_iter()
+            .chain(used.iter().copied())
+        {
+            if seen[..count].contains(&h) {
+                return Err(WireError::Invalid("duplicate handle"));
+            }
+            seen[count] = h;
+            count += 1;
         }
         Ok(())
     }

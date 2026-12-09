@@ -130,11 +130,21 @@ impl Timer {
             std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
         }
     }
-    /// A deadline wait that never returns early. Packet pacing uses
-    /// `until_paced` instead: a yielding tail measured slower than the timer
-    /// beside CPU-bound threads (`examples/pace_probe.rs`).
+    /// A deadline wait that never returns early and avoids 500–1000 µs Windows timer
+    /// overshoot on high-refresh (240–1000 Hz) streams by waking up to 600 µs early and
+    /// spinning briefly on the monotonic QPC clock until `deadline`. Packet pacing uses
+    /// `until_paced` instead: a yielding tail measured slower than the timer beside
+    /// CPU-bound threads (`examples/pace_probe.rs`).
     pub fn until_precise(&self, deadline: Instant) {
-        self.until(deadline);
+        const SPIN_LEAD: Duration = Duration::from_micros(600);
+        if let Some(wake) = deadline.checked_sub(SPIN_LEAD)
+            && Instant::now() < wake
+        {
+            self.until(wake);
+        }
+        while Instant::now() < deadline {
+            std::hint::spin_loop();
+        }
     }
     /// Packet pacing without spinning: arm the timer early by the wake
     /// lateness this timer has measured (an average, at most 1 ms), so wakes

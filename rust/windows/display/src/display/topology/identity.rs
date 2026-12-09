@@ -154,7 +154,9 @@ fn monitor_id_with(
 ) -> String {
     {
         let mut ids = crate::lock_unpoisoned(&IDS);
-        ids.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(1));
+        // Hardware device paths include hardware + instance UID; a 60 s TTL avoids
+        // repeating SetupAPI + HKLM EDID registry enumeration every 1 s during gameplay.
+        ids.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(60));
         if let Some((_, id)) = ids.get(path) {
             return id.clone();
         }

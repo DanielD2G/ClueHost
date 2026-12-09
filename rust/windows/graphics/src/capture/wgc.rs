@@ -751,7 +751,7 @@ impl Wgc {
         }
         Ok(None)
     }
-    fn forget_source_textures(&mut self) {
+    pub(super) fn forget_source_textures(&mut self) {
         self.owned.forget_source_keys(&self.source_keys);
         self.source_keys.clear();
     }

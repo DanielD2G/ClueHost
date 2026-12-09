@@ -423,10 +423,14 @@ pub(super) fn restore_mode_needed(
     previous: Mode,
 ) -> bool {
     let size = |mode: Mode| (mode.0, mode.1);
-    current == applied
+    let rate_matches = |a: u32, b: u32| a.abs_diff(b) <= 100;
+    let mode_matches = |a: Mode, b: Mode| size(a) == size(b) && rate_matches(a.2, b.2);
+    mode_matches(current, applied)
         || (requested
             && [applied, previous]
                 .iter()
                 .any(|m| size(*m) == size(current))
-            && [applied, previous].iter().any(|m| m.2 == current.2))
+            && [applied, previous]
+                .iter()
+                .any(|m| rate_matches(m.2, current.2)))
 }
