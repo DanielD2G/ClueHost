@@ -161,9 +161,13 @@ final class GameVideoOutput {
 
     private Display getActivityDisplay() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Display d = game.getDisplay();
-            if (d != null && d.isValid()) {
-                return d;
+            try {
+                Display d = game.getDisplay();
+                if (d != null && d.isValid()) {
+                    return d;
+                }
+            } catch (UnsupportedOperationException ignored) {
+                // Activity context may not yet be associated with a display.
             }
         }
         return game.getWindowManager().getDefaultDisplay();

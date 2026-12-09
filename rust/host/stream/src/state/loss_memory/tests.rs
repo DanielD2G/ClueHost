@@ -692,6 +692,20 @@ fn wired_fec_status_client_remembers_sustained_loss_and_probes_up_from_frame_one
     );
     drop(guard);
 
+    // Probe session (`PROBE_EVERY`-th eligible session) runs fast at 800 Mbps without adaptive pacing.
+    let probe = wired(1, FEC_STATUS_FEATURE);
+    let kf = crate::video_send::recovery::configure(&probe, &config);
+    let probe_guard = f.host.configure_keyframe_loss(&probe, kf);
+    assert!(!probe.keyframe_loss_active());
+    assert!(!probe.automatic_pacing_enabled());
+    let needed = network_pacing::video_wire_rate_bps(&packetizer, 40_000, period, false);
+    assert!(needed < 80_000_000);
+    assert_eq!(
+        crate::video_send::recovery::pace(&probe, &config, &packetizer, period, peer, route).bps,
+        800_000_000
+    );
+    drop(probe_guard);
+
     // Non-eligible policies and legacy clients keep existing behavior on remembered routes.
     for (label, text, codec, features) in [
         ("legacy", "", 1, 0),
@@ -704,21 +718,11 @@ fn wired_fec_status_client_remembers_sustained_loss_and_probes_up_from_frame_one
         let kf = crate::video_send::recovery::configure(&s, &cfg);
         let g = f.host.configure_keyframe_loss(&s, kf);
         assert!(!s.automatic_pacing_enabled(), "{label}");
+        if label == "off" {
+            assert!(!s.keyframe_loss_active(), "{label}");
+        }
         drop(g);
     }
-
-    // Probe session (`PROBE_EVERY`-th eligible session) runs fast at 800 Mbps without adaptive pacing.
-    let probe = wired(1, FEC_STATUS_FEATURE);
-    let kf = crate::video_send::recovery::configure(&probe, &config);
-    let _g = f.host.configure_keyframe_loss(&probe, kf);
-    assert!(!probe.keyframe_loss_active());
-    assert!(!probe.automatic_pacing_enabled());
-    let needed = network_pacing::video_wire_rate_bps(&packetizer, 40_000, period, false);
-    assert!(needed < 80_000_000);
-    assert_eq!(
-        crate::video_send::recovery::pace(&probe, &config, &packetizer, period, peer, route).bps,
-        800_000_000
-    );
 }
 
 #[test]
