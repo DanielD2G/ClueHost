@@ -228,8 +228,12 @@ fn check_known_override(key: &str, raw: &str) -> Result<()> {
         "audio_capture_mode" => check_enum_override(key, raw, &["system", "game"])?,
         "mouse_mode" => check_enum_override(key, raw, &["auto", "virtual_mouse", "injection"])?,
         "touch_mode" => check_enum_override(key, raw, &["client", "mouse", "trackpad"])?,
+        "frame_limiter_enable" => {
+            if config::parse_boolean(raw).is_none() {
+                check_enum_override(key, raw, &["auto", "always", "off"])?;
+            }
+        }
         "dd_activate_virtual_display"
-        | "frame_limiter_enable"
         | "stream_mic"
         | "controller"
         | "stream_audio"
@@ -433,12 +437,22 @@ mod tests {
                 "dd_manual_refresh_rate": 59.94,
                 "dd_manual_rotation": 90,
                 "dd_hdr_option": "force_on",
-                "hevc_mode": 2
+                "hevc_mode": 2,
+                "frame_limiter_enable": "auto"
             }),
             true,
         )
         .unwrap();
+        for ok in [
+            json!({"frame_limiter_enable": "always"}),
+            json!({"frame_limiter_enable": "off"}),
+            json!({"frame_limiter_enable": true}),
+            json!({"frame_limiter_enable": false}),
+        ] {
+            check_config_overrides(&ok, true).unwrap();
+        }
         for bad in [
+            json!({"frame_limiter_enable": "sometimes"}),
             json!({"fec_percentage": 15.5}),
             json!({"fec_percentage": 250}),
             json!({"fec_percentage": -1}),

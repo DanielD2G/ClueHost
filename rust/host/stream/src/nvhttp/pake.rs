@@ -37,33 +37,48 @@ struct ActivePake {
 }
 
 impl PakeStore {
-    fn expire(&mut self) {
-        self.sessions
-            .retain(|_, s| s.created.elapsed() < SESSION_TTL);
+    fn expire(&mut self) -> Vec<String> {
+        let mut abandoned_approved = Vec::new();
+        self.sessions.retain(|_, s| {
+            let alive = s.created.elapsed() < SESSION_TTL;
+            if !alive && s.approver.is_some() {
+                abandoned_approved.push(s.pairing_id.clone());
+            }
+            alive
+        });
         self.attempts
             .retain(|_, (_, at)| at.elapsed() < SESSION_TTL);
+        abandoned_approved
     }
 
-    fn locked_out(&mut self, peer: IpAddr) -> bool {
-        self.expire();
+    fn locked_out(&mut self, peer: IpAddr) -> (bool, Vec<String>) {
+        let abandoned = self.expire();
         let group = crate::network::peer_group(peer.to_canonical());
-        self.attempts
+        let locked = self
+            .attempts
             .get(&group)
-            .is_some_and(|&(count, _)| u32::from(count) >= PAKE_MAX_ATTEMPTS)
+            .is_some_and(|&(count, _)| u32::from(count) >= PAKE_MAX_ATTEMPTS);
+        (locked, abandoned)
     }
 
-    fn record_attempt(&mut self, peer: IpAddr) -> u8 {
-        self.expire();
+    fn record_attempt(&mut self, peer: IpAddr) -> (u8, Vec<String>) {
+        let abandoned = self.expire();
         let group = crate::network::peer_group(peer.to_canonical());
         let entry = self.attempts.entry(group).or_insert((0, Instant::now()));
         entry.0 = entry.0.saturating_add(1);
         entry.1 = Instant::now();
-        entry.0
+        (entry.0, abandoned)
     }
 
     fn clear_failures(&mut self, peer: IpAddr) {
         let group = crate::network::peer_group(peer.to_canonical());
         self.attempts.remove(&group);
+    }
+}
+
+fn strike_abandoned_approvals(h: &crate::state::Host, ids: Vec<String>) {
+    for id in ids {
+        crate::pairing_approvals::failed(h, &id);
     }
 }
 
@@ -156,7 +171,9 @@ pub(super) async fn pake_start(
     if !h.config.read().unwrap().boolean("enable_pairing", true) {
         return json_error(StatusCode::FORBIDDEN, "pairing is disabled");
     }
-    if h.pake_sessions.lock().unwrap().locked_out(peer) {
+    let (locked, abandoned) = h.pake_sessions.lock().unwrap().locked_out(peer);
+    strike_abandoned_approvals(&h, abandoned);
+    if locked {
         return json_error(
             StatusCode::TOO_MANY_REQUESTS,
             "too many failed pairing attempts; try again later",
@@ -197,7 +214,8 @@ pub(super) async fn pake_start(
             let matched = match h.otp.lock().unwrap().take_matching(auth, salt_hex, peer) {
                 Ok(m) => m,
                 Err(e) => {
-                    h.pake_sessions.lock().unwrap().record_attempt(peer);
+                    let (_, abandoned) = h.pake_sessions.lock().unwrap().record_attempt(peer);
+                    strike_abandoned_approvals(&h, abandoned);
                     return json_error(StatusCode::FORBIDDEN, e.to_string());
                 }
             };
@@ -210,7 +228,8 @@ pub(super) async fn pake_start(
                 };
                 (otp.pin, chosen, otp.permission, None, None)
             } else {
-                let count = h.pake_sessions.lock().unwrap().record_attempt(peer);
+                let (count, abandoned) = h.pake_sessions.lock().unwrap().record_attempt(peer);
+                strike_abandoned_approvals(&h, abandoned);
                 tracing::warn!(client = %name, attempts = count, "SPAKE2 one-time PIN mismatch");
                 return json_error(StatusCode::FORBIDDEN, "invalid one-time PIN");
             }
@@ -318,7 +337,8 @@ pub(super) async fn pake_start(
     let (host_msg, host_confirm) = match pake.start_challenge(&client_msg) {
         Ok(res) => res,
         Err(e) => {
-            h.pake_sessions.lock().unwrap().record_attempt(peer);
+            let (_, abandoned) = h.pake_sessions.lock().unwrap().record_attempt(peer);
+            strike_abandoned_approvals(&h, abandoned);
             return json_error(StatusCode::BAD_REQUEST, e.to_string());
         }
     };
@@ -327,39 +347,59 @@ pub(super) async fn pake_start(
         rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut raw);
         hex::encode(raw)
     };
-    {
+    let (abandoned, start_error) = {
         let mut store = h.pake_sessions.lock().unwrap();
-        store.expire();
-        if store.locked_out(peer) {
-            return json_error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "too many failed pairing attempts; try again later",
-            );
+        let (locked, mut abandoned) = store.locked_out(peer);
+        if locked {
+            (
+                abandoned,
+                Some((
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "too many failed pairing attempts; try again later",
+                )),
+            )
+        } else {
+            // Count every issued SPAKE2 challenge against the peer's attempt budget immediately so
+            // abandoned /start attempts (e.g. client detects wrong PIN locally and skips /finish)
+            // still trigger the 5-attempt lockout. Cleared on successful /finish.
+            let (_, more) = store.record_attempt(peer);
+            abandoned.extend(more);
+            store.sessions.retain(|_, s| {
+                let keep = s.pairing_id != pid;
+                if !keep && s.approver.is_some() {
+                    abandoned.push(s.pairing_id.clone());
+                }
+                keep
+            });
+            if store.sessions.len() >= MAX_SESSIONS {
+                (
+                    abandoned,
+                    Some((
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "too many active SPAKE2 sessions",
+                    )),
+                )
+            } else {
+                store.sessions.insert(
+                    session_id.clone(),
+                    ActivePake {
+                        pake,
+                        pairing_id: pid,
+                        cert_pem,
+                        peer,
+                        client_fp,
+                        permission,
+                        approver,
+                        created: Instant::now(),
+                    },
+                );
+                (abandoned, None)
+            }
         }
-        // Count every issued SPAKE2 challenge against the peer's attempt budget immediately so
-        // abandoned /start attempts (e.g. client detects wrong PIN locally and skips /finish)
-        // still trigger the 5-attempt lockout. Cleared on successful /finish.
-        store.record_attempt(peer);
-        store.sessions.retain(|_, s| s.pairing_id != pid);
-        if store.sessions.len() >= MAX_SESSIONS {
-            return json_error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "too many active SPAKE2 sessions",
-            );
-        }
-        store.sessions.insert(
-            session_id.clone(),
-            ActivePake {
-                pake,
-                pairing_id: pid,
-                cert_pem,
-                peer,
-                client_fp,
-                permission,
-                approver,
-                created: Instant::now(),
-            },
-        );
+    };
+    strike_abandoned_approvals(&h, abandoned);
+    if let Some((status, msg)) = start_error {
+        return json_error(status, msg);
     }
     Json(StartResponse {
         session_id,
@@ -390,16 +430,23 @@ pub(super) async fn pake_finish(
         }
         _ => return json_error(StatusCode::BAD_REQUEST, "invalid client_confirm_hex"),
     };
-    let (active, locked) = {
+    let (active, locked, abandoned) = {
         let mut store = h.pake_sessions.lock().unwrap();
-        store.expire();
+        let mut abandoned = store.expire();
         // Gate lockout only when no already-issued session exists: the 5th attempt's
         // `/pake/start` incremented the counter to `PAKE_MAX_ATTEMPTS` before issuing
         // `session_id`, so rejecting here would brick a valid 5th pairing.
         let active = store.sessions.remove(&req.session_id);
-        let locked = active.is_none() && store.locked_out(peer);
-        (active, locked)
+        let locked = if active.is_none() {
+            let (locked, more) = store.locked_out(peer);
+            abandoned.extend(more);
+            locked
+        } else {
+            false
+        };
+        (active, locked, abandoned)
     };
+    strike_abandoned_approvals(&h, abandoned);
     let Some(mut active) = active else {
         if locked {
             return json_error(
@@ -410,7 +457,8 @@ pub(super) async fn pake_finish(
         return json_error(StatusCode::NOT_FOUND, "unknown or expired SPAKE2 session");
     };
     if active.client_fp != client_fp || !pairing::is_same_peer(active.peer, peer) {
-        h.pake_sessions.lock().unwrap().record_attempt(peer);
+        let (_, abandoned) = h.pake_sessions.lock().unwrap().record_attempt(peer);
+        strike_abandoned_approvals(&h, abandoned);
         return json_error(StatusCode::FORBIDDEN, "SPAKE2 session identity mismatch");
     }
     if let Err(e) = active.pake.finish(&confirm_bytes) {
@@ -424,7 +472,11 @@ pub(super) async fn pake_finish(
         if let Err(e) =
             pairing::complete_invite_pairing(&h, invite, &active.pake.name, &active.cert_pem, peer)
         {
-            return json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+            tracing::warn!(error = %e, client = %active.pake.name, "SPAKE2 invite pairing failed");
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "invite pairing could not be completed",
+            );
         }
         return Json(FinishResponse {
             paired: true,
@@ -490,7 +542,18 @@ pub(super) async fn pake_finish(
             error: None,
         })
         .into_response(),
-        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => {
+            if let Some(revoked) = e.downcast_ref::<crate::pairing_approvals::ApproverRevoked>() {
+                crate::pairing_approvals::approver_revoked(&h, &active.pairing_id, revoked.missing);
+                return json_error(StatusCode::FORBIDDEN, revoked.to_string());
+            }
+            tracing::warn!(error = %e, client = %active.pake.name, "SPAKE2 paired device could not be saved");
+            crate::pairing_approvals::not_saved(&h, &active.pairing_id);
+            json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "paired device could not be saved",
+            )
+        }
     }
 }
 
@@ -615,7 +678,34 @@ mod tests {
             .unwrap();
         let finished: serde_json::Value = serde_json::from_slice(&finish_body).unwrap();
         assert_eq!(finished["paired"], serde_json::json!(true));
-        assert!(!f.host.pake_sessions.lock().unwrap().locked_out(peer.ip()));
+        assert!(!f.host.pake_sessions.lock().unwrap().locked_out(peer.ip()).0);
+    }
+
+    #[test]
+    fn late_pairing_approval_failure_still_records_strike_after_wait_expires() {
+        let f = crate::state::test_support::Fixture::new();
+        let address: IpAddr = "192.168.1.77".parse().unwrap();
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        {
+            let mut approvals = crate::pairing_approvals::approvals(&f.host);
+            approvals.running.insert(
+                "req-late".into(),
+                crate::pairing_approvals::Approval {
+                    approver_name: "Phone".into(),
+                    device: "Intruder".into(),
+                    address,
+                    created: Instant::now(),
+                    outcome: Some(tx),
+                },
+            );
+            // Simulate HANDSHAKE_WAIT timing out and taking `outcome` before the late wrong PIN.
+            approvals.running.get_mut("req-late").unwrap().outcome.take();
+        }
+        crate::pairing_approvals::failed(&f.host, "req-late");
+        assert_eq!(
+            crate::pairing_approvals::approvals(&f.host).wrong_pins_at("192.168.1.77"),
+            1
+        );
     }
 
     #[tokio::test]
