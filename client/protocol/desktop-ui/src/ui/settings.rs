@@ -62,7 +62,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["prefer_yuv444"], &["sdr_10bit"], &["frame_warp"], &["adaptive_quality"], &["quality_min_short_edge"], &["quality_min_fps"],
         &["hdr_desktop_brightness"], &["rtx_hdr"], &["rtx_video"]],
     &[&["window_mode"], &["video_scaling"], &["stream_orientation"], &["safe_area_fit"], &["flip_screen"], &["vrr"],
-        &["frame_pacing"], &["vsync", "fractional_vsync"],
+        &["frame_pacing"], &["vsync"], &["fractional_vsync"],
         &["upscaling"], &["upscale_sharpness"], &["align_video_top"], &["full_range"],
         &["host_display", "virtual_display"], &["virtual_display_scale"], &["virtual_display_dpi"]],
     // Controller, the controller editor: its main rows, then Controllers, Stream menu and USB.
@@ -166,12 +166,12 @@ pub(super) use choices::{
 use super::settings_previews::{self, Mark, Picture};
 pub(super) use rows::{
     network_test_pc, set_start_screen, set_vibration_choice,
-    set_vsync_choice, start_screen, test_pcs, value_text_for, vibration_choice,
-    vibration_name, vsync_choice, vsync_name, Rows, VIBRATION_CHOICES, VSYNC_CHOICES,
+    start_screen, test_pcs, value_text_for, vibration_choice,
+    vibration_name, Rows, VIBRATION_CHOICES,
 };
 #[cfg(test)]
 pub(super) use rows::{
-    main_row, value_text, Vibration, VsyncChoice, ACTION_ROWS, ANDROID_KEYS, DESKTOP_MAIN, MAIN_KEYS,
+    main_row, value_text, Vibration, ACTION_ROWS, ANDROID_KEYS, DESKTOP_MAIN, MAIN_KEYS,
 };
 pub(super) use view::SettingsView;
 pub(super) use widgets::setting_row;

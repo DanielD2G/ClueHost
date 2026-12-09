@@ -117,7 +117,6 @@ pub(in crate::ui) fn value_text_for(key: &str, s: &Settings, display: &Display, 
         "capture_system_keys" | "system_keys_fullscreen_only" => tr(system_keys_name(SystemKeys::from_saved(s.capture_system_keys, s.system_keys_fullscreen_only))).to_owned(),
         "client_roaming" | "roaming_metered" => tr(roaming_name(Roaming::from_saved(s.client_roaming, s.roaming_metered))).to_owned(),
         "prefer_yuv444" => sharp_color_name(sharp_color(s)).to_owned(),
-        "vsync" | "fractional_vsync" => vsync_name(vsync_choice(s)).to_owned(),
         "align_video_top" => video_position_name(s.align_video_top).to_owned(),
         "width" | "height" | "native_scale" if s.width == 0 || s.height == 0 => {
             let scale = crate::stream_types::normalize_native_scale(s.native_scale);
@@ -697,44 +696,5 @@ pub(in crate::ui) fn vibration_name(choice: Vibration) -> &'static str {
     match choice {
         Vibration::Off => tr("Off"),
         Vibration::Feel(feel) => tr(crate::config::rumble_feel_label(feel)),
-    }
-}
-
-/// V-Sync's choices: Off, On, or On with every frame held the same number of refreshes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::ui) enum VsyncChoice {
-    Off,
-    On,
-    EvenCadence,
-}
-
-pub(in crate::ui) const VSYNC_CHOICES: [VsyncChoice; 3] = [VsyncChoice::Off, VsyncChoice::On, VsyncChoice::EvenCadence];
-
-/// A pacing that waits for the refresh keeps V-Sync and even cadence on whatever the switch holds.
-pub(in crate::ui) fn vsync_choice(s: &Settings) -> VsyncChoice {
-    if s.frame_pacing.forces_vsync() { VsyncChoice::EvenCadence }
-    else if !s.vsync { VsyncChoice::Off }
-    else if s.fractional_vsync { VsyncChoice::EvenCadence }
-    else { VsyncChoice::On }
-}
-
-/// Off keeps the even-cadence field, so it is not lost to a look at Off; On and the cadence set both.
-/// Ignored when frame pacing forces V-Sync so choosing Off cannot corrupt `s.vsync` underneath.
-pub(in crate::ui) fn set_vsync_choice(s: &mut Settings, choice: VsyncChoice) {
-    if s.frame_pacing.forces_vsync() {
-        return;
-    }
-    match choice {
-        VsyncChoice::Off => s.vsync = false,
-        VsyncChoice::On => { s.vsync = true; s.fractional_vsync = false; }
-        VsyncChoice::EvenCadence => { s.vsync = true; s.fractional_vsync = true; }
-    }
-}
-
-pub(in crate::ui) fn vsync_name(choice: VsyncChoice) -> &'static str {
-    match choice {
-        VsyncChoice::Off => tr("Off"),
-        VsyncChoice::On => tr("On"),
-        VsyncChoice::EvenCadence => tr("On, even cadence"),
     }
 }

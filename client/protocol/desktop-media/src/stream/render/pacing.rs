@@ -21,10 +21,14 @@ impl Streaming {
             self.pacer.mode,
             false,
         );
-        // Balanced, FPS-capped, and Smoothest pacing always hold 2x–4x multiples evenly (matching
-        // Android's SettingRules / smoothDisplayNs); Lowest latency respects the user's even-cadence toggle.
-        let even_cadence = self.settings.fractional_vsync || self.settings.frame_pacing.forces_vsync();
-        let refreshes = nightjar_policy::vsync::refreshes_per_frame(f64::from(refresh_hz), fps, vrr, even_cadence);
+        // Respect the user's Fractional V-Sync setting directly (Recommended and Presets enable it
+        // by default for Auto/Balanced/Smoothest, and the user can override it in Display & image).
+        let refreshes = nightjar_policy::vsync::refreshes_per_frame(
+            f64::from(refresh_hz),
+            fps,
+            vrr,
+            self.settings.fractional_vsync,
+        );
         if refreshes <= 1 { return refreshes; }
         match self.held_times() {
             phase::HeldTimes::Told => refreshes,
