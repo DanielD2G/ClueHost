@@ -1,6 +1,8 @@
-//! Separately supplied hardware pointer (Desktop Duplication and `rubylight-vdisplay`).
+//! Separately supplied hardware pointer (Desktop Duplication, WGC, and `rubylight-vdisplay`).
 mod cache;
+mod win32;
 pub(crate) use cache::ShapeCache;
+pub(crate) use win32::Win32Cursor;
 
 use crate::capture::Device;
 use anyhow::{Result, bail};
