@@ -162,6 +162,15 @@ impl Registry {
         self.end_with(session, End::Ended)
     }
 
+    /// End every active co-op or background session during host shutdown so
+    /// instances close cleanly and Player 1 saves sync back before exit.
+    pub fn end_all(&self) {
+        let ids: Vec<u32> = self.lock().sessions.keys().copied().collect();
+        for id in ids {
+            self.end_with(id, End::Ended);
+        }
+    }
+
     /// [`Self::end`] with why, which its players' streams and the console
     /// show. A session that ended already keeps its own reason.
     pub fn end_with(&self, session: u32, why: End) -> bool {

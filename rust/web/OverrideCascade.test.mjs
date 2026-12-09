@@ -176,7 +176,8 @@ test('DeviceEditor does not duplicate play_audio_on_pc and DeviceOverrides surfa
   assert.equal((deviceHtml.match(/Keep PC audio playing/g) ?? []).length, 1);
   assert.doesNotMatch(deviceHtml, /id="[^"]*-cascade-play_audio_on_pc"/);
 
-  // App-level play-audio-on-pc appears under "This game" in Per-device overrides cascade preview.
+  // App-level top-level keys (play-audio-on-pc, rtx-hdr, phase-lock) appear under "This game"
+  // in Per-device overrides cascade preview.
   const draft = new AppDraft({
     name: 'Game',
     cmd: 'game.exe',
@@ -184,10 +185,14 @@ test('DeviceEditor does not duplicate play_audio_on_pc and DeviceOverrides surfa
     'prep-cmd': [],
     uuid: 'a',
     'play-audio-on-pc': true,
+    'rtx-hdr': true,
+    'phase-lock': true,
     'device-overrides': { tv: {} },
   });
   const overridesHtml = render(DeviceOverrides, { props: { draft } }).body;
   assert.match(overridesHtml, /Keep PC audio playing[\s\S]*?App override[\s\S]*?This game[\s\S]*?On/);
+  assert.match(overridesHtml, /RTX HDR[\s\S]*?App override[\s\S]*?This game[\s\S]*?On/);
+  assert.match(overridesHtml, /Display phase lock[\s\S]*?App override[\s\S]*?This game[\s\S]*?On/);
 });
 
 test('the game page opens with a cover-lit header: launcher, name, state, stream profile and quick actions', () => {
