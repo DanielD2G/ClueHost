@@ -227,8 +227,8 @@ pub struct FrameWarp {
     pending_rebind: Mutex<Option<RequestV2>>,
     /// The last request sent was a start.
     started: AtomicBool,
-    /// Whether the host model (mouse, stick, or gyro) is currently locked; read lock-free by presenters.
-    locked: AtomicBool,
+    /// Whether gyro is currently locked on the host (`0x5549` `GYRO_LOCKED`); read lock-free.
+    gyro_locked: AtomicBool,
     /// One more for each relative mouse move and each packet of the tracked pad that went on
     /// the wire (wrapping), read without the predictor's lock ([`FrameWarp::input_seq`]).
     input_seq: AtomicU32,
@@ -253,7 +253,7 @@ impl FrameWarp {
             mask: Mutex::new(None),
             pending_rebind: Mutex::new(None),
             started: AtomicBool::new(false),
-            locked: AtomicBool::new(false),
+            gyro_locked: AtomicBool::new(false),
             input_seq: AtomicU32::new(0),
             stick: AtomicU32::new(0),
             stick_deadzone: AtomicU32::new(0.0f32.to_bits()),
@@ -266,9 +266,9 @@ impl FrameWarp {
         (slot != u8::MAX).then_some(slot)
     }
 
-    /// Whether mouse, stick, or gyro is currently locked on the host.
-    pub fn locked(&self) -> bool {
-        self.locked.load(Ordering::Acquire)
+    /// Whether gyro is currently locked on the host (`0x5549` `GYRO_LOCKED`).
+    pub fn gyro_locked(&self) -> bool {
+        self.gyro_locked.load(Ordering::Acquire)
     }
 
     /// Returns a pending `RequestV2` when the active controller slot dynamically rebound.
@@ -306,7 +306,7 @@ impl FrameWarp {
                 .pending_rebind
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = None;
-            self.locked.store(false, Ordering::Release);
+            self.gyro_locked.store(false, Ordering::Release);
             self.stick_deadzone
                 .store(0.0f32.to_bits(), Ordering::Release);
         }
@@ -391,11 +391,7 @@ impl FrameWarp {
     }
 
     pub fn on_model(&self, model: Model) {
-        let mut predictor = self.predictor();
-        predictor.on_model(model);
-        let locked = predictor.is_locked();
-        drop(predictor);
-        self.locked.store(locked, Ordering::Release);
+        self.predictor().on_model(model);
         self.stick_deadzone
             .store(model.stick_deadzone.to_bits(), Ordering::Release);
     }
@@ -416,11 +412,11 @@ impl FrameWarp {
     /// A frame's meta from the host (0x5549).
     pub fn on_meta(&self, meta: FrameWarpV2Meta) {
         let now = self.us(Instant::now());
-        let mut predictor = self.predictor();
-        predictor.on_meta(meta, now);
-        let locked = predictor.is_locked();
-        drop(predictor);
-        self.locked.store(locked, Ordering::Release);
+        self.predictor().on_meta(meta, now);
+        self.gyro_locked.store(
+            meta.has(rubylight_protocol::frame_warp_v2::meta_flags::GYRO_LOCKED),
+            Ordering::Release,
+        );
     }
 
     pub fn on_mask(&self, mask: Mask) {

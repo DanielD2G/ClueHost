@@ -510,7 +510,7 @@ impl Presenter {
     pub fn repeat_due_us(&self, refresh_us: u64) -> Option<u64> {
         self.held.as_ref()?;
         let moved = self.repeat.last_pixels() != [0.0, 0.0];
-        let input = (self.locked || self.warp.locked())
+        let input = (self.locked || self.warp.gyro_locked())
             && (self.warp.input_seq() != self.presented_seq || self.warp.stick_deflected());
         if !moved && !input {
             return None;
