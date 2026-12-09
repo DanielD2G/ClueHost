@@ -364,10 +364,12 @@ impl Config {
         }
     }
     /// Pace like Wi-Fi after a lost keyframe or repeated frame loss. A
-    /// manual pacing rate keeps its own policy, and so does a stream the
-    /// adaptive pacing controller owns.
+    /// manual pacing rate keeps its own policy, an explicit `packet_pacing = off`
+    /// disables software pacing, and a stream owned by adaptive pacing uses that.
     pub fn keyframe_loss_pacing(&self, codec: u8, client_wireless: bool) -> bool {
-        self.manual_pacing_kbps().is_none() && !self.adaptive_packet_pacing(codec, client_wireless)
+        self.packet_pacing() != PacketPacing::Off
+            && self.manual_pacing_kbps().is_none()
+            && !self.adaptive_packet_pacing(codec, client_wireless)
     }
     /// Whether a wired H.264, HEVC, or AV1 stream under `PacketPacing::Auto`
     /// hands packet pacing over to adaptive packet pacing after sustained

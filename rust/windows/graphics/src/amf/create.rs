@@ -584,17 +584,17 @@ impl Encoder {
                     tracing::warn!(error = %format!("{error:#}"), property = name, "AMF output colour property unavailable; driver colour defaults remain. Update the AMD driver or use another codec if colours look wrong");
                 }
             }
-            // AMF's AV1 encoder uses `Av1InMatrixCoeff` / `Av1OutMatrixCoeff` (separate from
-            // `Av1Input*`/`Av1Output*`). Setting it explicitly ensures AV1 10-bit SDR bitstreams
-            // write exact sequence-header matrix coefficients instead of driver defaults.
-            if config.codec == 2 {
-                let matrix_coeff = matrix_coefficients(matrix);
-                if let Err(error) = e.property_raw("Av1InMatrixCoeff", int(matrix_coeff)) {
-                    tracing::debug!(error = %format!("{error:#}"), property = "Av1InMatrixCoeff", "AMF input colour property unavailable");
-                }
-                if let Err(error) = e.property_raw("Av1OutMatrixCoeff", int(matrix_coeff)) {
-                    tracing::warn!(error = %format!("{error:#}"), property = "Av1OutMatrixCoeff", "AMF output colour matrix property unavailable; driver colour defaults remain. Update the AMD driver or use another codec if colours look wrong");
-                }
+            // Explicitly set YCbCr matrix coefficients across H.264, HEVC, and AV1 so
+            // 10-bit SDR and BT.709/BT.2020 bitstreams write exact VUI/sequence-header
+            // matrix coefficients instead of relying on driver defaults.
+            let matrix_coeff = matrix_coefficients(matrix);
+            let in_matrix = format!("{prefix}InMatrixCoeff");
+            if let Err(error) = e.property_raw(&in_matrix, int(matrix_coeff)) {
+                tracing::debug!(error = %format!("{error:#}"), property = in_matrix, "AMF input colour matrix property unavailable");
+            }
+            let out_matrix = format!("{prefix}OutMatrixCoeff");
+            if let Err(error) = e.property_raw(&out_matrix, int(matrix_coeff)) {
+                tracing::debug!(error = %format!("{error:#}"), property = out_matrix, "AMF output colour matrix property unavailable; driver colour defaults remain");
             }
             let range = OutputRange::configure(config.codec, config.full_range(), |name, full| {
                 e.property_raw(name, gpu::boolean(full))
