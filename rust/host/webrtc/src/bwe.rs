@@ -68,7 +68,9 @@ pub struct WebRtcBwe {
     mild_signals_window_start: Option<Instant>,
     mild_signals: u32,
     last_mild_signal: Option<Instant>,
-    saw_twcc_stats: bool,
+    /// Last instant a TWCC `PeerStats` egress loss sample arrived; expires after 10 s so
+    /// ICE handover or dropped TWCC never freezes RTCP RR recovery forever.
+    last_twcc_at: Option<Instant>,
     /// Monotonic non-decreasing `(timestamp, rtt)` deque tracking minimum RTT over
     /// [`RTT_BASELINE_WINDOW`].
     rtt_window: VecDeque<(Instant, Duration)>,
@@ -94,7 +96,7 @@ impl WebRtcBwe {
             mild_signals_window_start: None,
             mild_signals: 0,
             last_mild_signal: None,
-            saw_twcc_stats: false,
+            last_twcc_at: None,
             rtt_window: VecDeque::new(),
             last_nacks: 0,
             last_packets: 0,
@@ -112,6 +114,7 @@ impl WebRtcBwe {
         self.severe_nack_streak = 0;
         self.last_severe_nack = None;
         self.recovery_since = None;
+        self.last_twcc_at = None;
     }
 
     #[cfg(test)]
@@ -288,7 +291,7 @@ impl WebRtcBwe {
     ) -> Option<u32> {
         let loss = egress_loss_fraction.filter(|l| l.is_finite() && *l >= 0.0);
         if let Some(loss) = loss {
-            self.saw_twcc_stats = true;
+            self.last_twcc_at = Some(now);
             if loss >= SEVERE_LOSS_FRACTION {
                 return self.on_congestion_signal(now, true);
             }
@@ -416,7 +419,10 @@ impl WebRtcBwe {
         let nacks_clean = delta_nacks == 0
             || (delta_packets > 0
                 && (delta_nacks as f32 / delta_packets as f32) < CLEAN_LOSS_FRACTION);
-        if !self.saw_twcc_stats && nacks_clean && rr_loss.is_none_or(|l| l < CLEAN_LOSS_FRACTION) {
+        let twcc_active = self
+            .last_twcc_at
+            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(10));
+        if !twcc_active && nacks_clean && rr_loss.is_none_or(|l| l < CLEAN_LOSS_FRACTION) {
             return self.maybe_recover(now);
         }
         None

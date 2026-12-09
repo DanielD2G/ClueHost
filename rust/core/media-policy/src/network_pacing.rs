@@ -719,10 +719,11 @@ pub fn enobufs_frame_wait(frame: u32) -> Duration {
 /// Whether the software pacer can defer to the host NIC's hardware TX line-rate
 /// clock without introducing 500 µs Windows timer overshoot jitter: only on a
 /// confirmed wired route with no manual cap when the active pace is already at
-/// least 90% of the host NIC's physical link speed (never on loopback, Wi-Fi, or
-/// when a slower client link or congestion latch caps below host line rate).
+/// least 80% (`4/5`, matching `rate_bps_following_client`'s wired ceiling) of the
+/// host NIC's physical link speed (never on loopback, Wi-Fi, or when a slower
+/// client link or congestion latch caps below host line rate).
 pub fn is_line_rate(bps: u64, route_bps: u64, wireless: bool, configured_kbps: i64) -> bool {
-    !wireless && configured_kbps <= 0 && route_bps > 0 && bps >= route_bps.saturating_mul(9) / 10
+    !wireless && configured_kbps <= 0 && route_bps > 0 && bps >= route_bps.saturating_mul(4) / 5
 }
 
 pub struct Pacer {

@@ -215,12 +215,21 @@ pub fn reach(address: IpAddr) -> Reach {
 }
 
 /// The farthest peers allowed to use the web console and API.
-/// [`reach`] of a connection's or datagram's peer: the internet when it came through a tunnel.
+/// [`reach`] of a connection's or datagram's peer: the internet when it came through a tunnel,
+/// or LAN when an IPv6 global unicast peer is directly on-link (e.g. dual-stack residential LAN).
 pub fn peer_reach(peer: SocketAddr) -> Reach {
     if tunnelled(peer) {
         Reach::Wan
     } else {
-        reach(peer.ip())
+        let base = reach(peer.ip());
+        if base == Reach::Wan
+            && peer.ip().to_canonical().is_ipv6()
+            && butterpollo_win_io::net::routed_same_link(peer)
+        {
+            Reach::Lan
+        } else {
+            base
+        }
     }
 }
 
