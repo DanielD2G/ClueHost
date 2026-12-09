@@ -239,7 +239,7 @@ impl Frame {
     }
 
     fn is_full_range(&self) -> bool {
-        self.full_range && self.profile == Profile::P81
+        self.full_range && matches!(self.profile, Profile::P81 | Profile::P101)
     }
 
     fn dm_data(&self, bits: &mut Bits) {

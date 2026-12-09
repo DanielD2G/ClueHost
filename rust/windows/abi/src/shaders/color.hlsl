@@ -174,6 +174,15 @@ float3 pointer_source(float3 rgb) {
 float3 load(int2 p) {
     p = clamp(p, int2(0, 0), int2(sourceSize) - 1);
     float3 rgb = source.Load(int3(p, 0)).rgb;
+    // Guard FP16 scRGB against non-finite pixels (NaN/+Inf/-Inf from games) before
+    // resizing, tone mapping, or HDR dynamic-peak statistics.
+    if (pixel == 1) {
+        rgb = float3(
+            isfinite(rgb.r) ? clamp(rgb.r, -65504.0, 65504.0) : 0.0,
+            isfinite(rgb.g) ? clamp(rgb.g, -65504.0, 65504.0) : 0.0,
+            isfinite(rgb.b) ? clamp(rgb.b, -65504.0, 65504.0) : 0.0
+        );
+    }
     int2 at = p - pointerPosition;
     uint pMode = pointerMode & 0xFFFF;
     if (pMode != 0 && all(at >= 0) && all(at < int2(pointerSize))) {

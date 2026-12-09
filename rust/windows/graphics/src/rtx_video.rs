@@ -329,7 +329,7 @@ impl Filter {
 }
 /// Wait for previously submitted D3D11 work on `device`'s context to finish on the GPU
 /// before releasing NGX features/state, avoiding freeing in-flight NGX resources on toggle-off.
-fn drain_d3d11_work(device: &Device, lock: &ID3D11Multithread) {
+pub(crate) fn drain_d3d11_work(device: &Device, lock: &ID3D11Multithread) {
     let desc = D3D11_QUERY_DESC {
         Query: D3D11_QUERY_EVENT,
         MiscFlags: 0,
