@@ -81,7 +81,6 @@ pub const REMOVED_KEYS: &[&str] = &[
     "stream_reconfigure",
     "keyframe_loss_pacing",
     "nvenc_frame_budget_guard",
-    "nvenc_realtime_hags",
     "packed_444",
     "hdr_dolby_vision",
     "hdr_hlg",

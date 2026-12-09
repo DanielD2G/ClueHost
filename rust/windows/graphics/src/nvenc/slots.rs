@@ -83,7 +83,7 @@ impl Session {
             self.stream.height,
             pitch,
             kind,
-            input_buffer_format(&self.stream, self.api),
+            self.input_buffer_format(),
         )?;
         Ok(index)
     }
@@ -121,7 +121,7 @@ impl Session {
             height: self.stream.height,
             pitch: self.slots[index].input.pitch,
             resourceToRegister: self.slots[index].input.raw,
-            bufferFormat: input_buffer_format(&self.stream, self.api),
+            bufferFormat: self.input_buffer_format(),
             bufferUsage: _NV_ENC_BUFFER_USAGE_NV_ENC_INPUT_IMAGE,
             pInputFencePoint: input_fence
                 .as_mut()

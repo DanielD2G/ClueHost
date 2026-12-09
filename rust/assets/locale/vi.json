@@ -698,7 +698,9 @@
     "game_exit_grace_secs": "Độ trễ sau khi thoát trò chơi",
     "game_exit_grace_secs_desc": "Số giây chờ sau khi trò chơi đang theo dõi tự thoát trước khi kết thúc luồng phát. Đặt 0 để kết thúc ngay lập tức.",
     "pairing_pin_popup": "Cửa sổ nhập mã PIN ghép nối toàn màn hình",
-    "pairing_pin_popup_desc": "Hiển thị cửa sổ nhập mã PIN dễ đọc trên PC này khi thiết bị mạng cục bộ yêu cầu ghép nối, điều hướng bằng bàn phím, cảm ứng hoặc tay cầm XInput. Không bao giờ mở với yêu cầu từ internet hoặc khi đang phát trực tuyến."
+    "pairing_pin_popup_desc": "Hiển thị cửa sổ nhập mã PIN dễ đọc trên PC này khi thiết bị mạng cục bộ yêu cầu ghép nối, điều hướng bằng bàn phím, cảm ứng hoặc tay cầm XInput. Không bao giờ mở với yêu cầu từ internet hoặc khi đang phát trực tuyến.",
+    "nvenc_realtime_hags": "Ưu tiên GPU thời gian thực khi lập lịch phần cứng",
+    "nvenc_realtime_hags_desc": "Giữ máy chủ ở mức ưu tiên GPU thời gian thực khi bật lập lịch GPU tăng tốc phần cứng, để NVENC theo kịp trò chơi dùng hết GPU."
   },
   "index": {
     "description": "Rubylight là một nền tảng phát trực tiếp game tự chủ cho Moonlight.",

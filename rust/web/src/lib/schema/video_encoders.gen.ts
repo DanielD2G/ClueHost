@@ -76,4 +76,17 @@ export const settings: Setting[] = [
     inactiveHint: 'Applies when encoding with NVIDIA NVENC.',
     visibleWhen: nvenc,
   },
+  {
+    key: 'nvenc_realtime_hags',
+    label: 'Realtime GPU priority (HAGS)',
+    description: 'Run NVENC at realtime GPU priority when Hardware-Accelerated GPU Scheduling is enabled so heavy games and frame generation do not starve encoding.',
+    details: 'Requires administrator rights; otherwise runs at high priority with a log warning. Turn off if realtime priority starves games on your NVIDIA setup (for example in a VM). Without HAGS, NVIDIA always runs at realtime priority.',
+    category: 'encoders',
+    group: 'NVIDIA NVENC',
+    control: { kind: 'toggle' },
+    default: true,
+    inactiveHint: 'Applies when encoding with NVIDIA NVENC.',
+    visibleWhen: nvenc,
+    advanced: true,
+  },
 ];

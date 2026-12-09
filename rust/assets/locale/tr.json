@@ -698,7 +698,9 @@
     "game_exit_grace_secs": "Oyun kapanışı bekleme süresi",
     "game_exit_grace_secs_desc": "İzlenen bir oyun kendiliğinden kapandıktan sonra yayını sonlandırmadan önce beklenecek saniye. Hemen sonlandırmak için 0 yapın.",
     "pairing_pin_popup": "Tam ekran eşleştirme PIN istemi",
-    "pairing_pin_popup_desc": "Yerel ağdaki bir cihaz eşleştirme istediğinde bu PC'de klavye, dokunmatik veya XInput kumandasıyla kullanılabilen okunaklı bir PIN istemi gösterir. İnternet isteklerinde veya aktif yayın sırasında asla açılmaz."
+    "pairing_pin_popup_desc": "Yerel ağdaki bir cihaz eşleştirme istediğinde bu PC'de klavye, dokunmatik veya XInput kumandasıyla kullanılabilen okunaklı bir PIN istemi gösterir. İnternet isteklerinde veya aktif yayın sırasında asla açılmaz.",
+    "nvenc_realtime_hags": "Donanım zamanlamasında gerçek zamanlı GPU önceliği",
+    "nvenc_realtime_hags_desc": "Donanım hızlandırmalı GPU zamanlaması açıkken ana bilgisayarı gerçek zamanlı GPU önceliğinde tutar, böylece NVENC GPU'yu tamamen dolduran bir oyuna yetişir."
   },
   "index": {
     "description": "Rubylight, Moonlight için kendi kendine barındırılan bir oyun akışı sunucusudur.",

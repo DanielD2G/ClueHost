@@ -698,7 +698,9 @@
     "game_exit_grace_secs": "游戏退出宽限延迟",
     "game_exit_grace_secs_desc": "被跟踪的游戏自行退出后，结束串流前等待的秒数。设为 0 可立即结束。",
     "pairing_pin_popup": "全屏配对 PIN 提示窗口",
-    "pairing_pin_popup_desc": "当本地网络设备请求配对时，在此电脑上显示适合客厅观看的 PIN 输入提示，支持键盘、触摸或 XInput 手柄操作。绝不会针对互联网请求或在活动串流期间弹出。"
+    "pairing_pin_popup_desc": "当本地网络设备请求配对时，在此电脑上显示适合客厅观看的 PIN 输入提示，支持键盘、触摸或 XInput 手柄操作。绝不会针对互联网请求或在活动串流期间弹出。",
+    "nvenc_realtime_hags": "硬件调度下的实时 GPU 优先级",
+    "nvenc_realtime_hags_desc": "在开启硬件加速 GPU 计划时让主机保持实时 GPU 优先级，使 NVENC 跟得上占满 GPU 的游戏。"
   },
   "index": {
     "description": "Rubylight 是供 Moonlight 使用的自建游戏串流服务。",

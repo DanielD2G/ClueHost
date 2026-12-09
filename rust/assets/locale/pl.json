@@ -698,7 +698,9 @@
     "game_exit_grace_secs": "Opóźnienie po zamknięciu gry",
     "game_exit_grace_secs_desc": "Liczba sekund oczekiwania po samodzielnym zamknięciu śledzonej gry przed zakończeniem strumienia. Ustaw 0, aby zakończyć natychmiast.",
     "pairing_pin_popup": "Pełnoekranowe okno kodu PIN parowania",
-    "pairing_pin_popup_desc": "Wyświetla na tym komputerze czytelne okno PIN dla żądań parowania z sieci lokalnej, obsługiwane klawiaturą, dotykiem lub kontrolerem XInput. Nigdy nie otwiera się dla żądań z internetu ani podczas aktywnego strumienia."
+    "pairing_pin_popup_desc": "Wyświetla na tym komputerze czytelne okno PIN dla żądań parowania z sieci lokalnej, obsługiwane klawiaturą, dotykiem lub kontrolerem XInput. Nigdy nie otwiera się dla żądań z internetu ani podczas aktywnego strumienia.",
+    "nvenc_realtime_hags": "Priorytet GPU czasu rzeczywistego przy planowaniu sprzętowym",
+    "nvenc_realtime_hags_desc": "Utrzymuje hosta na priorytecie GPU czasu rzeczywistego, gdy włączone jest sprzętowo przyspieszone planowanie GPU, aby NVENC nadążał za grą, która w pełni obciąża GPU."
   },
   "index": {
     "description": "Rubylight jest samodzielnym hostem strumienia gry dla Moonlight.",

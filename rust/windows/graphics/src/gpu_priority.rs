@@ -32,11 +32,13 @@ const REALTIME: i32 = 5;
 const WDDM_2_7_CAPS: u32 = 70;
 /// The process's GPU scheduling class. AMD adapters always request realtime
 /// (class 5) so capture, compute conversion, and hardware encoding stay ahead
-/// of a GPU-saturating game. NVIDIA adapters request realtime only when HAGS is
-/// off; under Windows Hardware-Accelerated GPU Scheduling (HAGS), WDDM realtime
-/// scheduling class can preempt/starve 3D game contexts on NVIDIA GPUs (#249),
-/// so NVIDIA+HAGS runs at high (class 4) by default unless `realtime_hags` is
-/// explicitly requested. Unelevated processes fall back cleanly to high (4).
+/// of a GPU-saturating game. NVIDIA adapters also request realtime by default
+/// (including under Windows Hardware-Accelerated GPU Scheduling, where class 4
+/// lets GPU-heavy games and frame generation stall NVENC on every other frame,
+/// #255). Setting `nvenc_realtime_hags = false` lowers NVIDIA+HAGS to high
+/// (class 4) for setups where realtime WDDM priority starves 3D game contexts
+/// (e.g. virtualized GPUs, #249). Unelevated processes fall back cleanly to
+/// high (4).
 fn priority(vendor: u32, hags: bool, realtime_hags: bool) -> i32 {
     if butterpollo_media_policy::encoder_gpu::is_amd(vendor)
         || (butterpollo_media_policy::encoder_gpu::is_nvidia(vendor) && (!hags || realtime_hags))
@@ -48,8 +50,9 @@ fn priority(vendor: u32, hags: bool, realtime_hags: bool) -> i32 {
 }
 
 /// Default process GPU scheduling class for `vendor` and HAGS state.
+#[cfg(test)]
 fn default_priority(vendor: u32, hags: bool) -> i32 {
-    priority(vendor, hags, false)
+    priority(vendor, hags, true)
 }
 /// Whether hardware-accelerated GPU scheduling is on for the adapter `luid`.
 ///
@@ -173,7 +176,7 @@ pub(crate) fn restore() -> Result<()> {
 }
 pub fn configure(
     gpu: &crate::capture::Device,
-    _config: &butterpollo_config::config::Config,
+    config: &butterpollo_config::config::Config,
 ) -> Result<()> {
     // SAFETY: the symbol types and repr(C) structs match the D3DKMT exports (the test checks their
     // layout), every pointer passed is a live local, and `library` outlives each symbol.
@@ -219,7 +222,8 @@ pub fn configure(
         {
             let _ = get(GetCurrentProcess().0, &mut original);
         }
-        let wanted = default_priority(gpu.vendor, hags);
+        let realtime_hags = config.boolean("nvenc_realtime_hags", true);
+        let wanted = priority(gpu.vendor, hags, realtime_hags);
         let priority = apply_priority(
             |class| set(GetCurrentProcess().0, class),
             wanted,
@@ -230,6 +234,7 @@ pub fn configure(
         tracing::info!(
             vendor = format!("{:#x}", gpu.vendor),
             hags,
+            realtime_hags,
             wanted,
             priority,
             "GPU process scheduling configured"
@@ -258,10 +263,11 @@ mod tests {
         }
     }
     #[test]
-    fn nvidia_stays_high_under_hags_by_default_and_realtime_without_hags() {
+    fn nvidia_requests_realtime_under_hags_by_default_and_high_when_disabled() {
         assert_eq!(REALTIME, 5);
+        assert!(butterpollo_config::config::Config::default().boolean("nvenc_realtime_hags", true));
         assert_eq!(default_priority(0x10de, false), REALTIME);
-        assert_eq!(default_priority(0x10de, true), HIGH);
+        assert_eq!(default_priority(0x10de, true), REALTIME);
         assert_eq!(default_priority(0x1002, true), REALTIME);
         assert_eq!(default_priority(0x1002, false), REALTIME);
         assert_eq!(priority(0x10de, false, true), REALTIME);

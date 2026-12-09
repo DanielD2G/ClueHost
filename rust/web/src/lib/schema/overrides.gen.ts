@@ -81,6 +81,7 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'rtss_frame_limit_type',
   'amd_quality',
   'nvenc_preset',
+  'nvenc_realtime_hags',
   'encoder_focus',
   'hdr_peak_brightness',
   'rtx_hdr',

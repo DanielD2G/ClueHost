@@ -698,7 +698,9 @@
     "game_exit_grace_secs": "Espera tras cerrar el juego",
     "game_exit_grace_secs_desc": "Segundos de espera después de que un juego supervisado se cierre por sí solo antes de finalizar la transmisión. Pon 0 para finalizar al instante.",
     "pairing_pin_popup": "Aviso de PIN de emparejamiento a pantalla completa",
-    "pairing_pin_popup_desc": "Muestra un aviso de PIN grande en este PC cuando un dispositivo de la red local solicita emparejarse, navegable con teclado, pantalla táctil o mando XInput. Nunca se abre para solicitudes de internet ni durante una transmisión activa."
+    "pairing_pin_popup_desc": "Muestra un aviso de PIN grande en este PC cuando un dispositivo de la red local solicita emparejarse, navegable con teclado, pantalla táctil o mando XInput. Nunca se abre para solicitudes de internet ni durante una transmisión activa.",
+    "nvenc_realtime_hags": "Prioridad de GPU en tiempo real con programación por hardware",
+    "nvenc_realtime_hags_desc": "Mantiene el host con prioridad de GPU en tiempo real mientras la programación de GPU acelerada por hardware está activada, para que NVENC no se quede atrás con un juego que llena la GPU."
   },
   "index": {
     "description": "Rubylight es un servidor de transmisión de juego autoalojado para Moonlight.",

@@ -1,0 +1,1 @@
+- **Fixed NVIDIA AV1 10-bit packed 4:4:4 falling back to HEVC** (#253): preserved the stream's packed 4:4:4 flag when configuring NVENC AV1 10-bit sessions so they stay on 10-bit P010 input instead of requesting hardware 8→10-bit NV12 upconversion and failing the startup probe.

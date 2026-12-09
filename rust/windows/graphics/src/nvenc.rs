@@ -268,6 +268,10 @@ struct Session {
     config: Box<NV_ENC_CONFIG>,
     initialize: Box<NV_ENC_INITIALIZE_PARAMS>,
     stream: Negotiated,
+    /// Original stream's chroma-packing mode before [`coded`] cleared it, so
+    /// AV1 8->10-bit hardware upconversion stays disabled for packed 4:4:4
+    /// (#253).
+    chroma_packing: u8,
     metadata: Metadata,
     hdr_metadata: butterpollo_media_policy::hdr::Metadata,
     submitted_metadata: Option<EncodedMetadata>,

@@ -208,6 +208,7 @@ fn open_tuned(
         None,
         fence,
         config,
+        config.chroma_packing,
         tuning,
     )
 }

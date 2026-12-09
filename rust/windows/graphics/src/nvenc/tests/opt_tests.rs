@@ -48,6 +48,7 @@ fn open_cuda(config: &Negotiated, ctx: Rc<cuda::Context>) -> Result<Session> {
         Some(ctx),
         None,
         config,
+        config.chroma_packing,
         &tuning,
     )
 }
@@ -658,6 +659,79 @@ fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Resu
     assert_eq!(hevc.outputBitDepth, 10);
     drop(encoder);
     assert_clean();
+
+    // Packed 4:4:4 AV1 10-bit (both SDR and HDR, both packing versions) converts
+    // via `coded()` which zeroes `coded.chroma_packing` and sets `sdr_10bit = true`,
+    // `hdr = false`. The session must preserve the original `chroma_packing` so it
+    // stays on 10-bit YUV420_10BIT / inputBitDepth = 10 instead of NV12 (#253).
+    for (chroma_packing, hdr, sdr_10bit) in [(1, false, true), (1, true, false), (2, false, true)] {
+        for use_d3d12 in [false, true] {
+            reset();
+            if use_d3d12 {
+                state(|d| d.d3d12 = true);
+            }
+            let raw = Negotiated {
+                codec: 2,
+                hdr,
+                sdr_10bit,
+                chroma_packing,
+                csc_mode: 3,
+                ..Default::default()
+            };
+            let coded_stream = coded(&raw);
+            assert_eq!(coded_stream.chroma_packing, 0);
+            assert!(coded_stream.sdr_10bit && !coded_stream.hdr);
+            let tuning = Tuning::new(&Config::default(), &coded_stream)?;
+            let fence = use_d3d12.then(|| Rc::new(FakeFence) as Rc<dyn Fence>);
+            let mut encoder = Session::open(
+                Arc::new(Runtime {
+                    _library: None,
+                    create,
+                    maximum: ApiVersion(13, 0),
+                }),
+                ptr::dangling_mut::<c_void>(),
+                _NV_ENC_DEVICE_TYPE_NV_ENC_DEVICE_TYPE_DIRECTX,
+                None,
+                fence,
+                &coded_stream,
+                raw.chroma_packing,
+                &tuning,
+            )?;
+            let (init, cfg) = initialized();
+            // SAFETY: AV1 was configured.
+            let av1 = unsafe { cfg.encodeCodecConfig.av1Config };
+            assert_eq!(av1.inputBitDepth, 10);
+            assert_eq!(av1.outputBitDepth, 10);
+            assert_eq!(
+                encoder.input_buffer_format(),
+                _NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_YUV420_10BIT
+            );
+            if use_d3d12 {
+                assert_eq!(
+                    init.bufferFormat,
+                    _NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_YUV420_10BIT
+                );
+                let slot = d3d12_input(&mut encoder, 420)?;
+                encoder.submit(
+                    slot,
+                    Some(Kept::D3d12 {
+                        _texture: None,
+                        _fence: None,
+                        fence: ptr::dangling_mut::<c_void>(),
+                        value: 1,
+                    }),
+                    true,
+                    Instant::now(),
+                )?;
+            } else {
+                let slot = input(&mut encoder, 420)?;
+                encoder.submit(slot, None, true, Instant::now())?;
+            }
+            assert_eq!(encoder.poll()?.len(), 1);
+            drop(encoder);
+            assert_clean();
+        }
+    }
     Ok(())
 }
 

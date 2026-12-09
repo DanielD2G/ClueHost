@@ -360,7 +360,16 @@ fn open_session(
     });
     let dev = ptr::dangling_mut::<c_void>();
     let kind = _NV_ENC_DEVICE_TYPE_NV_ENC_DEVICE_TYPE_DIRECTX;
-    Session::open(rt, dev, kind, None, fence, stream, &tuning)
+    Session::open(
+        rt,
+        dev,
+        kind,
+        None,
+        fence,
+        stream,
+        stream.chroma_packing,
+        &tuning,
+    )
 }
 fn add_slot(session: &mut Session, key: usize, d3d12: bool) -> Result<usize> {
     let d3d12_in = d3d12.then_some(D3d12Input {

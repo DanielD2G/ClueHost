@@ -698,7 +698,9 @@
     "game_exit_grace_secs": "Atraso após sair do jogo",
     "game_exit_grace_secs_desc": "Segundos de espera depois que um jogo monitorado fecha por conta própria antes de encerrar a transmissão. Defina 0 para encerrar imediatamente.",
     "pairing_pin_popup": "Aviso de PIN de pareamento em tela cheia",
-    "pairing_pin_popup_desc": "Mostra um aviso de PIN grande neste PC quando um dispositivo na rede local pede pareamento, navegável por teclado, toque ou controle XInput. Nunca abre para solicitações da internet nem durante transmissões ativas."
+    "pairing_pin_popup_desc": "Mostra um aviso de PIN grande neste PC quando um dispositivo na rede local pede pareamento, navegável por teclado, toque ou controle XInput. Nunca abre para solicitações da internet nem durante transmissões ativas.",
+    "nvenc_realtime_hags": "Prioridade de GPU em tempo real com agendamento por hardware",
+    "nvenc_realtime_hags_desc": "Mantém o host com prioridade de GPU em tempo real enquanto o agendamento de GPU acelerado por hardware está ativado, para que o NVENC acompanhe um jogo que ocupa toda a GPU."
   },
   "index": {
     "description": "O Rubylight é um host de fluxo de jogos auto-hospedado para o Moonlight.",

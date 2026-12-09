@@ -242,6 +242,7 @@ impl Encoder {
             None,
             fence,
             stream,
+            self.config.chroma_packing,
             tuning,
         )
     }

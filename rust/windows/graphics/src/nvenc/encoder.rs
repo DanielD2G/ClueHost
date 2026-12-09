@@ -205,7 +205,7 @@ impl Encoder {
             coded.sdr_10bit,
             coded.hdr,
             coded.yuv444,
-            coded.chroma_packing,
+            config.chroma_packing,
         );
         let converter_ten_bit = config.ten_bit() && !planned_av1_8_to_10;
         let converter = compute
@@ -268,7 +268,16 @@ impl Encoder {
         };
         // A stream turns the delta map on with focus (`enable_qp_map`).
         tuning.qp_map = false;
-        let mut session = Session::open(runtime, device, kind, cuda, fence, &coded, &tuning)?;
+        let mut session = Session::open(
+            runtime,
+            device,
+            kind,
+            cuda,
+            fence,
+            &coded,
+            config.chroma_packing,
+            &tuning,
+        )?;
         // If `Session::open` negotiated an API below 12.2 after we built an 8-bit
         // NV12 compute converter for AV1 10-bit SDR, rebuild it as 10-bit P010.
         let actual_av1_8_to_10 = butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
@@ -277,7 +286,7 @@ impl Encoder {
             coded.sdr_10bit,
             coded.hdr,
             coded.yuv444,
-            coded.chroma_packing,
+            config.chroma_packing,
         );
         let converter = if planned_av1_8_to_10 != actual_av1_8_to_10
             && let Some(compute) = compute

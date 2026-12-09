@@ -698,7 +698,9 @@
     "game_exit_grace_secs": "Atraso após sair do jogo",
     "game_exit_grace_secs_desc": "Segundos a aguardar após um jogo monitorizado fechar por conta própria antes de terminar a transmissão. Defina como 0 para terminar imediatamente.",
     "pairing_pin_popup": "Janela de PIN de emparelhamento em ecrã inteiro",
-    "pairing_pin_popup_desc": "Mostra uma janela de PIN bem legível neste PC quando um dispositivo da rede local pede emparelhamento, navegável por teclado, toque ou comando XInput. Nunca abre para pedidos da Internet nem durante transmissões ativas."
+    "pairing_pin_popup_desc": "Mostra uma janela de PIN bem legível neste PC quando um dispositivo da rede local pede emparelhamento, navegável por teclado, toque ou comando XInput. Nunca abre para pedidos da Internet nem durante transmissões ativas.",
+    "nvenc_realtime_hags": "Prioridade de GPU em tempo real com agendamento por hardware",
+    "nvenc_realtime_hags_desc": "Mantém o anfitrião com prioridade de GPU em tempo real enquanto o agendamento de GPU acelerado por hardware está ativo, para que o NVENC acompanhe um jogo que ocupa toda a GPU."
   },
   "index": {
     "description": "O sol é um anfitrião de jogos auto-hospedado para o Moonlight.",

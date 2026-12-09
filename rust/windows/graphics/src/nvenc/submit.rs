@@ -59,9 +59,7 @@ impl Session {
         let status = unsafe { (self.functions.nvEncMapInputResource.unwrap())(self.raw, &mut map) };
         self.slots[slot].mapped = map.mappedResource;
         self.check(status, "map encoder input")?;
-        if map.mappedResource.is_null()
-            || map.mappedBufferFmt != input_buffer_format(&self.stream, self.api)
-        {
+        if map.mappedResource.is_null() || map.mappedBufferFmt != self.input_buffer_format() {
             if !self.slots[slot].mapped.is_null() {
                 // SAFETY: `mapped` was just mapped above and no picture consumed it.
                 let _ = unsafe {

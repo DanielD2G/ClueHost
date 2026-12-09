@@ -698,7 +698,9 @@
     "game_exit_grace_secs": "Attesa dopo la chiusura del gioco",
     "game_exit_grace_secs_desc": "Secondi di attesa dopo che un gioco monitorato si chiude da solo prima di terminare lo streaming. Imposta 0 per terminare subito.",
     "pairing_pin_popup": "Finestra PIN di abbinamento a schermo intero",
-    "pairing_pin_popup_desc": "Mostra una finestra PIN ben leggibile su questo PC quando un dispositivo sulla rete locale chiede di abbinarsi, navigabile con tastiera, touch o controller XInput. Non si apre mai per richieste da Internet o durante uno stream attivo."
+    "pairing_pin_popup_desc": "Mostra una finestra PIN ben leggibile su questo PC quando un dispositivo sulla rete locale chiede di abbinarsi, navigabile con tastiera, touch o controller XInput. Non si apre mai per richieste da Internet o durante uno stream attivo.",
+    "nvenc_realtime_hags": "Priorità GPU in tempo reale con la pianificazione hardware",
+    "nvenc_realtime_hags_desc": "Mantiene l'host a priorità GPU in tempo reale quando la pianificazione GPU con accelerazione hardware è attiva, così NVENC tiene il passo con un gioco che satura la GPU."
   },
   "index": {
     "description": "Rubylight è una piattaforma autonoma di game stream per Moonlight.",

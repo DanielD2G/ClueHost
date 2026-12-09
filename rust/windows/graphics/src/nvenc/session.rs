@@ -23,6 +23,7 @@ impl Session {
     /// Open a session on `device`. With `fence` the device is an
     /// `ID3D12Device`: inputs and outputs are D3D12 resources, each picture
     /// waits for its conversion's fence and signals `fence` when written.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn open(
         runtime: Arc<Runtime>,
         device: *mut c_void,
@@ -30,6 +31,7 @@ impl Session {
         cuda: Option<Rc<cuda::Context>>,
         fence: Option<Rc<dyn Fence>>,
         stream: &Negotiated,
+        chroma_packing: u8,
         tuning: &Tuning,
     ) -> Result<Self> {
         let _guard = cuda.as_ref().map(|ctx| ctx.enter()).transpose()?;
@@ -52,6 +54,7 @@ impl Session {
                 cuda.clone(),
                 fence.clone(),
                 stream,
+                chroma_packing,
                 tuning,
                 api,
             ) {
@@ -79,6 +82,7 @@ impl Session {
         cuda: Option<Rc<cuda::Context>>,
         fence: Option<Rc<dyn Fence>>,
         stream: &Negotiated,
+        chroma_packing: u8,
         tuning: &Tuning,
         api: ApiVersion,
     ) -> Result<Self> {
@@ -121,6 +125,7 @@ impl Session {
             config: Box::default(),
             initialize: Box::default(),
             stream: stream.clone(),
+            chroma_packing: stream.chroma_packing | chroma_packing,
             metadata: Metadata::new(stream.codec),
             hdr_metadata: butterpollo_media_policy::hdr::Metadata::default(),
             submitted_metadata: None,
@@ -196,6 +201,9 @@ impl Session {
         }
         session.configure(tuning)?;
         Ok(session)
+    }
+    pub(super) fn input_buffer_format(&self) -> NV_ENC_BUFFER_FORMAT {
+        input_buffer_format(&self.stream, self.api, self.chroma_packing)
     }
     pub(super) fn guard(&self) -> Result<Option<cuda::Guard>> {
         if self.raw.is_null() {
