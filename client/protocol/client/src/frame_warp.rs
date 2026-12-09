@@ -337,10 +337,12 @@ impl FrameWarp {
         let now = self.us(Instant::now());
         let mut tracked = self.tracked_controller();
         let mut predictor = self.predictor();
-        // If the configured slot has been silent (never seen or idle for >= 2 s) while another
-        // pad slot (`0..16`) actively deflects its right stick, dynamically rebind to that slot
-        // and queue a fresh `RequestV2` for the host so stick/gyro Frame Warp works on slots 1..15.
-        if let Some(current) = tracked
+        // During an active Frame Warp stream (`started`), if the configured slot has been silent
+        // for >= 2 s while another pad slot (`0..16`) actively deflects its right stick,
+        // dynamically rebind to that slot and queue a fresh `RequestV2` for the host so stick/gyro
+        // Frame Warp works on slots 1..15.
+        if self.started.load(Ordering::Acquire)
+            && let Some(current) = tracked
             && u16::from(current) != number
             && let Ok(slot) = u8::try_from(number)
             && slot < 16
@@ -350,14 +352,12 @@ impl FrameWarp {
             self.controller.store(slot, Ordering::Release);
             predictor.rebind_controller(slot);
             tracked = Some(slot);
-            if self.started.load(Ordering::Acquire) {
-                let req = pad_request(Some(slot), self.mask_max_width, true);
-                predictor.set_request(req);
-                *self
-                    .pending_rebind
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = Some(req);
-            }
+            let req = pad_request(Some(slot), self.mask_max_width, true);
+            predictor.set_request(req);
+            *self
+                .pending_rebind
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(req);
         }
         predictor.note_controller(number, right_stick, now);
         drop(predictor);
@@ -863,20 +863,14 @@ impl Predictor {
             if drawn {
                 self.record([0.0; 2], now_us);
             }
-            return Warp {
-                armed: locked,
-                ..Warp::default()
-            };
+            return Warp::default();
         };
         let Some((tag, extrapolated)) = self.tag(frame) else {
             if drawn {
                 self.untagged += 1;
                 self.record([0.0; 2], now_us);
             }
-            return Warp {
-                armed: locked,
-                ..Warp::default()
-            };
+            return Warp::default();
         };
         if extrapolated && drawn {
             self.extrapolated += 1;
