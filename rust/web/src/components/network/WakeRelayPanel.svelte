@@ -104,7 +104,7 @@
     <li>On an always-on computer on this network, install Nightjar's desktop client and pair it with this PC.</li>
     <li>Turn on Host control for it on the <a href="/devices" use:link>Devices</a> page.</li>
     <li>
-      <span>Run <code>{RELAY_COMMAND}</code> on it and leave it running.</span>
+      <span>Turn on Away wake relay in Nightjar’s settings, or run <code>{RELAY_COMMAND}</code> on it and leave it running.</span>
       <CopyButton value={RELAY_COMMAND} label="Copy the command" what="the command" />
     </li>
   </ol>

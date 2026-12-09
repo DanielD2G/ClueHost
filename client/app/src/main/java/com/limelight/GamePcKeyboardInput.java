@@ -87,6 +87,16 @@ final class GamePcKeyboardInput {
     }
 
     /**
+     * Re-applies physical keyboard capture when the stream window regains focus (Android 16.1 /
+     * Samsung One UI may drop system-key capture across dialogs, notifications, or split-screen).
+     */
+    void rearmMetaKeyCaptureIfEnabled() {
+        if (metaKeyCaptureEnabled) {
+            setMetaKeyCaptureState(true);
+        }
+    }
+
+    /**
      * Synchronizes Android 16.1+ physical keyboard capture when an external display presentation
      * attaches or detaches.
      */

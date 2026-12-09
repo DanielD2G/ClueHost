@@ -327,6 +327,9 @@ final class GameLifecycle {
         if (hasFocus) {
             if (game.connected && game.streamMenu == null) {
                 game.videoOutput.hideSystemUi(150);
+                if (game.grabbedInput) {
+                    game.keyboardInput.rearmMetaKeyCaptureIfEnabled();
+                }
             }
             // Let Android finish restoring IME focus before running a menu action.
             game.getWindow().getDecorView().post(game.runWindowFocusActions);
