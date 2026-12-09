@@ -320,7 +320,10 @@ public final class HostStreamProfile {
         if (frameWarp != null) config.frameWarp = frameWarp;
         if (onscreenController != null) config.onscreenController = onscreenController;
         if (gamepadMotionFallback != null) config.gamepadMotionSensorsFallbackToDevice = gamepadMotionFallback;
-        if (touchMode != null) config.touchMode = touchMode;
+        if (touchMode != null) {
+            config.touchMode = touchMode;
+            config.touchscreenTrackpad = com.limelight.binding.input.touch.TouchMode.legacyTrackpad(touchMode);
+        }
         if (audioConfig != null) config.audioConfiguration = toAudioConfiguration(audioConfig);
     }
 

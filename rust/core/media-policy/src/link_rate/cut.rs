@@ -131,7 +131,9 @@ impl LinkRate {
         // frames in the evidence window so a 2-frame P + recovery-IDR loss pair
         // cannot masquerade as steady encoder overshoot and raise the bitrate.
         let overshoot = match windowed {
-            Some((sent, _, frames, _)) if self.state != State::Full && !host_only && frames >= 3 => {
+            Some((sent, _, frames, _))
+                if self.state != State::Full && !host_only && frames >= 3 =>
+            {
                 let offered = sent + budget.audio_bps;
                 (offered * 100 > cur * ENCODER_OVERSHOOT_PERCENT).then_some((sent, offered))
             }

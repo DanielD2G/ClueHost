@@ -158,6 +158,7 @@ pub struct Confidence {
     state: State,
     cursor: bool,
     cursor_pos: Option<[i32; 2]>,
+    cursor_prev_pos: Option<[i32; 2]>,
     cursor_anchor: Option<[i32; 2]>,
     cursor_anchor_since_us: Option<u64>,
     cursor_recenter_hits: u32,
@@ -185,6 +186,7 @@ impl Confidence {
             },
             cursor: false,
             cursor_pos: None,
+            cursor_prev_pos: None,
             cursor_anchor: None,
             cursor_anchor_since_us: None,
             cursor_recenter_hits: 0,
@@ -215,6 +217,7 @@ impl Confidence {
     pub fn on_cursor(&mut self, visible: bool) {
         self.cursor = visible;
         self.cursor_pos = None;
+        self.cursor_prev_pos = None;
         self.cursor_anchor = None;
         self.cursor_anchor_since_us = None;
         self.cursor_recenter_hits = 0;
@@ -234,6 +237,7 @@ impl Confidence {
             None => {
                 self.cursor = false;
                 self.cursor_pos = None;
+                self.cursor_prev_pos = None;
                 self.cursor_anchor = None;
                 self.cursor_anchor_since_us = None;
                 self.cursor_recenter_hits = 0;
@@ -253,6 +257,7 @@ impl Confidence {
                 if self.cursor_anchor == Some(p) && self.cursor_pos.is_some() {
                     // Pointer snapped back to its exact recenter anchor (`SetCursorPos` mouse-look).
                     self.cursor_recenter_hits = self.cursor_recenter_hits.saturating_add(1);
+                    self.cursor_prev_pos = self.cursor_pos;
                     self.cursor_pos = Some(p);
                     if self.cursor_still_since_us.is_none() {
                         self.cursor_still_since_us = self.cursor_anchor_since_us.or(Some(at_us));
@@ -262,7 +267,21 @@ impl Confidence {
                 if self.cursor_recenter_hits >= 2 && within_anchor {
                     // Actively recentering around the anchor: keep `cursor_still_since_us` and
                     // `cursor_pinned` intact while staying within the small recenter box.
+                    self.cursor_prev_pos = self.cursor_pos;
                     self.cursor_pos = Some(p);
+                    return;
+                }
+                if self.cursor_prev_pos == Some(p) && within_anchor {
+                    // First sample caught a transient offset inside the recenter box; returning
+                    // to the previous pixel identifies the true recenter anchor.
+                    self.cursor_anchor = Some(p);
+                    self.cursor_anchor_since_us = self.cursor_anchor_since_us.or(Some(at_us));
+                    self.cursor_recenter_hits = self.cursor_recenter_hits.saturating_add(1);
+                    self.cursor_prev_pos = self.cursor_pos;
+                    self.cursor_pos = Some(p);
+                    if self.cursor_still_since_us.is_none() {
+                        self.cursor_still_since_us = self.cursor_anchor_since_us.or(Some(at_us));
+                    }
                     return;
                 }
                 if !within_anchor || self.cursor_anchor.is_none() {
@@ -270,6 +289,7 @@ impl Confidence {
                     self.cursor_anchor_since_us = Some(at_us);
                     self.cursor_recenter_hits = 0;
                 }
+                self.cursor_prev_pos = self.cursor_pos;
                 self.cursor_pos = Some(p);
                 self.cursor_still_since_us = Some(at_us);
                 self.cursor_pinned = false;

@@ -24,7 +24,7 @@ export const ACCESS_CHOICES: { id: Access; label: string; hint: string }[] = [
   {
     id: 'all',
     label: 'Everything',
-    hint: 'Play games, plus the clipboard (copy and paste between the device and this PC) and PC commands. Only for devices you trust. Host control, Sleep PC, USB, File transfer and Restart/Shutdown are granted separately below.',
+    hint: 'Play games, plus the clipboard (copy and paste between the device and this PC) and PC commands. Only for devices you trust. Host control, Sleep PC, USB, File transfer, Restart/Shutdown and (for later devices) Approve new devices are granted on their own.',
   },
 ];
 

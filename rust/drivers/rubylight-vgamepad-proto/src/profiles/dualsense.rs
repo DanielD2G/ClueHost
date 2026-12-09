@@ -421,8 +421,7 @@ pub fn apply_output(output: &[u8], feedback: &mut PlayStationOutputFeedback) -> 
     // 2. Unflagged all-zero stop reports sent by SDL / Steam Input, or
     // 3. FLAG0_HAPTICS_SELECT (bit 1) deselecting compatible vibration on FW >= 0x0224
     //    (used by SDL / Sony libScePad to silence rumble without setting bit 0).
-    let unflagged_stop =
-        flag0 == 0 && flag1 == 0 && flag2 == 0 && buf[3] == 0 && buf[4] == 0;
+    let unflagged_stop = flag0 == 0 && flag1 == 0 && flag2 == 0 && buf[3] == 0 && buf[4] == 0;
     let haptics_deselect = (flag0 & 0x02) != 0
         && (flag0 & FLAG0_COMPATIBLE_VIBRATION) == 0
         && (flag2 & FLAG2_COMPATIBLE_VIBRATION) == 0;

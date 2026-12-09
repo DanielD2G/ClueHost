@@ -539,20 +539,24 @@ pub fn routed_link_bps(peer: SocketAddr) -> u64 {
     routed_link(peer).bps
 }
 
-/// Whether Windows reaches `peer` without a gateway, so it is on this host's
-/// link. A route with a next hop crosses a router that may carry a smaller MTU,
-/// which the host cannot see, so jumbo packets are offered only on-link.
+/// Whether Windows reaches `peer` without a gateway over a local L2 subnet, so it
+/// is on this host's link. Point-to-point default routes (`::/0` / `0.0.0.0/0` on
+/// PPPoE, VPN tunnels, or cellular links) also have an unspecified next hop and
+/// must be excluded so public internet peers never classify as on-link LAN.
 pub fn routed_same_link(peer: SocketAddr) -> bool {
-    use windows::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetBestRoute2, GetIfEntry2Ex, IF_TYPE_PPP, IF_TYPE_PROP_VIRTUAL, IF_TYPE_SOFTWARE_LOOPBACK,
+        IF_TYPE_TUNNEL, MIB_IF_ROW2, MIB_IPFORWARD_ROW2, MibIfEntryNormalWithoutStatistics,
+    };
     use windows::Win32::Networking::WinSock::SOCKADDR_INET;
     let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
     let address = socket2::SockAddr::from(peer);
     let mut route = MIB_IPFORWARD_ROW2::default();
     let mut source = SOCKADDR_INET::default();
-    // SAFETY: `address` outlives the call; `route` and `source` are live locals
-    // the call fills before they are read on success.
+    // SAFETY: `address` outlives the call; `route`, `source`, and `if_row` are live
+    // locals filled by Windows before their fields are read on success.
     unsafe {
-        GetBestRoute2(
+        if GetBestRoute2(
             None,
             0,
             None,
@@ -562,7 +566,24 @@ pub fn routed_same_link(peer: SocketAddr) -> bool {
             &mut source,
         )
         .ok()
-        .is_ok_and(|()| next_hop_unspecified(&route.NextHop))
+        .is_err()
+        {
+            return false;
+        }
+        if route.DestinationPrefix.PrefixLength == 0 || !next_hop_unspecified(&route.NextHop) {
+            return false;
+        }
+        let mut if_row = MIB_IF_ROW2 {
+            InterfaceLuid: route.InterfaceLuid,
+            ..Default::default()
+        };
+        if GetIfEntry2Ex(MibIfEntryNormalWithoutStatistics, &mut if_row).0 != 0 {
+            return false;
+        }
+        !matches!(
+            if_row.Type,
+            IF_TYPE_SOFTWARE_LOOPBACK | IF_TYPE_TUNNEL | IF_TYPE_PPP | IF_TYPE_PROP_VIRTUAL
+        )
     }
 }
 

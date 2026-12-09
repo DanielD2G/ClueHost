@@ -66,6 +66,10 @@ final class PreferenceReader {
             HostStreamProfile profile = layers.values;
             boolean followedScreen = config.resolutionFollowsScreen;
             profile.applyTo(config);
+            if (MoonBridge.AUDIO_CONFIGURATION_714_SURROUND.equals(config.audioConfiguration)
+                    && !Surround714.playable(context)) {
+                config.audioConfiguration = MoonBridge.AUDIO_CONFIGURATION_71_SURROUND;
+            }
             config.vrr &= com.limelight.binding.video.DisplayFrameRatePolicy.vrrOffered(context);
             StreamLayers.Source resolution = layers.source(HostStreamProfile.Field.RESOLUTION);
             config.fromPcProfile = resolution == StreamLayers.Source.PC || resolution == StreamLayers.Source.GAME;

@@ -386,11 +386,11 @@ impl Engine {
                 Output::Transmit(t) => {
                     let data: Vec<u8> = t.contents.into();
                     // Only video waits for the pacer. The payload type sits in the clear.
-                    let pt = data[1] & 0x7f;
-                    let paced = is_media_rtp(&data) && pt != AUDIO_PT;
+                    let rtp_pt = is_media_rtp(&data).then(|| data[1] & 0x7f);
+                    let paced = rtp_pt.is_some_and(|pt| pt != AUDIO_PT);
                     // Track per-frame wire size on primary video RTP only (`VIDEO_PT`), never
                     // RTX retransmissions whose timestamps belong to older retransmitted frames.
-                    if paced && pt == VIDEO_PT {
+                    if paced && rtp_pt == Some(VIDEO_PT) {
                         let ts = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
                         let wire = data.len()
                             + network_pacing::overhead(t.destination.ip().to_canonical().is_ipv6());

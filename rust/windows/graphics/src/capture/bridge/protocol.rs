@@ -128,6 +128,7 @@ pub(super) fn capture_config(config: &Config) -> Config {
     const KEYS: &[&str] = &[
         "adapter_name",
         "adapter_pnp_id",
+        "nvenc_realtime_hags",
         "wgc_compute_copy",
         "wgc_high_rate_capture",
         "wgc_drain_to_newest",

@@ -528,8 +528,8 @@ public final class AudioHapticsEngine {
             return controllerHandler != null && controllerHandler.isDeviceHostRumbleActive();
         }
 
-        private int lastSustainedAmplitude = -1;
-        private long lastVibrateMs = 0L;
+        private volatile int lastSustainedAmplitude = -1;
+        private volatile long lastVibrateMs = 0L;
         private Object cachedVibrationAttrs;
         private AudioAttributes cachedAudioAttrs;
 

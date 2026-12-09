@@ -71,15 +71,22 @@ public abstract class AbstractXboxController extends AbstractController {
                     // expired.
                     //
 
+                    int consecutiveZlps = 0;
                     do {
                         // Read the next input state packet
                         long lastMillis = SystemClock.uptimeMillis();
                         res = connection.bulkTransfer(inEndpt, buffer, buffer.length, 3000);
 
-                        // A zero-length USB packet (ZLP) is valid on high-rate dongles; keep polling.
+                        // A zero-length USB packet (ZLP) is valid on high-rate dongles; keep polling,
+                        // but back off briefly if a stalled/unplugging endpoint floods ZLPs.
                         if (res == 0) {
+                            consecutiveZlps++;
+                            if (consecutiveZlps >= 16) {
+                                SystemClock.sleep(1);
+                            }
                             continue;
                         }
+                        consecutiveZlps = 0;
 
                         if (res == -1 && SystemClock.uptimeMillis() - lastMillis < 1000) {
                             LimeLog.warning("Detected device I/O error");
@@ -88,7 +95,7 @@ public abstract class AbstractXboxController extends AbstractController {
                         }
                     } while ((res == -1 || res == 0) && !isInterrupted() && !stopped);
 
-                    if (res == -1 || stopped) {
+                    if (res <= 0 || stopped || isInterrupted()) {
                         break;
                     }
 

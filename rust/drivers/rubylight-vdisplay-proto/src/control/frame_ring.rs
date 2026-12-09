@@ -152,16 +152,15 @@ impl SetFrameRingRequest {
         // Reject duplicate raw handles before WUDFHost wraps each handle in an `OwnedHandle`,
         // preventing double-close strict-handle crashes inside the UMDF driver host process.
         let mut seen = [0u64; ring::MAX_SLOTS + 2];
-        let mut count = 0usize;
-        for h in [self.header_section, self.event]
+        for (count, h) in [self.header_section, self.event]
             .into_iter()
             .chain(used.iter().copied())
+            .enumerate()
         {
             if seen[..count].contains(&h) {
                 return Err(WireError::Invalid("duplicate handle"));
             }
             seen[count] = h;
-            count += 1;
         }
         Ok(())
     }
@@ -221,6 +220,8 @@ impl SetFenceRingRequest {
         self.ring.validate()?;
         if self.written_fence == 0
             || self.released_fence == 0
+            || self.written_fence == u64::MAX
+            || self.released_fence == u64::MAX
             || self.written_fence == self.released_fence
         {
             return Err(WireError::Invalid("fences"));

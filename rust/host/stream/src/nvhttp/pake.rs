@@ -204,6 +204,22 @@ pub(super) async fn pake_start(
         return json_error(StatusCode::BAD_REQUEST, e.to_string());
     }
     let pid = pairing::pairing_id(&req.unique_id, peer);
+    // Evict and strike any previously issued, unfinished SPAKE2 session for this pairing ID
+    // *before* awaiting a new approval so retrying `/pake/start` never kills the new attempt's
+    // live approval stored under the same deterministic `pid`.
+    let prior_abandoned = {
+        let mut store = h.pake_sessions.lock().unwrap();
+        let mut abandoned = Vec::new();
+        store.sessions.retain(|_, s| {
+            let keep = s.pairing_id != pid;
+            if !keep && s.approver.is_some() {
+                abandoned.push(s.pairing_id.clone());
+            }
+            keep
+        });
+        abandoned
+    };
+    strike_abandoned_approvals(&h, prior_abandoned);
     let (pin, final_name, permission, approver, invite) = if let (Some(auth), Some(salt_hex)) =
         (req.otp_auth.as_deref(), req.salt_hex.as_deref())
     {
@@ -364,13 +380,7 @@ pub(super) async fn pake_start(
             // still trigger the 5-attempt lockout. Cleared on successful /finish.
             let (_, more) = store.record_attempt(peer);
             abandoned.extend(more);
-            store.sessions.retain(|_, s| {
-                let keep = s.pairing_id != pid;
-                if !keep && s.approver.is_some() {
-                    abandoned.push(s.pairing_id.clone());
-                }
-                keep
-            });
+            store.sessions.retain(|_, s| s.pairing_id != pid);
             if store.sessions.len() >= MAX_SESSIONS {
                 (
                     abandoned,
@@ -699,7 +709,12 @@ mod tests {
                 },
             );
             // Simulate HANDSHAKE_WAIT timing out and taking `outcome` before the late wrong PIN.
-            approvals.running.get_mut("req-late").unwrap().outcome.take();
+            approvals
+                .running
+                .get_mut("req-late")
+                .unwrap()
+                .outcome
+                .take();
         }
         crate::pairing_approvals::failed(&f.host, "req-late");
         assert_eq!(

@@ -1,8 +1,6 @@
-//! Separately supplied hardware pointer (Desktop Duplication, WGC, and `rubylight-vdisplay`).
+//! Separately supplied hardware pointer (Desktop Duplication and `rubylight-vdisplay`).
 mod cache;
-mod win32;
 pub(crate) use cache::ShapeCache;
-pub(crate) use win32::Win32Cursor;
 
 use crate::capture::Device;
 use anyhow::{Result, bail};
@@ -205,7 +203,7 @@ impl Cursor {
     /// A decoded cursor shape ready for D3D12 compute; D3D11 texture upload is deferred
     /// until [`Self::d3d11_view`] is requested by the D3D11 fallback converter.
     fn from_pixels(width: u32, height: u32, logic: bool, pixels: std::sync::Arc<[u8]>) -> Self {
-        let all_transparent = !logic && pixels.chunks_exact(4).all(|px| px[3] == 0);
+        let all_transparent = !logic && pixels.as_chunks::<4>().0.iter().all(|px| px[3] == 0);
         Self {
             d3d11: std::sync::Arc::new(std::sync::OnceLock::new()),
             width,

@@ -87,8 +87,6 @@ pub struct Wgc {
     /// resize or teardown so stale 16-66 MB FP16 surfaces never stay pinned.
     source_keys: Vec<usize>,
     future_stamps: FutureStampFilter,
-    monitor_rect: Option<[i32; 4]>,
-    win32_cursor: crate::cursor::Win32Cursor,
 }
 
 /// Smooths future WGC `SystemRelativeTime` timestamps back into monotonic past
@@ -530,14 +528,6 @@ impl Wgc {
                 })),
                 source_keys: Vec::new(),
                 future_stamps: FutureStampFilter::default(),
-                monitor_rect: match source {
-                    Source::Monitor(_) => {
-                        let r = d.DesktopCoordinates;
-                        Some([r.left, r.top, r.right, r.bottom])
-                    }
-                    Source::Window(_) => None,
-                },
-                win32_cursor: crate::cursor::Win32Cursor::default(),
             };
             // Own the pool/session before starting so failure closes them
             // just like normal capture teardown.
@@ -685,11 +675,6 @@ impl Wgc {
                 image.captured = captured;
                 image.wgc_stamp = stamp;
                 image.focus = self.take_focus();
-                if !self.cursor
-                    && let Some(rect) = self.monitor_rect
-                {
-                    image.cursor = self.win32_cursor.snapshot(rect);
-                }
                 image.published = Instant::now();
                 image.origin = origin;
             }

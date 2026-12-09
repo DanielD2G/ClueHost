@@ -33,6 +33,7 @@ final class GamePcKeyboardInput {
     private final Game game;
     private final GameKeyboardInput owner;
     private boolean metaKeyCaptureEnabled;
+    private boolean samsungMetaKeyCaptured;
     private boolean metaKeyCaptureUnavailableLogged;
 
     GamePcKeyboardInput(Game game, GameKeyboardInput owner) {
@@ -50,7 +51,7 @@ final class GamePcKeyboardInput {
             PhysicalKeyboardCapture.applyToWindows(game.getWindow(), externalWindow, enabled);
             nativeCaptured = !enabled || PhysicalKeyboardCapture.hasKeyboardCapture(game.getWindow());
         }
-        if (!nativeCaptured) {
+        if (!nativeCaptured || (!enabled && samsungMetaKeyCaptured)) {
             // Fall back to Samsung's SemWindowManager both on pre-Android 16.1 devices and on
             // Samsung Android 16.1+ builds where the platform window flag did not grant capture.
             boolean samsungCaptured = false;
@@ -66,16 +67,21 @@ final class GamePcKeyboardInput {
                     Method requestMetaKeyEventMethod = semWindowManager.getDeclaredMethod("requestMetaKeyEvent", parameterTypes);
                     requestMetaKeyEventMethod.invoke(manager, game.getComponentName(), enabled);
                     samsungCaptured = true;
+                    samsungMetaKeyCaptured = enabled;
                 }
                 else {
                     LimeLog.warning("SemWindowManager.getInstance() returned null");
                 }
             } catch (ClassNotFoundException ignored) {
+                samsungMetaKeyCaptured = false;
             } catch (NoSuchMethodException e) {
+                samsungMetaKeyCaptured = false;
                 e.printStackTrace();
             } catch (InvocationTargetException e) {
+                samsungMetaKeyCaptured = false;
                 e.printStackTrace();
             } catch (IllegalAccessException e) {
+                samsungMetaKeyCaptured = false;
                 e.printStackTrace();
             }
             if (enabled && !samsungCaptured && !metaKeyCaptureUnavailableLogged) {

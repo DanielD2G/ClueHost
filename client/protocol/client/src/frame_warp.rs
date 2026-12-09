@@ -310,6 +310,13 @@ impl FrameWarp {
             self.stick_deadzone
                 .store(0.0f32.to_bits(), Ordering::Release);
         }
+        if !enabled {
+            *self
+                .pending_rebind
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+            self.gyro_locked.store(false, Ordering::Release);
+        }
         let request = pad_request(controller, self.mask_max_width, enabled);
         self.predictor().set_request(request);
         request
@@ -351,6 +358,7 @@ impl FrameWarp {
         {
             self.controller.store(slot, Ordering::Release);
             predictor.rebind_controller(slot);
+            self.gyro_locked.store(false, Ordering::Release);
             tracked = Some(slot);
             let req = pad_request(Some(slot), self.mask_max_width, true);
             predictor.set_request(req);
@@ -624,6 +632,7 @@ impl Predictor {
     pub fn rebind_controller(&mut self, slot: u8) {
         self.controller = Some(slot);
         self.controller_seq = 0;
+        self.seq_offset = 0;
         self.last_controller_us = None;
         self.stick.clear();
     }
