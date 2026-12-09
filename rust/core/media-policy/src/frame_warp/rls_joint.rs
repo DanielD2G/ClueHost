@@ -259,16 +259,18 @@ impl JointStickGyro {
                 && axes[a].input_g >= MIN_GYRO_INPUT * 0.25
                 && axes[a].input_g * 4.0 >= axes[1 - a].input_g
         };
+        // Stick Y (up) and screen Y (down) have opposite signs on non-inverted games, and gyro
+        // pitch/yaw signs are independent: never copy one axis's signed gain onto an uncalibrated axis.
         let stick_gain = match (enough_s(0), enough_s(1)) {
             (true, true) => [axes[0].g_s, axes[1].g_s],
-            (true, false) => [axes[0].g_s; 2],
-            (false, true) => [axes[1].g_s; 2],
+            (true, false) => [axes[0].g_s, 0.0],
+            (false, true) => [0.0, axes[1].g_s],
             (false, false) => return None,
         };
         let gyro_gain = match (enough_g(0), enough_g(1)) {
             (true, true) => [axes[0].g_g, axes[1].g_g],
-            (true, false) => [axes[0].g_g; 2],
-            (false, true) => [axes[1].g_g; 2],
+            (true, false) => [axes[0].g_g, 0.0],
+            (false, true) => [0.0, axes[1].g_g],
             (false, false) => return None,
         };
         if !stick_gain

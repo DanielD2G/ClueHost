@@ -158,6 +158,9 @@ pub struct Confidence {
     state: State,
     cursor: bool,
     cursor_pos: Option<[i32; 2]>,
+    cursor_anchor: Option<[i32; 2]>,
+    cursor_anchor_since_us: Option<u64>,
+    cursor_recenter_hits: u32,
     cursor_still_since_us: Option<u64>,
     cursor_pinned: bool,
     cursor_confirms: u32,
@@ -182,6 +185,9 @@ impl Confidence {
             },
             cursor: false,
             cursor_pos: None,
+            cursor_anchor: None,
+            cursor_anchor_since_us: None,
+            cursor_recenter_hits: 0,
             cursor_still_since_us: None,
             cursor_pinned: false,
             cursor_confirms: 0,
@@ -209,6 +215,9 @@ impl Confidence {
     pub fn on_cursor(&mut self, visible: bool) {
         self.cursor = visible;
         self.cursor_pos = None;
+        self.cursor_anchor = None;
+        self.cursor_anchor_since_us = None;
+        self.cursor_recenter_hits = 0;
         self.cursor_still_since_us = None;
         self.cursor_pinned = false;
         self.cursor_confirms = 0;
@@ -216,25 +225,55 @@ impl Confidence {
 
     /// The host's pointer position (`Some([x, y])` when visible, `None` when hidden) at `at_us`.
     /// Appearance or any movement immediately gates Frame Warp; a cursor that stays stationary
-    /// for [`CURSOR_PINNED_AFTER_US`] while camera turns confirm the model is treated as pinned
-    /// until it moves again.
+    /// for [`CURSOR_PINNED_AFTER_US`] — or repeatedly snaps back to the same `SetCursorPos`
+    /// recenter anchor — while camera turns confirm the model is treated as pinned until it
+    /// roams freely.
     pub fn on_cursor_pos(&mut self, pos: Option<[i32; 2]>, at_us: u64) {
+        const RECENTER_RADIUS_PX: i32 = 48;
         match pos {
             None => {
                 self.cursor = false;
                 self.cursor_pos = None;
+                self.cursor_anchor = None;
+                self.cursor_anchor_since_us = None;
+                self.cursor_recenter_hits = 0;
                 self.cursor_still_since_us = None;
                 self.cursor_pinned = false;
                 self.cursor_confirms = 0;
             }
             Some(p) => {
                 self.cursor = true;
-                if self.cursor_pos != Some(p) {
-                    self.cursor_pos = Some(p);
-                    self.cursor_still_since_us = Some(at_us);
-                    self.cursor_pinned = false;
-                    self.cursor_confirms = 0;
+                if self.cursor_pos == Some(p) {
+                    return;
                 }
+                let within_anchor = self.cursor_anchor.is_some_and(|a| {
+                    (p[0] - a[0]).abs() <= RECENTER_RADIUS_PX
+                        && (p[1] - a[1]).abs() <= RECENTER_RADIUS_PX
+                });
+                if self.cursor_anchor == Some(p) && self.cursor_pos.is_some() {
+                    // Pointer snapped back to its exact recenter anchor (`SetCursorPos` mouse-look).
+                    self.cursor_recenter_hits = self.cursor_recenter_hits.saturating_add(1);
+                    self.cursor_pos = Some(p);
+                    if self.cursor_still_since_us.is_none() {
+                        self.cursor_still_since_us = self.cursor_anchor_since_us.or(Some(at_us));
+                    }
+                    return;
+                }
+                if self.cursor_recenter_hits >= 2 && within_anchor {
+                    // Actively recentering around the anchor: keep `cursor_still_since_us` and
+                    // `cursor_pinned` intact while staying within the small recenter box.
+                    self.cursor_pos = Some(p);
+                    return;
+                }
+                if !within_anchor || self.cursor_anchor.is_none() {
+                    self.cursor_anchor = Some(p);
+                    self.cursor_anchor_since_us = Some(at_us);
+                    self.cursor_recenter_hits = 0;
+                }
+                self.cursor_pos = Some(p);
+                self.cursor_still_since_us = Some(at_us);
+                self.cursor_pinned = false;
+                self.cursor_confirms = 0;
             }
         }
     }

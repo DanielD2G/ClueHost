@@ -64,6 +64,9 @@ pub(super) fn sanitize_cursor_for_surface(
     pixel: crate::capture::Pixel,
 ) -> Option<host_cursor::Cursor> {
     let mut cursor = cursor?;
+    if cursor.all_transparent {
+        return None;
+    }
     if pixel == crate::capture::Pixel::Bgra8 {
         cursor.sdr_white_nits = None;
     }

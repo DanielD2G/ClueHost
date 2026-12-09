@@ -200,6 +200,9 @@ fn a_cold_stick_fit_finds_the_curve_within_a_second() {
     assert!(locked < 1_000_000, "locked at {locked} us");
     let fit = rls.locked_fit().unwrap();
     assert!((fit.gain[0] / gain - 1.0).abs() < 0.1, "{fit:?}");
+    // Horizontal-only stick turns must never copy X's negative sign onto uncalibrated Y
+    // (standard non-inverted games have opposite Y sign because stick Y grows upward).
+    assert_eq!(fit.gain[1], 0.0, "{fit:?}");
     assert_eq!((fit.deadzone, fit.exponent), curve, "{fit:?}");
     assert!(fit.lag_us.abs_diff(lag + 8_000) <= 12_000, "{fit:?}");
 }

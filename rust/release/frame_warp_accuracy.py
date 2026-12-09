@@ -185,16 +185,28 @@ def exact_source(point, shown, wanted, focal):
 
 
 def client_source(point, shift, focal, size):
-    """Where the client samples the picture for `point` (pixels from its centre) under the centre's `shift`:
-    nightjar_core::frame_warp::source, with lens_terms undone from the shift; point - shift without a focal length."""
+    """Where the client samples the picture for `point` (pixels from its centre) under the logged
+    centre `shift` (already projected by `lens_homography` with zero roll): recovers `tan(ay) =
+    shift_y / focal` and `tan(ax) = (shift_x / focal) * cos(ay)` so single-axis and diagonal
+    yaw+pitch turns match `nightjar_core::frame_warp::lens_homography` + `source_homography`."""
     if not focal or focal <= 0:
         return point[0] - shift[0], point[1] - shift[1]
-    t = (shift[0] / focal, shift[1] / focal)
-    k = (t[0] * size[0] / focal, t[1] * size[1] / focal)
-    n = (math.sqrt(1 + t[1] * t[1]), math.sqrt(1 + t[0] * t[0]))
+    tan_ay = shift[1] / focal
+    cy = 1.0 / math.hypot(1.0, tan_ay)
+    tan_ax = (shift[0] / focal) * cy
+    cx = 1.0 / math.hypot(1.0, tan_ax)
+    a, b = size[0] / focal, size[1] / focal
+    kx = tan_ax * a
+    ky = (tan_ay / cx) * b
+    h00 = 1.0 / cy
+    h11 = 1.0 / cx
+    h10 = (-tan_ay * tan_ax) * (a / b)
     q = (point[0] / size[0], point[1] / size[1])
-    depth = max(1 + q[0] * k[0] + q[1] * k[1], MIN_DEPTH)
-    return tuple((q[axis] * n[axis] - shift[axis] / size[axis]) / depth * size[axis] for axis in (0, 1))
+    depth = max(1.0 + q[0] * kx + q[1] * ky, MIN_DEPTH)
+    return (
+        (q[0] * h00 - shift[0] / size[0]) / depth * size[0],
+        (q[0] * h10 + q[1] * h11 - shift[1] / size[1]) / depth * size[1],
+    )
 
 
 def lens_points(size):

@@ -337,10 +337,11 @@ impl Rls {
         let enough = |a: usize| {
             axes[a].input >= min && axes[a].input * 4.0 >= axes[1 - a].input && axes[a].uu > 0.0
         };
+        let mirror_axis = matches!(self.kind, Kind::Mouse);
         let gain = match (enough(0), enough(1)) {
             (true, true) => [axes[0].gain, axes[1].gain],
-            (true, false) => [axes[0].gain; 2],
-            (false, true) => [axes[1].gain; 2],
+            (true, false) => [axes[0].gain, if mirror_axis { axes[0].gain } else { 0.0 }],
+            (false, true) => [if mirror_axis { axes[1].gain } else { 0.0 }, axes[1].gain],
             (false, false) => return None,
         };
         let total = axes[0].mm + axes[1].mm;

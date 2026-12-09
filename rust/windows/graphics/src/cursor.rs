@@ -167,6 +167,9 @@ pub(crate) struct Cursor {
     /// The point that clicks, from the shape's top left.
     pub hotspot: [i32; 2],
     pub logic: bool,
+    /// True when a non-logic (alpha) cursor bitmap is 100% transparent (`alpha == 0` everywhere),
+    /// as engines like SDL, GLFW, Unity, Unreal, and Wine use to hide the OS pointer.
+    pub all_transparent: bool,
     /// HDR cursor white level in nits when reported by IddCx (`QueryHardwareCursor3`),
     /// `None` when unspecified (falls back to the display's SDR white level).
     pub sdr_white_nits: Option<f32>,
@@ -200,6 +203,7 @@ impl Cursor {
     /// A decoded cursor shape ready for D3D12 compute; D3D11 texture upload is deferred
     /// until [`Self::d3d11_view`] is requested by the D3D11 fallback converter.
     fn from_pixels(width: u32, height: u32, logic: bool, pixels: std::sync::Arc<[u8]>) -> Self {
+        let all_transparent = !logic && pixels.chunks_exact(4).all(|px| px[3] == 0);
         Self {
             d3d11: std::sync::Arc::new(std::sync::OnceLock::new()),
             width,
@@ -207,6 +211,7 @@ impl Cursor {
             position: [0; 2],
             hotspot: [0; 2],
             logic,
+            all_transparent,
             sdr_white_nits: None,
             pixels,
         }
@@ -443,14 +448,16 @@ impl State {
         }
         Ok(())
     }
-    /// Whether the pointer is on screen: a shape and visible.
+    /// Whether the pointer is on screen: a visible, non-blank shape.
     pub fn shown(&self) -> bool {
-        self.cursor.is_some() && self.visible
+        self.cursor
+            .as_ref()
+            .is_some_and(|cursor| self.visible && !cursor.all_transparent)
     }
     pub fn snapshot(&self) -> Option<Cursor> {
         self.cursor
             .as_ref()
-            .filter(|_| self.visible)
+            .filter(|cursor| self.visible && !cursor.all_transparent)
             .map(|cursor| Cursor {
                 position: self.position,
                 sdr_white_nits: self.sdr_white_nits,
