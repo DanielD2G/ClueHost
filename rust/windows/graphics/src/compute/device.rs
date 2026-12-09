@@ -156,6 +156,8 @@ pub struct Compute {
     pub priority: i32,
     /// PCI vendor ID of the adapter this D3D12 compute device runs on.
     pub(super) vendor_id: u32,
+    /// Whether `amd_realtime_gpu_priority` was requested for this compute context.
+    pub(super) amd_realtime: bool,
     /// Set when the queue cannot safely be reused after an ordering error or timeout.
     pub(super) stuck: std::sync::atomic::AtomicBool,
 }
@@ -245,11 +247,13 @@ pub(super) fn ensure_queue_active(retired: &std::sync::atomic::AtomicBool) -> Re
     Ok(())
 }
 /// D3D12 compute queue priorities to try in order for `vendor`.
-/// AMD adapters request `GLOBAL_REALTIME` first (empirically verified on RX 7900 XT to lift
-/// 99%-GPU-load HDR FPS +12 fps / -31% jitter with 0 hangs). NVIDIA and other adapters start at
-/// `HIGH` so the compute queue does not preempt 3D/Vulkan game contexts under Windows HAGS (#249).
-pub(super) fn queue_priorities(vendor: u32) -> &'static [i32] {
-    const AMD_PRIORITIES: [i32; 3] = [
+/// All adapters start at `HIGH` by default so compute conversion stays ahead of normal game work
+/// without triggering realtime preemption contention on RDNA 4 / Adrenalin 26.11.2 (#256) or
+/// starving 3D/Vulkan game contexts under Windows HAGS on NVIDIA (#249). AMD adapters request
+/// `GLOBAL_REALTIME` first only when `amd_realtime` (`amd_realtime_gpu_priority = true`) is
+/// explicitly enabled.
+pub(super) fn queue_priorities(vendor: u32, amd_realtime: bool) -> &'static [i32] {
+    const AMD_REALTIME_PRIORITIES: [i32; 3] = [
         D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME.0,
         D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
         D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
@@ -258,8 +262,8 @@ pub(super) fn queue_priorities(vendor: u32) -> &'static [i32] {
         D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
         D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
     ];
-    if butterpollo_media_policy::encoder_gpu::is_amd(vendor) {
-        &AMD_PRIORITIES
+    if butterpollo_media_policy::encoder_gpu::is_amd(vendor) && amd_realtime {
+        &AMD_REALTIME_PRIORITIES
     } else {
         &DEFAULT_PRIORITIES
     }
@@ -270,8 +274,9 @@ pub(super) fn queue_priorities(vendor: u32) -> &'static [i32] {
 pub(super) fn compute_queue(
     device: &ID3D12Device,
     vendor: u32,
+    amd_realtime: bool,
 ) -> Result<(ID3D12CommandQueue, i32)> {
-    for &priority in queue_priorities(vendor) {
+    for &priority in queue_priorities(vendor, amd_realtime) {
         // SAFETY: `device` is a live D3D12 device and the queue description outlives the call.
         if let Ok(queue) = unsafe {
             device.CreateCommandQueue::<ID3D12CommandQueue>(&D3D12_COMMAND_QUEUE_DESC {
@@ -292,10 +297,13 @@ impl Compute {
     /// device, so compute conversion returns with the first encoder made after the reset
     /// instead of that encoder (and the capture) converting on the graphics queue.
     pub fn new(luid: LUID) -> Result<Arc<Self>> {
+        Self::new_with_realtime(luid, false)
+    }
+    pub fn new_with_realtime(luid: LUID, amd_realtime: bool) -> Result<Arc<Self>> {
         let started = std::time::Instant::now();
         let (result, again) =
             retry_lost_device(started + FRESH_DEVICE_WAIT, FRESH_DEVICE_RETRY, || {
-                Self::create(luid)
+                Self::create(luid, amd_realtime)
             });
         if again > 0 {
             match &result {
@@ -312,7 +320,7 @@ impl Compute {
         }
         result
     }
-    pub(super) fn create(luid: LUID) -> Result<Arc<Self>> {
+    pub(super) fn create(luid: LUID, amd_realtime: bool) -> Result<Arc<Self>> {
         allow_compute_generation(luid)?;
         // SAFETY: `adapter` comes from a live DXGI factory, the device out-parameter is a live
         // local checked for None, and the queue and fence are created on that device.
@@ -329,7 +337,7 @@ impl Compute {
                 return Err(anyhow::Error::new(loss)
                     .context("D3D12 returned the GPU's removed device for compute conversion"));
             }
-            let (queue, priority) = compute_queue(&device, vendor)?;
+            let (queue, priority) = compute_queue(&device, vendor, amd_realtime)?;
             let fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
             tracing::info!(
                 vendor = format!("{vendor:#x}"),
@@ -347,31 +355,50 @@ impl Compute {
                 cache_epoch: AtomicU64::new(0),
                 priority,
                 vendor_id: vendor,
+                amd_realtime,
                 stuck: std::sync::atomic::AtomicBool::new(false),
             }))
         }
     }
     /// The compute queue for the GPU a D3D11 device runs on, shared by the
-    /// capture and the encoders on that GPU.
+    /// capture and the encoders on that GPU (default `HIGH` priority).
     pub fn for_device(
         device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
     ) -> Result<Arc<Self>> {
-        type Shared = Vec<((u32, i32), std::sync::Weak<Compute>)>;
+        Self::for_device_with_realtime(device, false)
+    }
+    /// The compute queue for the GPU a D3D11 device runs on, honoring
+    /// `amd_realtime_gpu_priority` from `config`.
+    pub fn for_device_for_config(
+        device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        config: &butterpollo_config::config::Config,
+    ) -> Result<Arc<Self>> {
+        Self::for_device_with_realtime(device, crate::gpu_priority::amd_realtime(config))
+    }
+    /// The compute queue for the GPU a D3D11 device runs on, requesting
+    /// `GLOBAL_REALTIME` on AMD only when `amd_realtime` is true.
+    pub fn for_device_with_realtime(
+        device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        amd_realtime: bool,
+    ) -> Result<Arc<Self>> {
+        type Shared = Vec<((u32, i32, bool), std::sync::Weak<Compute>)>;
         static SHARED: Mutex<Shared> = Mutex::new(Vec::new());
         // SAFETY: `device` is a live D3D11 device, and GetAdapter and GetDesc only return owned
         // values.
-        let luid = unsafe {
+        let (luid, vendor) = unsafe {
             let dxgi: IDXGIDevice = device.cast()?;
-            dxgi.GetAdapter()?.GetDesc()?.AdapterLuid
+            let desc = dxgi.GetAdapter()?.GetDesc()?;
+            (desc.AdapterLuid, desc.VendorId)
         };
-        let key = (luid.LowPart, luid.HighPart);
+        let wants_realtime = amd_realtime && butterpollo_media_policy::encoder_gpu::is_amd(vendor);
+        let key = (luid.LowPart, luid.HighPart, wants_realtime);
         get_or_create_shared(
             &SHARED,
             key,
             |compute| {
                 !compute.stuck.load(std::sync::atomic::Ordering::Acquire) && compute.completed(0)
             },
-            || Self::new(luid),
+            || Self::new_with_realtime(luid, wants_realtime),
         )
     }
     /// Signal the fence after the work submitted so far; returns its value.
@@ -872,9 +899,16 @@ mod shared_cache_tests {
     }
 
     #[test]
-    fn compute_queue_global_realtime_is_amd_only() {
+    fn compute_queue_global_realtime_is_amd_opt_in_only() {
         assert_eq!(
-            queue_priorities(0x1002),
+            queue_priorities(0x1002, false),
+            &[
+                D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
+                D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
+            ]
+        );
+        assert_eq!(
+            queue_priorities(0x1002, true),
             &[
                 D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME.0,
                 D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
@@ -882,14 +916,51 @@ mod shared_cache_tests {
             ]
         );
         for vendor in [0x10de, 0x8086, 0] {
+            for amd_rt in [false, true] {
+                assert_eq!(
+                    queue_priorities(vendor, amd_rt),
+                    &[
+                        D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
+                        D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
+                    ],
+                    "vendor {vendor:#x} must not request GLOBAL_REALTIME compute priority"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires native D3D12"]
+    fn live_compute_queue_defaults_to_high_and_caches_realtime_separately() -> Result<()> {
+        let _com = crate::capture::ComGuard::new()?;
+        let gpu = crate::capture::Device::new("")?;
+        let default_cfg = butterpollo_config::config::Config::default();
+        let default_compute = Compute::for_device_for_config(&gpu.device, &default_cfg)?;
+        assert_eq!(
+            default_compute.priority,
+            D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0
+        );
+        assert!(!default_compute.amd_realtime);
+
+        let opted_in =
+            butterpollo_config::config::Config::parse("amd_realtime_gpu_priority = true\n")?;
+        let realtime_compute = Compute::for_device_for_config(&gpu.device, &opted_in)?;
+        if butterpollo_media_policy::encoder_gpu::is_amd(gpu.vendor) {
+            assert!(!Arc::ptr_eq(&default_compute, &realtime_compute));
+            assert!(realtime_compute.amd_realtime);
+            assert!(
+                realtime_compute.priority == D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME.0
+                    || realtime_compute.priority == D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
+                "unexpected AMD opt-in compute queue priority: {}",
+                realtime_compute.priority
+            );
+        } else {
+            assert!(Arc::ptr_eq(&default_compute, &realtime_compute));
             assert_eq!(
-                queue_priorities(vendor),
-                &[
-                    D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
-                    D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
-                ],
-                "vendor {vendor:#x} must not request GLOBAL_REALTIME compute priority"
+                realtime_compute.priority,
+                D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0
             );
         }
+        Ok(())
     }
 }

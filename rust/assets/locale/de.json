@@ -703,7 +703,9 @@
     "pairing_pin_popup": "Vollbild-PIN-Eingabe beim Koppeln",
     "pairing_pin_popup_desc": "Zeigt auf diesem PC eine gut lesbare PIN-Abfrage für lokale Kopplungsanfragen, bedienbar per Tastatur, Touch oder XInput-Controller. Öffnet sich nie bei Internetanfragen oder während eines aktiven Streams.",
     "nvenc_realtime_hags": "Echtzeit-GPU-Priorität bei Hardware-Planung",
-    "nvenc_realtime_hags_desc": "Hält den Host auf Echtzeit-GPU-Priorität, während die hardwarebeschleunigte GPU-Planung aktiv ist, damit NVENC mit einem Spiel mithält, das die GPU voll auslastet."
+    "nvenc_realtime_hags_desc": "Hält den Host auf Echtzeit-GPU-Priorität, während die hardwarebeschleunigte GPU-Planung aktiv ist, damit NVENC mit einem Spiel mithält, das die GPU voll auslastet.",
+    "amd_realtime_gpu_priority": "Echtzeit-GPU-Priorität",
+    "amd_realtime_gpu_priority_desc": "Fordert auf AMD-GPUs Echtzeit-WDDM-Prozesspriorität sowie Global-Realtime-D3D12/Vulkan-Warteschlangen an. Standardmäßig aus (hohe Priorität)."
   },
   "index": {
     "description": "Rubylight ist ein selbst gehosteter Game-Stream-Host für Moonlight.",

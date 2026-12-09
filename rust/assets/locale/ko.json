@@ -700,7 +700,9 @@
     "pairing_pin_popup": "전체 화면 페어링 PIN 입력 창",
     "pairing_pin_popup_desc": "로컬 네트워크 기기에서 페어링을 요청할 때 키보드, 터치 또는 XInput 컨트롤러로 조작할 수 있는 큰 PIN 입력 화면을 이 PC에 표시합니다. 인터넷 요청이나 스트리밍 중에는 절대 열리지 않습니다.",
     "nvenc_realtime_hags": "하드웨어 스케줄링 시 실시간 GPU 우선순위",
-    "nvenc_realtime_hags_desc": "하드웨어 가속 GPU 예약이 켜져 있는 동안 호스트를 실시간 GPU 우선순위로 유지하여 GPU를 가득 채우는 게임에서도 NVENC가 뒤처지지 않게 합니다."
+    "nvenc_realtime_hags_desc": "하드웨어 가속 GPU 예약이 켜져 있는 동안 호스트를 실시간 GPU 우선순위로 유지하여 GPU를 가득 채우는 게임에서도 NVENC가 뒤처지지 않게 합니다.",
+    "amd_realtime_gpu_priority": "실시간 GPU 우선순위",
+    "amd_realtime_gpu_priority_desc": "AMD GPU에서 실시간 WDDM 프로세스 우선순위와 전역 실시간 D3D12/Vulkan 큐를 요청합니다. 기본값은 끔(높은 우선순위)입니다."
   },
   "index": {
     "description": "Rubylight은 Moonlight의 게임 스트리밍 프로그램입니다.",

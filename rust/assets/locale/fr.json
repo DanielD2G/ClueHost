@@ -700,7 +700,9 @@
     "pairing_pin_popup": "Invite PIN d'appairage plein écran",
     "pairing_pin_popup_desc": "Affiche une fenêtre PIN lisible à distance sur ce PC lorsqu'un appareil du réseau local demande un appairage, navigable au clavier, au tactile ou à la manette XInput. Ne s'ouvre jamais pour les demandes Internet ni pendant un flux actif.",
     "nvenc_realtime_hags": "Priorité GPU temps réel avec la planification matérielle",
-    "nvenc_realtime_hags_desc": "Garde l'hôte en priorité GPU temps réel lorsque la planification GPU à accélération matérielle est activée, pour que NVENC suive un jeu qui sature le GPU."
+    "nvenc_realtime_hags_desc": "Garde l'hôte en priorité GPU temps réel lorsque la planification GPU à accélération matérielle est activée, pour que NVENC suive un jeu qui sature le GPU.",
+    "amd_realtime_gpu_priority": "Priorité GPU temps réel",
+    "amd_realtime_gpu_priority_desc": "Demande une priorité de processus WDDM temps réel et des files D3D12/Vulkan temps réel globales sur les GPU AMD. Désactivé par défaut (priorité élevée)."
   },
   "index": {
     "description": "Rubylight est un serveur de streaming auto-hébergé pour Moonlight.",

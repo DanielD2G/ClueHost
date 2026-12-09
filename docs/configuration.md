@@ -1266,6 +1266,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Frame pacing: Static screen refresh rate | `minimum_fps_target` | `20` fps | How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops. |
 | Frame pacing: Lock to launch frame rate | `limit_framerate` | `false` | Encode at the FPS requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work. |
 | AMD AMF: Quality preset | `amd_quality` | `speed` (Speed) | Balances encode speed against image quality. Speed gives lowest latency; Quality slows 4K encoding significantly, especially on AV1. |
+| AMD AMF: Realtime GPU priority | `amd_realtime_gpu_priority` | `false` | Request realtime WDDM process priority and global-realtime D3D12/Vulkan queues on AMD GPUs. Off by default (high priority). |
 | NVIDIA NVENC: Quality preset | `nvenc_preset` | `1` (P1 (fastest)) | Higher presets (P1-P7) improve compression at the same bitrate but add encode latency. P1 is fastest. |
 | NVIDIA NVENC: Realtime GPU priority (HAGS) | `nvenc_realtime_hags` | `true` | Run NVENC at realtime GPU priority when Hardware-Accelerated GPU Scheduling is enabled so heavy games and frame generation do not starve encoding. |
 | RTSS: RTSS install folder | `rtss_install_path` | empty | Folder where RivaTuner Statistics Server (RTSS) is installed. Leave empty to auto-detect in Program Files. |

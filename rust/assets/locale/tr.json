@@ -700,7 +700,9 @@
     "pairing_pin_popup": "Tam ekran eşleştirme PIN istemi",
     "pairing_pin_popup_desc": "Yerel ağdaki bir cihaz eşleştirme istediğinde bu PC'de klavye, dokunmatik veya XInput kumandasıyla kullanılabilen okunaklı bir PIN istemi gösterir. İnternet isteklerinde veya aktif yayın sırasında asla açılmaz.",
     "nvenc_realtime_hags": "Donanım zamanlamasında gerçek zamanlı GPU önceliği",
-    "nvenc_realtime_hags_desc": "Donanım hızlandırmalı GPU zamanlaması açıkken ana bilgisayarı gerçek zamanlı GPU önceliğinde tutar, böylece NVENC GPU'yu tamamen dolduran bir oyuna yetişir."
+    "nvenc_realtime_hags_desc": "Donanım hızlandırmalı GPU zamanlaması açıkken ana bilgisayarı gerçek zamanlı GPU önceliğinde tutar, böylece NVENC GPU'yu tamamen dolduran bir oyuna yetişir.",
+    "amd_realtime_gpu_priority": "Gerçek zamanlı GPU önceliği",
+    "amd_realtime_gpu_priority_desc": "AMD GPU'larda gerçek zamanlı WDDM işlem önceliği ve genel gerçek zamanlı D3D12/Vulkan kuyrukları ister. Varsayılan olarak kapalıdır (yüksek öncelik)."
   },
   "index": {
     "description": "Rubylight, Moonlight için kendi kendine barındırılan bir oyun akışı sunucusudur.",

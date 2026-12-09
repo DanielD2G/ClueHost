@@ -700,7 +700,9 @@
     "pairing_pin_popup": "Janela de PIN de emparelhamento em ecrã inteiro",
     "pairing_pin_popup_desc": "Mostra uma janela de PIN bem legível neste PC quando um dispositivo da rede local pede emparelhamento, navegável por teclado, toque ou comando XInput. Nunca abre para pedidos da Internet nem durante transmissões ativas.",
     "nvenc_realtime_hags": "Prioridade de GPU em tempo real com agendamento por hardware",
-    "nvenc_realtime_hags_desc": "Mantém o anfitrião com prioridade de GPU em tempo real enquanto o agendamento de GPU acelerado por hardware está ativo, para que o NVENC acompanhe um jogo que ocupa toda a GPU."
+    "nvenc_realtime_hags_desc": "Mantém o anfitrião com prioridade de GPU em tempo real enquanto o agendamento de GPU acelerado por hardware está ativo, para que o NVENC acompanhe um jogo que ocupa toda a GPU.",
+    "amd_realtime_gpu_priority": "Prioridade de GPU em tempo real",
+    "amd_realtime_gpu_priority_desc": "Solicita prioridade de processo WDDM em tempo real e filas D3D12/Vulkan em tempo real global em GPUs AMD. Desativado por predefinição (prioridade alta)."
   },
   "index": {
     "description": "O sol é um anfitrião de jogos auto-hospedado para o Moonlight.",

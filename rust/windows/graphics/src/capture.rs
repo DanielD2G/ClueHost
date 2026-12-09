@@ -416,7 +416,7 @@ impl Capture {
             // cannot be opened by D3D12 `Handoff`, so downstream AMF and
             // PyroWave conversion still runs on D3D12 compute.
             session.owned.shared = true;
-            match crate::compute::Compute::for_device(&session.gpu.device)
+            match crate::compute::Compute::for_device_for_config(&session.gpu.device, config)
                 .and_then(|compute| crate::compute::Handoff::new(compute, &session.gpu))
             {
                 Ok(compute) => session.owned.compute = Some(compute),
@@ -487,7 +487,7 @@ impl Capture {
             }
             let mut duplication = Duplication::new_device(gpu, hdr)?;
             duplication.owned.warnings = warnings.clone();
-            match crate::compute::Compute::for_device(&duplication.gpu.device)
+            match crate::compute::Compute::for_device_for_config(&duplication.gpu.device, config)
                 .and_then(|compute| crate::compute::Handoff::new(compute, &duplication.gpu))
             {
                 Ok(compute) => duplication.owned.compute = Some(compute),
@@ -518,7 +518,7 @@ impl Capture {
             // copy and the AMF or NVENC conversion off a busy graphics queue. Keep an independent
             // switch for comparisons and drivers that need the D3D11 path.
             if config.boolean("wgc_compute_copy", true) {
-                match crate::compute::Compute::for_device(&capture.gpu.device)
+                match crate::compute::Compute::for_device_for_config(&capture.gpu.device, config)
                     .and_then(|compute| crate::compute::Handoff::new(compute, &capture.gpu))
                 {
                     Ok(compute) => capture.owned.compute = Some(compute),

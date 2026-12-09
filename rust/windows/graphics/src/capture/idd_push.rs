@@ -153,7 +153,7 @@ impl Session {
             warnings.set("capture_fence_ring", warning);
             bail!("{warning}");
         }
-        let compute = match crate::compute::Compute::for_device(&gpu.device) {
+        let compute = match crate::compute::Compute::for_device_for_config(&gpu.device, config) {
             Ok(compute) => compute,
             Err(error) => {
                 let warning = format!(

@@ -128,6 +128,7 @@ pub(super) fn capture_config(config: &Config) -> Config {
     const KEYS: &[&str] = &[
         "adapter_name",
         "adapter_pnp_id",
+        "amd_realtime_gpu_priority",
         "nvenc_realtime_hags",
         "wgc_compute_copy",
         "wgc_high_rate_capture",
@@ -156,7 +157,7 @@ pub(super) fn handoff(
     if !config.boolean("wgc_compute_copy", true) {
         return None;
     }
-    match crate::compute::Compute::for_device(&gpu.device)
+    match crate::compute::Compute::for_device_for_config(&gpu.device, config)
         .and_then(|compute| crate::compute::Handoff::new(compute, gpu))
     {
         Ok(copy) => Some(copy),

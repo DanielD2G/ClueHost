@@ -456,27 +456,31 @@ fn pipeline_depth_scales_only_for_high_throughput_or_high_refresh_streams() {
 }
 
 #[test]
-fn pyrowave_queue_realtime_is_amd_only() {
+fn pyrowave_queue_realtime_is_amd_opt_in_only() {
     assert_eq!(
-        pyrowave_queue_priorities(0x1002),
+        pyrowave_queue_priorities(0x1002, false),
+        &[
+            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
+            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
+        ]
+    );
+    assert_eq!(
+        pyrowave_queue_priorities(0x1002, true),
         &[
             p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_REALTIME,
             p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
             p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
         ]
     );
-    assert_eq!(
-        pyrowave_queue_priorities(0x10de),
-        &[
-            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
-            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
-        ]
-    );
-    assert_eq!(
-        pyrowave_queue_priorities(0x8086),
-        &[
-            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
-            p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
-        ]
-    );
+    for vendor in [0x10de, 0x8086] {
+        for amd_rt in [false, true] {
+            assert_eq!(
+                pyrowave_queue_priorities(vendor, amd_rt),
+                &[
+                    p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
+                    p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
+                ]
+            );
+        }
+    }
 }

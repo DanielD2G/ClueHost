@@ -185,15 +185,17 @@ impl Encoder {
         let lowest_latency =
             butterpollo_media_policy::stream_preset::selected(tuning).id == "lowest_latency";
         let depth = pipeline_depth(config, lowest_latency, api.set_frame_context.is_some());
+        let amd_realtime = crate::gpu_priority::amd_realtime(tuning);
         let compute = if allow_compute {
-            match crate::compute::Compute::for_device(&d3d.device).and_then(|compute| {
-                crate::compute::Converter::new_planar(
-                    compute,
-                    config.width,
-                    config.height,
-                    config.ten_bit(),
-                )
-            }) {
+            match crate::compute::Compute::for_device_with_realtime(&d3d.device, amd_realtime)
+                .and_then(|compute| {
+                    crate::compute::Converter::new_planar(
+                        compute,
+                        config.width,
+                        config.height,
+                        config.ten_bit(),
+                    )
+                }) {
                 Ok(converter) => Some(converter),
                 Err(error) => {
                     warnings.set("pyrowave_conversion", &format!("PyroWave compute conversion unavailable ({error:#}); converting on the graphics queue. Game rendering may delay frames; update the AMD driver or lower GPU load."));
@@ -242,10 +244,10 @@ impl Encoder {
         // SAFETY: `luid` and `info` are live locals, and `s` owns the device and encoder, which
         // Drop destroys.
         unsafe {
-            // Prefer global real-time Vulkan compute priority on AMD (matching D3D12 compute
-            // GLOBAL_REALTIME); keep NVIDIA/Intel at HIGH so wavelet encoding does not preempt
-            // 3D game rendering under Windows HAGS (#249).
-            let priorities = pyrowave_queue_priorities(desc.VendorId);
+            // Start at HIGH by default so wavelet encoding does not trigger realtime
+            // preemption contention on RDNA 4 (#256) or starve 3D games under HAGS on
+            // NVIDIA (#249); request global realtime on AMD only when opted in.
+            let priorities = pyrowave_queue_priorities(desc.VendorId, amd_realtime);
             let wanted = priorities[0];
             let mut result = p::pyrowave_result_PYROWAVE_ERROR_GENERIC;
             for &priority in priorities {
@@ -504,10 +506,14 @@ impl Drop for Encoder {
     }
 }
 
-/// Vulkan queue global priorities to request in order for `vendor`. Global realtime is AMD-only;
-/// NVIDIA/Intel start at `HIGH` to avoid starving 3D game rendering under Windows HAGS (#249).
-pub(super) fn pyrowave_queue_priorities(vendor: u32) -> &'static [p::VkQueueGlobalPriority] {
-    const AMD: [p::VkQueueGlobalPriority; 3] = [
+/// Vulkan queue global priorities to request in order for `vendor`. All adapters start at `HIGH`
+/// by default (#249, #256); AMD requests `REALTIME` first only when `amd_realtime`
+/// (`amd_realtime_gpu_priority = true`) is explicitly enabled.
+pub(super) fn pyrowave_queue_priorities(
+    vendor: u32,
+    amd_realtime: bool,
+) -> &'static [p::VkQueueGlobalPriority] {
+    const AMD_REALTIME: [p::VkQueueGlobalPriority; 3] = [
         p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_REALTIME,
         p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
         p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
@@ -516,8 +522,8 @@ pub(super) fn pyrowave_queue_priorities(vendor: u32) -> &'static [p::VkQueueGlob
         p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_HIGH,
         p::VkQueueGlobalPriority_VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
     ];
-    if butterpollo_media_policy::encoder_gpu::is_amd(vendor) {
-        &AMD
+    if butterpollo_media_policy::encoder_gpu::is_amd(vendor) && amd_realtime {
+        &AMD_REALTIME
     } else {
         &DEFAULT
     }

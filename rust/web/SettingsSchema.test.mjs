@@ -677,9 +677,25 @@ test('AMF values that cost the stream say so; the defaults and costless choices 
   assert.deepEqual(costs({}), []);
   assert.deepEqual(costs({ amd_quality: 'quality' }), ['amd_quality']);
   assert.match(caution(settings.get('amd_quality'), amfValues(schema.settings, { amd_quality: 'quality' })), /especially on AV1/);
+  assert.deepEqual(costs({ amd_realtime_gpu_priority: 'enabled' }), ['amd_realtime_gpu_priority']);
+  assert.match(
+    caution(settings.get('amd_realtime_gpu_priority'), amfValues(schema.settings, { amd_realtime_gpu_priority: 'enabled' })),
+    /RX 9070 XT/,
+  );
+  const amdRealtime = settings.get('amd_realtime_gpu_priority');
+  assert.equal(amdRealtime.default, false);
+  assert.equal(amdRealtime.advanced, true);
+  assert.equal(amdRealtime.control.kind, 'toggle');
+  assert.deepEqual([amdRealtime.category, amdRealtime.group], ['encoders', 'AMD AMF']);
   // AMF settings do not apply where Automatic uses NVENC.
   assert.deepEqual(costs({ amd_quality: 'quality' }, ['nvenc']), []);
-  for (const config of [{ amd_quality: 'speed' }, { amd_quality: 'balanced' }, { amd_quality: 'auto' }]) {
+  assert.deepEqual(costs({ amd_realtime_gpu_priority: 'enabled' }, ['nvenc']), []);
+  for (const config of [
+    { amd_quality: 'speed' },
+    { amd_quality: 'balanced' },
+    { amd_quality: 'auto' },
+    { amd_realtime_gpu_priority: 'disabled' },
+  ]) {
     assert.deepEqual(costs(config), [], JSON.stringify(config));
   }
 });
@@ -1002,7 +1018,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 228);
+  assert.equal(parts.length, 229);
 });
 
 test('stream-scoped Steam Big Picture and physical monitor privacy curtain default off and are overridable', () => {

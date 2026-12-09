@@ -700,7 +700,9 @@
     "pairing_pin_popup": "Cửa sổ nhập mã PIN ghép nối toàn màn hình",
     "pairing_pin_popup_desc": "Hiển thị cửa sổ nhập mã PIN dễ đọc trên PC này khi thiết bị mạng cục bộ yêu cầu ghép nối, điều hướng bằng bàn phím, cảm ứng hoặc tay cầm XInput. Không bao giờ mở với yêu cầu từ internet hoặc khi đang phát trực tuyến.",
     "nvenc_realtime_hags": "Ưu tiên GPU thời gian thực khi lập lịch phần cứng",
-    "nvenc_realtime_hags_desc": "Giữ máy chủ ở mức ưu tiên GPU thời gian thực khi bật lập lịch GPU tăng tốc phần cứng, để NVENC theo kịp trò chơi dùng hết GPU."
+    "nvenc_realtime_hags_desc": "Giữ máy chủ ở mức ưu tiên GPU thời gian thực khi bật lập lịch GPU tăng tốc phần cứng, để NVENC theo kịp trò chơi dùng hết GPU.",
+    "amd_realtime_gpu_priority": "Ưu tiên GPU thời gian thực",
+    "amd_realtime_gpu_priority_desc": "Yêu cầu mức ưu tiên tiến trình WDDM thời gian thực và hàng đợi D3D12/Vulkan thời gian thực toàn cục trên GPU AMD. Mặc định tắt (ưu tiên cao)."
   },
   "index": {
     "description": "Rubylight là một nền tảng phát trực tiếp game tự chủ cho Moonlight.",

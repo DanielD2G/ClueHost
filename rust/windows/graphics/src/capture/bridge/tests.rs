@@ -91,14 +91,18 @@ fn pending_capture_replaces_old_updates_without_growing_a_queue() {
     drop(frame);
     assert!(previous.upgrade().is_none());
 }
-/// The retired `compute_queue_realtime` never reaches the helper, whose
-/// compute queues always run at high priority.
+/// The retired `compute_queue_realtime` never reaches the helper, while the
+/// active `amd_realtime_gpu_priority` setting is forwarded cleanly.
 #[test]
 fn helper_is_not_given_the_retired_realtime_setting() {
-    let source = Config::parse("adapter_name = AMD\ncompute_queue_realtime = true\n").unwrap();
+    let source = Config::parse(
+        "adapter_name = AMD\ncompute_queue_realtime = true\namd_realtime_gpu_priority = true\n",
+    )
+    .unwrap();
     let filtered = capture_config(&source);
-    assert_eq!(filtered.values.len(), 1);
+    assert_eq!(filtered.values.len(), 2);
     assert!(!filtered.values.contains_key("compute_queue_realtime"));
+    assert!(filtered.boolean("amd_realtime_gpu_priority", false));
 }
 #[test]
 fn helper_receives_only_capture_settings_and_no_host_secrets_or_commands() {

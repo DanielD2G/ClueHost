@@ -700,7 +700,9 @@
     "pairing_pin_popup": "Aviso de PIN de pareamento em tela cheia",
     "pairing_pin_popup_desc": "Mostra um aviso de PIN grande neste PC quando um dispositivo na rede local pede pareamento, navegável por teclado, toque ou controle XInput. Nunca abre para solicitações da internet nem durante transmissões ativas.",
     "nvenc_realtime_hags": "Prioridade de GPU em tempo real com agendamento por hardware",
-    "nvenc_realtime_hags_desc": "Mantém o host com prioridade de GPU em tempo real enquanto o agendamento de GPU acelerado por hardware está ativado, para que o NVENC acompanhe um jogo que ocupa toda a GPU."
+    "nvenc_realtime_hags_desc": "Mantém o host com prioridade de GPU em tempo real enquanto o agendamento de GPU acelerado por hardware está ativado, para que o NVENC acompanhe um jogo que ocupa toda a GPU.",
+    "amd_realtime_gpu_priority": "Prioridade de GPU em tempo real",
+    "amd_realtime_gpu_priority_desc": "Solicita prioridade de processo WDDM em tempo real e filas D3D12/Vulkan em tempo real global em GPUs AMD. Desativado por padrão (prioridade alta)."
   },
   "index": {
     "description": "O Rubylight é um host de fluxo de jogos auto-hospedado para o Moonlight.",

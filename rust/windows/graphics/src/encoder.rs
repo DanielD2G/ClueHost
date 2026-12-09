@@ -192,7 +192,7 @@ impl Encoder {
                 && allow_compute
                 && crate::compute::shareable(&image.texture)
             {
-                match crate::compute::Compute::for_device(&image.gpu.device) {
+                match crate::compute::Compute::for_device_for_config(&image.gpu.device, tuning) {
                     Ok(compute) => Some(compute),
                     Err(error) => {
                         warnings.set("encoder_conversion", &format!("NVENC compute conversion unavailable ({error:#}); converting on the graphics queue. A busy game can delay frames; lower its GPU load or update the NVIDIA driver."));
@@ -243,7 +243,7 @@ impl Encoder {
                 && allow_compute
                 && crate::compute::shareable(&image.texture)
             {
-                match crate::compute::Compute::for_device(&image.gpu.device) {
+                match crate::compute::Compute::for_device_for_config(&image.gpu.device, tuning) {
                     Ok(compute) => Some(compute),
                     Err(error) => {
                         warnings.set("encoder_conversion", &format!("AMF compute conversion unavailable ({error:#}); converting on the graphics queue. A busy game can delay frames; lower its GPU load or update the AMD driver."));

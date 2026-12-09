@@ -700,7 +700,9 @@
     "pairing_pin_popup": "全画面ペアリングPIN入力プロンプト",
     "pairing_pin_popup_desc": "ローカルネットワークのデバイスからペアリング要求が届いた際、キーボード・タッチ・XInputコントローラーで操作できる見やすいPIN入力画面をこのPCに表示します。インターネット経由の要求や配信中には開きません。",
     "nvenc_realtime_hags": "ハードウェア スケジューリング時のリアルタイム GPU 優先度",
-    "nvenc_realtime_hags_desc": "ハードウェア アクセラレータによる GPU スケジューリングが有効な間もホストをリアルタイム GPU 優先度に保ち、GPU を使い切るゲームでも NVENC が遅れないようにします。"
+    "nvenc_realtime_hags_desc": "ハードウェア アクセラレータによる GPU スケジューリングが有効な間もホストをリアルタイム GPU 優先度に保ち、GPU を使い切るゲームでも NVENC が遅れないようにします。",
+    "amd_realtime_gpu_priority": "リアルタイム GPU 優先度",
+    "amd_realtime_gpu_priority_desc": "AMD GPU でリアルタイム WDDM プロセス優先度とグローバル リアルタイム D3D12/Vulkan キューを要求します。既定ではオフ（高優先度）です。"
   },
   "index": {
     "description": "サンシャインはムーンライトのための自己ホストゲームストリームホストです。",

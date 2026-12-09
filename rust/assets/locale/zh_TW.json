@@ -700,7 +700,9 @@
     "pairing_pin_popup": "全螢幕配對 PIN 提示視窗",
     "pairing_pin_popup_desc": "當區域網路裝置請求配對時，在此電腦上顯示適合客廳觀看的 PIN 輸入提示，支援鍵盤、觸控或 XInput 控制器操作。絕不會針對網際網路請求或在進行中的串流期間彈出。",
     "nvenc_realtime_hags": "硬體排程下的即時 GPU 優先順序",
-    "nvenc_realtime_hags_desc": "在開啟硬體加速 GPU 排程時讓主機維持即時 GPU 優先順序，使 NVENC 跟得上佔滿 GPU 的遊戲。"
+    "nvenc_realtime_hags_desc": "在開啟硬體加速 GPU 排程時讓主機維持即時 GPU 優先順序，使 NVENC 跟得上佔滿 GPU 的遊戲。",
+    "amd_realtime_gpu_priority": "即時 GPU 優先順序",
+    "amd_realtime_gpu_priority_desc": "在 AMD GPU 上要求即時 WDDM 處理程序優先順序與全域即時 D3D12/Vulkan 佇列。預設為關閉（高優先順序）。"
   },
   "index": {
     "description": "Rubylight 是 Moonlight 的自架遊戲串流主機。",

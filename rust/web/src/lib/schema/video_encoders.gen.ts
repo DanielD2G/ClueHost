@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { type Setting } from '../settings-types';
-import { amf, nvenc, read } from './rules.gen';
+import { amf, nvenc, on, read } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -63,6 +63,20 @@ export const settings: Setting[] = [
     inactiveHint: 'Applies when encoding with AMD AMF.',
     visibleWhen: amf,
     cautionWhen: (values) => (read(values, 'amd_quality', 'speed') === 'quality' ? 'Adds encode latency at 4K (especially on AV1) compared to Speed.' : undefined),
+  },
+  {
+    key: 'amd_realtime_gpu_priority',
+    label: 'Realtime GPU priority',
+    description: 'Request realtime WDDM process priority and global-realtime D3D12/Vulkan queues on AMD GPUs. Off by default (high priority).',
+    details: 'High priority already stays ahead of normal game work. Turning realtime priority on requires administrator rights and can slow 4K HDR capture, colour conversion, and encoding on some AMD GPUs (for example RX 9070 XT on Adrenalin 26.11.2). Takes effect on the next stream.',
+    category: 'encoders',
+    group: 'AMD AMF',
+    control: { kind: 'toggle' },
+    default: false,
+    inactiveHint: 'Applies when encoding with AMD AMF.',
+    visibleWhen: amf,
+    cautionWhen: (values) => (on(values, 'amd_realtime_gpu_priority', false) ? 'Can slow 4K HDR encoding or cause driver timeouts on some AMD GPUs (for example RX 9070 XT).' : undefined),
+    advanced: true,
   },
   {
     key: 'nvenc_preset',

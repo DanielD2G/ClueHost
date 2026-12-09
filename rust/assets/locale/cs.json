@@ -700,7 +700,9 @@
     "pairing_pin_popup": "Celoobrazovková výzva pro PIN při párování",
     "pairing_pin_popup_desc": "Zobrazí na tomto PC velkou výzvu k zadání PIN při žádosti o párování z místní sítě, ovladatelnou klávesnicí, dotykem nebo ovladačem XInput. Nikdy se neotevře pro požadavky z internetu ani během aktivního streamu.",
     "nvenc_realtime_hags": "Priorita GPU v reálném čase při hardwarovém plánování",
-    "nvenc_realtime_hags_desc": "Ponechá hostitele na prioritě GPU v reálném čase i se zapnutým hardwarově akcelerovaným plánováním GPU, aby NVENC stačil hře, která plně vytěžuje GPU."
+    "nvenc_realtime_hags_desc": "Ponechá hostitele na prioritě GPU v reálném čase i se zapnutým hardwarově akcelerovaným plánováním GPU, aby NVENC stačil hře, která plně vytěžuje GPU.",
+    "amd_realtime_gpu_priority": "Priorita GPU v reálném čase",
+    "amd_realtime_gpu_priority_desc": "Požaduje prioritu procesu WDDM v reálném čase a globální fronty D3D12/Vulkan v reálném čase na GPU AMD. Ve výchozím nastavení vypnuto (vysoká priorita)."
   },
   "index": {
     "description": "Sluneční stream je hostitelem pro Měsíční světlo.",

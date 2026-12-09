@@ -700,7 +700,9 @@
     "pairing_pin_popup": "Aviso de PIN de emparejamiento a pantalla completa",
     "pairing_pin_popup_desc": "Muestra un aviso de PIN grande en este PC cuando un dispositivo de la red local solicita emparejarse, navegable con teclado, pantalla táctil o mando XInput. Nunca se abre para solicitudes de internet ni durante una transmisión activa.",
     "nvenc_realtime_hags": "Prioridad de GPU en tiempo real con programación por hardware",
-    "nvenc_realtime_hags_desc": "Mantiene el host con prioridad de GPU en tiempo real mientras la programación de GPU acelerada por hardware está activada, para que NVENC no se quede atrás con un juego que llena la GPU."
+    "nvenc_realtime_hags_desc": "Mantiene el host con prioridad de GPU en tiempo real mientras la programación de GPU acelerada por hardware está activada, para que NVENC no se quede atrás con un juego que llena la GPU.",
+    "amd_realtime_gpu_priority": "Prioridad de GPU en tiempo real",
+    "amd_realtime_gpu_priority_desc": "Solicita prioridad de proceso WDDM en tiempo real y colas D3D12/Vulkan en tiempo real global en GPU AMD. Desactivado de forma predeterminada (prioridad alta)."
   },
   "index": {
     "description": "Rubylight es un servidor de transmisión de juego autoalojado para Moonlight.",

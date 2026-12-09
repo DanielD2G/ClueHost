@@ -25,22 +25,33 @@ struct Close {
 }
 /// High GPU scheduling fallback when realtime is unavailable or disabled.
 const HIGH: i32 = 4;
-/// Realtime GPU scheduling, for AMD and NVIDIA capture/encode pipelines.
+/// Realtime GPU scheduling, for NVIDIA (default) and opt-in AMD capture/encode pipelines.
 const REALTIME: i32 = 5;
+/// Config key enabling opt-in realtime WDDM/D3D12/Vulkan GPU priority on AMD adapters.
+pub const AMD_REALTIME_KEY: &str = "amd_realtime_gpu_priority";
 /// `KMTQAITYPE_WDDM_2_7_CAPS`, whose bit 1 says hardware-accelerated GPU
 /// scheduling is on.
 const WDDM_2_7_CAPS: u32 = 70;
-/// The process's GPU scheduling class. AMD adapters always request realtime
-/// (class 5) so capture, compute conversion, and hardware encoding stay ahead
-/// of a GPU-saturating game. NVIDIA adapters also request realtime by default
-/// (including under Windows Hardware-Accelerated GPU Scheduling, where class 4
-/// lets GPU-heavy games and frame generation stall NVENC on every other frame,
-/// #255). Setting `nvenc_realtime_hags = false` lowers NVIDIA+HAGS to high
-/// (class 4) for setups where realtime WDDM priority starves 3D game contexts
-/// (e.g. virtualized GPUs, #249). Unelevated processes fall back cleanly to
-/// high (4).
-fn priority(vendor: u32, hags: bool, realtime_hags: bool) -> i32 {
-    if butterpollo_media_policy::encoder_gpu::is_amd(vendor)
+
+/// Whether the user opted into realtime GPU scheduling (`REALTIME` WDDM class and
+/// `GLOBAL_REALTIME` D3D12/Vulkan queues) on AMD adapters. Off by default because
+/// realtime priority on RDNA 4 / Adrenalin 26.11.2 causes severe 4K HDR capture,
+/// conversion, and encode slowdowns (#256).
+pub fn amd_realtime(config: &butterpollo_config::config::Config) -> bool {
+    config.boolean(AMD_REALTIME_KEY, false)
+}
+
+/// The process's GPU scheduling class. AMD adapters stay at high (class 4) by
+/// default and request realtime (class 5) only when `amd_realtime` is enabled
+/// (`amd_realtime_gpu_priority = true`, #256). NVIDIA adapters request realtime
+/// by default (including under Windows Hardware-Accelerated GPU Scheduling,
+/// where class 4 lets GPU-heavy games and frame generation stall NVENC on every
+/// other frame, #255). Setting `nvenc_realtime_hags = false` lowers NVIDIA+HAGS
+/// to high (class 4) for setups where realtime WDDM priority starves 3D game
+/// contexts (e.g. virtualized GPUs, #249). Unelevated processes fall back
+/// cleanly to high (4).
+fn priority(vendor: u32, hags: bool, realtime_hags: bool, amd_realtime: bool) -> i32 {
+    if (butterpollo_media_policy::encoder_gpu::is_amd(vendor) && amd_realtime)
         || (butterpollo_media_policy::encoder_gpu::is_nvidia(vendor) && (!hags || realtime_hags))
     {
         REALTIME
@@ -52,7 +63,7 @@ fn priority(vendor: u32, hags: bool, realtime_hags: bool) -> i32 {
 /// Default process GPU scheduling class for `vendor` and HAGS state.
 #[cfg(test)]
 fn default_priority(vendor: u32, hags: bool) -> i32 {
-    priority(vendor, hags, true)
+    priority(vendor, hags, true, false)
 }
 /// Whether hardware-accelerated GPU scheduling is on for the adapter `luid`.
 ///
@@ -117,7 +128,7 @@ fn apply_priority(mut set: impl FnMut(i32) -> i32, wanted: i32, warned: &mut boo
     if !std::mem::replace(warned, true) {
         tracing::warn!(
             status = format!("{code:#x}"),
-            "realtime GPU scheduling for NVENC was denied (it needs administrator rights), so the host runs at high, where NVENC can fall behind a game that fills the GPU"
+            "realtime GPU scheduling was denied (it needs administrator rights), so the host runs at high, where encoding can fall behind a game that fills the GPU"
         );
     }
     Ok(HIGH)
@@ -195,20 +206,27 @@ pub fn configure(
         let set = library.get::<unsafe extern "system" fn(*mut std::ffi::c_void, i32) -> i32>(
             b"D3DKMTSetProcessSchedulingPriorityClass\0",
         )?;
-        let hags = if butterpollo_media_policy::encoder_gpu::is_nvidia(gpu.vendor) {
-            let open = library.get::<unsafe extern "system" fn(*mut Open) -> i32>(
-                b"D3DKMTOpenAdapterFromLuid\0",
-            )?;
-            let query = library
-                .get::<unsafe extern "system" fn(*mut Query) -> i32>(b"D3DKMTQueryAdapterInfo\0")?;
-            let close = library
-                .get::<unsafe extern "system" fn(*mut Close) -> i32>(b"D3DKMTCloseAdapter\0")?;
-            hags(
-                device.GetAdapter()?.GetDesc()?.AdapterLuid,
-                *open,
-                *query,
-                *close,
-            )
+        let hags = if butterpollo_media_policy::encoder_gpu::is_nvidia(gpu.vendor)
+            || butterpollo_media_policy::encoder_gpu::is_amd(gpu.vendor)
+        {
+            if let (Ok(open), Ok(query), Ok(close)) = (
+                library.get::<unsafe extern "system" fn(*mut Open) -> i32>(
+                    b"D3DKMTOpenAdapterFromLuid\0",
+                ),
+                library.get::<unsafe extern "system" fn(*mut Query) -> i32>(
+                    b"D3DKMTQueryAdapterInfo\0",
+                ),
+                library
+                    .get::<unsafe extern "system" fn(*mut Close) -> i32>(b"D3DKMTCloseAdapter\0"),
+            ) {
+                device
+                    .GetAdapter()
+                    .and_then(|adapter| adapter.GetDesc())
+                    .map(|desc| hags(desc.AdapterLuid, *open, *query, *close))
+                    .unwrap_or(false)
+            } else {
+                false
+            }
         } else {
             false
         };
@@ -223,7 +241,8 @@ pub fn configure(
             let _ = get(GetCurrentProcess().0, &mut original);
         }
         let realtime_hags = config.boolean("nvenc_realtime_hags", true);
-        let wanted = priority(gpu.vendor, hags, realtime_hags);
+        let amd_realtime = amd_realtime(config);
+        let wanted = priority(gpu.vendor, hags, realtime_hags, amd_realtime);
         let priority = apply_priority(
             |class| set(GetCurrentProcess().0, class),
             wanted,
@@ -234,6 +253,7 @@ pub fn configure(
         tracing::info!(
             vendor = format!("{:#x}", gpu.vendor),
             hags,
+            amd_realtime,
             realtime_hags,
             wanted,
             priority,
@@ -246,18 +266,26 @@ pub fn configure(
 mod tests {
     use super::*;
     #[test]
-    fn amd_requests_realtime_and_other_adapters_stay_high() {
+    fn amd_stays_high_by_default_and_requests_realtime_only_when_opted_in() {
         assert_eq!(HIGH, 4);
         assert_eq!(REALTIME, 5);
+        assert!(!amd_realtime(&butterpollo_config::config::Config::default()));
+        let opted_in =
+            butterpollo_config::config::Config::parse("amd_realtime_gpu_priority = true\n")
+                .unwrap();
+        assert!(amd_realtime(&opted_in));
         for hags in [false, true] {
             for realtime_hags in [false, true] {
-                assert_eq!(priority(0x1002, hags, realtime_hags), REALTIME);
+                assert_eq!(priority(0x1002, hags, realtime_hags, false), HIGH);
+                assert_eq!(priority(0x1002, hags, realtime_hags, true), REALTIME);
             }
         }
         for vendor in [0x8086, 0] {
             for hags in [false, true] {
                 for realtime_hags in [false, true] {
-                    assert_eq!(priority(vendor, hags, realtime_hags), HIGH);
+                    for amd_rt in [false, true] {
+                        assert_eq!(priority(vendor, hags, realtime_hags, amd_rt), HIGH);
+                    }
                 }
             }
         }
@@ -268,12 +296,14 @@ mod tests {
         assert!(butterpollo_config::config::Config::default().boolean("nvenc_realtime_hags", true));
         assert_eq!(default_priority(0x10de, false), REALTIME);
         assert_eq!(default_priority(0x10de, true), REALTIME);
-        assert_eq!(default_priority(0x1002, true), REALTIME);
-        assert_eq!(default_priority(0x1002, false), REALTIME);
-        assert_eq!(priority(0x10de, false, true), REALTIME);
-        assert_eq!(priority(0x10de, false, false), REALTIME);
-        assert_eq!(priority(0x10de, true, true), REALTIME);
-        assert_eq!(priority(0x10de, true, false), HIGH);
+        assert_eq!(default_priority(0x1002, true), HIGH);
+        assert_eq!(default_priority(0x1002, false), HIGH);
+        for amd_rt in [false, true] {
+            assert_eq!(priority(0x10de, false, true, amd_rt), REALTIME);
+            assert_eq!(priority(0x10de, false, false, amd_rt), REALTIME);
+            assert_eq!(priority(0x10de, true, true, amd_rt), REALTIME);
+            assert_eq!(priority(0x10de, true, false, amd_rt), HIGH);
+        }
     }
     #[test]
     fn denied_realtime_falls_back_to_high_and_warns_once() -> Result<()> {
@@ -314,5 +344,29 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Query, data), 8);
         assert_eq!(std::mem::offset_of!(Query, size), 16);
         assert_eq!(std::mem::size_of::<Close>(), 4);
+    }
+    #[test]
+    #[ignore = "requires a native D3D11 GPU"]
+    fn live_adapter_configures_amd_high_by_default_and_realtime_when_opted_in() -> Result<()> {
+        let _com = crate::capture::ComGuard::new()?;
+        let gpu = crate::capture::Device::new("")?;
+        let default_cfg = butterpollo_config::config::Config::default();
+        configure(&gpu, &default_cfg)?;
+        let default_class = PROCESS_PRIORITY.lock().unwrap().configured;
+        if butterpollo_media_policy::encoder_gpu::is_amd(gpu.vendor) {
+            assert_eq!(default_class, Some(HIGH));
+        }
+        let opted_in =
+            butterpollo_config::config::Config::parse("amd_realtime_gpu_priority = true\n")?;
+        configure(&gpu, &opted_in)?;
+        let opted_in_class = PROCESS_PRIORITY.lock().unwrap().configured;
+        if butterpollo_media_policy::encoder_gpu::is_amd(gpu.vendor) {
+            assert!(
+                matches!(opted_in_class, Some(HIGH) | Some(REALTIME)),
+                "unexpected opted-in AMD priority class: {opted_in_class:?}"
+            );
+        }
+        restore()?;
+        Ok(())
     }
 }

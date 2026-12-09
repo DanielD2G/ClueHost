@@ -195,7 +195,7 @@ impl Session {
         let mut returns = None;
         if config.boolean("wgc_compute_copy", true) {
             if config.boolean("wgc_helper_zero_copy", true) {
-                let lent = crate::compute::Compute::for_device(&gpu.device)
+                let lent = crate::compute::Compute::for_device_for_config(&gpu.device, config)
                     .and_then(|compute| crate::compute::Returns::new(compute, &gpu))
                     .and_then(|mut lender| {
                         opened
