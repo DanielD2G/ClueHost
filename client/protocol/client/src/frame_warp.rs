@@ -128,12 +128,7 @@ pub fn field_of_view(model: &Model) -> Option<f32> {
 ///
 /// Every renderer's shader draws the same (`frame_warp.hlsl`, `video_warp.frag`, `warp.frag`,
 /// `frame_warp.glsl`).
-pub fn source_homography(
-    p: [f32; 2],
-    shift: [f32; 2],
-    lens: [f32; 4],
-    cross: [f32; 2],
-) -> [f32; 2] {
+pub fn source_homography(p: [f32; 2], shift: [f32; 2], lens: [f32; 4], cross: [f32; 2]) -> [f32; 2] {
     let q = [p[0] - 0.5, p[1] - 0.5];
     let depth = (1.0 + q[0] * lens[0] + q[1] * lens[1]).max(MIN_DEPTH);
     [
