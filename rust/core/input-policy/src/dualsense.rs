@@ -436,17 +436,26 @@ impl DualSense {
         if !(48..=64).contains(&bytes.len()) || bytes[0] != 2 {
             return false;
         }
-        // SDL and Steam Input stop emulated rumble with a report that sets no
-        // validity flag and zero motors; any other unflagged report may be a
-        // partial update. Follows Vibepollo 7a5bb9ca (GPL-3.0, Nonary/vibeshine).
-        let stop = bytes[1] == 0
+        // SDL and Steam Input stop emulated rumble with an unflagged zero report,
+        // or on DualSense FW >= 0x0224 with `FLAG0_HAPTICS_SELECT` (`0x02`) while
+        // clearing `FLAG0_COMPATIBLE_VIBRATION` (`0x01`) and `FLAG2_COMPATIBLE_VIBRATION` (`0x04`).
+        let unflagged_stop = bytes[1] == 0
             && bytes[2] == 0
             && bytes[39] == 0
             && bytes[3] == 0
             && bytes[4] == 0
             && self.rumble.is_some_and(|motors| motors != [0; 4]);
-        if bytes[1] & 1 != 0 || bytes[39] & 4 != 0 || stop {
+        let haptics_deselect = (bytes[1] & 2 != 0)
+            && (bytes[1] & 1 == 0)
+            && (bytes[39] & 4 == 0)
+            && self.rumble.is_some_and(|motors| motors != [0; 4]);
+        if bytes[1] & 1 != 0 || bytes[39] & 4 != 0 || unflagged_stop {
             let motors = [0, bytes[4], 0, bytes[3]];
+            if self.rumble.replace(motors) != Some(motors) {
+                self.pending |= 1;
+            }
+        } else if haptics_deselect {
+            let motors = [0; 4];
             if self.rumble.replace(motors) != Some(motors) {
                 self.pending |= 1;
             }

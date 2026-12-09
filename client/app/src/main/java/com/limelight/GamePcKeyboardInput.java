@@ -44,13 +44,15 @@ final class GamePcKeyboardInput {
         metaKeyCaptureEnabled = enabled;
         // Android has native physical keyboard capture starting in API 36.1 (Android 16.1),
         // applied to both the main window and any active external display presentation window.
+        boolean nativeCaptured = false;
         if (PhysicalKeyboardCapture.isNativeCaptureSupported()) {
             Window externalWindow = game.externalPresentation != null ? game.externalPresentation.getWindow() : null;
             PhysicalKeyboardCapture.applyToWindows(game.getWindow(), externalWindow, enabled);
+            nativeCaptured = !enabled || PhysicalKeyboardCapture.hasKeyboardCapture(game.getWindow());
         }
-        else {
-            // This uses custom APIs present on some Samsung devices to allow capture of
-            // meta key events while streaming.
+        if (!nativeCaptured) {
+            // Fall back to Samsung's SemWindowManager both on pre-Android 16.1 devices and on
+            // Samsung Android 16.1+ builds where the platform window flag did not grant capture.
             boolean samsungCaptured = false;
             try {
                 Class<?> semWindowManager = Class.forName("com.samsung.android.view.SemWindowManager");

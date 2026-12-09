@@ -416,9 +416,25 @@ pub fn apply_output(output: &[u8], feedback: &mut PlayStationOutputFeedback) -> 
     let flag0 = buf[1];
     let flag1 = buf[2];
     let flag2 = buf[39];
-    if (flag0 & FLAG0_COMPATIBLE_VIBRATION) != 0 || (flag2 & FLAG2_COMPATIBLE_VIBRATION) != 0 {
+    // Stop motors on:
+    // 1. Standard compatible-vibration flags (FLAG0 bit 0 / FLAG2 bit 2),
+    // 2. Unflagged all-zero stop reports sent by SDL / Steam Input, or
+    // 3. FLAG0_HAPTICS_SELECT (bit 1) deselecting compatible vibration on FW >= 0x0224
+    //    (used by SDL / Sony libScePad to silence rumble without setting bit 0).
+    let unflagged_stop =
+        flag0 == 0 && flag1 == 0 && flag2 == 0 && buf[3] == 0 && buf[4] == 0;
+    let haptics_deselect = (flag0 & 0x02) != 0
+        && (flag0 & FLAG0_COMPATIBLE_VIBRATION) == 0
+        && (flag2 & FLAG2_COMPATIBLE_VIBRATION) == 0;
+    if (flag0 & FLAG0_COMPATIBLE_VIBRATION) != 0
+        || (flag2 & FLAG2_COMPATIBLE_VIBRATION) != 0
+        || unflagged_stop
+    {
         feedback.low_frequency = u16::from(buf[4]) << 8;
         feedback.high_frequency = u16::from(buf[3]) << 8;
+    } else if haptics_deselect {
+        feedback.low_frequency = 0;
+        feedback.high_frequency = 0;
     }
     if (flag1 & FLAG1_LIGHTBAR) != 0 {
         feedback.red = buf[45];

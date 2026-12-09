@@ -159,8 +159,18 @@ final class GameVideoOutput {
         return HdrBrightness.fromDisplay(maxNits, minNits, maxAverageNits, hdrSdrRatio(display));
     }
 
+    private Display getActivityDisplay() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Display d = game.getDisplay();
+            if (d != null && d.isValid()) {
+                return d;
+            }
+        }
+        return game.getWindowManager().getDefaultDisplay();
+    }
+
     void updateInputPollingRate() {
-        Display display = game.getWindowManager().getDefaultDisplay();
+        Display display = getVideoDisplay();
         game.conn.setInputPollingRate(display.getMode().getRefreshRate());
     }
 
@@ -168,7 +178,7 @@ final class GameVideoOutput {
         // The intent describes the next output while a reconnect is in progress. Keep
         // reporting capabilities for the surface that this activity actually renders.
         if (game.renderView != null) {
-            return game.externalPresentation == null ? game.getWindowManager().getDefaultDisplay() :
+            return game.externalPresentation == null ? getActivityDisplay() :
                     game.externalPresentation.getDisplay();
         }
         int requested = game.getIntent().getIntExtra(EXTRA_OUTPUT_DISPLAY, Display.DEFAULT_DISPLAY);
@@ -178,7 +188,7 @@ final class GameVideoOutput {
                 if (display.getDisplayId() == requested && display.isValid()) return display;
             }
         }
-        return game.getWindowManager().getDefaultDisplay();
+        return getActivityDisplay();
     }
 
     android.view.Window getVideoWindow() {
