@@ -1016,7 +1016,7 @@ impl App {
         // If `full_chroma::decide` turned off packed 4:4:4 (for example, 1440p240 exceeding
         // decoder budget), re-evaluate renderer selection so macOS switches back from `"gpu"`
         // to `"metal"` and keeps zero-copy VideoToolbox (`macos_vt_direct`).
-        if packed_modes == 0 && !settings.full_chroma {
+        if packed_modes == 0 && !settings.prefer_yuv444 {
             self.switch_for_stream(&settings);
         }
         // Packed full chroma checks its own formats (`stream::packed444::decode_all`, drawn and
