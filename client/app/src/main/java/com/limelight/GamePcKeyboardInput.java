@@ -48,8 +48,8 @@ final class GamePcKeyboardInput {
         boolean nativeCaptured = false;
         if (PhysicalKeyboardCapture.isNativeCaptureSupported()) {
             Window externalWindow = game.externalPresentation != null ? game.externalPresentation.getWindow() : null;
-            PhysicalKeyboardCapture.applyToWindows(game.getWindow(), externalWindow, enabled);
-            nativeCaptured = !enabled || PhysicalKeyboardCapture.hasKeyboardCapture(game.getWindow());
+            boolean applied = PhysicalKeyboardCapture.applyToWindows(game.getWindow(), externalWindow, enabled);
+            nativeCaptured = !enabled || (applied && PhysicalKeyboardCapture.hasKeyboardCapture(game.getWindow()));
         }
         if (!nativeCaptured || (!enabled && samsungMetaKeyCaptured)) {
             // Fall back to Samsung's SemWindowManager both on pre-Android 16.1 devices and on

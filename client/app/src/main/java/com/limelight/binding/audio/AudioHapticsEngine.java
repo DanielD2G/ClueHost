@@ -541,6 +541,7 @@ public final class AudioHapticsEngine {
             int clamped = Math.min(255, amplitude);
             long nowMs = android.os.SystemClock.uptimeMillis();
             if (!transientPulse
+                    && lastSustainedAmplitude > 0
                     && Math.abs(clamped - lastSustainedAmplitude) <= 4
                     && nowMs - lastVibrateMs < SUSTAINED_PULSE_MS / 2) {
                 return;

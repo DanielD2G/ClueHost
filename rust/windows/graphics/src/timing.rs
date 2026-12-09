@@ -292,6 +292,94 @@ impl Drop for Timer {
         }
     }
 }
+/// Process-wide CPU priority, power-throttling opt-out, and 1 ms timer
+/// resolution while any session (video stream, controller-only, or mic-only)
+/// is active. Refcounted so overlapping control and media scopes do not
+/// prematurely drop `HIGH_PRIORITY_CLASS` back to `NORMAL_PRIORITY_CLASS`.
+pub struct ProcessPriorityScope(());
+#[derive(Default)]
+struct ProcessPriority {
+    count: usize,
+    priority: u32,
+    power: Option<PROCESS_POWER_THROTTLING_STATE>,
+}
+static PROCESS_PRIORITY: std::sync::Mutex<ProcessPriority> =
+    std::sync::Mutex::new(ProcessPriority {
+        count: 0,
+        priority: 0,
+        power: None,
+    });
+impl ProcessPriorityScope {
+    pub fn enter() -> Self {
+        let mut state = PROCESS_PRIORITY.lock().unwrap();
+        if state.count == 0 {
+            // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing, and the
+            // other calls take only plain values or live locals.
+            unsafe {
+                let process = GetCurrentProcess();
+                let mut power = PROCESS_POWER_THROTTLING_STATE {
+                    Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                    ..Default::default()
+                };
+                if GetProcessInformation(
+                    process,
+                    ProcessPowerThrottling,
+                    (&mut power as *mut PROCESS_POWER_THROTTLING_STATE).cast(),
+                    size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+                )
+                .is_ok()
+                {
+                    state.power = Some(power);
+                }
+                disable_power_throttling();
+                let _ = windows::Win32::Media::timeBeginPeriod(1);
+                state.priority = GetPriorityClass(process);
+                if let Err(error) = SetPriorityClass(process, HIGH_PRIORITY_CLASS) {
+                    tracing::debug!(%error, "high process priority unavailable");
+                }
+            }
+        }
+        state.count += 1;
+        Self(())
+    }
+    /// How many active scopes currently hold elevated process scheduling.
+    pub fn active() -> usize {
+        PROCESS_PRIORITY.lock().unwrap().count
+    }
+}
+impl Drop for ProcessPriorityScope {
+    fn drop(&mut self) {
+        let mut state = PROCESS_PRIORITY.lock().unwrap();
+        state.count -= 1;
+        if state.count == 0 {
+            // SAFETY: The process pseudo handle needs no closing, the priority and power state were
+            // saved by enter, and the calls take only plain values.
+            unsafe {
+                let process = GetCurrentProcess();
+                if state.priority != 0 {
+                    let _ = SetPriorityClass(process, PROCESS_CREATION_FLAGS(state.priority));
+                }
+                let power = state
+                    .power
+                    .take()
+                    .unwrap_or(PROCESS_POWER_THROTTLING_STATE {
+                        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                        ..Default::default()
+                    });
+                if let Err(error) = SetProcessInformation(
+                    process,
+                    ProcessPowerThrottling,
+                    (&power as *const PROCESS_POWER_THROTTLING_STATE).cast(),
+                    size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+                ) {
+                    tracing::debug!(%error, "restoring process power throttling failed");
+                }
+                let _ = windows::Win32::Media::timeEndPeriod(1);
+            }
+        }
+    }
+}
+
 /// Process-wide scheduling for the lifetime of at least one stream: a 1 ms
 /// system timer, high priority class, and no power throttling. Without the
 /// priority class, media threads (base 9 at normal class) wait behind a busy
@@ -307,8 +395,7 @@ pub struct StreamingScope(());
 #[derive(Default)]
 struct Streams {
     count: usize,
-    priority: u32,
-    power: Option<PROCESS_POWER_THROTTLING_STATE>,
+    process_priority: Option<ProcessPriorityScope>,
     /// Optional Wi-Fi media streaming guard returned by the host on stream start.
     wlan: Option<Box<dyn Send>>,
     /// Mouse Keys as they were before the first stream turned them on.
@@ -316,8 +403,7 @@ struct Streams {
 }
 static STREAMS: std::sync::Mutex<Streams> = std::sync::Mutex::new(Streams {
     count: 0,
-    priority: 0,
-    power: None,
+    process_priority: None,
     wlan: None,
     mouse_keys: None,
 });
@@ -467,31 +553,7 @@ impl StreamingScope {
             if streams.mouse_keys.is_none() {
                 streams.mouse_keys = force_cursor();
             }
-            // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing, and the
-            // other calls take only plain values.
-            unsafe {
-                let process = GetCurrentProcess();
-                let mut power = PROCESS_POWER_THROTTLING_STATE {
-                    Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-                    ..Default::default()
-                };
-                if GetProcessInformation(
-                    process,
-                    ProcessPowerThrottling,
-                    (&mut power as *mut PROCESS_POWER_THROTTLING_STATE).cast(),
-                    size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
-                )
-                .is_ok()
-                {
-                    streams.power = Some(power);
-                }
-                disable_power_throttling();
-                let _ = windows::Win32::Media::timeBeginPeriod(1);
-                streams.priority = GetPriorityClass(process);
-                if let Err(error) = SetPriorityClass(process, HIGH_PRIORITY_CLASS) {
-                    tracing::debug!(%error, "high process priority unavailable");
-                }
-            }
+            streams.process_priority = Some(ProcessPriorityScope::enter());
         }
         streams.count += 1;
         Self(())
@@ -506,32 +568,12 @@ impl Drop for StreamingScope {
         let mut streams = STREAMS.lock().unwrap();
         streams.count -= 1;
         if streams.count == 0 {
-            // SAFETY: The process pseudo handle needs no closing, the priority and power state were
-            // saved by enter, and the calls take only plain values.
+            streams.process_priority = None;
+            // SAFETY: GPU priority restore and DwmEnableMMCSS take only plain values.
             unsafe {
-                let process = GetCurrentProcess();
-                if streams.priority != 0 {
-                    let _ = SetPriorityClass(process, PROCESS_CREATION_FLAGS(streams.priority));
-                }
-                let power = streams
-                    .power
-                    .take()
-                    .unwrap_or(PROCESS_POWER_THROTTLING_STATE {
-                        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-                        ..Default::default()
-                    });
-                if let Err(error) = SetProcessInformation(
-                    process,
-                    ProcessPowerThrottling,
-                    (&power as *const PROCESS_POWER_THROTTLING_STATE).cast(),
-                    size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
-                ) {
-                    tracing::debug!(%error, "restoring process power throttling failed");
-                }
                 if let Err(error) = crate::gpu_priority::restore() {
                     tracing::debug!(%error, "restoring GPU process scheduling failed");
                 }
-                let _ = windows::Win32::Media::timeEndPeriod(1);
                 let _ = windows::Win32::Graphics::Dwm::DwmEnableMMCSS(false);
             }
             drop(streams.wlan.take());

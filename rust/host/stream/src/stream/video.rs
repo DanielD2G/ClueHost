@@ -762,6 +762,8 @@ impl Media {
                         return fixture.stream(&m, &h, &s);
                     }
                     if s.launch.mic_only() {
+                        let _process_priority =
+                            butterpollo_win_graphics::timing::ProcessPriorityScope::enter();
                         session.wait_mic_only();
                         return Ok(());
                     }

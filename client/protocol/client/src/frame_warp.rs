@@ -128,7 +128,12 @@ pub fn field_of_view(model: &Model) -> Option<f32> {
 ///
 /// Every renderer's shader draws the same (`frame_warp.hlsl`, `video_warp.frag`, `warp.frag`,
 /// `frame_warp.glsl`).
-pub fn source_homography(p: [f32; 2], shift: [f32; 2], lens: [f32; 4], cross: [f32; 2]) -> [f32; 2] {
+pub fn source_homography(
+    p: [f32; 2],
+    shift: [f32; 2],
+    lens: [f32; 4],
+    cross: [f32; 2],
+) -> [f32; 2] {
     let q = [p[0] - 0.5, p[1] - 0.5];
     let depth = (1.0 + q[0] * lens[0] + q[1] * lens[1]).max(MIN_DEPTH);
     [
@@ -353,7 +358,11 @@ impl FrameWarp {
             && u16::from(current) != number
             && let Ok(slot) = u8::try_from(number)
             && slot < 16
-            && (right_stick.0.unsigned_abs().max(right_stick.1.unsigned_abs()) > 8192)
+            && (right_stick
+                .0
+                .unsigned_abs()
+                .max(right_stick.1.unsigned_abs())
+                > 8192)
             && predictor.controller_idle_for(now, 2_000_000)
         {
             self.controller.store(slot, Ordering::Release);
@@ -420,11 +429,10 @@ impl FrameWarp {
     /// A frame's meta from the host (0x5549).
     pub fn on_meta(&self, meta: FrameWarpV2Meta) {
         let now = self.us(Instant::now());
-        self.predictor().on_meta(meta, now);
-        self.gyro_locked.store(
-            meta.has(rubylight_protocol::frame_warp_v2::meta_flags::GYRO_LOCKED),
-            Ordering::Release,
-        );
+        let mut predictor = self.predictor();
+        predictor.on_meta(meta, now);
+        self.gyro_locked
+            .store(predictor.v2.gyro_locked(), Ordering::Release);
     }
 
     pub fn on_mask(&self, mask: Mask) {
@@ -638,8 +646,7 @@ impl Predictor {
     }
 
     pub fn is_locked(&self) -> bool {
-        (self.v2.gyro_locked() && self.model.is_some())
-            || self.model.is_some_and(|m| m.locked())
+        (self.v2.gyro_locked() && self.model.is_some()) || self.model.is_some_and(|m| m.locked())
     }
 
     pub fn on_model(&mut self, model: Model) {
@@ -662,6 +669,9 @@ impl Predictor {
 
     pub fn on_meta(&mut self, meta: FrameWarpV2Meta, now_us: u64) {
         self.v2.on_meta(meta, now_us);
+        if self.v2.gyro_locked() && self.model.is_some() {
+            self.fading = self.model;
+        }
     }
 
     pub fn on_mask(&mut self, generation: Option<u16>, cells: usize) {
@@ -865,6 +875,9 @@ impl Predictor {
         self.update_weight(locked, now_us);
         let model = if locked { self.model } else { self.fading };
         let Some(model) = model.filter(|_| self.weight > 0.0) else {
+            if self.weight <= 0.0 {
+                self.v2.clear_fading();
+            }
             if drawn {
                 self.record([0.0; 2], now_us);
             }
@@ -904,7 +917,7 @@ impl Predictor {
             shift[0] += model.stick_gain[0] * seconds[0];
             shift[1] += model.stick_gain[1] * seconds[1];
         }
-        let turn = self.v2.gyro_shift(frame, now_us);
+        let turn = self.v2.gyro_shift_fading(frame, now_us, !locked);
         shift = [shift[0] + turn[0], shift[1] + turn[1]];
         let confidence = self.v2.confidence(now_us);
         let pitch_confidence = self.v2.pitch_confidence(now_us);

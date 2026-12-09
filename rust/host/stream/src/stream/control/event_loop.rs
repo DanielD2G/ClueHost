@@ -347,7 +347,10 @@ impl Media {
             if peers.is_empty() {
                 priority = None;
             } else if priority.is_none() {
-                priority = Some(Priority::input());
+                priority = Some((
+                    Priority::input(),
+                    butterpollo_win_graphics::timing::ProcessPriorityScope::enter(),
+                ));
             }
             let idle_park = peers.is_empty()
                 && can_idle_park(

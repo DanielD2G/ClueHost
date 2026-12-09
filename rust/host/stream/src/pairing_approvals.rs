@@ -247,11 +247,14 @@ pub fn failed(h: &Host, id: &str) {
     let Some(mut approval) = approvals(h).running.remove(id) else {
         return;
     };
+    // `outcome` is the one-shot strike token: if `HANDSHAKE_WAIT` already timed out and took it,
+    // `native_api::pairing` already recorded the strike, so clean up `running` without double-striking.
+    let Some(outcome) = approval.outcome.take() else {
+        return;
+    };
     tracing::warn!(approver = %approval.approver_name, client = %approval.device, address = %approval.address, "Pairing approval failed: the device did not prove it knows the PIN");
     loud_strike(h, approval.address, &approval.device);
-    if let Some(outcome) = approval.outcome.take() {
-        let _ = outcome.send(Outcome::WrongPin);
-    }
+    let _ = outcome.send(Outcome::WrongPin);
 }
 
 pub fn approver_revoked(h: &Host, id: &str, missing: &'static str) {

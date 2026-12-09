@@ -545,8 +545,9 @@ pub fn routed_link_bps(peer: SocketAddr) -> u64 {
 /// must be excluded so public internet peers never classify as on-link LAN.
 pub fn routed_same_link(peer: SocketAddr) -> bool {
     use windows::Win32::NetworkManagement::IpHelper::{
-        GetBestRoute2, GetIfEntry2Ex, IF_TYPE_PPP, IF_TYPE_PROP_VIRTUAL, IF_TYPE_SOFTWARE_LOOPBACK,
-        IF_TYPE_TUNNEL, MIB_IF_ROW2, MIB_IPFORWARD_ROW2, MibIfEntryNormalWithoutStatistics,
+        GetBestRoute2, GetIfEntry2Ex, IF_TYPE_PPP, IF_TYPE_PROP_VIRTUAL, IF_TYPE_TUNNEL,
+        IF_TYPE_WWANPP, IF_TYPE_WWANPP2, MIB_IF_ROW2, MIB_IPFORWARD_ROW2,
+        MibIfEntryNormalWithoutStatistics,
     };
     use windows::Win32::Networking::WinSock::SOCKADDR_INET;
     let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
@@ -582,7 +583,7 @@ pub fn routed_same_link(peer: SocketAddr) -> bool {
         }
         !matches!(
             if_row.Type,
-            IF_TYPE_SOFTWARE_LOOPBACK | IF_TYPE_TUNNEL | IF_TYPE_PPP | IF_TYPE_PROP_VIRTUAL
+            IF_TYPE_TUNNEL | IF_TYPE_PPP | IF_TYPE_PROP_VIRTUAL | IF_TYPE_WWANPP | IF_TYPE_WWANPP2
         )
     }
 }

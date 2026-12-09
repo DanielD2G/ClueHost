@@ -228,6 +228,27 @@ fn native_streaming_scope_is_restored_after_the_last_stream() -> Result<()> {
     assert_eq!(streams.count, 0);
     assert!(streams.wlan.is_none());
     assert!(streams.mouse_keys.is_none());
+    drop(streams);
+
+    // A standalone ProcessPriorityScope (controller-only / mic-only sessions) must
+    // raise priority on its own and overlap cleanly with StreamingScope without early reset.
+    let control = ProcessPriorityScope::enter();
+    // SAFETY: The pseudo handle is always valid for this process.
+    let control_priority = unsafe { GetPriorityClass(GetCurrentProcess()) };
+    assert_eq!(control_priority, HIGH_PRIORITY_CLASS.0);
+    assert_eq!(ProcessPriorityScope::active(), 1);
+    let media = StreamingScope::enter();
+    assert_eq!(ProcessPriorityScope::active(), 2);
+    drop(media);
+    // SAFETY: The pseudo handle is always valid; control scope still holds elevated priority.
+    let overlap_priority = unsafe { GetPriorityClass(GetCurrentProcess()) };
+    assert_eq!(overlap_priority, HIGH_PRIORITY_CLASS.0);
+    assert_eq!(ProcessPriorityScope::active(), 1);
+    drop(control);
+    // SAFETY: The pseudo handle is always valid; all scopes dropped so original priority returns.
+    let final_priority = unsafe { GetPriorityClass(GetCurrentProcess()) };
+    assert_eq!(final_priority, original_priority);
+    assert_eq!(ProcessPriorityScope::active(), 0);
     Ok(())
 }
 #[test]

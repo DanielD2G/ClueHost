@@ -62,7 +62,7 @@ public final class HostStreamProfile {
     public Boolean onscreenController;
     /** Built-in device gyro fallback override; null follows the layers below. */
     public Boolean gamepadMotionFallback;
-    /** Touch input mode override (0..=3); null follows the layers below. */
+    /** Touch input mode override (0..=5, see {@link com.limelight.binding.input.touch.TouchMode}); null follows the layers below. */
     public Integer touchMode;
     /** Audio channel layout override ("2", "51", "71", "714"); null follows the layers below. */
     public String audioConfig;
@@ -540,7 +540,8 @@ public final class HostStreamProfile {
                 profile.gamepadMotionFallback = parseBoolean(field);
                 break;
             case "touch_mode":
-                profile.touchMode = requireRange(Integer.parseInt(field), 0, 3);
+                profile.touchMode = requireRange(Integer.parseInt(field), 0,
+                        com.limelight.binding.input.touch.TouchMode.TOUCHPAD);
                 break;
             case "audio":
                 profile.audioConfig = requireAudioConfig(field);

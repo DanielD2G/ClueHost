@@ -348,13 +348,21 @@ pub(super) async fn pake_start(
         invite,
     ) {
         Ok(p) => p,
-        Err(e) => return json_error(StatusCode::BAD_REQUEST, e.to_string()),
+        Err(e) => {
+            if approver.is_some() {
+                crate::pairing_approvals::not_saved(&h, &pid);
+            }
+            return json_error(StatusCode::BAD_REQUEST, e.to_string());
+        }
     };
     let (host_msg, host_confirm) = match pake.start_challenge(&client_msg) {
         Ok(res) => res,
         Err(e) => {
             let (_, abandoned) = h.pake_sessions.lock().unwrap().record_attempt(peer);
             strike_abandoned_approvals(&h, abandoned);
+            if approver.is_some() {
+                crate::pairing_approvals::failed(&h, &pid);
+            }
             return json_error(StatusCode::BAD_REQUEST, e.to_string());
         }
     };
@@ -394,12 +402,12 @@ pub(super) async fn pake_start(
                     session_id.clone(),
                     ActivePake {
                         pake,
-                        pairing_id: pid,
+                        pairing_id: pid.clone(),
                         cert_pem,
                         peer,
                         client_fp,
                         permission,
-                        approver,
+                        approver: approver.clone(),
                         created: Instant::now(),
                     },
                 );
@@ -409,6 +417,9 @@ pub(super) async fn pake_start(
     };
     strike_abandoned_approvals(&h, abandoned);
     if let Some((status, msg)) = start_error {
+        if approver.is_some() {
+            crate::pairing_approvals::not_saved(&h, &pid);
+        }
         return json_error(status, msg);
     }
     Json(StartResponse {
@@ -692,7 +703,7 @@ mod tests {
     }
 
     #[test]
-    fn late_pairing_approval_failure_still_records_strike_after_wait_expires() {
+    fn late_pairing_approval_failure_cleans_up_without_double_strike_after_wait_expires() {
         let f = crate::state::test_support::Fixture::new();
         let address: IpAddr = "192.168.1.77".parse().unwrap();
         let (tx, _rx) = tokio::sync::oneshot::channel();
@@ -708,19 +719,23 @@ mod tests {
                     outcome: Some(tx),
                 },
             );
-            // Simulate HANDSHAKE_WAIT timing out and taking `outcome` before the late wrong PIN.
-            approvals
-                .running
-                .get_mut("req-late")
-                .unwrap()
-                .outcome
-                .take();
+            // Simulate HANDSHAKE_WAIT timing out: `native_api::pairing` takes `outcome` and
+            // records the strike once.
+            assert!(
+                approvals
+                    .running
+                    .get_mut("req-late")
+                    .unwrap()
+                    .outcome
+                    .take()
+                    .is_some()
+            );
         }
+        // A subsequent late `failed()` must remove the stale entry without recording a second strike.
         crate::pairing_approvals::failed(&f.host, "req-late");
-        assert_eq!(
-            crate::pairing_approvals::approvals(&f.host).wrong_pins_at("192.168.1.77"),
-            1
-        );
+        let approvals = crate::pairing_approvals::approvals(&f.host);
+        assert!(!approvals.running.contains_key("req-late"));
+        assert_eq!(approvals.wrong_pins_at("192.168.1.77"), 0);
     }
 
     #[tokio::test]

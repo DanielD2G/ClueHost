@@ -31,6 +31,7 @@ import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.TouchLayout;
 import com.limelight.binding.input.UnbufferedInputDispatch;
 import com.limelight.binding.input.capture.InputCaptureManager;
+import com.limelight.binding.input.touch.TouchMode;
 import com.limelight.binding.input.driver.SteamControllerBleManager;
 import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.binding.video.CrashAccounting;
@@ -182,8 +183,7 @@ final class GameStreamUiSetup {
         game.fpsFollowsDisplay = DisplayFrameRatePolicy.fpsFollowsDisplay(
                 game.prefConfig.vrr, game.prefConfig.fps,
                 DisplayFrameRatePolicy.maxRefreshRate(game.videoOutput.getVideoDisplay()));
-        game.nativeTouchEnabled = !game.prefConfig.touchscreenTrackpad
-                && PreferenceManager.getDefaultSharedPreferences(game).getBoolean("checkbox_native_touch", false);
+        game.nativeTouchEnabled = game.prefConfig.touchMode == TouchMode.MULTI_TOUCH;
         game.tombstonePrefs = game.getSharedPreferences("DecoderTombstone", 0);
         CrashAccounting.promoteUncleanStreamExit(game.tombstonePrefs, android.os.Process.myPid());
         game.streamOrientation = game.prefConfig.streamOrientation;
