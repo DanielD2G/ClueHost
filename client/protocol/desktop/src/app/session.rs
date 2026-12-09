@@ -304,6 +304,9 @@ impl App {
         if let Some(off) = streaming.controllers_off_notice(self.pads.connected_count()) {
             streaming.add_toast(off);
         }
+        if let Some(notice) = self.pads.take_sc26_permission_notice() {
+            streaming.add_toast(notice);
+        }
         #[cfg(target_os = "windows")]
         if settings.controllers
             && streaming.facts.role != nightjar_core::http::AppRole::RemoteMonitor

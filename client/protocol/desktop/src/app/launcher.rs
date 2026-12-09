@@ -369,6 +369,10 @@ impl App {
         let mut sc26_event = false;
         if self.launcher.settings.controllers {
             let _ = self.pads.poll_sc26(None, false);
+            if let Some(notice) = self.pads.take_sc26_permission_notice() {
+                state_changed = true;
+                self.launcher.toast(notice);
+            }
             let sc26_events = self.pads.take_sc26_events();
             sc26_event = !sc26_events.is_empty();
             self.handle_sc26_launcher_events(&sc26_events);
