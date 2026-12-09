@@ -110,10 +110,11 @@ fn a_preset_sets_and_reads_the_desktops_settings() {
     assert_eq!(s, Settings { codec: CodecPreference::Av1, prefer_yuv444: true, ..Settings::default() }, "the rest are the defaults");
     assert_eq!(presets::chosen(&preset_current(&Settings::default(), true)), Some(Preset::Native), "the defaults are Native");
     apply_preset(&mut s, Preset::BatterySaver);
+    assert!(!s.vrr, "Battery saver turns VRR off so FPS-capped pacing takes effect");
     assert_eq!(presets::chosen(&preset_current(&s, true)), Some(Preset::BatterySaver));
-    s.vrr = false;
-    assert_eq!(presets::chosen(&preset_current(&s, true)), None, "VRR off where it is offered is Custom");
-    assert_eq!(presets::chosen(&preset_current(&s, false)), Some(Preset::BatterySaver), "VRR the screen lacks reads as its default");
+    s.vrr = true;
+    assert_eq!(presets::chosen(&preset_current(&s, true)), None, "VRR on for Battery saver where VRR is offered is Custom");
+    assert_eq!(presets::chosen(&preset_current(&s, false)), Some(Preset::BatterySaver), "VRR the screen lacks does not affect the preset");
     assert_eq!(preset_value(Preset::Native), "Native");
     assert_eq!(preset_value(Preset::BatterySaver), "Battery saver");
 }
@@ -136,12 +137,13 @@ fn the_four_presets_set_their_own_values_and_read_as_themselves() {
     let set = |preset| {
         let mut s = start.clone();
         apply_preset(&mut s, preset);
-        (s.native_scale, s.fps, s.frame_pacing)
+        (s.native_scale, s.fps, s.frame_pacing, s.vrr, s.vsync, s.fractional_vsync)
     };
-    assert_eq!(set(Preset::Native), (100, 0, FramePacing::Latency));
-    assert_eq!(set(Preset::SmoothTv), (100, 0, FramePacing::Smoothness));
-    assert_eq!(set(Preset::WifiAway), (67, 60, FramePacing::Balanced));
-    assert_eq!(set(Preset::BatterySaver), (100, 30, FramePacing::CapFps));
+    assert_eq!(set(Preset::Native), (100, 0, FramePacing::Latency, true, true, true));
+    assert_eq!(set(Preset::Enthusiast), (100, 0, FramePacing::Latency, false, false, false));
+    assert_eq!(set(Preset::SmoothTv), (100, 0, FramePacing::Smoothness, false, true, true));
+    assert_eq!(set(Preset::WifiAway), (67, 60, FramePacing::Balanced, false, true, true));
+    assert_eq!(set(Preset::BatterySaver), (100, 30, FramePacing::CapFps, false, true, true));
     // Wi-Fi / Away's 67 % is two thirds of the display (the Native picker's step).
     assert_eq!(nightjar_policy::resolution_scale::scaled(1920, 1080, 67), (1280, 720));
     let mut s = start.clone();
@@ -173,6 +175,13 @@ fn frame_pacing_is_one_row_when_vrr_is_off() {
             assert!(setting_keys(&f).contains(&"frame_pacing"), "{what}");
         }
     }
+    // In Windowed mode VRR falls back to V-Sync + frame pacing, so Frame pacing must stay visible.
+    let mut windowed = settings_with(Settings { vrr: true, window_mode: WindowMode::Windowed, ..Settings::default() });
+    windowed.l.tearing_supported = true;
+    open_folds(&mut windowed);
+    windowed.l.settings_view.section = "Display & image";
+    windowed.settle();
+    assert!(shows(&windowed, "Frame pacing"), "Windowed VRR fallback exposes Frame pacing: {:?}", windowed.drawn);
 }
 
 /// Noise suppression and Automatic gain follow the microphone, after Echo cancellation.
@@ -333,6 +342,11 @@ fn v_sync_is_one_choice_over_the_two_stored_fields() {
     let off: Settings = serde_json::from_str(r#"{"vsync":false,"fractional_vsync":true}"#).unwrap();
     assert_eq!(vsync_choice(&off), VsyncChoice::Off);
     assert_eq!(VSYNC_CHOICES.map(vsync_name), ["Off", "On", "On, even cadence"]);
+    // Frame pacing modes that force V-Sync keep V-Sync + even cadence on and refuse Off.
+    let mut forced = Settings { frame_pacing: crate::config::FramePacing::Balanced, vsync: true, fractional_vsync: false, ..Settings::default() };
+    assert_eq!(vsync_choice(&forced), VsyncChoice::EvenCadence);
+    set_vsync_choice(&mut forced, VsyncChoice::Off);
+    assert!(forced.vsync, "forcing frame pacing must not let Off mutate s.vsync underneath");
 }
 
 /// The display's refresh has to be 2 to 4 times the frame rate, and Windows' Fullscreen without VRR

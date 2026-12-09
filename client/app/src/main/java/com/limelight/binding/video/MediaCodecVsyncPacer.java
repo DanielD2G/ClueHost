@@ -197,7 +197,8 @@ final class MediaCodecVsyncPacer {
 
     boolean hasOutputDrainTimeRemaining(long elapsedNs, int fpsMilliHz) {
         if (elapsedNs < 0) return false;
-        return elapsedNs < cachedFrameIntervalNs(fpsMilliHz);
+        long budgetNs = Math.max(cachedFrameIntervalNs(fpsMilliHz), FramePacingPolicy.MIN_OUTPUT_DRAIN_BUDGET_NS);
+        return elapsedNs < budgetNs;
     }
 
     private boolean cachedSchedulesFrames() {

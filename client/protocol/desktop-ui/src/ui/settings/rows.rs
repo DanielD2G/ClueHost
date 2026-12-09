@@ -710,15 +710,20 @@ pub(in crate::ui) enum VsyncChoice {
 
 pub(in crate::ui) const VSYNC_CHOICES: [VsyncChoice; 3] = [VsyncChoice::Off, VsyncChoice::On, VsyncChoice::EvenCadence];
 
-/// A pacing that waits for the refresh keeps V-Sync on whatever the switch holds.
+/// A pacing that waits for the refresh keeps V-Sync and even cadence on whatever the switch holds.
 pub(in crate::ui) fn vsync_choice(s: &Settings) -> VsyncChoice {
-    if !s.vsync && !s.frame_pacing.forces_vsync() { VsyncChoice::Off }
+    if s.frame_pacing.forces_vsync() { VsyncChoice::EvenCadence }
+    else if !s.vsync { VsyncChoice::Off }
     else if s.fractional_vsync { VsyncChoice::EvenCadence }
     else { VsyncChoice::On }
 }
 
 /// Off keeps the even-cadence field, so it is not lost to a look at Off; On and the cadence set both.
+/// Ignored when frame pacing forces V-Sync so choosing Off cannot corrupt `s.vsync` underneath.
 pub(in crate::ui) fn set_vsync_choice(s: &mut Settings, choice: VsyncChoice) {
+    if s.frame_pacing.forces_vsync() {
+        return;
+    }
     match choice {
         VsyncChoice::Off => s.vsync = false,
         VsyncChoice::On => { s.vsync = true; s.fractional_vsync = false; }

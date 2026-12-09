@@ -497,7 +497,7 @@ impl Launcher {
     fn presets_row(&mut self, ui: &mut Ui) {
         /// The least the label keeps beside the chips.
         const LABEL_MIN: f32 = 120.0;
-        let vrr_offered = self.tearing_supported || cfg!(not(windows));
+        let vrr_offered = self.vrr_offered();
         let chosen = presets::chosen(&preset_current(&self.settings, vrr_offered));
         let value = chosen.map_or_else(|| tr("Custom").to_owned(), preset_value);
         let mut asked = None;
@@ -671,7 +671,7 @@ impl Launcher {
         let screen = self.screen;
         // Variable refresh rate needs tearing on Windows: where the swap chain can't, the row is not
         // drawn and the rows that apply without VRR are.
-        let vrr_offered = self.tearing_supported || cfg!(not(windows));
+        let vrr_offered = Self::vrr_offered_for(self.tearing_supported);
         // Bitrate on mobile data is the profiles' cap, for every stream: on the main settings, once
         // this device was on mobile data or a cap is set (Android's mobileBitrateShown).
         let mut mobile_limit = self.profiles.mobile_limit_kbps;

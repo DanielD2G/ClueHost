@@ -302,6 +302,17 @@ fn auto_zoom_now(ctx: &egui::Context) -> u32 {
 }
 
 impl Launcher {
+    /// Whether this platform and display offer VRR in the settings UI: matches `startup.rs`,
+    /// where Linux always enables tearing/VRR probing, Windows queries the DXGI swap chain, macOS
+    /// requires a variable display + `NIGHTJAR_MAC_VRR=1`, and iOS leaves `tearing_supported` off.
+    pub(in crate::ui) fn vrr_offered_for(tearing_supported: bool) -> bool {
+        tearing_supported || cfg!(target_os = "linux")
+    }
+
+    pub(in crate::ui) fn vrr_offered(&self) -> bool {
+        Self::vrr_offered_for(self.tearing_supported)
+    }
+
     pub fn new(settings: Settings, profiles: Profiles, shortcuts: crate::shortcuts::Shortcuts, display: Display) -> Self {
         let more_settings = settings.settings_more_open;
         Self {

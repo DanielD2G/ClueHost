@@ -167,9 +167,13 @@ fn changing_one_recommended_row_never_wipes_manual_bitrate_or_mode() {
     simple_apply_row(&mut s, &display, &caps, simple::Choices { hdr: simple::Hdr::Auto, ..choices }, SimpleRow::Hdr);
     assert!(s.hdr);
     assert_eq!((s.width, s.height, s.fps, s.bitrate_kbps, s.codec), (2560, 1440, 165, 150_000, CodecPreference::Hevc));
-    // Changing Stream smoothness must also keep manual bitrate, resolution, FPS, codec, and HDR intact.
+    // Changing Stream smoothness must also keep manual bitrate, resolution, FPS, codec, and HDR intact,
+    // while turning VRR off for Balanced and turning V-Sync + fractional V-Sync off for Lowest delay.
     simple_apply_row(&mut s, &display, &caps, simple::Choices { smoothness: simple::Smoothness::Balanced, ..choices }, SimpleRow::Smoothness);
-    assert_eq!(s.frame_pacing, FramePacing::Balanced);
+    assert_eq!((s.frame_pacing, s.vrr, s.vsync, s.fractional_vsync), (FramePacing::Balanced, false, true, true));
+    assert_eq!((s.width, s.height, s.fps, s.bitrate_kbps, s.codec, s.hdr), (2560, 1440, 165, 150_000, CodecPreference::Hevc, true));
+    simple_apply_row(&mut s, &display, &caps, simple::Choices { smoothness: simple::Smoothness::LowestDelay, ..choices }, SimpleRow::Smoothness);
+    assert_eq!((s.frame_pacing, s.vrr, s.vsync, s.fractional_vsync), (FramePacing::Latency, false, false, false));
     assert_eq!((s.width, s.height, s.fps, s.bitrate_kbps, s.codec, s.hdr), (2560, 1440, 165, 150_000, CodecPreference::Hevc, true));
 }
 
@@ -300,9 +304,10 @@ fn a_hand_change_that_equals_another_profile_reads_as_custom() {
     let caps = simple_caps(&display, false, true);
     let mut s = Settings::default();
     simple_apply(&mut s, &display, &caps, simple::recommended(&caps));
-    // Auto writes the newest frame at Latency; Balanced's pacing now matches everything else Auto
-    // writes, but the stored choice is still Auto, so the rows must not claim Balanced.
+    // Auto writes the newest frame at Latency with VRR; Balanced's pacing + VRR off matches the
+    // Balanced profile, but the stored choice is still Auto, so the rows must not claim Balanced.
     s.frame_pacing = FramePacing::Balanced;
+    s.vrr = false;
     assert!(simple_state(&s, &display, &caps, true).1, "a hand change equal to another profile is Custom");
 }
 
