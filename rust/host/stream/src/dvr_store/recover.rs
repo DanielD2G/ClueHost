@@ -95,7 +95,10 @@ pub fn recover_before(dir: &Path, cutoff: SystemTime) -> Recovered {
 
 /// Keeps the complete fragments of `<id>.mp4.tmp` as `<id>-recovered.mp4`; `false` when none.
 fn salvage_one(dir: &Path, id: &str) -> bool {
-    let recovered = format!("{id}-recovered");
+    const SUFFIX: &str = "-recovered";
+    let max_stem = quota::MAX_CLIP_ID_LEN.saturating_sub(SUFFIX.len());
+    let stem = &id[..id.len().min(max_stem)];
+    let recovered = format!("{stem}{SUFFIX}");
     if !quota::valid_clip_id(&recovered) {
         return false;
     }

@@ -189,10 +189,13 @@ pub(super) fn watch(path: &Path) -> Result<()> {
 
 pub fn wait_and_recover(pid: u32, directory: &Path) -> Result<()> {
     let path = directory.join("display-recovery.json");
-    let owner: Journal = if path.exists() {
-        serde_json::from_slice(&std::fs::read(&path)?)?
-    } else {
-        Journal::default()
+    let owner: Journal = {
+        let _guard = lock(&path)?;
+        if path.exists() {
+            serde_json::from_slice(&std::fs::read(&path)?)?
+        } else {
+            Journal::default()
+        }
     };
     if owner.pid != pid {
         return Ok(());

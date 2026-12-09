@@ -550,7 +550,11 @@ pub(super) fn unix_direct_warp(
     visible: (i32, i32),
 ) -> super::super::frame_warp::WarpDraw {
     let mut warp = warp.clone();
-    if !warp.is_identity() {
+    if !warp.is_identity()
+        && warp.lens == nightjar_core::frame_warp::FLAT
+        && warp.v2[2] == 0.0
+        && warp.v2[3] == 0.0
+    {
         warp.shift = super::whole_pixel_shift(warp.shift, visible);
     }
     warp

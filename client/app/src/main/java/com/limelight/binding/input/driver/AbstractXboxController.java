@@ -56,8 +56,9 @@ public abstract class AbstractXboxController extends AbstractController {
                 // Report that we're added _before_ reporting input
                 notifyDeviceAdded();
 
-                // One buffer for every report: handleRead() takes what it needs out of it and keeps no reference.
-                byte[] buffer = new byte[64];
+                // Size the read buffer to the endpoint's max packet size (minimum 64 bytes) so
+                // high-polling-rate / 8K USB dongles with larger reports do not fail with -EOVERFLOW.
+                byte[] buffer = new byte[Math.max(64, inEndpt.getMaxPacketSize())];
                 ByteBuffer report = ByteBuffer.wrap(buffer).order(ByteOrder.LITTLE_ENDIAN);
 
                 while (!isInterrupted() && !stopped) {
@@ -75,9 +76,9 @@ public abstract class AbstractXboxController extends AbstractController {
                         long lastMillis = SystemClock.uptimeMillis();
                         res = connection.bulkTransfer(inEndpt, buffer, buffer.length, 3000);
 
-                        // If we get a zero length response, treat it as an error
+                        // A zero-length USB packet (ZLP) is valid on high-rate dongles; keep polling.
                         if (res == 0) {
-                            res = -1;
+                            continue;
                         }
 
                         if (res == -1 && SystemClock.uptimeMillis() - lastMillis < 1000) {
@@ -85,7 +86,7 @@ public abstract class AbstractXboxController extends AbstractController {
                             AbstractXboxController.this.stop();
                             break;
                         }
-                    } while (res == -1 && !isInterrupted() && !stopped);
+                    } while ((res == -1 || res == 0) && !isInterrupted() && !stopped);
 
                     if (res == -1 || stopped) {
                         break;

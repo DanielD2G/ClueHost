@@ -40,6 +40,9 @@ pub(crate) struct VideoFrameWarp {
     /// The stream's picture and the capture's size in it, as last given to the host.
     picture: Option<((u32, u32), (u32, u32))>,
     mask_due: Option<Instant>,
+    /// Logged once when `FrameWarpGpu::can_read` rejects a capture surface so silent non-engagement
+    /// is visible in host logs.
+    unreadable_logged: bool,
 }
 
 impl VideoFrameWarp {
@@ -168,6 +171,19 @@ impl VideoFrameWarp {
                 every_us,
             }),
         };
+        if !passes.can_read(image) {
+            if !self.unreadable_logged {
+                self.unreadable_logged = true;
+                tracing::warn!(
+                    client = %s.launch.client.name,
+                    width = image.width,
+                    height = image.height,
+                    "frame warp skipped capture surface: texture is not shareable with the compute queue"
+                );
+            }
+            return;
+        }
+        self.unreadable_logged = false;
         match passes.submit(image, &pass, s.frame_warp.us(image.captured)) {
             Ok(Some(true)) => self.mask_due = Some(now + MASK_EVERY),
             Ok(_) => {}

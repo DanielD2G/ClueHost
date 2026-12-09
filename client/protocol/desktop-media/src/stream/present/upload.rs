@@ -491,7 +491,7 @@ impl VideoTexture {
         };
         if info.kind == media::FRAME_WAVELET {
             let ten = setup.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_10BIT != 0;
-            let hdr = self.hdr_mode.unwrap_or(ten);
+            let hdr = self.hdr_mode.unwrap_or(self.hdr_stream);
             let flags = u32::from(setup.color_range != 0)
                 | (u32::from(hdr) << 1)
                 | ((setup.color_space as u32) << 2)
@@ -562,9 +562,7 @@ impl VideoTexture {
                 self.destroy();
                 return false;
             }
-            let hdr = self
-                .hdr_mode
-                .unwrap_or(setup.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_10BIT != 0);
+            let hdr = self.hdr_mode.unwrap_or(self.hdr_stream);
             let parameters = [
                 layout.width,
                 layout.height,

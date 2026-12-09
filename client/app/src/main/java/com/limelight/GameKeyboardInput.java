@@ -98,6 +98,10 @@ final class GameKeyboardInput {
         pcKeyboard.setMetaKeyCaptureState(enabled);
     }
 
+    void rearmMetaKeyCaptureIfEnabled() {
+        pcKeyboard.rearmMetaKeyCaptureIfEnabled();
+    }
+
     void syncExternalDisplayKeyboardCapture(android.view.Window externalWindow, boolean attached) {
         pcKeyboard.syncExternalDisplayKeyboardCapture(externalWindow, attached);
     }

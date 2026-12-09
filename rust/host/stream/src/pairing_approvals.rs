@@ -247,12 +247,11 @@ pub fn failed(h: &Host, id: &str) {
     let Some(mut approval) = approvals(h).running.remove(id) else {
         return;
     };
-    let Some(outcome) = approval.outcome.take() else {
-        return;
-    };
     tracing::warn!(approver = %approval.approver_name, client = %approval.device, address = %approval.address, "Pairing approval failed: the device did not prove it knows the PIN");
     loud_strike(h, approval.address, &approval.device);
-    let _ = outcome.send(Outcome::WrongPin);
+    if let Some(outcome) = approval.outcome.take() {
+        let _ = outcome.send(Outcome::WrongPin);
+    }
 }
 
 pub fn approver_revoked(h: &Host, id: &str, missing: &'static str) {

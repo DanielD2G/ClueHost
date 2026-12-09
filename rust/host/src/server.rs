@@ -650,6 +650,7 @@ async fn run_logged(
         left(Duration::from_secs(8)),
         "application stop at shutdown",
         move || {
+            stopping.nucleus.end_all();
             stopping.stop_app(state::AppStop::Shutdown {
                 deadline: stop_deadline,
             })

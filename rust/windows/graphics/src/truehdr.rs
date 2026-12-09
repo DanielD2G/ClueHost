@@ -136,6 +136,9 @@ fn inherit_rtx_hdr(converted: &mut GpuImage, source: &GpuImage) {
 
 impl Drop for Filter {
     fn drop(&mut self) {
+        // Drain queued D3D11 work referencing the TrueHDR filter before releasing
+        // its native state (matching `rtx_video::Filter::drop`).
+        crate::rtx_video::drain_d3d11_work(&self.device, &self.lock);
         // SAFETY: `state` came from create and is destroyed once, here; `_dll` is dropped after
         // this.
         unsafe {

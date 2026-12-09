@@ -49,7 +49,14 @@ float4 prepare(float4 position : SV_Position) : SV_Target {
        + original.SampleLevel(linear_clamp, uv + float2(-d.x, d.y), 0).rgb
        + original.SampleLevel(linear_clamp, uv + d, 0).rgb) * 0.25;
   }
-  return float4(is_hdr ? saturate(encode(max(c, 0) / proxy_scale(c))) : c, 1);
+  if (is_hdr) {
+    c = float3(
+      isfinite(c.r) ? clamp(c.r, 0.0, 65504.0) : 0.0,
+      isfinite(c.g) ? clamp(c.g, 0.0, 65504.0) : 0.0,
+      isfinite(c.b) ? clamp(c.b, 0.0, 65504.0) : 0.0
+    );
+  }
+  return float4(is_hdr ? saturate(encode(c / proxy_scale(c))) : c, 1);
 }
 
 // The native-resolution pixel with the model's matched-sample residual added back.

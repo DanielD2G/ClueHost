@@ -62,12 +62,28 @@
 
   const record = (value: unknown): Record<string, unknown> | undefined =>
     value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  /** Top-level app JSON keys that `effective_config` maps into cascade settings. */
+  const APP_CASCADE_KEYS: readonly (readonly [string, string])[] = [
+    ['play-audio-on-pc', 'play_audio_on_pc'],
+    ['phase-lock', 'phase_lock'],
+    ['rtx-hdr-peak-brightness', 'hdr_peak_brightness'],
+    ['rtx-hdr', 'rtx_hdr'],
+    ['rtx-hdr-sdr-brightness', 'rtx_hdr_sdr_brightness'],
+    ['rtx-hdr-contrast', 'rtx_hdr_contrast'],
+    ['rtx-hdr-saturation', 'rtx_hdr_saturation'],
+    ['rtx-hdr-middle-gray', 'rtx_hdr_middle_gray'],
+  ];
   /** The app's overrides, including top-level app keys that map into cascade settings (`effective_config`). */
   function appLayerValues(): Record<string, unknown> | undefined {
     const config = record(draft.app[CONFIG_KEY]);
-    const playAudio = draft.app['play-audio-on-pc'];
-    if (!isSet(playAudio) || isSet(config?.play_audio_on_pc)) return config;
-    return { ...config, play_audio_on_pc: playAudio };
+    let merged: Record<string, unknown> | undefined;
+    for (const [source, target] of APP_CASCADE_KEYS) {
+      const value = draft.app[source];
+      if (!isSet(value) || isSet(config?.[target])) continue;
+      merged ??= { ...config };
+      merged[target] = value;
+    }
+    return merged ?? config;
   }
   /** Who decides a setting for this game on `device`, the deciding layer first (override-cascade.ts). */
   function layersOf(device: string): Layer[] {

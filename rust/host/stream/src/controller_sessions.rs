@@ -316,6 +316,12 @@ impl Pool {
             .values()
             .any(|entry| Arc::strong_count(&entry.pads) > 1)
     }
+    /// Whether the pool holds any live, parked, or draining controller session.
+    /// Used by the ENet control loop so parked virtual controllers keep the
+    /// grace-period sweep armed instead of sleeping indefinitely.
+    pub fn has_entries(&self) -> bool {
+        !self.0.lock().unwrap().is_empty() || !self.1.lock().unwrap().is_empty()
+    }
     /// The policy `key`'s controllers were made with.
     #[cfg(any(test, feature = "test-support"))]
     pub fn policy(&self, key: &str) -> Option<Policy> {

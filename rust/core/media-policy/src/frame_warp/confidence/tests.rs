@@ -201,3 +201,29 @@ fn pitch_stop_sets_pitch_clamped_without_killing_horizontal_yaw_confidence() {
     assert!(!c.pitch_clamped(300_000));
     assert_eq!(c.flags(300_000) & meta_flags::PITCH_CLAMPED, 0);
 }
+
+#[test]
+fn set_cursor_pos_recentering_oscillation_pins_after_confirmed_turns_and_re_gates_when_roaming() {
+    let mut c = Confidence::new(false);
+    assert_eq!(c.update(true, false, 0.9, 100_000), 1.0);
+
+    // Game uses SetCursorPos(960, 540) after mouse moves: cursor bounces away and snaps back.
+    c.on_cursor_pos(Some([960, 540]), 200_000);
+    c.on_cursor_pos(Some([972, 540]), 216_000);
+    c.on_cursor_pos(Some([960, 540]), 232_000);
+    c.on_cursor_pos(Some([948, 544]), 248_000);
+    c.on_cursor_pos(Some([960, 540]), 264_000);
+
+    let after_pin = 264_000 + CURSOR_PINNED_AFTER_US + 50_000;
+    c.on_cursor_pos(Some([970, 538]), after_pin);
+    c.on_check([10.0, 0.0], [10.0, 0.0], after_pin + 16_000);
+    c.on_cursor_pos(Some([960, 540]), after_pin + 32_000);
+    c.on_check([10.0, 0.0], [10.0, 0.0], after_pin + 48_000);
+    assert!(!c.cursor());
+    assert_eq!(c.update(true, false, 0.9, after_pin + 48_000), 1.0);
+
+    // Opening a menu and roaming away from the anchor immediately re-gates warping.
+    c.on_cursor_pos(Some([1100, 540]), after_pin + 80_000);
+    assert!(c.cursor());
+    assert_eq!(c.update(true, false, 0.9, after_pin + 80_000), 0.0);
+}

@@ -357,7 +357,7 @@ impl Media {
                     unattended.is_empty(),
                     m.roam_seqs.is_empty(),
                     m.control_seqs.is_empty(),
-                    h.controller_sessions.in_use(),
+                    h.controller_sessions.has_entries(),
                     h.sessions.lock().unwrap().active.is_empty(),
                 );
             let now = Instant::now();

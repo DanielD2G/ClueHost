@@ -78,7 +78,7 @@ fn a_wireless_client_gets_adaptive_pacing_on_h26x_and_av1_unless_something_owns_
             off,
             [true; 4],
         ),
-        ("packet_pacing=off", off, [true; 4], off, [true; 4]),
+        ("packet_pacing=off", off, [false; 4], off, [false; 4]),
         // Always still turns it on for everything, wired or wireless.
         ("packet_pacing=always", all, [false; 4], all, [false; 4]),
         // A fixed rate owns pacing.
@@ -124,12 +124,12 @@ fn a_wireless_client_gets_adaptive_pacing_on_h26x_and_av1_unless_something_owns_
 }
 
 #[test]
-fn keyframe_loss_pacing_is_on_unless_a_fixed_rate_or_adaptation_owns_pacing() {
+fn keyframe_loss_pacing_is_on_unless_disabled_or_owned_by_fixed_or_adaptive_pacing() {
     for (text, enabled) in [
         ("", true),
         ("packet_pacing=0", true),
         ("packet_pacing=auto", true),
-        ("packet_pacing=off", true),
+        ("packet_pacing=off", false),
         ("packet_pacing=80000", false),
         ("packet_pacing=always", false),
         // The retired host bitrate controller no longer turns it off.

@@ -506,6 +506,9 @@ impl Offered {
             {
                 bail!("{attribute} {format} (HLG) needs HEVC or AV1, or PyroWave where offered");
             }
+            if n.chroma_packing != 0 {
+                bail!("{attribute} {format} cannot be combined with packed 4:4:4 chroma");
+            }
         }
         if n.dolby_vision_full_range {
             let attribute = hdr::FULL_RANGE_ANNOUNCE_ATTRIBUTE;

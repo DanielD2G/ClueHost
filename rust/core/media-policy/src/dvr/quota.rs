@@ -7,9 +7,13 @@ pub const DEFAULT_QUOTA_BYTES: u64 = 20 << 30;
 /// Free space a clip write must leave on the clips volume.
 pub const DISK_FLOOR_BYTES: u64 = 1 << 30;
 
+/// Minimum and maximum length of a clip id file stem.
+pub const MIN_CLIP_ID_LEN: usize = 8;
+pub const MAX_CLIP_ID_LEN: usize = 64;
+
 /// A clip id is a file stem: 8 to 64 of `A-Z a-z 0-9 _ -`.
 pub fn valid_clip_id(id: &str) -> bool {
-    (8..=64).contains(&id.len())
+    (MIN_CLIP_ID_LEN..=MAX_CLIP_ID_LEN).contains(&id.len())
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')

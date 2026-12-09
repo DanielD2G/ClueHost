@@ -239,7 +239,7 @@ impl Frame {
     }
 
     fn is_full_range(&self) -> bool {
-        self.full_range && self.profile == Profile::P81
+        self.full_range && matches!(self.profile, Profile::P81 | Profile::P101)
     }
 
     fn dm_data(&self, bits: &mut Bits) {
@@ -542,7 +542,8 @@ impl Writer {
         self
     }
 
-    /// RPUs for a full-range base layer (profile 8.1 only).
+    /// RPUs for a full-range base layer (profiles 8.1 and 10.1; profile 8.4 uses
+    /// fixed limited-range HLG reshaping).
     pub fn with_full_range(mut self, full_range: bool) -> Self {
         self.full_range = full_range;
         self

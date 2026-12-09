@@ -377,12 +377,12 @@ impl Calibrator {
                 history.mouse_between(c.t0_us.saturating_sub(lag), c.t1_us.saturating_sub(lag));
             Some([x as f64, y as f64])
         };
-        let mut fresh = best_fit(all, &input, MIN_MOUSE_COUNTS);
+        let mut fresh = best_fit(all, &input, MIN_MOUSE_COUNTS, true);
         if self.mouse_locked
             && let Some(model) = self.mouse.as_mut()
         {
             keep_unless_better(model, &mut fresh, |m, gain| {
-                explained(all, &input, m.lag_us, gain, MIN_MOUSE_COUNTS)
+                explained(all, &input, m.lag_us, gain, MIN_MOUSE_COUNTS, true)
             });
         }
         // Recent input under the model in force (or the fresh fit) decides an unlock.
@@ -391,8 +391,16 @@ impl Calibrator {
         } else {
             fresh.or(self.mouse)
         };
-        let recent_fit =
-            current.and_then(|f| score(recent, &input, f.lag_us, Some(f.gain), MIN_MOUSE_COUNTS));
+        let recent_fit = current.and_then(|f| {
+            score(
+                recent,
+                &input,
+                f.lag_us,
+                Some(f.gain),
+                MIN_MOUSE_COUNTS,
+                true,
+            )
+        });
         if let Some(fit) = fresh {
             if fit.fit >= LOCK_FIT {
                 self.mouse = Some(fit);
@@ -429,12 +437,17 @@ impl Calibrator {
         };
         // The lag with a middling curve, then the curve at that lag.
         let middling = history.stick_integrals(0.15, 1.0);
-        let mut fresh =
-            best_fit(all, &|c, lag| input(&middling, c, lag), MIN_STICK_SECONDS).map(|mut f| {
-                f.deadzone = 0.15;
-                f.exponent = 1.0;
-                f
-            });
+        let mut fresh = best_fit(
+            all,
+            &|c, lag| input(&middling, c, lag),
+            MIN_STICK_SECONDS,
+            false,
+        )
+        .map(|mut f| {
+            f.deadzone = 0.15;
+            f.exponent = 1.0;
+            f
+        });
         if let Some(found) = fresh {
             for deadzone in DEADZONES {
                 for exponent in [1.0, 1.5, 2.0] {
@@ -450,6 +463,7 @@ impl Calibrator {
                         found.lag_us,
                         None,
                         MIN_STICK_SECONDS,
+                        false,
                     ) && fit.fit > fresh.map_or(0.0, |f| f.fit)
                     {
                         fit.deadzone = deadzone;
@@ -461,9 +475,12 @@ impl Calibrator {
             // The lag again, with the curve found.
             if let Some(curve) = fresh {
                 let integrals = history.stick_integrals(curve.deadzone, curve.exponent);
-                if let Some(mut refit) =
-                    best_fit(all, &|c, lag| input(&integrals, c, lag), MIN_STICK_SECONDS)
-                {
+                if let Some(mut refit) = best_fit(
+                    all,
+                    &|c, lag| input(&integrals, c, lag),
+                    MIN_STICK_SECONDS,
+                    false,
+                ) {
                     refit.deadzone = curve.deadzone;
                     refit.exponent = curve.exponent;
                     fresh = Some(refit);
@@ -481,6 +498,7 @@ impl Calibrator {
                     m.lag_us,
                     gain,
                     MIN_STICK_SECONDS,
+                    false,
                 )
             });
         }
@@ -497,6 +515,7 @@ impl Calibrator {
                 f.lag_us,
                 Some(f.gain),
                 MIN_STICK_SECONDS,
+                false,
             )
         });
         if let Some(fit) = fresh {
@@ -659,11 +678,12 @@ fn best_fit(
     chunks: &[Chunk],
     input: &dyn Fn(&Chunk, u64) -> Option<[f64; 2]>,
     min_input: f64,
+    mirror_uncalibrated: bool,
 ) -> Option<Fit> {
     const SLOTS: usize = (MAX_LAG_US / LAG_STEP_US) as usize + 1;
     let (mut fits, mut count, mut best) = ([None; SLOTS], 0usize, f64::NEG_INFINITY);
     for lag in (0..=MAX_LAG_US).step_by(LAG_STEP_US as usize) {
-        if let Some(fit) = score(chunks, input, lag, None, min_input) {
+        if let Some(fit) = score(chunks, input, lag, None, min_input, mirror_uncalibrated) {
             best = best.max(fit.fit);
             fits[count] = Some(fit);
             count += 1;
@@ -707,25 +727,43 @@ fn explained(
     lag: u64,
     gain: Option<[f64; 2]>,
     min_input: f64,
+    mirror_uncalibrated: bool,
 ) -> Option<Fit> {
-    fit_at(chunks, input, lag, gain, min_input, false)
+    fit_at(
+        chunks,
+        input,
+        lag,
+        gain,
+        min_input,
+        false,
+        mirror_uncalibrated,
+    )
 }
 
 /// The fit of `input` at `lag`: with `gain` given, how much of the motion it explains; without,
 /// the least-squares gains and theirs. `None` without enough input or motion.
 ///
-/// An axis with too little input of its own, under half of `min_input` or a quarter of the other
-/// axis's, takes the other axis's gain (square pixels, the same sensitivity both ways, as games
-/// default to): a gain fitted to a sliver of input, a turn's slight drift up or down, mostly fits
-/// whatever else moves the picture that way (a ship's roll) and changes with every fit.
+/// For mouse (`mirror_uncalibrated = true`), an axis with too little input of its own borrows
+/// the other axis's gain (both mouse axes share screen coordinates). For stick and gyro
+/// (`mirror_uncalibrated = false`), uncalibrated axes stay `0.0` because stick Y grows upward
+/// (opposite screen Y) and gyro pitch/yaw signs are independent.
 fn score(
     chunks: &[Chunk],
     input: &dyn Fn(&Chunk, u64) -> Option<[f64; 2]>,
     lag: u64,
     gain: Option<[f64; 2]>,
     min_input: f64,
+    mirror_uncalibrated: bool,
 ) -> Option<Fit> {
-    fit_at(chunks, input, lag, gain, min_input, gain.is_some())
+    fit_at(
+        chunks,
+        input,
+        lag,
+        gain,
+        min_input,
+        gain.is_some(),
+        mirror_uncalibrated,
+    )
 }
 
 /// [`score`], with `checking` saying how a given gain is counted: against the measured and the
@@ -737,6 +775,7 @@ fn fit_at(
     gain: Option<[f64; 2]>,
     min_input: f64,
     checking: bool,
+    mirror_uncalibrated: bool,
 ) -> Option<Fit> {
     let (mut uu, mut um, mut mm, mut used_input) =
         ([0.0f64; 2], [0.0f64; 2], [0.0f64; 2], [0.0f64; 2]);
@@ -766,8 +805,8 @@ fn fit_at(
         let own = |axis: usize| um[axis] / uu[axis];
         match (enough(0), enough(1)) {
             (true, true) => [own(0), own(1)],
-            (true, false) => [own(0), own(0)],
-            (false, true) => [own(1), own(1)],
+            (true, false) => [own(0), if mirror_uncalibrated { own(0) } else { 0.0 }],
+            (false, true) => [if mirror_uncalibrated { own(1) } else { 0.0 }, own(1)],
             (false, false) => [0.0, 0.0],
         }
     });

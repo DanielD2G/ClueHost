@@ -731,8 +731,19 @@ impl Encoder {
                 .as_ref()
                 .map(|cursor| converter.pointer(cursor))
                 .transpose()?;
+            let mut converter_config = self.config.clone();
+            if butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
+                self.session.stream.codec,
+                self.session.api,
+                self.session.stream.sdr_10bit,
+                self.session.stream.hdr,
+                self.session.stream.yuv444,
+                self.config.chroma_packing,
+            ) {
+                converter_config.sdr_10bit = false;
+            }
             converter.values =
-                crate::gpu_color::frame_constants(&self.config, image, self.luminance);
+                crate::gpu_color::frame_constants(&converter_config, image, self.luminance);
             converter.set_overlay(self.overlay.as_ref());
             let converted = converter.convert(
                 &texture,

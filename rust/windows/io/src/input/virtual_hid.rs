@@ -615,12 +615,14 @@ fn restore_mouse_keys_in(
 fn restore_mouse_keys_if_saved() {
     restore_mouse_keys_in(&SAVED_MOUSE_KEYS, |saved| {
         // SAFETY: `saved` is a valid initialized `MOUSEKEYS` struct with `cbSize` set.
+        // Do not pass `SPIF_SENDCHANGE`: broadcasting synchronous `WM_SETTINGCHANGE`
+        // to every top-level HWND can stall the ENet control thread for 5+ seconds.
         unsafe {
             SystemParametersInfoW(
                 SPI_SETMOUSEKEYS,
                 saved.cbSize,
                 Some((saved as *mut MOUSEKEYS).cast()),
-                SPIF_SENDCHANGE,
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
             )
         }
         .is_ok()
@@ -679,12 +681,13 @@ fn enable_mouse_keys_fallback() {
         },
         |mk| {
             // SAFETY: `mk` is a live `MOUSEKEYS` buffer with `cbSize` initialized.
+            // Do not pass `SPIF_SENDCHANGE` on the input thread (see `restore_mouse_keys_if_saved`).
             unsafe {
                 SystemParametersInfoW(
                     SPI_SETMOUSEKEYS,
                     mk.cbSize,
                     Some((mk as *mut MOUSEKEYS).cast()),
-                    SPIF_SENDCHANGE,
+                    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
                 )
             }
             .is_ok()

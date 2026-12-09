@@ -24,9 +24,10 @@ pub const MAX_SLOTS: usize = 8;
 pub const PACKET_FRAMES: usize = 240;
 /// Maximum frames handled in one `PartyMixer::process` call (supports 5, 10, 20, and 32 ms packets).
 pub const MAX_PACKET_FRAMES: usize = 1536;
-/// Power-of-two circular ring capacity per voice slot (2048 samples ~= 42.7 ms at 48 kHz;
-/// 8 slots x 2048 x 4 B = 64 KiB total).
-pub const VOICE_RING_LEN: usize = 2048;
+/// Power-of-two circular ring capacity per voice slot (4096 samples ~= 85.3 ms at 48 kHz;
+/// 8 slots x 4096 x 4 B = 128 KiB total). Large enough that 32 ms Dolby packets (1536 frames)
+/// stay well below `VOICE_RING_LEN - frames` and never drop 1/3 of voice samples on overrun.
+pub const VOICE_RING_LEN: usize = 4096;
 const VOICE_RING_MASK: usize = VOICE_RING_LEN - 1;
 /// Maximum simultaneous non-self talkers summed into one stream's voice mix.
 pub const MAX_CONCURRENT_TALKERS: usize = 4;

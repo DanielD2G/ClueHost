@@ -836,8 +836,10 @@ impl SessionThread<'_> {
                 latest,
                 capture_tick,
             )?;
-            // After the frame went out, off its path: Frame Warp's passes.
-            frame_warp.frame(h, s, &image, fresh, (stream.width, stream.height));
+            // After the frame went out, off its path: Frame Warp's passes. Use `raw_image` rather
+            // than RTX-enhanced `image` so Frame Warp does not wait on RTX D3D11 fences or silently
+            // skip when RTX Video falls back to a non-shared surface pool.
+            frame_warp.frame(h, s, &raw_image, fresh, (stream.width, stream.height));
         }
         Ok(())
     }

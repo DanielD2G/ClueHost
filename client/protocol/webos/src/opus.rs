@@ -107,14 +107,32 @@ pub struct Decoder {
 // SAFETY: the decoder state is used from one thread at a time (the audio thread owns it).
 unsafe impl Send for Decoder {}
 
+fn validate_decoder_config(config: &OpusConfig) -> Result<(), String> {
+    if !matches!(config.sample_rate, 8_000 | 12_000 | 16_000 | 24_000 | 48_000) {
+        return Err(format!(
+            "opus decoder requires a valid Opus sample rate (got {} Hz)",
+            config.sample_rate
+        ));
+    }
+    if config.channel_count == 0 || usize::from(config.channel_count) > config.mapping.len() {
+        return Err(format!(
+            "opus decoder requires 1..={} channels (got {}ch)",
+            config.mapping.len(),
+            config.channel_count
+        ));
+    }
+    if config.streams == 0 || config.coupled_streams > config.streams {
+        return Err(format!(
+            "opus decoder got invalid stream layout ({} streams, {} coupled)",
+            config.streams, config.coupled_streams
+        ));
+    }
+    Ok(())
+}
+
 impl Decoder {
     pub fn new(config: &OpusConfig, samples_per_frame: usize) -> Result<Self, String> {
-        if config.channel_count != 6 || config.sample_rate != 48_000 {
-            return Err(format!(
-                "opus 5.1 repacker requires 6 channels at 48 kHz (got {}ch at {} Hz)",
-                config.channel_count, config.sample_rate
-            ));
-        }
+        validate_decoder_config(config)?;
         let api = api()?;
         let mut error = 0;
         // SAFETY: the mapping array holds `channel_count` entries (MAX_CHANNELS is larger).
@@ -287,5 +305,39 @@ mod tests {
         assert!(!is_ndl_51_passthrough(&wrong_rate));
         assert!(Repacker::new(&stereo, 240).is_err());
         assert!(Repacker::new(&wrong_rate, 240).is_err());
+    }
+
+    #[test]
+    fn decoder_config_accepts_mono_stereo_and_surround_and_rejects_invalid() {
+        let stereo = OpusConfig {
+            sample_rate: 48_000,
+            channel_count: 2,
+            streams: 1,
+            coupled_streams: 1,
+            mapping: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        };
+        assert!(validate_decoder_config(&stereo).is_ok());
+
+        let surround_51 = OpusConfig {
+            sample_rate: 48_000,
+            channel_count: 6,
+            streams: 4,
+            coupled_streams: 2,
+            mapping: [0, 1, 4, 5, 2, 3, 0, 0, 0, 0, 0, 0],
+        };
+        assert!(validate_decoder_config(&surround_51).is_ok());
+
+        let surround_71 = OpusConfig {
+            sample_rate: 48_000,
+            channel_count: 8,
+            streams: 5,
+            coupled_streams: 3,
+            mapping: [0, 1, 4, 5, 2, 3, 6, 7, 0, 0, 0, 0],
+        };
+        assert!(validate_decoder_config(&surround_71).is_ok());
+
+        assert!(validate_decoder_config(&OpusConfig { sample_rate: 44_100, ..stereo }).is_err());
+        assert!(validate_decoder_config(&OpusConfig { channel_count: 0, ..stereo }).is_err());
+        assert!(validate_decoder_config(&OpusConfig { coupled_streams: 2, ..stereo }).is_err());
     }
 }

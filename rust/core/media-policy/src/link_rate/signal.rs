@@ -272,9 +272,8 @@ impl LinkRate {
     }
 
     /// Frames sent since the fence and since the first frame with loss
-    /// evidence, within the evidence window: the video wire rate the host
-    /// offered, and the share of its packets the client reports missing.
-    pub(super) fn delivered(&self, now: Instant) -> Option<(u64, f64)> {
+    /// evidence, within the evidence window: `(wire_bps, loss_share, frames, span_s)`.
+    pub(super) fn delivered_with_window(&self, now: Instant) -> Option<(u64, f64, usize, f64)> {
         let mut frames = 0usize;
         let (mut first, mut last): (Option<Instant>, Option<Instant>) = (None, None);
         let (mut bytes, mut first_bytes, mut packets, mut missing) = (0u64, 0u64, 0u64, 0u64);
@@ -316,6 +315,8 @@ impl LinkRate {
         Some((
             ((bytes - first_bytes) as f64 * 8. / span) as u64,
             packet_share.max(frame_share).min(MAX_LOSS_SHARE),
+            frames,
+            span,
         ))
     }
 

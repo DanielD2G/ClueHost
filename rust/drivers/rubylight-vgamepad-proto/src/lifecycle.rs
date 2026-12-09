@@ -508,6 +508,9 @@ impl DeviceState {
             return Err(DriverStatus::NoMoreEntries);
         }
         slot.feedback_pending = false;
+        // Clear PlayStation incremental validity bits once delivered so later rumble-only
+        // or trigger-only writes do not endlessly re-send stale LED/lightbar/trigger packets.
+        slot.playstation_feedback.valid = 0;
         Ok(slot.feedback)
     }
 

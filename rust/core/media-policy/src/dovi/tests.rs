@@ -485,21 +485,32 @@ fn a_full_range_rpu_differs_only_in_the_matrix() {
         full[crc_at..full.len() - 1]
     );
     assert_eq!(full.last(), Some(&0x80));
-    // The writer carries it, and only profile 8.1 takes it.
+    // The writer carries it for PQ identity profiles (8.1 and 10.1); profile 8.4
+    // uses fixed limited-range HLG reshaping and keeps the limited matrix.
     let writer = || Writer::new(600).with_full_range(true);
-    assert!(writer().frame(false).full_range);
-    for profile in [Profile::P84, Profile::P101] {
-        let frame = writer().with_profile(profile).frame(false);
-        assert_eq!(
-            frame.rpu(),
-            Frame {
-                full_range: false,
-                ..frame
-            }
-            .rpu(),
-            "{profile:?}"
-        );
-    }
+    let p81_full = writer().with_profile(Profile::P81).frame(false);
+    let p101_full = writer().with_profile(Profile::P101).frame(false);
+    assert!(p81_full.full_range);
+    assert!(p101_full.full_range);
+    assert_eq!(p101_full.rpu(), p81_full.rpu());
+    assert_ne!(
+        p101_full.rpu(),
+        Frame {
+            full_range: false,
+            ..p101_full
+        }
+        .rpu(),
+    );
+    let p84 = writer().with_profile(Profile::P84).frame(false);
+    assert_eq!(
+        p84.rpu(),
+        Frame {
+            full_range: false,
+            ..p84
+        }
+        .rpu(),
+        "P84"
+    );
 }
 
 #[test]

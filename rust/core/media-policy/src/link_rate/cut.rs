@@ -123,13 +123,15 @@ impl LinkRate {
             return;
         }
         let cur = self.current;
-        let estimate = self.delivered(now);
+        let windowed = self.delivered_with_window(now);
+        let estimate = windowed.map(|(sent, share, _, _)| (sent, share));
         // A cut was made and the frames sent since still run well above what
         // it asked for, twice running: the encoder has a minimum, and cutting
-        // below it only lowers a target nothing follows. Two rounds, because a
-        // keyframe among the few frames of one round looks the same.
-        let overshoot = match estimate {
-            Some((sent, _)) if self.state != State::Full && !host_only => {
+        // below it only lowers a target nothing follows. Require at least 3
+        // frames in the evidence window so a 2-frame P + recovery-IDR loss pair
+        // cannot masquerade as steady encoder overshoot and raise the bitrate.
+        let overshoot = match windowed {
+            Some((sent, _, frames, _)) if self.state != State::Full && !host_only && frames >= 3 => {
                 let offered = sent + budget.audio_bps;
                 (offered * 100 > cur * ENCODER_OVERSHOOT_PERCENT).then_some((sent, offered))
             }

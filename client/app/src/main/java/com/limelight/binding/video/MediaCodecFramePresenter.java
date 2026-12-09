@@ -388,7 +388,19 @@ final class MediaCodecFramePresenter {
                         noteDebt(lastIndex);
                     } else if (newer == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         outIndex = newer;
-                    } else if (!async) {
+                    } else if (async) {
+                        // On scarce-pool decoders (e.g. OMX.Nvidia.* on Shield TV), holding
+                        // `lastIndex` prevents a newer decoded buffer from emerging into
+                        // `pollPendingOutput`. Release `lastIndex` directly to break the
+                        // buffer-pool deadlock and clear latency debt immediately.
+                        r.frameLatencyStats.onOutputDropped(lastIndex, "debt", r.nowNs(), reportsRenderTimes());
+                        r.videoDecoder.releaseOutputBuffer(lastIndex, false);
+                        r.debt.onDropped();
+                        if (r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED) {
+                            r.refreshSlots.reset();
+                        }
+                        return outIndex;
+                    } else {
                         r.debt.onNoNewer();
                         logDebtEvent();
                     }
