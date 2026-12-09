@@ -501,7 +501,7 @@ fn active_stream_dynamically_rebinds_to_slot_1_when_slot_0_is_unused() {
     let req = warp
         .take_rebind_request()
         .expect("should queue RequestV2 for active slot 1");
-    assert_eq!(req.base.controller, 1);
+    assert_eq!(req.base.controller, Some(1));
     assert!(warp.stick_deflected());
 }
 
