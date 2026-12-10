@@ -22,6 +22,39 @@ use windows::Win32::System::Threading::{
 
 const IOCTL_TIMEOUT_MS: u32 = 10_000;
 
+/// An IOCTL given up on after its timeout, moved whole to the rundown thread that waits
+/// for the driver to finish with it and then frees it (see [`Control::ioctl`]).
+struct RundownIoctl {
+    handle: HANDLE,
+    overlapped: Box<OVERLAPPED>,
+    input: Vec<u8>,
+    output: Vec<u8>,
+    event: EventHandle,
+}
+// SAFETY: moved once into the rundown thread, which is then the only toucher of every
+// field until it drops them after the waited-for completion.
+unsafe impl Send for RundownIoctl {}
+
+/// The rundown thread's whole job: cancel the abandoned IOCTL, wait for the driver to
+/// finish with its buffers, then free them by dropping the state.
+fn rundown_ioctl(rundown: RundownIoctl) {
+    let RundownIoctl {
+        handle,
+        overlapped,
+        input: _input,
+        output: _output,
+        event: _event,
+    } = rundown;
+    // SAFETY: the overlapped, buffers and event stay live in this thread until the
+    // waited-for completion above; the handle is the duplicate owned since the move.
+    unsafe {
+        let _ = CancelIoEx(handle, Some(&*overlapped));
+        let mut rundown_bytes = 0u32;
+        let _ = GetOverlappedResult(handle, &*overlapped, &mut rundown_bytes, true);
+        let _ = CloseHandle(handle);
+    }
+}
+
 struct EventHandle(HANDLE);
 impl Drop for EventHandle {
     fn drop(&mut self) {
@@ -106,26 +139,29 @@ impl Control {
 
     fn ioctl(&self, code: u32, input: &[u8], size: usize) -> Result<Vec<u8>> {
         let mut output = vec![0; size];
+        // Owned copy: on a timeout the buffers are handed to a rundown thread (below) that
+        // outlives this call, and the driver may still read the input until the I/O ends.
+        let input_owned: Vec<u8> = input.to_vec();
         let mut bytes = 0;
         // SAFETY: manual-reset unnamed event owned by `event` for this overlapped I/O.
         let event = unsafe { CreateEventW(None, true, false, None)? };
-        let _event_guard = EventHandle(event);
-        let mut overlapped = OVERLAPPED {
+        let event_guard = EventHandle(event);
+        let mut overlapped = Box::new(OVERLAPPED {
             hEvent: event,
             ..Default::default()
-        };
-        // SAFETY: `self.handle` was opened with `FILE_FLAG_OVERLAPPED`; `input`, `output`,
+        });
+        // SAFETY: `self.handle` was opened with `FILE_FLAG_OVERLAPPED`; `input_owned`, `output`,
         // and `overlapped` remain live until either synchronous completion or `GetOverlappedResult`.
         let status = unsafe {
             DeviceIoControl(
                 self.handle,
                 code,
-                (!input.is_empty()).then(|| input.as_ptr().cast()),
-                input.len() as u32,
+                (!input_owned.is_empty()).then(|| input_owned.as_ptr().cast()),
+                input_owned.len() as u32,
                 (size != 0).then(|| output.as_mut_ptr().cast()),
                 size as u32,
                 Some(&mut bytes),
-                Some(&mut overlapped),
+                Some(&mut *overlapped),
             )
         };
         if let Err(error) = status {
@@ -135,10 +171,48 @@ impl Control {
             // SAFETY: `event` is a valid event handle and `overlapped` stays live until awaited.
             let wait = unsafe { WaitForSingleObject(event, IOCTL_TIMEOUT_MS) };
             if wait != WAIT_OBJECT_0 {
+                // The wait timing out must not turn into an unbounded one: a wedged UMDF
+                // IOCTL may never complete even after CancelIoEx, and blocking here hangs
+                // the calling heartbeat/capture thread forever. Hand the overlapped state,
+                // the buffers and a duplicated handle to a rundown thread that waits for
+                // the driver to finish with them and then frees them, and report the
+                // timeout now.
+                let mut duplicate = HANDLE::default();
+                // SAFETY: `self.handle` is live; the duplicate gives the rundown thread its
+                // own reference, closed there when the I/O ends.
+                let duplicated = unsafe {
+                    DuplicateHandle(
+                        GetCurrentProcess(),
+                        self.handle,
+                        GetCurrentProcess(),
+                        &mut duplicate,
+                        0,
+                        false,
+                        DUPLICATE_SAME_ACCESS,
+                    )
+                }
+                .is_ok();
+                if duplicated {
+                    let rundown = RundownIoctl {
+                        handle: duplicate,
+                        overlapped,
+                        input: input_owned,
+                        output,
+                        event: event_guard,
+                    };
+                    std::thread::Builder::new()
+                        .name("vdisplay-ioctl-rundown".into())
+                        .spawn(move || rundown_ioctl(rundown))
+                        .ok();
+                    if wait == WAIT_TIMEOUT {
+                        return Err(windows::core::Error::from(ERROR_SEM_TIMEOUT).into());
+                    }
+                    return Err(windows::core::Error::from_thread().into());
+                }
                 // SAFETY: Cancel pending I/O and block for driver rundown before dropping buffers.
                 unsafe {
-                    let _ = CancelIoEx(self.handle, Some(&overlapped));
-                    let _ = GetOverlappedResult(self.handle, &overlapped, &mut bytes, true);
+                    let _ = CancelIoEx(self.handle, Some(&*overlapped));
+                    let _ = GetOverlappedResult(self.handle, &*overlapped, &mut bytes, true);
                 }
                 if wait == WAIT_TIMEOUT {
                     return Err(windows::core::Error::from(ERROR_SEM_TIMEOUT).into());
@@ -146,7 +220,7 @@ impl Control {
                 return Err(windows::core::Error::from_thread().into());
             }
             // SAFETY: Event signaled completion; retrieve the finalized transfer length.
-            unsafe { GetOverlappedResult(self.handle, &overlapped, &mut bytes, false)? };
+            unsafe { GetOverlappedResult(self.handle, &*overlapped, &mut bytes, false)? };
         }
         if bytes as usize > size {
             bail!("invalid Rubylight display driver response length");
