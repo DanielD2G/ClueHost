@@ -21,6 +21,8 @@ Rubylight 7.8.5 hardens setup and driver handling — commands keep their timeou
 - **Scoped console tokens stay in their lane.** A token granted only the support-bundle download can no longer add the crash memory dump, device secrets (Internet Play rendezvous and WebRTC) no longer appear in the client list, and a token can no longer probe arbitrary file paths through the Lossless Scaling status check.
 - **The privacy curtain belongs to the player.** Toggling the physical monitors' privacy curtain now requires the device running the game (either of its screens) or Host control, instead of any paired device with Launch permission.
 
+**Tested.** Full local gate (`tools\dev.ps1 check`) passed: host, app, web, service, release-py, generated-docs and arch-check (two timing-sensitive client tests flake under the parallel local gate and pass in isolation; they document this themselves). An independent review of the whole 7.8.4..7.8.5 range was run before release; its findings are fixed in this release. On the RX 7900 XT release PC, release candidate `7.8.5-rc.35` passed the `h264`, `hevc`, `av1`, `hevc-vrr`, `hevc-recovery`, `hevc-behind`, `hevc-120`, `hevc-warp` and `pyrowave` streams and the protocol checks. `pyrowave-hdr-444` was not validated: it needs Windows HDR turned on, which was off on that PC (the receiver decoded no frames, as it also does for 7.8.4 there), so it is recorded as skipped. The virtual-display GPU-priority change (#263) still wants a retest on the reporter's RTX 5090 setup.
+
 ## New in 7.8.4
 
 Rubylight 7.8.4 lets driver repair run after signing out of Windows mid-stream (#258).
