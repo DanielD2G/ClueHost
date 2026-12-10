@@ -612,7 +612,12 @@ impl Wgc {
         })();
         // A CPU image carries no focus label.
         self.take_focus();
-        frame.Close()?;
+        // A Close failure must not discard the already-copied picture: the frame is
+        // superseded either way, and forcing a capture+encoder rebuild for it turns a
+        // good frame into a stall.
+        if let Err(error) = frame.Close() {
+            tracing::warn!(%error, "closing a superseded WGC frame failed; the copied picture still counts");
+        }
         result.map(Some)
     }
     pub fn next_gpu(&mut self, origin: u64) -> Result<Option<std::sync::Arc<GpuImage>>> {
@@ -623,8 +628,9 @@ impl Wgc {
             if let Some((previous, _, _, _)) = self.held.take()
                 && let Err(error) = previous.Close()
             {
-                let _ = frame.Close();
-                return Err(error.into());
+                // Closing the superseded held frame failed; the new frame is unaffected
+                // and must not be closed or failed with it.
+                tracing::warn!(%error, "closing the superseded held WGC frame failed; the new frame still counts");
             }
             let deadline = self.grid.as_ref().and_then(|grid| {
                 let grid = grid.lock().unwrap();
@@ -680,11 +686,18 @@ impl Wgc {
             }
             Ok(image)
         })();
-        frame.Close()?;
-        self.last_publish = now;
+        // As above: a Close failure after the copy must not drop a good picture, and
+        // the publish clock moves only when a picture was actually published.
+        if let Err(error) = frame.Close() {
+            tracing::warn!(%error, "closing the published WGC frame failed; the picture still counts");
+        }
+        let image = result?;
+        if image.is_some() {
+            self.last_publish = now;
+        }
         // The picture leaves the capture wrapped: the stream threads own it
         // through the same reference, without a clone of it.
-        Ok(result?.map(std::sync::Arc::new))
+        Ok(image.map(std::sync::Arc::new))
     }
     pub(super) fn next_native_frame(&mut self) -> Result<Option<Direct3D11CaptureFrame>> {
         if self.closed.load(std::sync::atomic::Ordering::Acquire) {

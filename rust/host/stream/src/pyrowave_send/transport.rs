@@ -304,14 +304,17 @@ impl SendBuffer {
         let Some(size) = self.wanted(bps) else {
             return;
         };
-        self.size = size;
+        // Record the size only once the kernel took it: recording first would make a
+        // failed resize look applied and never retry at this pace.
         match socket2::SockRef::from(socket).set_send_buffer_size(size) {
-            Ok(()) if !self.logged => {
-                self.logged = true;
-                tracing::info!(bytes = size, pacing_bps = bps, "video send buffer sized");
-            }
             Ok(()) => {
-                tracing::debug!(bytes = size, pacing_bps = bps, "video send buffer sized");
+                self.size = size;
+                if !self.logged {
+                    self.logged = true;
+                    tracing::info!(bytes = size, pacing_bps = bps, "video send buffer sized");
+                } else {
+                    tracing::debug!(bytes = size, pacing_bps = bps, "video send buffer sized");
+                }
             }
             Err(error) if !self.refused => {
                 self.refused = true;
