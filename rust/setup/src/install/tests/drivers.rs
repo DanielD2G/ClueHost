@@ -399,6 +399,15 @@ fn the_unattended_repair_needs_a_positive_idle_answer() {
     assert!(!by_hand(idle(["", "", ""]), true));
 }
 #[test]
+fn only_sharing_violations_count_as_driver_lock_contention() {
+    // ERROR_SHARING_VIOLATION (32) and ERROR_LOCK_VIOLATION (33) mean a live holder.
+    assert!(lock_contended(&std::io::Error::from_raw_os_error(32)));
+    assert!(lock_contended(&std::io::Error::from_raw_os_error(33)));
+    // Anything else (missing folder, permissions) must fail at once, not spin.
+    assert!(!lock_contended(&std::io::Error::from_raw_os_error(3)));
+    assert!(!lock_contended(&std::io::Error::from_raw_os_error(5)));
+}
+#[test]
 fn a_repair_that_finds_the_driver_lock_taken_does_not_report_success() {
     // The service's run waits for the service to be restarted and asks
     // again; a person is told nothing was repaired.

@@ -15,7 +15,7 @@ use crate::{
     payload, system,
     ui::Progress,
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -96,7 +96,11 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     let service = detect::service();
     let (stop, delete) = service_steps(system::service_program(service).as_deref(), &install);
     if stop {
-        let _ = system::stop_service(service);
+        // A service that would not stop must not be deleted under or task-killed around:
+        // SCM failure actions would restart it over the removal. Bail out with everything
+        // still installed instead of leaving a marked-for-delete zombie service.
+        system::stop_service(service)
+            .with_context(|| format!("stopping the {service} service before uninstall"))?;
     }
     system::kill(&OWN_PROCESSES);
     if delete {

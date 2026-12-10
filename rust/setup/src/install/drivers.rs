@@ -18,7 +18,19 @@ pub(crate) fn install_drivers(
     progress: &Progress,
     notes: &mut Vec<String>,
 ) -> bool {
-    let _turn = driver_lock(Duration::from_secs(900));
+    let Some(_turn) = driver_lock(Duration::from_secs(900)) else {
+        // The lock is released by the OS when its holder dies, so not getting it means a
+        // live setup is installing drivers now (a full install legitimately takes longer
+        // than the wait). Running the scripts anyway would recreate the concurrency the
+        // lock exists to prevent; skip and let the service's repair try again later.
+        notes.push(
+            "Driver setup skipped: another Rubylight setup is installing drivers right now. \
+             The Rubylight service tries again within a day, or run \
+             \"butterpollo-setup.exe --repair-drivers --now\" in an administrator shell."
+                .into(),
+        );
+        return false;
+    };
     run_drivers(install, display, gamepad, usbip, progress, notes)
 }
 pub(super) fn run_drivers(
@@ -366,8 +378,16 @@ pub(super) fn driver_result(code: i32, output: &str, notes: &mut Vec<String>, na
     }
     code == 3010 || output.contains("RESTART_REQUIRED") || output.contains("A reboot is required")
 }
-/// The one driver setup at a time, waited for up to `wait`. Without it the
-/// driver scripts run anyway: a stale lock must not keep drivers out.
+/// Whether `error` means another setup holds the driver lock: `ERROR_SHARING_VIOLATION`
+/// (32) from the share-mode-0 lock file, or `ERROR_LOCK_VIOLATION` (33). Any other open
+/// failure (a missing profile folder, permissions) is not contention and must not spin.
+pub(super) fn lock_contended(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// The one driver setup at a time, waited for up to `wait`. `None` means a live holder
+/// (the OS releases the lock when its holder dies) or a lock file that cannot be opened;
+/// callers skip driver work then instead of running it unlocked.
 pub(super) fn driver_lock(wait: Duration) -> Option<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     let profile = profile();
@@ -382,11 +402,15 @@ pub(super) fn driver_lock(wait: Duration) -> Option<std::fs::File> {
             .open(profile.join("driver-setup.lock"))
         {
             Ok(file) => return Some(file),
-            Err(error) if Instant::now() >= deadline => {
+            Err(error)
+                if lock_contended(&error) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            Err(error) => {
                 line(format!("another setup is installing drivers ({error})"));
                 return None;
             }
-            Err(_) => std::thread::sleep(Duration::from_secs(1)),
         }
     }
 }

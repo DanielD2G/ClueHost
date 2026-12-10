@@ -82,7 +82,12 @@ fn finish(mut command: Command, program: &str, timeout: Duration) -> Result<(i32
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .with_context(|| format!("starting {program}"))?;
-    let readers: Vec<_> = [
+    // Readers report over a channel instead of being joined: a grandchild that inherited
+    // stdout/stderr keeps the pipe open after the child dies (or is killed at the deadline),
+    // and an unbounded join would hang setup forever past its own timeout. Collection below
+    // is bounded by a short grace period; a still-blocked reader is abandoned.
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, String)>();
+    let streams: Vec<Box<dyn Read + Send>> = [
         child
             .stdout
             .take()
@@ -94,14 +99,17 @@ fn finish(mut command: Command, program: &str, timeout: Duration) -> Result<(i32
     ]
     .into_iter()
     .flatten()
-    .map(|mut stream| {
+    .collect();
+    let reader_count = streams.len();
+    for (index, mut stream) in streams.into_iter().enumerate() {
+        let tx = tx.clone();
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             let _ = stream.read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
-    })
-    .collect();
+            let _ = tx.send((index, String::from_utf8_lossy(&bytes).into_owned()));
+        });
+    }
+    drop(tx);
     let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -114,11 +122,21 @@ fn finish(mut command: Command, program: &str, timeout: Duration) -> Result<(i32
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    let mut outputs: Vec<(usize, String)> = Vec::new();
+    let grace_deadline = Instant::now() + Duration::from_secs(2);
+    while outputs.len() < reader_count {
+        let Some(remaining) = grace_deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        match rx.recv_timeout(remaining) {
+            Ok(output) => outputs.push(output),
+            Err(_) => break,
+        }
+    }
+    outputs.sort_by_key(|(index, _)| *index);
     let mut text = String::new();
-    for reader in readers {
-        if let Ok(output) = reader.join()
-            && !output.trim().is_empty()
-        {
+    for (_, output) in outputs {
+        if !output.trim().is_empty() {
             line(output.trim_end());
             text.push_str(output.trim_end());
             text.push('\n');
@@ -263,7 +281,14 @@ pub fn run_as_system(
     let root = program_data();
     let ephemeral = create_ephemeral_task_root(&root)?;
     let result = run_as_system_in(&ephemeral, program, args, timeout);
-    let _ = std::fs::remove_dir_all(&ephemeral);
+    // A task that is still running reads its script incrementally; deleting its folder
+    // would corrupt the run in the background. Keep it, as run_as_system_in keeps run_dir.
+    if !result
+        .as_ref()
+        .is_err_and(|error| error.is::<StillRunning>())
+    {
+        let _ = std::fs::remove_dir_all(&ephemeral);
+    }
     result
 }
 /// Non-recursive trust check for an existing directory: must be a real
@@ -301,7 +326,11 @@ fn prepare_task_root(work: &Path) -> Result<()> {
     if let Ok(entries) = std::fs::read_dir(work) {
         for entry in entries.flatten() {
             let name = entry.file_name();
-            if name.to_string_lossy().starts_with("ButterpolloSetup-") {
+            if name.to_string_lossy().starts_with("ButterpolloSetup-")
+                && task_log_completed(&entry.path())
+            {
+                // Only finished runs are purged: a still-running task reads its script
+                // incrementally, and deleting it would corrupt that background run.
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
@@ -406,6 +435,13 @@ fn run_as_system_in(
         let _ = std::fs::remove_dir_all(&run_dir);
     }
     result
+}
+
+/// Whether the task run in `dir` has finished, per its log's completion marker.
+fn task_log_completed(dir: &Path) -> bool {
+    std::fs::read(dir.join("run.log"))
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .is_ok_and(|text| parse_completed_task_log(&text).is_some())
 }
 
 fn parse_completed_task_log(text: &str) -> Option<(&str, i32)> {
