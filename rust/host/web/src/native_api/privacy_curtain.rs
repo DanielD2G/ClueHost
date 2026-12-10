@@ -34,11 +34,26 @@ fn to_wire_status(snap: CurtainSnapshot) -> PrivacyCurtainStatus {
     }
 }
 
+/// Whether `uuid` (with `host_control`) may toggle the curtain right now: Host control,
+/// or the device playing the game. Both sides are normalized to the paired device, so a
+/// second-screen stream's owner matches either screen of that device.
+fn may_toggle(h: &Shared, uuid: &str, host_control: bool) -> bool {
+    host_control
+        || h.session_snapshot().owner.as_deref().is_some_and(|owner| {
+            butterpollo_session::state::device_uuid(owner)
+                == butterpollo_session::state::device_uuid(uuid)
+        })
+}
+
 /// `GET /session/privacy-curtain`.
 pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
     let client = caller(&h, &c)?;
     require_view_or_launch(&client)?;
-    let can_toggle = client.allows(LAUNCH);
+    let can_toggle = may_toggle(
+        &h,
+        &client.uuid,
+        butterpollo_session::native::host_control(&client),
+    );
     let snap = h.privacy_curtain.snapshot(can_toggle);
     Ok(json(StatusCode::OK, &to_wire_status(snap)))
 }
@@ -77,9 +92,8 @@ pub async fn toggle(
     let host_control = butterpollo_session::native::host_control(&client);
     let h_clone = h.clone();
     let toggled = tokio::task::spawn_blocking(move || {
-        let owns = h_clone.session_snapshot().owner.as_deref()
-            == Some(butterpollo_session::state::device_uuid(&caller_uuid));
-        (owns || host_control).then(|| h_clone.privacy_curtain.set_mode(mode, &h_clone.directory))
+        may_toggle(&h_clone, &caller_uuid, host_control)
+            .then(|| h_clone.privacy_curtain.set_mode(mode, &h_clone.directory))
     })
     .await
     .map_err(|_| {
