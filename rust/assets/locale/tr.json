@@ -702,7 +702,9 @@
     "nvenc_realtime_hags": "Donanım zamanlamasında gerçek zamanlı GPU önceliği",
     "nvenc_realtime_hags_desc": "Donanım hızlandırmalı GPU zamanlaması açıkken ana bilgisayarı gerçek zamanlı GPU önceliğinde tutar, böylece NVENC GPU'yu tamamen dolduran bir oyuna yetişir.",
     "amd_realtime_gpu_priority": "Gerçek zamanlı GPU önceliği",
-    "amd_realtime_gpu_priority_desc": "AMD GPU'larda gerçek zamanlı WDDM işlem önceliği ve genel gerçek zamanlı D3D12/Vulkan kuyrukları ister. Varsayılan olarak kapalıdır (yüksek öncelik)."
+    "amd_realtime_gpu_priority_desc": "AMD GPU'larda gerçek zamanlı WDDM işlem önceliği ve genel gerçek zamanlı D3D12/Vulkan kuyrukları ister. Varsayılan olarak kapalıdır (yüksek öncelik).",
+    "virtual_display_d3d12": "D3D12 kopyalama kuyruklu sanal ekran",
+    "virtual_display_d3d12_desc": "Sanal ekranlar için D3D11 yerine Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine takas zincirini kullanır. Varsayılan olarak kapalıdır (D3D11)."
   },
   "index": {
     "description": "Rubylight, Moonlight için kendi kendine barındırılan bir oyun akışı sunucusudur.",

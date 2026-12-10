@@ -6,8 +6,8 @@
 
 use super::*;
 use rubylight_vdisplay_proto::control::{
-    self as proto, ADD_FLAG_EXACT_ID, AddReply, AddRequest, ClearFrameRingRequest, InfoReply,
-    RenderAdapterRequest, SessionRequest, UpdateModesRequest,
+    self as proto, ADD_FLAG_D3D12, ADD_FLAG_EXACT_ID, AddReply, AddRequest, ClearFrameRingRequest,
+    InfoReply, RenderAdapterRequest, SessionRequest, UpdateModesRequest,
 };
 pub use rubylight_vdisplay_proto::control::{
     CAP_HARDWARE_CURSOR, ClearHardwareCursorRequest, MonitorStatus, SetFenceRingRequest,
@@ -211,6 +211,12 @@ impl Control {
         self.info.caps & proto::CAP_HARDWARE_CURSOR != 0
     }
 
+    /// Whether the installed driver and OS support opt-in IddCx 1.11 D3D12
+    /// Copy Engine swap chains (`CAP_D3D12_SWAP_CHAIN`).
+    pub fn supports_d3d12_swap_chain(&self) -> bool {
+        self.info.caps & proto::CAP_D3D12_SWAP_CHAIN != 0
+    }
+
     /// Opt a monitor into hardware cursor separation (`CAP_HARDWARE_CURSOR`). On error the
     /// driver owns none of the request's handles.
     pub fn set_hardware_cursor(&self, request: &SetHardwareCursorRequest) -> Result<()> {
@@ -330,11 +336,23 @@ pub(super) fn add_request(id: u64, mode: (u32, u32, u32), peak_nits: u32) -> Add
 /// `<= peak`), and black floor (`0..=500` millinits; clamped to at least 1 millinit for the
 /// CTA-861.3 EDID block because code 0 means "unknown") populate the virtual display's HDR
 /// Static Metadata block directly.
+#[cfg(test)]
 pub(super) fn add_request_with_volume(
     id: u64,
     mode: (u32, u32, u32),
     peak_nits: u32,
     hdr_volume: Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume>,
+) -> AddRequest {
+    add_request_with_options(id, mode, peak_nits, hdr_volume, false)
+}
+
+/// [`add_request_with_volume`] with optional IddCx 1.11 D3D12 Copy Engine swap-chain opt-in.
+pub(super) fn add_request_with_options(
+    id: u64,
+    mode: (u32, u32, u32),
+    peak_nits: u32,
+    hdr_volume: Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume>,
+    d3d12_swap_chain: bool,
 ) -> AddRequest {
     let (max_luminance_nits, max_frame_avg_nits, min_luminance_millinits) =
         if let Some(volume) = hdr_volume {
@@ -351,13 +369,17 @@ pub(super) fn add_request_with_volume(
             let peak = peak_nits.clamp(400, 2000);
             (peak, peak * 2 / 5, 50)
         };
+    let mut flags = ADD_FLAG_EXACT_ID;
+    if d3d12_swap_chain {
+        flags |= ADD_FLAG_D3D12;
+    }
     AddRequest {
         session_id: id,
         width: mode.0,
         height: mode.1,
         refresh_mhz: mode.2,
         preferred_monitor_id: modes::preferred_id(id),
-        flags: ADD_FLAG_EXACT_ID,
+        flags,
         max_luminance_nits,
         max_frame_avg_nits,
         min_luminance_millinits,
@@ -534,6 +556,10 @@ mod tests {
         // The encoded request is the driver's IOCTL input byte for byte.
         assert_eq!(AddRequest::decode(&request.encode()), Ok(request));
         assert_eq!(proto::function_of(proto::IOCTL_ADD), 0xB01);
+        // D3D12 copy-queue opt-in adds only ADD_FLAG_D3D12 alongside ADD_FLAG_EXACT_ID.
+        let d3d12 = add_request_with_options(11, (3840, 2160, 120_000), 1000, None, true);
+        assert_eq!(d3d12.flags, ADD_FLAG_EXACT_ID | ADD_FLAG_D3D12);
+        assert_eq!(AddRequest::decode(&d3d12.encode()), Ok(d3d12));
     }
 
     #[test]

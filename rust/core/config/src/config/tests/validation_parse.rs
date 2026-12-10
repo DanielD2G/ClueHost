@@ -263,6 +263,17 @@ fn amd_gpu_priority_setting_is_kept_and_overridable() {
 }
 
 #[test]
+fn virtual_display_d3d12_setting_is_kept_and_overridable() {
+    let key = "virtual_display_d3d12";
+    assert!(!Config::default().boolean(key, false));
+    assert!(super::override_allowed(key));
+    assert!(!super::removed(key));
+    let (config, retired) = Config::parse_retiring(&format!("{key} = true\n")).unwrap();
+    assert!(config.boolean(key, false));
+    assert!(retired.is_empty());
+}
+
+#[test]
 fn existing_config_round_trips() {
     let c = Config::parse("# Apollo\nport=48123\nunknown_key = custom\nprep_cmd = [\n {\"do\":\"echo #kept\",\"undo\":\"\"}\n]\n").unwrap();
     assert_eq!(c.ports().unwrap().rtsp, 48144);

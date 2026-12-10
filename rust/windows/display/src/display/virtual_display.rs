@@ -106,6 +106,12 @@ impl VirtualDisplay {
         let mut dpi_baseline = crate::display_recovery::DpiBaseline::acquire();
         let id = butterpollo_media_policy::display_policy::virtual_display_id(stable_id);
         apply_render_adapter(&driver, &options);
+        let request_d3d12 = options.d3d12_swap_chain && driver.supports_d3d12_swap_chain();
+        if options.d3d12_swap_chain && !request_d3d12 {
+            tracing::info!(
+                "virtual_display_d3d12 is on, but the installed display driver or OS does not support IddCx 1.11 D3D12 swap chains; using D3D11"
+            );
+        }
         // A previous host's display can survive a session handover until its
         // removal completes or its heartbeat expires. Keep the same identity.
         let (result, startup_protection) = retry_busy(
@@ -120,11 +126,12 @@ impl VirtualDisplay {
                         hotplug::Protection::empty()
                     }
                 };
-                let result = driver.add_bytes(&rubylight_vdd::add_request_with_volume(
+                let result = driver.add_bytes(&rubylight_vdd::add_request_with_options(
                     id,
                     (width, height, listed),
                     options.peak_nits,
                     options.hdr_volume,
+                    request_d3d12,
                 ))?;
                 Ok((result, protection))
             },
@@ -653,13 +660,16 @@ impl VirtualDisplay {
         )
         .min(1_000_000);
         let recreated = (self.mode.0, self.mode.1, listed);
+        let request_d3d12 =
+            self.options.d3d12_swap_chain && self.driver.supports_d3d12_swap_chain();
         let response = self
             .driver
-            .add_bytes(&rubylight_vdd::add_request_with_volume(
+            .add_bytes(&rubylight_vdd::add_request_with_options(
                 self.id,
                 recreated,
                 self.options.peak_nits,
                 self.options.hdr_volume,
+                request_d3d12,
             ))?;
         // A new display: its driver list starts again from the mode it is created with.
         let previous_offered = std::mem::replace(&mut self.offered, vec![recreated]);

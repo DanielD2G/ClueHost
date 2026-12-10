@@ -702,7 +702,9 @@
     "nvenc_realtime_hags": "Ưu tiên GPU thời gian thực khi lập lịch phần cứng",
     "nvenc_realtime_hags_desc": "Giữ máy chủ ở mức ưu tiên GPU thời gian thực khi bật lập lịch GPU tăng tốc phần cứng, để NVENC theo kịp trò chơi dùng hết GPU.",
     "amd_realtime_gpu_priority": "Ưu tiên GPU thời gian thực",
-    "amd_realtime_gpu_priority_desc": "Yêu cầu mức ưu tiên tiến trình WDDM thời gian thực và hàng đợi D3D12/Vulkan thời gian thực toàn cục trên GPU AMD. Mặc định tắt (ưu tiên cao)."
+    "amd_realtime_gpu_priority_desc": "Yêu cầu mức ưu tiên tiến trình WDDM thời gian thực và hàng đợi D3D12/Vulkan thời gian thực toàn cục trên GPU AMD. Mặc định tắt (ưu tiên cao).",
+    "virtual_display_d3d12": "Màn hình ảo dùng hàng đợi sao chép D3D12",
+    "virtual_display_d3d12_desc": "Dùng swap chain Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine cho màn hình ảo thay vì D3D11. Mặc định tắt (D3D11)."
   },
   "index": {
     "description": "Rubylight là một nền tảng phát trực tiếp game tự chủ cho Moonlight.",

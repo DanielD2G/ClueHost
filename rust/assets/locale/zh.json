@@ -702,7 +702,9 @@
     "nvenc_realtime_hags": "硬件调度下的实时 GPU 优先级",
     "nvenc_realtime_hags_desc": "在开启硬件加速 GPU 计划时让主机保持实时 GPU 优先级，使 NVENC 跟得上占满 GPU 的游戏。",
     "amd_realtime_gpu_priority": "实时 GPU 优先级",
-    "amd_realtime_gpu_priority_desc": "在 AMD GPU 上请求实时 WDDM 进程优先级和全局实时 D3D12/Vulkan 队列。默认关闭（高优先级）。"
+    "amd_realtime_gpu_priority_desc": "在 AMD GPU 上请求实时 WDDM 进程优先级和全局实时 D3D12/Vulkan 队列。默认关闭（高优先级）。",
+    "virtual_display_d3d12": "D3D12 复制队列虚拟显示器",
+    "virtual_display_d3d12_desc": "为虚拟显示器使用 Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine 交换链，而不是 D3D11。默认关闭（D3D11）。"
   },
   "index": {
     "description": "Rubylight 是供 Moonlight 使用的自建游戏串流服务。",

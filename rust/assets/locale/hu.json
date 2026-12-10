@@ -702,7 +702,9 @@
     "nvenc_realtime_hags": "Valós idejű GPU-prioritás hardveres ütemezéssel",
     "nvenc_realtime_hags_desc": "Valós idejű GPU-prioritáson tartja a gazdagépet, amíg a hardveresen gyorsított GPU-ütemezés be van kapcsolva, hogy az NVENC lépést tartson a GPU-t teljesen kihasználó játékkal.",
     "amd_realtime_gpu_priority": "Valós idejű GPU-prioritás",
-    "amd_realtime_gpu_priority_desc": "Valós idejű WDDM-folyamatprioritást és globális valós idejű D3D12/Vulkan-sorokat kér AMD GPU-kon. Alapértelmezés szerint kikapcsolva (magas prioritás)."
+    "amd_realtime_gpu_priority_desc": "Valós idejű WDDM-folyamatprioritást és globális valós idejű D3D12/Vulkan-sorokat kér AMD GPU-kon. Alapértelmezés szerint kikapcsolva (magas prioritás).",
+    "virtual_display_d3d12": "D3D12 másolási soros virtuális kijelző",
+    "virtual_display_d3d12_desc": "A Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine swap chainjét használja a virtuális kijelzőkhöz a D3D11 helyett. Alapértelmezés szerint ki van kapcsolva (D3D11)."
   },
   "index": {
     "description": "A Rubylight saját üzemeltetésű játékstream-host a Moonlight-hoz.",

@@ -66,6 +66,9 @@ pub struct Monitor {
     pub id: u32,
     /// The owner's key.
     pub session_id: u64,
+    /// Whether this monitor opted into the IddCx 1.11 D3D12 Copy Engine swap chain
+    /// (`ADD_FLAG_D3D12`).
+    d3d12: bool,
     /// The watchdog reap skips a monitor still initialising.
     pub created_at: Instant,
     object: OnceLock<SendMonitor>,
@@ -117,11 +120,18 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 }
 
 impl Monitor {
-    pub(crate) fn pending(owner: u32, id: u32, session_id: u64, modes: Vec<Mode>) -> Self {
+    pub(crate) fn pending(
+        owner: u32,
+        id: u32,
+        session_id: u64,
+        modes: Vec<Mode>,
+        d3d12: bool,
+    ) -> Self {
         Self {
             owner,
             id,
             session_id,
+            d3d12,
             created_at: Instant::now(),
             object: OnceLock::new(),
             arrival: OnceLock::new(),
@@ -158,6 +168,10 @@ impl Monitor {
     pub fn set_render_luid(&self, luid: windows::Win32::Foundation::LUID) {
         self.render_luid
             .store(crate::direct_3d_device::luid_key(luid), Ordering::Release);
+    }
+
+    pub fn wants_d3d12(&self) -> bool {
+        self.d3d12
     }
 
     pub fn object(&self) -> Option<iddcx::IDDCX_MONITOR> {
@@ -676,6 +690,7 @@ pub fn create_monitor(owner: u32, req: &AddRequest) -> Result<(u32, u32, u32, i3
         req.flags & control::ADD_FLAG_EXACT_ID != 0,
         req.refresh_mhz,
         modes::advertised_modes(requested, &[]),
+        req.flags & control::ADD_FLAG_D3D12 != 0,
     )
     .map_err(|e| match e {
         IdError::Busy => crate::STATUS_DEVICE_BUSY,
@@ -724,7 +739,10 @@ pub fn create_monitor(owner: u32, req: &AddRequest) -> Result<(u32, u32, u32, i3
     let mut create_out = iddcx::IDARG_OUT_MONITORCREATE::default();
     // SAFETY: `adapter` is the live adapter; `create_in` points at locals read synchronously.
     let st = unsafe { wdk_iddcx::IddCxMonitorCreate(adapter, &create_in, &mut create_out) };
-    dbglog!("[rlvd] IddCxMonitorCreate(id={id}) -> {st:#x}");
+    dbglog!(
+        "[rlvd] IddCxMonitorCreate(id={id}, d3d12={}) -> {st:#x}",
+        monitor.wants_d3d12()
+    );
     if !wdk_iddcx::nt_success(st) {
         remove_entry(&monitor);
         return Err(st);

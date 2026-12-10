@@ -702,7 +702,9 @@
     "nvenc_realtime_hags": "Prioridade de GPU em tempo real com agendamento por hardware",
     "nvenc_realtime_hags_desc": "Mantém o anfitrião com prioridade de GPU em tempo real enquanto o agendamento de GPU acelerado por hardware está ativo, para que o NVENC acompanhe um jogo que ocupa toda a GPU.",
     "amd_realtime_gpu_priority": "Prioridade de GPU em tempo real",
-    "amd_realtime_gpu_priority_desc": "Solicita prioridade de processo WDDM em tempo real e filas D3D12/Vulkan em tempo real global em GPUs AMD. Desativado por predefinição (prioridade alta)."
+    "amd_realtime_gpu_priority_desc": "Solicita prioridade de processo WDDM em tempo real e filas D3D12/Vulkan em tempo real global em GPUs AMD. Desativado por predefinição (prioridade alta).",
+    "virtual_display_d3d12": "Ecrã virtual com fila de cópia D3D12",
+    "virtual_display_d3d12_desc": "Usa a cadeia de troca IddCx 1.11 D3D12 Copy Engine do Windows 11 24H2+ para ecrãs virtuais em vez de D3D11. Desativado por predefinição (D3D11)."
   },
   "index": {
     "description": "O sol é um anfitrião de jogos auto-hospedado para o Moonlight.",

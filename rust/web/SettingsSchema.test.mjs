@@ -914,6 +914,7 @@ test('a row that does nothing in the current setup says why', () => {
     ['playnite_sync_plugins', { playnite_enabled: true, library_auto_sync: true },
       { playnite_enabled: true, library_auto_sync: true, library_sync_all_installed: false }],
     ['dd_virtual_display_scale', { [VIRTUAL_DISPLAY_OS]: false }, { [VIRTUAL_DISPLAY_OS]: true }],
+    ['virtual_display_d3d12', { [VIRTUAL_DISPLAY_OS]: false }, { [VIRTUAL_DISPLAY_OS]: true }],
     ['vulkan_hdr_layer', { [VIRTUAL_DISPLAY_OS]: false }, {}],
     ['virtual_display_hdr_calibration', { [VIRTUAL_DISPLAY_OS]: false }, {}],
   ]) {
@@ -1018,7 +1019,21 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 229);
+  assert.equal(parts.length, 230);
+});
+
+test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {
+  const { VIRTUAL_DISPLAY_OS } = types;
+  const setting = settings.get('virtual_display_d3d12');
+  assert.ok(setting);
+  assert.equal(setting.default, false);
+  assert.equal(setting.advanced, true);
+  assert.equal(setting.control.kind, 'toggle');
+  assert.deepEqual([setting.category, setting.group], ['display', 'Streamed display']);
+  assert.equal(setting.visibleWhen({ [VIRTUAL_DISPLAY_OS]: false }), false);
+  assert.equal(setting.visibleWhen({ [VIRTUAL_DISPLAY_OS]: true }), true);
+  assert.equal(setting.cautionWhen({ virtual_display_d3d12: false }), undefined);
+  assert.match(setting.cautionWhen({ virtual_display_d3d12: true }), /RX 9070 XT/);
 });
 
 test('stream-scoped Steam Big Picture and physical monitor privacy curtain default off and are overridable', () => {

@@ -31,6 +31,7 @@ impl Registry {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn insert(
         &mut self,
         owner: u32,
@@ -39,6 +40,7 @@ impl Registry {
         exact: bool,
         requested_mhz: u32,
         mut modes: Vec<Mode>,
+        d3d12: bool,
     ) -> Result<Arc<Monitor>, IdError> {
         let live: Vec<(u32, bool)> = self
             .monitors
@@ -49,7 +51,7 @@ impl Registry {
         if let Some((_, prev)) = self.mode_history.iter().find(|(i, _)| *i == id) {
             modes::union_history(&mut modes, prev, requested_mhz);
         }
-        let monitor = Arc::new(Monitor::pending(owner, id, session_id, modes));
+        let monitor = Arc::new(Monitor::pending(owner, id, session_id, modes, d3d12));
         self.monitors.push(monitor.clone());
         Ok(monitor)
     }
@@ -110,6 +112,7 @@ pub fn remove_entry(target: &Arc<Monitor>) -> Option<Arc<Monitor>> {
 /// Register `owner`'s pending monitor for `session_id` under the id [`modes::choose_id`]
 /// picks, with the id's history unioned into `modes` at no rate above `requested_mhz`.
 /// Choosing and inserting share one guard, so two concurrent ADDs never take the same id.
+#[allow(clippy::too_many_arguments)]
 pub fn insert(
     owner: u32,
     session_id: u64,
@@ -117,8 +120,17 @@ pub fn insert(
     exact: bool,
     requested_mhz: u32,
     modes: Vec<Mode>,
+    d3d12: bool,
 ) -> Result<Arc<Monitor>, IdError> {
-    registry().insert(owner, session_id, preferred_id, exact, requested_mhz, modes)
+    registry().insert(
+        owner,
+        session_id,
+        preferred_id,
+        exact,
+        requested_mhz,
+        modes,
+        d3d12,
+    )
 }
 
 #[cfg(test)]
@@ -128,7 +140,9 @@ mod tests {
     #[test]
     fn remove_entry_matches_arc_ptr_eq_and_preserves_concurrent_same_id_monitor() {
         let mut reg = Registry::new();
-        let first = reg.insert(10, 1, 1, true, 60_000, Vec::new()).unwrap();
+        let first = reg
+            .insert(10, 1, 1, true, 60_000, Vec::new(), false)
+            .unwrap();
         assert_eq!(first.id, 1);
 
         // Another path unlinks `first` before its create/arrival fails, freeing id 1.
@@ -136,8 +150,12 @@ mod tests {
         assert!(Arc::ptr_eq(&removed, &first));
 
         // A concurrent ADD reuses connector id 1 with a distinct Monitor Arc.
-        let second = reg.insert(20, 2, 1, true, 60_000, Vec::new()).unwrap();
+        let second = reg
+            .insert(20, 2, 1, true, 60_000, Vec::new(), true)
+            .unwrap();
         assert_eq!(second.id, 1);
+        assert!(second.wants_d3d12());
+        assert!(!first.wants_d3d12());
         assert!(!Arc::ptr_eq(&first, &second));
 
         // The first ADD's error path must NOT unlink `second`.

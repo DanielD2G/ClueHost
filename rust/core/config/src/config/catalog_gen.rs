@@ -86,6 +86,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "dd_snapshot_restore_hotkey_modifiers",
     "dd_activate_virtual_display",
     "dd_virtual_display_scale",
+    "virtual_display_d3d12",
     "max_bitrate",
     "phase_lock",
     "minimum_fps_target",

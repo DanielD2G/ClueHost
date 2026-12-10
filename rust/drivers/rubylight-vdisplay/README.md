@@ -114,17 +114,21 @@ uses the keyed-mutex ring and produces a console warning.
 
 The driver ships as a single dual-mode binary (`IddMinimumVersionRequired = 10`) that links the
 IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
-`IddCxIsVersionAvailable(1.11)` at runtime:
+`IddCxCheckOsFeatureSupport` at runtime:
 
-- **Windows 11 24H2+ (IddCx 1.11):** acquires D3D12 swap-chain buffers via
-  `IddCxSwapChainReleaseAndAcquireBuffer2` and copies them into the shared frame ring on a
+- **Default (D3D11, IddCx 1.10):** binds `IDXGIDevice` with `IddCxSwapChainSetDevice` and
+  `IddCxSetRealtimeGPUPriority`, passing the exact IddCx 1.10 struct prefix sizes whenever the
+  framework version is older than 1.11. This is the default on all Windows versions because the
+  IddCx 1.11 D3D12 copy-queue path slows 4K HDR colour conversion and encoding on some GPUs
+  (such as RX 9070 XT on Adrenalin 26.11.2, #256).
+- **Opt-in D3D12 Copy Engine (Windows 11 24H2+, IddCx 1.11):** enabled per monitor when the
+  host passes `ADD_FLAG_D3D12` (`virtual_display_d3d12 = true`, or globally via
+  `RLVD_FORCE_D3D12=1`, unless `RLVD_FORCE_D3D11=1` is set). Acquires D3D12 swap-chain buffers
+  via `IddCxSwapChainReleaseAndAcquireBuffer2` and copies them into the shared frame ring on a
   dedicated **D3D12 Copy Engine queue** (`driver/src/copier.rs`, `D3D12_COMMAND_LIST_TYPE_COPY`,
   requesting `GLOBAL_REALTIME` with `HIGH` fallback, 8 pooled command lists, zero resource
   barriers). Because the copy runs on the hardware SDMA/copy engine rather than the 3D shader
-  queue, capture latency stays sub-100 µs even when a game saturates 99% of the GPU.
-- **Windows 10 / Windows 11 23H2 (IddCx 1.10) or `RLVD_FORCE_D3D11=1`:** automatically falls
-  back to the proven D3D11 swap-chain path, passing the exact IddCx 1.10 struct prefix sizes
-  whenever the framework version is older than 1.11.
+  queue, it can reduce contention under 99% GPU load on RDNA 3 GPUs.
 
 In both modes, the host creates D3D12-owned shared textures (default 8 slots) and two shared
 fences, then submits them with `IOCTL_SET_FENCE_RING` (`0xB0C`). Atomic slot ownership prevents
@@ -186,11 +190,12 @@ cargo test -p rubylight-vdisplay-proto frame_retry --locked
 
 `build-package.ps1` and `driver-env.ps1` automatically fetch the pinned WDK `10.0.28000.2526`
 IddCx 1.11 headers and `IddCxStub.lib` into `target\iddcx-1.11\` via `fetch-iddcx.ps1` when not
-already present, so the driver builds dual-mode out of the box (IddCx 1.11 D3D12 Copy Engine on
-Windows 11 24H2+, automatic IddCx 1.10 D3D11 fallback on older Windows). Setting
-`RLVD_FORCE_D3D11=1` (machine environment variable, then restarting `Root\RubylightVDisplay`)
-forces the D3D11 path on Windows 11 24H2+ for A/B testing or troubleshooting. `RLVD_IDDCX_LIB`
-can still override the stub directory manually when testing a different WDK build.
+already present, so the driver builds dual-mode out of the box (D3D11 by default, with opt-in
+IddCx 1.11 D3D12 Copy Engine on Windows 11 24H2+ via the host's `virtual_display_d3d12` setting
+or `RLVD_FORCE_D3D12=1`). Setting `RLVD_FORCE_D3D11=1` (machine environment variable, then
+restarting `Root\RubylightVDisplay`) unconditionally forces D3D11 even when `virtual_display_d3d12`
+or `RLVD_FORCE_D3D12=1` is set. `RLVD_IDDCX_LIB` can still override the stub directory manually
+when testing a different WDK build.
 
 ## Installing for a local test (needs the machine owner's consent)
 

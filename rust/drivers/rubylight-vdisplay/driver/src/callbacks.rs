@@ -389,16 +389,19 @@ pub unsafe extern "C" fn assign_swap_chain(
         LowPart: render_adapter.LowPart,
         HighPart: render_adapter.HighPart,
     };
-    dbglog!(
-        "[rlvd] assign_swap_chain: render adapter {:08x}:{:08x}",
-        render_adapter.HighPart,
-        render_adapter.LowPart
-    );
     let entry = crate::registry::find(|m| m.object() == Some(monitor));
+    let requested_d3d12 = entry.as_ref().is_some_and(|m| m.wants_d3d12());
+    let use_d3d12 = crate::entry::resolve_d3d12(requested_d3d12);
+    dbglog!(
+        "[rlvd] assign_swap_chain: render adapter {:08x}:{:08x} (mode={}, requested_d3d12={requested_d3d12})",
+        render_adapter.HighPart,
+        render_adapter.LowPart,
+        if use_d3d12 { "D3D12" } else { "D3D11" }
+    );
     if let Some(m) = &entry {
         drop(m.take_swap());
     }
-    if let Some(device) = crate::direct_3d_device::pooled_device(luid) {
+    if let Some(device) = crate::direct_3d_device::pooled_device(luid, use_d3d12) {
         if let Some(m) = &entry {
             m.set_render_luid(luid);
         }

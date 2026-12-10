@@ -705,7 +705,9 @@
     "nvenc_realtime_hags": "Echtzeit-GPU-Priorität bei Hardware-Planung",
     "nvenc_realtime_hags_desc": "Hält den Host auf Echtzeit-GPU-Priorität, während die hardwarebeschleunigte GPU-Planung aktiv ist, damit NVENC mit einem Spiel mithält, das die GPU voll auslastet.",
     "amd_realtime_gpu_priority": "Echtzeit-GPU-Priorität",
-    "amd_realtime_gpu_priority_desc": "Fordert auf AMD-GPUs Echtzeit-WDDM-Prozesspriorität sowie Global-Realtime-D3D12/Vulkan-Warteschlangen an. Standardmäßig aus (hohe Priorität)."
+    "amd_realtime_gpu_priority_desc": "Fordert auf AMD-GPUs Echtzeit-WDDM-Prozesspriorität sowie Global-Realtime-D3D12/Vulkan-Warteschlangen an. Standardmäßig aus (hohe Priorität).",
+    "virtual_display_d3d12": "Virtuelle Anzeige mit D3D12-Kopierwarteschlange",
+    "virtual_display_d3d12_desc": "Verwendet für virtuelle Anzeigen die IddCx-1.11-D3D12-Copy-Engine-Swap-Chain unter Windows 11 24H2+ statt D3D11. Standardmäßig aus (D3D11)."
   },
   "index": {
     "description": "Rubylight ist ein selbst gehosteter Game-Stream-Host für Moonlight.",

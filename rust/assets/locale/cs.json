@@ -702,7 +702,9 @@
     "nvenc_realtime_hags": "Priorita GPU v reálném čase při hardwarovém plánování",
     "nvenc_realtime_hags_desc": "Ponechá hostitele na prioritě GPU v reálném čase i se zapnutým hardwarově akcelerovaným plánováním GPU, aby NVENC stačil hře, která plně vytěžuje GPU.",
     "amd_realtime_gpu_priority": "Priorita GPU v reálném čase",
-    "amd_realtime_gpu_priority_desc": "Požaduje prioritu procesu WDDM v reálném čase a globální fronty D3D12/Vulkan v reálném čase na GPU AMD. Ve výchozím nastavení vypnuto (vysoká priorita)."
+    "amd_realtime_gpu_priority_desc": "Požaduje prioritu procesu WDDM v reálném čase a globální fronty D3D12/Vulkan v reálném čase na GPU AMD. Ve výchozím nastavení vypnuto (vysoká priorita).",
+    "virtual_display_d3d12": "Virtuální displej s D3D12 frontou kopírování",
+    "virtual_display_d3d12_desc": "Použije pro virtuální displeje řetězec swap chain Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine místo D3D11. Ve výchozím nastavení vypnuto (D3D11)."
   },
   "index": {
     "description": "Sluneční stream je hostitelem pro Měsíční světlo.",

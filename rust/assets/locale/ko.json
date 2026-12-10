@@ -702,7 +702,9 @@
     "nvenc_realtime_hags": "하드웨어 스케줄링 시 실시간 GPU 우선순위",
     "nvenc_realtime_hags_desc": "하드웨어 가속 GPU 예약이 켜져 있는 동안 호스트를 실시간 GPU 우선순위로 유지하여 GPU를 가득 채우는 게임에서도 NVENC가 뒤처지지 않게 합니다.",
     "amd_realtime_gpu_priority": "실시간 GPU 우선순위",
-    "amd_realtime_gpu_priority_desc": "AMD GPU에서 실시간 WDDM 프로세스 우선순위와 전역 실시간 D3D12/Vulkan 큐를 요청합니다. 기본값은 끔(높은 우선순위)입니다."
+    "amd_realtime_gpu_priority_desc": "AMD GPU에서 실시간 WDDM 프로세스 우선순위와 전역 실시간 D3D12/Vulkan 큐를 요청합니다. 기본값은 끔(높은 우선순위)입니다.",
+    "virtual_display_d3d12": "D3D12 복사 큐 가상 디스플레이",
+    "virtual_display_d3d12_desc": "가상 디스플레이에 D3D11 대신 Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine 스왑 체인을 사용합니다. 기본값은 꺼짐(D3D11)입니다."
   },
   "index": {
     "description": "Rubylight은 Moonlight의 게임 스트리밍 프로그램입니다.",

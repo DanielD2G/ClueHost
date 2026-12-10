@@ -5,13 +5,15 @@
 //! Apache-2.0.
 //!
 //! Dual-mode:
-//! - On Windows 11 24H2/25H2+ with IddCx 1.11 (`crate::entry::d3d12_mode()`), creates a pooled
-//!   free-threaded `ID3D12Device` so each swap-chain worker runs on its own hardware DMA Copy
-//!   Engine queue (`Copier`) with zero 3D graphics queue contention against games.
-//! - On Windows 11 23H2 / IddCx 1.10 (or `RLVD_FORCE_D3D11`), creates a pooled `ID3D11Device`
-//!   with `SetGPUThreadPriority(7)`, `SetMaximumFrameLatency(1)`, and multithread protection.
+//! - Default (Windows 11 23H2 / IddCx 1.10, Windows 11 24H2+ without opt-in, or
+//!   `RLVD_FORCE_D3D11=1`): creates a pooled `ID3D11Device` with `SetGPUThreadPriority(7)`,
+//!   `SetMaximumFrameLatency(1)`, and multithread protection.
+//! - Opt-in on Windows 11 24H2/25H2+ with IddCx 1.11 (`ADD_FLAG_D3D12` or `RLVD_FORCE_D3D12=1`,
+//!   resolved per monitor by `crate::entry::resolve_d3d12`): creates a pooled free-threaded
+//!   `ID3D12Device` so each swap-chain worker runs on its own hardware DMA Copy Engine queue
+//!   (`Copier`) with zero 3D graphics queue contention against games.
 //!
-//! One device per render LUID, pooled across every swap-chain assignment ([`pooled_device`]):
+//! One device per `(render LUID, mode)`, pooled across swap-chain assignments ([`pooled_device`]):
 //! creating one per assignment leaked a vendor driver thread set and VRAM on every reconnect.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -279,7 +281,7 @@ impl Direct3DDevice {
         Ok((device, device_context))
     }
 
-    fn init(adapter_luid: LUID) -> Result<Self, Error> {
+    fn init(adapter_luid: LUID, use_d3d12: bool) -> Result<Self, Error> {
         // SAFETY: a plain DXGI factory creation.
         let dxgi_factory =
             unsafe { CreateDXGIFactory2::<IDXGIFactory5>(DXGI_CREATE_FACTORY_FLAGS(0))? };
@@ -289,7 +291,7 @@ impl Direct3DDevice {
         let vendor_id = unsafe { adapter.GetDesc1() }
             .map(|d| d.VendorId)
             .unwrap_or(0);
-        let backend = if crate::entry::d3d12_mode() {
+        let backend = if use_d3d12 {
             DeviceBackend::D3d12(Self::init_d3d12(&adapter)?)
         } else {
             let (device, context) = Self::init_d3d11(&adapter)?;
@@ -313,8 +315,11 @@ impl Direct3DDevice {
     }
 }
 
-/// One device per render LUID, bounded so a hybrid PC's two adapters do not evict each other.
-static DEVICE_POOL: Mutex<Vec<(i64, Arc<Direct3DDevice>)>> = Mutex::new(Vec::new());
+type DevicePoolEntry = ((i64, bool), Arc<Direct3DDevice>);
+
+/// One device per `(render LUID, D3D12)` pair, bounded so a hybrid PC's two adapters do not
+/// evict each other.
+static DEVICE_POOL: Mutex<Vec<DevicePoolEntry>> = Mutex::new(Vec::new());
 const DEVICE_POOL_CAP: usize = 4;
 static DEVICE_EPOCH: AtomicU32 = AtomicU32::new(0);
 
@@ -336,9 +341,11 @@ pub fn luid_key(luid: LUID) -> i64 {
     (i64::from(luid.HighPart) << 32) | i64::from(luid.LowPart)
 }
 
-/// Get or create the pooled device for `luid`, recreating one that was removed.
-pub fn pooled_device(luid: LUID) -> Option<Arc<Direct3DDevice>> {
-    let key = luid_key(luid);
+/// Get or create the pooled device for `(luid, use_d3d12)`, recreating one that was removed.
+/// Switching between D3D11 and D3D12 on the same adapter evicts the idle opposite-mode entry
+/// without marking it removed, so any worker still holding its `Arc` finishes cleanly.
+pub fn pooled_device(luid: LUID, use_d3d12: bool) -> Option<Arc<Direct3DDevice>> {
+    let key = (luid_key(luid), use_d3d12);
     let mut pool = crate::registry::lock(&DEVICE_POOL);
     if !crate::adapter::powered() {
         return None;
@@ -351,7 +358,9 @@ pub fn pooled_device(luid: LUID) -> Option<Arc<Direct3DDevice>> {
         dev.mark_removed();
         pool.remove(pos);
     }
-    match Direct3DDevice::init(luid) {
+    // Release any idle opposite-mode device on the same adapter when switching modes.
+    pool.retain(|(k, _)| *k != (key.0, !use_d3d12));
+    match Direct3DDevice::init(luid, use_d3d12) {
         Ok(d) => {
             let a = Arc::new(d);
             if pool.len() >= DEVICE_POOL_CAP {

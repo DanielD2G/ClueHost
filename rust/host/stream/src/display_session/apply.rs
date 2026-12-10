@@ -385,6 +385,7 @@ impl Prepared {
                 config,
                 client_display,
             ),
+            d3d12_swap_chain: config.boolean("virtual_display_d3d12", false),
         };
         let original = if virtual_mode && retained.is_none() && launch.role == Role::Stream {
             display::Snapshot::capture()

@@ -228,6 +228,9 @@ pub const CAP_FENCE_RING: u32 = 1 << 4;
 /// opt a monitor into hardware cursor separation via [`crate::cursor`]. Hosts talk to older
 /// drivers without this bit by leaving the OS cursor composited in the swap chain.
 pub const CAP_HARDWARE_CURSOR: u32 = 1 << 5;
+/// [`InfoReply::caps`]: the OS supports IddCx 1.11 D3D12 Copy Engine swap chains and
+/// [`ADD_FLAG_D3D12`] opts a monitor into them (monitors default to IddCx 1.10 D3D11).
+pub const CAP_D3D12_SWAP_CHAIN: u32 = 1 << 6;
 
 /// [`IOCTL_GET_INFO`] reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,7 +292,11 @@ impl InfoReply {
 /// predecessor's monitor retries until that one is reaped, so Windows sees the same monitor
 /// identity (and keeps its per-monitor settings) across the handover.
 pub const ADD_FLAG_EXACT_ID: u32 = 1 << 0;
-const ADD_FLAGS: u32 = ADD_FLAG_EXACT_ID;
+/// [`AddRequest::flags`]: request the Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine swap
+/// chain for this monitor when the driver advertises [`CAP_D3D12_SWAP_CHAIN`]. Without this
+/// flag monitors use the IddCx 1.10 D3D11 swap chain by default.
+pub const ADD_FLAG_D3D12: u32 = 1 << 1;
+const ADD_FLAGS: u32 = ADD_FLAG_EXACT_ID | ADD_FLAG_D3D12;
 
 /// [`IOCTL_ADD`] input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -22,14 +22,49 @@ use crate::callbacks;
 /// resolution even while `WUDFHost.exe` has no foreground window.
 const PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION: u32 = 0x4;
 
-/// True when the OS reports IddCx 1.11 D3D12 swap-chain support (and `RLVD_FORCE_D3D11` is not
-/// set). Selected once in `DriverEntry` before any adapter or swap chain exists.
-static D3D12_SWAP_CHAIN: AtomicBool = AtomicBool::new(false);
+/// True when the OS reports IddCx 1.11 D3D12 swap-chain support (checked once in `DriverEntry`).
+static D3D12_SUPPORTED: AtomicBool = AtomicBool::new(false);
+/// True when `RLVD_FORCE_D3D11` is enabled (unconditionally keeps every monitor on D3D11).
+static FORCE_D3D11: AtomicBool = AtomicBool::new(false);
+/// True when `RLVD_FORCE_D3D12` is enabled (opts every monitor into D3D12 when supported and
+/// not overridden by `RLVD_FORCE_D3D11`).
+static FORCE_D3D12: AtomicBool = AtomicBool::new(false);
 
-/// Whether this driver instance runs on IddCx 1.11's D3D12 Copy Engine swap chain (`true`) or
-/// falls back to IddCx 1.10's D3D11 swap chain (`false`).
-pub fn d3d12_mode() -> bool {
-    D3D12_SWAP_CHAIN.load(Ordering::Acquire)
+fn knob_enabled(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| {
+        !matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "" | "0" | "false" | "no" | "off"
+        )
+    })
+}
+
+fn select_d3d12(os_supported: bool, force_d3d11: bool, force_d3d12: bool, requested: bool) -> bool {
+    os_supported && !force_d3d11 && (requested || force_d3d12)
+}
+
+/// Whether this driver instance can accept opt-in IddCx 1.11 D3D12 Copy Engine swap chains
+/// (`CAP_D3D12_SWAP_CHAIN`).
+pub fn d3d12_available() -> bool {
+    D3D12_SUPPORTED.load(Ordering::Acquire) && !FORCE_D3D11.load(Ordering::Acquire)
+}
+
+/// Whether every monitor is forced onto the IddCx 1.11 D3D12 Copy Engine swap chain via
+/// `RLVD_FORCE_D3D12`.
+pub fn force_d3d12() -> bool {
+    d3d12_available() && FORCE_D3D12.load(Ordering::Acquire)
+}
+
+/// Whether a monitor whose `IOCTL_ADD` set `ADD_FLAG_D3D12` (`requested`) should run on the
+/// IddCx 1.11 D3D12 Copy Engine swap chain (`true`) or the default IddCx 1.10 D3D11 swap
+/// chain (`false`).
+pub fn resolve_d3d12(requested: bool) -> bool {
+    select_d3d12(
+        D3D12_SUPPORTED.load(Ordering::Acquire),
+        FORCE_D3D11.load(Ordering::Acquire),
+        FORCE_D3D12.load(Ordering::Acquire),
+        requested,
+    )
 }
 
 /// Opt `WUDFHost.exe` out of EcoQoS efficiency-core throttling and background timer coalescing.
@@ -93,8 +128,10 @@ pub unsafe extern "system" fn driver_entry(
     };
     dbglog!("[rlvd] WdfDriverCreate -> {st:#x}");
     if nt_success(st) {
-        let d3d12 = probe_d3d12_swap_chain();
-        D3D12_SWAP_CHAIN.store(d3d12, Ordering::Release);
+        let (supported, force_d3d11, force_d3d12) = probe_d3d12_swap_chain();
+        D3D12_SUPPORTED.store(supported, Ordering::Release);
+        FORCE_D3D11.store(force_d3d11, Ordering::Release);
+        FORCE_D3D12.store(force_d3d12, Ordering::Release);
     }
     st
 }
@@ -226,10 +263,11 @@ extern "C" fn driver_add(_driver: WDFDRIVER, mut init: PWDFDEVICE_INIT) -> NTSTA
     status
 }
 
-/// Log the IddCx framework version and select IddCx 1.11 D3D12 swap chains when both the OS
-/// (`IddCxCheckOsFeatureSupport`) and DDI table (`IddCxSwapChainSetDevice2`) support them,
-/// falling back cleanly to IddCx 1.10 D3D11 otherwise (or when `RLVD_FORCE_D3D11` is set).
-fn probe_d3d12_swap_chain() -> bool {
+/// Log the IddCx framework version and probe IddCx 1.11 D3D12 swap-chain support
+/// (`IddCxCheckOsFeatureSupport` + `IddCxSwapChainSetDevice2`). Monitors default to IddCx 1.10
+/// D3D11 and opt into D3D12 Copy Engine per monitor via `ADD_FLAG_D3D12` (or globally via
+/// `RLVD_FORCE_D3D12=1`), while `RLVD_FORCE_D3D11=1` unconditionally forces D3D11.
+fn probe_d3d12_swap_chain() -> (bool, bool, bool) {
     let mut version = iddcx::IDARG_OUT_GETVERSION::default();
     // SAFETY: IddCx loaded the driver; `version` is a valid out block.
     let status = unsafe { wdk_iddcx::IddCxGetVersion(&mut version) };
@@ -269,18 +307,42 @@ fn probe_d3d12_swap_chain() -> bool {
             "unavailable: framework predates IddCx 1.11 (using D3D11 fallback)".into(),
         )
     };
-    let force_d3d11 = crate::log::knob("RLVD_FORCE_D3D11").is_some();
-    let enabled = reported && !force_d3d11;
+    let force_d3d11 = knob_enabled(crate::log::knob("RLVD_FORCE_D3D11").as_deref());
+    let force_d3d12 = knob_enabled(crate::log::knob("RLVD_FORCE_D3D12").as_deref());
     dbglog!(
         "[rlvd] IddCx framework version {:#x} (IddCxGetVersion -> {status:#x}{count}); D3D12 swap chain: {d3d12_desc}; mode: {}",
         version.IddCxVersion,
-        if enabled {
-            "D3D12 copy queue (IddCx 1.11)"
-        } else if force_d3d11 {
+        if force_d3d11 {
             "D3D11 (forced via RLVD_FORCE_D3D11)"
+        } else if reported && force_d3d12 {
+            "D3D12 copy queue (forced via RLVD_FORCE_D3D12)"
+        } else if reported {
+            "D3D11 default (IddCx 1.11 D3D12 copy queue available on request)"
         } else {
             "D3D11 fallback (IddCx 1.10)"
         }
     );
-    enabled
+    (reported, force_d3d11, force_d3d12)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn d3d12_defaults_off_and_honors_opt_in_and_force_knobs() {
+        assert!(!select_d3d12(true, false, false, false));
+        assert!(select_d3d12(true, false, false, true));
+        assert!(select_d3d12(true, false, true, false));
+        assert!(!select_d3d12(true, true, true, true));
+        assert!(!select_d3d12(false, false, true, true));
+
+        assert!(!knob_enabled(None));
+        assert!(!knob_enabled(Some("")));
+        assert!(!knob_enabled(Some("0")));
+        assert!(!knob_enabled(Some("false")));
+        assert!(!knob_enabled(Some("OFF")));
+        assert!(knob_enabled(Some("1")));
+        assert!(knob_enabled(Some("true")));
+    }
 }

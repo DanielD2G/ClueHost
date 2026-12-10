@@ -100,7 +100,7 @@ fn add_request_refuses_bad_sizes_and_fields() {
             },
             "monitor id",
         ),
-        (AddRequest { flags: 2, ..good }, "flags"),
+        (AddRequest { flags: 4, ..good }, "flags"),
     ] {
         assert_eq!(
             AddRequest::decode(&bad.encode()),
@@ -115,6 +115,23 @@ fn add_request_refuses_bad_sizes_and_fields() {
         }
         .validate()
         .is_ok()
+    );
+    // Opting into the IddCx 1.11 D3D12 copy-queue swap chain round-trips cleanly.
+    let d3d12 = AddRequest {
+        flags: ADD_FLAG_EXACT_ID | ADD_FLAG_D3D12,
+        ..good
+    };
+    assert_eq!(AddRequest::decode(&d3d12.encode()), Ok(d3d12));
+    assert_eq!(CAP_D3D12_SWAP_CHAIN, 1 << 6);
+    assert_eq!(
+        CAP_D3D12_SWAP_CHAIN
+            & (CAP_FRAME_RING
+                | CAP_HDR
+                | CAP_UPDATE_MODES
+                | CAP_SCOPED_CLEAR
+                | CAP_FENCE_RING
+                | CAP_HARDWARE_CURSOR),
+        0
     );
 }
 
