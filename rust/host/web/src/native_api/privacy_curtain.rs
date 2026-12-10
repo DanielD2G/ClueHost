@@ -79,8 +79,7 @@ pub async fn toggle(
     let toggled = tokio::task::spawn_blocking(move || {
         let owns = h_clone.session_snapshot().owner.as_deref()
             == Some(butterpollo_session::state::device_uuid(&caller_uuid));
-        (owns || host_control)
-            .then(|| h_clone.privacy_curtain.set_mode(mode, &h_clone.directory))
+        (owns || host_control).then(|| h_clone.privacy_curtain.set_mode(mode, &h_clone.directory))
     })
     .await
     .map_err(|_| {

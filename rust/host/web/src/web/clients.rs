@@ -38,7 +38,8 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                     // stored shape webrtc() does not accept loses its secret here too.
                     if let Some((client_id, _)) = c.webrtc() {
                         v["webrtc"] = json!({"clientId": client_id});
-                    } else if let Some(webrtc) = v.get_mut("webrtc").and_then(Value::as_object_mut) {
+                    } else if let Some(webrtc) = v.get_mut("webrtc").and_then(Value::as_object_mut)
+                    {
                         webrtc.remove("secret");
                     }
                     v["connected"] = json!(connected.contains(&c.uuid));

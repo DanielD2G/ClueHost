@@ -402,9 +402,7 @@ pub(super) fn driver_lock(wait: Duration) -> Option<std::fs::File> {
             .open(profile.join("driver-setup.lock"))
         {
             Ok(file) => return Some(file),
-            Err(error)
-                if lock_contended(&error) && Instant::now() < deadline =>
-            {
+            Err(error) if lock_contended(&error) && Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_secs(1));
             }
             Err(error) => {
