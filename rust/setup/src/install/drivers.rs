@@ -24,7 +24,8 @@ pub(crate) fn install_drivers(
         // than the wait). Running the scripts anyway would recreate the concurrency the
         // lock exists to prevent; skip and let the service's repair try again later.
         notes.push(
-            "Driver setup skipped: another Rubylight setup is installing drivers right now. \
+            "Driver setup skipped: another Rubylight setup is installing drivers right now, \
+             or the driver setup lock could not be taken (see the setup log). \
              The Rubylight service tries again within a day, or run \
              \"butterpollo-setup.exe --repair-drivers --now\" in an administrator shell."
                 .into(),
@@ -406,7 +407,9 @@ pub(super) fn driver_lock(wait: Duration) -> Option<std::fs::File> {
                 std::thread::sleep(Duration::from_secs(1));
             }
             Err(error) => {
-                line(format!("another setup is installing drivers ({error})"));
+                line(format!(
+                    "the driver setup lock could not be taken ({error}); skipping driver setup this time"
+                ));
                 return None;
             }
         }

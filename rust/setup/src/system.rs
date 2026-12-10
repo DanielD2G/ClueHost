@@ -105,7 +105,11 @@ fn finish(mut command: Command, program: &str, timeout: Duration) -> Result<(i32
         let tx = tx.clone();
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let _ = stream.read_to_end(&mut bytes);
+            // Bounded: an abandoned reader (pipe held by a grandchild) must not buffer without limit.
+            let _ = stream
+                .by_ref()
+                .take(4 * 1024 * 1024)
+                .read_to_end(&mut bytes);
             let _ = tx.send((index, String::from_utf8_lossy(&bytes).into_owned()));
         });
     }
