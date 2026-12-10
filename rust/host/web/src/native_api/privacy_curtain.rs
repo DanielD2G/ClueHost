@@ -70,15 +70,29 @@ pub async fn toggle(
             .into());
         }
     };
+    // Only the device playing the game, or a device with Host control, may move the
+    // physical monitors' curtain; rechecked here, right before it runs, so a body that
+    // trickled in while ownership changed cannot act on the arrival snapshot.
+    let caller_uuid = client.uuid.clone();
+    let host_control = butterpollo_session::native::host_control(&client);
     let h_clone = h.clone();
-    let snap = tokio::task::spawn_blocking(move || {
-        h_clone.privacy_curtain.set_mode(mode, &h_clone.directory)
+    let toggled = tokio::task::spawn_blocking(move || {
+        let owns = h_clone.session_snapshot().owner.as_deref()
+            == Some(butterpollo_session::state::device_uuid(&caller_uuid));
+        (owns || host_control)
+            .then(|| h_clone.privacy_curtain.set_mode(mode, &h_clone.directory))
     })
     .await
     .map_err(|_| {
         Failure::new(
             ErrorCode::Internal,
             "Privacy curtain toggle task terminated unexpectedly.",
+        )
+    })?;
+    let snap = toggled.ok_or_else(|| {
+        Failure::new(
+            ErrorCode::NotSessionOwner,
+            "Only the device playing the game, or a device with Host control, can toggle the privacy curtain.",
         )
     })?;
     Ok(json(StatusCode::OK, &to_wire_status(snap)))

@@ -30,10 +30,16 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                 .map(|c| {
                     let mut v = serde_json::to_value(c).unwrap();
                     v.as_object_mut().unwrap().remove("cert");
+                    // The Internet Play rendezvous secret derives the device's signing
+                    // keys; it never leaves the host either.
+                    v.as_object_mut().unwrap().remove("internet_play_secret");
                     // The secret of a WebRTC device never leaves the host; the
-                    // console gets the device ID, which marks the transport.
+                    // console gets the device ID, which marks the transport. Any
+                    // stored shape webrtc() does not accept loses its secret here too.
                     if let Some((client_id, _)) = c.webrtc() {
                         v["webrtc"] = json!({"clientId": client_id});
+                    } else if let Some(webrtc) = v.get_mut("webrtc").and_then(Value::as_object_mut) {
+                        webrtc.remove("secret");
                     }
                     v["connected"] = json!(connected.contains(&c.uuid));
                     v["network_loss_routes"] = loss_routes
@@ -146,8 +152,10 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                     k.as_str(),
                     "uuid"
                         | "cert"
-                        // The WebRTC credentials are written only by pairing.
+                        // The WebRTC credentials are written only by pairing; the
+                        // Internet Play rendezvous secret likewise.
                         | "webrtc"
+                        | "internet_play_secret"
                         | "perm"
                         | "name"
                         | "enabled"

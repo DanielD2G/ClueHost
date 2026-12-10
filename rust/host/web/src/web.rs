@@ -171,6 +171,33 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     }
     let fresh_password = path == "/api/password" && h.credentials.read().unwrap().is_none();
     let api_token = token_authenticated(&h, request.headers(), path, method.as_str());
+    // A scoped token may download the redacted support bundle, but never the crash memory
+    // dump (which holds whatever the host had in memory): token scopes match path+method
+    // only, so the query must be judged here.
+    if api_token
+        && matches!(
+            path,
+            "/api/logs/export_crash" | "/api/logs/export_crash/manifest"
+        )
+        && logs::include_dump(request.uri())
+    {
+        return error(
+            StatusCode::FORBIDDEN,
+            "the crash memory dump needs a signed-in console session",
+        );
+    }
+    // A scoped token may poll the configured Lossless Scaling path, but probing an
+    // arbitrary path would turn the status endpoint into a file-existence oracle.
+    if api_token
+        && path == "/api/lossless_scaling/status"
+        && url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
+            .any(|(key, _)| key == "path")
+    {
+        return error(
+            StatusCode::FORBIDDEN,
+            "checking an arbitrary path needs a signed-in console session",
+        );
+    }
     // The first password is set from a browser on this PC. A reverse proxy or tunnel on this PC
     // connects from here too, for a browser anywhere, so its headers count
     // (`browser_on_this_pc`); its users set the first password with `--creds`.
