@@ -5,3 +5,5 @@
 - **A stuck virtual display driver times out cleanly.** A control request to a wedged display driver now reports a timeout instead of hanging the host's capture thread.
 - **Virtual display GPU priority matches the rest of the host.** The D3D11 virtual display path no longer forces realtime GPU priority on NVIDIA adapters (AMD only, as elsewhere), and its workers notice a removed GPU right away instead of freezing on a still image.
 - **Update recovery restores what it can.** When an interrupted update is rolled back at service start, one file that cannot be put back no longer blocks every file after it.
+- **Scoped console tokens stay in their lane.** A token granted only the support-bundle download can no longer add the crash memory dump, device secrets (Internet Play rendezvous and WebRTC) no longer appear in the client list, and a token can no longer probe arbitrary file paths through the Lossless Scaling status check.
+- **The privacy curtain belongs to the player.** Toggling the physical monitors' privacy curtain now requires the device running the game (either of its screens) or Host control, instead of any paired device with Launch permission.
