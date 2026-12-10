@@ -22,6 +22,8 @@ Rubylight 7.8.3 fixes the 4K HDR virtual display slowdown on RX 9070 XT (#256) b
 
 </details>
 
+**Tested.** Automated checks passed on this release's code: host Rust suite (`7,521` of `7,522` tests locally; the remaining `butterpollo-win-io` window-enumeration test times out on the hidden test desktop and is unrelated, and CI's full `7,593` run passed), `rubylight-vdisplay` WDK build, tests and clippy (`-D warnings`), host `clippy --all-targets -- -D warnings`, `cargo fmt -- --check`, web console (`svelte-check`, node tests, production build), `rust/release` (`382/382`), `tools` (`233/233`), `arch_check`, `code_map`, `i18n`, and `generated_docs`. On the RX 7900 XT release PC, release candidate `7.8.3-rc.2` passed the `h264`, `hevc`, `av1`, `hevc-vrr`, `hevc-recovery`, `hevc-behind`, `hevc-120`, `hevc-warp` and `pyrowave` streams and all 4 protocol checks. `pyrowave-hdr-444` failed on that PC with the receiver decoding no frames, exactly as the published 7.8.2 does there, so `VALIDATION.json` is not attached. The RX 9070 XT fix itself is based on the reporter's A/B logs and has not been run on RDNA 4 hardware here.
+
 ## New in 7.8.2
 
 Rubylight 7.8.2 fixes the 4K HDR capture, colour-conversion, and encoding slowdown introduced in 7.7.0 on AMD GPUs (#256) by returning AMD GPU scheduling to high priority by default and making realtime GPU priority an opt-in setting.
