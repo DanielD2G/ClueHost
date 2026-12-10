@@ -1,0 +1,1 @@
+- **Driver repair after signing out mid-stream.** `--repair-drivers` no longer refuses with "the host is running but does not answer" when the only host left is a stuck process in a Windows session that was already signed out; it repairs the virtual display driver anyway.

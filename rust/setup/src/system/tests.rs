@@ -787,3 +787,21 @@ fn is_local_system_reports_false_for_ordinary_test_token() {
         let _ = is_local_system();
     }
 }
+
+#[test]
+fn a_host_left_in_a_signed_out_session_does_not_count_as_running() {
+    let orphan = "\"butterpollo.exe\",\"4924\",\"\",\"1\",\"146,916 K\"\r\n";
+    let live = "\"butterpollo.exe\",\"8716\",\"Console\",\"3\",\"93,240 K\"\r\n";
+    let service = "\"butterpollo.exe\",\"100\",\"Services\",\"0\",\"9 K\"\r\n";
+    assert!(!live_process_listed(orphan, "butterpollo.exe"));
+    assert!(live_process_listed(
+        &format!("{orphan}{live}"),
+        "butterpollo.exe"
+    ));
+    assert!(live_process_listed(service, "BUTTERPOLLO.EXE"));
+    assert!(!live_process_listed(
+        "INFO: No tasks are running.",
+        "butterpollo.exe"
+    ));
+    assert!(!live_process_listed(live, "other.exe"));
+}

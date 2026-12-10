@@ -537,8 +537,8 @@ pub fn kill(names: &[&str]) {
         );
     }
 }
-/// Whether a process with this executable name runs. A process list that
-/// cannot be read counts as running.
+/// Whether a process with this executable name runs in a session that still
+/// exists. A process list that cannot be read counts as running.
 pub fn process_running(name: &str) -> bool {
     let tasklist = system32("tasklist.exe");
     run(
@@ -547,10 +547,21 @@ pub fn process_running(name: &str) -> bool {
         Duration::from_secs(20),
     )
     .map_or(true, |(code, output)| {
-        code != 0
-            || output
-                .to_ascii_lowercase()
-                .contains(&format!("\"{}\"", name.to_ascii_lowercase()))
+        code != 0 || live_process_listed(&output, name)
+    })
+}
+/// Whether `tasklist /FO CSV /NH` output lists `name` in a live session.
+/// A process left in a session that was signed out (an empty session name
+/// with a nonzero session number, as a host stuck in a pending driver
+/// request after a logoff shows) cannot answer or be stopped from user
+/// mode, and no stream can run in it; it does not count.
+pub(crate) fn live_process_listed(output: &str, name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    output.lines().any(|row| {
+        let fields: Vec<&str> = row.trim().trim_matches('"').split("\",\"").collect();
+        fields.len() >= 4
+            && fields[0].to_ascii_lowercase() == name
+            && !(fields[2].trim().is_empty() && fields[3].trim() != "0")
     })
 }
 pub fn system32(program: &str) -> String {
