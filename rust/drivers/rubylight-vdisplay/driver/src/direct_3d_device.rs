@@ -6,8 +6,10 @@
 //!
 //! Dual-mode:
 //! - Default (Windows 11 23H2 / IddCx 1.10, Windows 11 24H2+ without opt-in, or
-//!   `RLVD_FORCE_D3D11=1`): creates a pooled `ID3D11Device` with `SetGPUThreadPriority(7)`,
-//!   `SetMaximumFrameLatency(1)`, and multithread protection.
+//!   `RLVD_FORCE_D3D11=1`): creates a pooled `ID3D11Device` with realtime GPU thread
+//!   priority on AMD adapters only (`SetGPUThreadPriority(7)`; on NVIDIA the top priority
+//!   immediate context starves the scheduler, #249/#263), `SetMaximumFrameLatency(1)`, and
+//!   multithread protection.
 //! - Opt-in on Windows 11 24H2/25H2+ with IddCx 1.11 (`ADD_FLAG_D3D12` or `RLVD_FORCE_D3D12=1`,
 //!   resolved per monitor by `crate::entry::resolve_d3d12`): creates a pooled free-threaded
 //!   `ID3D12Device` so each swap-chain worker runs on its own hardware DMA Copy Engine queue
@@ -233,7 +235,7 @@ impl Direct3DDevice {
         device.ok_or_else(|| Error::new(E_FAIL, "ID3D12Device not found"))
     }
 
-    fn init_d3d11(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext), Error> {
+    fn init_d3d11(adapter: &IDXGIAdapter1, vendor_id: u32) -> Result<(ID3D11Device, ID3D11DeviceContext), Error> {
         let mut device = None;
         let mut device_context = None;
         // Drop unused VIDEO_SUPPORT (in-driver encode was retired) to avoid extra video-engine
@@ -259,7 +261,13 @@ impl Direct3DDevice {
         let device = device.ok_or_else(|| Error::new(E_FAIL, "ID3D11Device not found"))?;
         let device_context =
             device_context.ok_or_else(|| Error::new(E_FAIL, "ID3D11DeviceContext not found"))?;
-        if let Ok(dxgi) = device.cast::<IDXGIDevice>() {
+        // Realtime GPU thread priority stays AMD-only, as `swap_chain_processor::use_rt_gpu`
+        // already gates the IddCx realtime priority: at priority 7 the immediate context's
+        // per-frame copies starve an NVIDIA scheduler under HAGS (#249), and on the D3D11
+        // path that missed this gate the adapter was removed outright (#263).
+        if vendor_id == VENDOR_AMD
+            && let Ok(dxgi) = device.cast::<IDXGIDevice>()
+        {
             // SAFETY: plain priority setter on the live DXGI device.
             let _ = unsafe { dxgi.SetGPUThreadPriority(7) };
         }
@@ -294,7 +302,7 @@ impl Direct3DDevice {
         let backend = if use_d3d12 {
             DeviceBackend::D3d12(Self::init_d3d12(&adapter)?)
         } else {
-            let (device, context) = Self::init_d3d11(&adapter)?;
+            let (device, context) = Self::init_d3d11(&adapter, vendor_id)?;
             DeviceBackend::D3d11 { device, context }
         };
         let epoch = DEVICE_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;

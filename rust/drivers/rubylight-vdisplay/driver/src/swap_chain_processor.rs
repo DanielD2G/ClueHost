@@ -273,7 +273,11 @@ impl SwapChainProcessor {
             if terminate.load(Ordering::Relaxed) {
                 break;
             }
-            if device.is_removed() {
+            // Live query, not only the cached flag: an idle worker must notice a removed
+            // adapter itself instead of freezing on a heartbeat-alive header while the
+            // device is gone (#263).
+            if !device.is_alive() {
+                device.mark_removed();
                 dbglog!(
                     "[rlvd] swap-chain (D3D12): device epoch {} removed (target={target_id}); exiting for reassignment",
                     device.epoch()
@@ -484,7 +488,11 @@ impl SwapChainProcessor {
             if terminate.load(Ordering::Relaxed) {
                 break;
             }
-            if device.is_removed() {
+            // Live query, not only the cached flag: an idle worker must notice a removed
+            // adapter itself instead of freezing on a heartbeat-alive header while the
+            // device is gone (#263).
+            if !device.is_alive() {
+                device.mark_removed();
                 dbglog!(
                     "[rlvd] swap-chain (D3D11): device epoch {} removed (target={target_id}); exiting for reassignment",
                     device.epoch()
