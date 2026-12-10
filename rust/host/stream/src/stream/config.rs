@@ -639,6 +639,14 @@ pub(super) fn idd_hardware_cursor(config: &Config) -> bool {
     butterpollo_media_policy::capture_policy::idd_hardware_cursor(config)
 }
 
+pub(super) fn idd_push_zero_copy(config: &Config) -> bool {
+    config.boolean("idd_push_zero_copy", true)
+}
+
+pub(super) fn wgc_helper_zero_copy(config: &Config) -> bool {
+    config.boolean("wgc_helper_zero_copy", true)
+}
+
 pub(super) fn minimum_fps_target(config: &Config) -> &str {
     config.get("minimum_fps_target", "")
 }

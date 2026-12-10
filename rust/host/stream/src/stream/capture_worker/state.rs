@@ -27,6 +27,10 @@ pub(in crate::stream) struct CaptureKey {
     wgc_cursor: bool,
     wgc_helper_scheduling: bool,
     idd_hardware_cursor: bool,
+    /// The zero-copy transports change how ring/helper textures are read, so a stream
+    /// with the opposite setting must not silently share the first opener's transport.
+    idd_push_zero_copy: bool,
+    wgc_helper_zero_copy: bool,
     background: bool,
     /// Isolates live-switchable owner streams (plus joined guests of the same
     /// owner) from unrelated background, Remote Monitor, or owner sessions.
@@ -70,6 +74,9 @@ impl CaptureKey {
             wgc_helper_scheduling: !matches!(kind, "ddx" | "dxgi")
                 && config::wgc_helper_streaming_scope(config),
             idd_hardware_cursor: config::idd_hardware_cursor(config),
+            idd_push_zero_copy: kind == "idd-push" && config::idd_push_zero_copy(config),
+            wgc_helper_zero_copy: !matches!(kind, "ddx" | "dxgi" | "idd-push")
+                && config::wgc_helper_zero_copy(config),
             background: butterpollo_session::background::enabled(config),
             switch_scope: None,
         }

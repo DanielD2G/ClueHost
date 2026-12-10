@@ -447,6 +447,14 @@ fn shared_capture_separates_explicit_wgc_intervals_without_splitting_ddx() {
         assert_eq!(key(kind, ""), key(kind, "wgc_drain_to_newest=true"));
         assert_eq!(key(kind, ""), key(kind, "wgc_helper_streaming_scope=true"));
     }
+    // The zero-copy transports are keyed where they apply and ignored elsewhere, so a
+    // second stream cannot silently inherit the first opener's in-place-vs-copy choice.
+    assert_ne!(key("idd-push", ""), key("idd-push", "idd_push_zero_copy=false"));
+    assert_eq!(key("idd-push", ""), key("idd-push", "wgc_helper_zero_copy=false"));
+    for kind in ["wgc", "auto"] {
+        assert_ne!(key(kind, ""), key(kind, "wgc_helper_zero_copy=false"));
+        assert_eq!(key(kind, ""), key(kind, "idd_push_zero_copy=false"));
+    }
 }
 #[test]
 fn shared_capture_respects_compute_overrides_and_independent_frame_phases() {
