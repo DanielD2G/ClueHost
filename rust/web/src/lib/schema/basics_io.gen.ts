@@ -442,7 +442,7 @@ export const settings: Setting[] = [
   {
     key: 'audio_haptics',
     label: 'Host audio-to-haptics',
-    description: "Convert game bass and impacts into DualSense haptics when a game sends no rumble of its own. This is the host's own setting, separate from the client's audio-to-haptics. Applies immediately.",
+    description: "Convert game bass and impacts into DualSense haptics when a game sends no rumble of its own; this host setting is separate from the client's audio-to-haptics. Applies immediately.",
     details: 'Requires a client supporting DualSense waveform haptics. Automatically pauses whenever the game sends native rumble and resumes one minute after.',
     category: 'input',
     group: 'Controllers',
