@@ -15,6 +15,7 @@ pub use rubylight_vdisplay_proto::control::{
 };
 use rubylight_vdisplay_proto::modes;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE, WaitForSingleObject,
@@ -35,6 +36,21 @@ struct RundownIoctl {
 // field until it drops them after the waited-for completion.
 unsafe impl Send for RundownIoctl {}
 
+/// Rundown threads currently waiting on abandoned IOCTLs. Capped so a permanently wedged
+/// driver cannot accumulate threads (and their buffers) without bound in the host process.
+static RUNDOWN_RUNNING: AtomicUsize = AtomicUsize::new(0);
+const RUNDOWN_MAX: usize = 8;
+
+/// A [`RundownIoctl`] handed to its rundown thread by raw pointer. The allocation is
+/// reclaimed with `Box::from_raw` by the thread that runs; if spawning that thread fails,
+/// the closure (and the pointer copy in it) is dropped unrun and the allocation simply
+/// stays leaked, buffers valid for the still-pending IOCTL. Freeing it on either path
+/// would pull the overlapped struct and buffers out from under the driver.
+struct RundownPtr(*mut RundownIoctl);
+// SAFETY: ownership of the pointed-to state moves exactly once, to the rundown thread on
+// spawn success; on spawn failure the pointer is dropped without ever being dereferenced.
+unsafe impl Send for RundownPtr {}
+
 /// The rundown thread's whole job: cancel the abandoned IOCTL, wait for the driver to
 /// finish with its buffers, then free them by dropping the state.
 fn rundown_ioctl(rundown: RundownIoctl) {
@@ -53,6 +69,15 @@ fn rundown_ioctl(rundown: RundownIoctl) {
         let _ = GetOverlappedResult(handle, &*overlapped, &mut rundown_bytes, true);
         let _ = CloseHandle(handle);
     }
+    RUNDOWN_RUNNING.fetch_sub(1, Ordering::AcqRel);
+}
+
+/// The spawned rundown thread's entry: reclaim the handed-over state and run it.
+fn rundown_thread(ptr: RundownPtr) {
+    // SAFETY: the allocation came from Box::into_raw exactly once and (spawn having
+    // succeeded) this thread is its only owner now.
+    let state = unsafe { Box::from_raw(ptr.0) };
+    rundown_ioctl(*state);
 }
 
 struct EventHandle(HANDLE);
@@ -192,27 +217,46 @@ impl Control {
                     )
                 }
                 .is_ok();
-                if duplicated {
-                    let rundown = RundownIoctl {
-                        handle: duplicate,
-                        overlapped,
-                        input: input_owned,
-                        output,
-                        event: event_guard,
-                    };
-                    std::thread::Builder::new()
+                let ptr = RundownPtr(Box::into_raw(Box::new(RundownIoctl {
+                    handle: if duplicated {
+                        duplicate
+                    } else {
+                        HANDLE::default()
+                    },
+                    overlapped,
+                    input: input_owned,
+                    output,
+                    event: event_guard,
+                })));
+                let already_running = RUNDOWN_RUNNING.fetch_add(1, Ordering::AcqRel);
+                if !duplicated || already_running >= RUNDOWN_MAX {
+                    // No thread will wait for this I/O (no duplicate handle, or the cap is
+                    // reached): leak the state rather than freeing buffers under a pending
+                    // IOCTL or blocking here forever. The leak is one small buffer set per
+                    // abandoned call past the cap, and it is logged.
+                    RUNDOWN_RUNNING.fetch_sub(1, Ordering::AcqRel);
+                    tracing::warn!(
+                        target: "rubylight_vdisplay",
+                        duplicated,
+                        running = already_running + 1,
+                        "virtual display IOCTL abandoned without a rundown thread; its buffers stay allocated for the pending I/O"
+                    );
+                    std::mem::forget(ptr);
+                } else {
+                    // SAFETY: on spawn success the thread reclaims the allocation exactly
+                    // once (Box::from_raw) after the waited-for completion; on failure std
+                    // drops the closure unrun and the allocation stays leaked as above.
+                    let spawned = std::thread::Builder::new()
                         .name("vdisplay-ioctl-rundown".into())
-                        .spawn(move || rundown_ioctl(rundown))
-                        .ok();
-                    if wait == WAIT_TIMEOUT {
-                        return Err(windows::core::Error::from(ERROR_SEM_TIMEOUT).into());
+                        .spawn(move || rundown_thread(ptr));
+                    if let Err(error) = spawned {
+                        RUNDOWN_RUNNING.fetch_sub(1, Ordering::AcqRel);
+                        tracing::warn!(
+                            target: "rubylight_vdisplay",
+                            %error,
+                            "rundown thread spawn failed; abandoned IOCTL buffers stay allocated for the pending I/O"
+                        );
                     }
-                    return Err(windows::core::Error::from_thread().into());
-                }
-                // SAFETY: Cancel pending I/O and block for driver rundown before dropping buffers.
-                unsafe {
-                    let _ = CancelIoEx(self.handle, Some(&*overlapped));
-                    let _ = GetOverlappedResult(self.handle, &*overlapped, &mut bytes, true);
                 }
                 if wait == WAIT_TIMEOUT {
                     return Err(windows::core::Error::from(ERROR_SEM_TIMEOUT).into());
