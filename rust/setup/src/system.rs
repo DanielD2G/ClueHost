@@ -547,22 +547,62 @@ pub fn process_running(name: &str) -> bool {
         Duration::from_secs(20),
     )
     .map_or(true, |(code, output)| {
-        code != 0 || live_process_listed(&output, name)
+        code != 0 || live_process_listed(&output, name, session_gone)
     })
 }
-/// Whether `tasklist /FO CSV /NH` output lists `name` in a live session.
-/// A process left in a session that was signed out (an empty session name
-/// with a nonzero session number, as a host stuck in a pending driver
-/// request after a logoff shows) cannot answer or be stopped from user
-/// mode, and no stream can run in it; it does not count.
-pub(crate) fn live_process_listed(output: &str, name: &str) -> bool {
+/// Whether `tasklist /FO CSV /NH` output lists `name` in a session that is
+/// not gone. A row with an empty session name and a nonzero session number is
+/// a candidate for a host left in a session that was signed out (stuck in a
+/// pending driver request): it cannot answer or be stopped from user mode, and
+/// no stream can run in it. Windows also leaves the session name empty for a
+/// disconnected session that is still signed in, so `gone` has to confirm the
+/// session no longer exists before such a row stops counting.
+pub(crate) fn live_process_listed(output: &str, name: &str, gone: impl Fn(u32) -> bool) -> bool {
     let name = name.to_ascii_lowercase();
     output.lines().any(|row| {
         let fields: Vec<&str> = row.trim().trim_matches('"').split("\",\"").collect();
-        fields.len() >= 4
-            && fields[0].to_ascii_lowercase() == name
-            && !(fields[2].trim().is_empty() && fields[3].trim() != "0")
+        if fields.len() < 4 || fields[0].to_ascii_lowercase() != name {
+            return false;
+        }
+        let session = fields[3].trim().parse::<u32>().ok();
+        let orphan_candidate = fields[2].trim().is_empty() && session != Some(0);
+        match (orphan_candidate, session) {
+            (true, Some(session)) => !gone(session),
+            _ => true,
+        }
     })
+}
+/// Whether Windows no longer lists this session (or lists it as down). A list
+/// that cannot be read says the session is still there.
+fn session_gone(session: u32) -> bool {
+    use windows::Win32::System::RemoteDesktop::{
+        WTS_SESSION_INFOW, WTSDown, WTSEnumerateSessionsW, WTSFreeMemory,
+    };
+    let mut info: *mut WTS_SESSION_INFOW = std::ptr::null_mut();
+    let mut count = 0;
+    // SAFETY: WTS allocates `info` with `count` entries. Only the ID and state are
+    // copied out, and the buffer is freed exactly once afterwards.
+    let sessions = unsafe {
+        if WTSEnumerateSessionsW(None, 0, 1, &mut info, &mut count).is_err() {
+            return false;
+        }
+        let sessions = if info.is_null() {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(info, count as usize)
+                .iter()
+                .map(|listed| (listed.SessionId, listed.State))
+                .collect::<Vec<_>>()
+        };
+        WTSFreeMemory(info.cast());
+        sessions
+    };
+    sessions_lack(&sessions, session, WTSDown)
+}
+pub(crate) fn sessions_lack<S: PartialEq>(sessions: &[(u32, S)], session: u32, down: S) -> bool {
+    !sessions
+        .iter()
+        .any(|(id, state)| *id == session && *state != down)
 }
 pub fn system32(program: &str) -> String {
     let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());

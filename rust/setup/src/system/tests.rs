@@ -793,15 +793,36 @@ fn a_host_left_in_a_signed_out_session_does_not_count_as_running() {
     let orphan = "\"butterpollo.exe\",\"4924\",\"\",\"1\",\"146,916 K\"\r\n";
     let live = "\"butterpollo.exe\",\"8716\",\"Console\",\"3\",\"93,240 K\"\r\n";
     let service = "\"butterpollo.exe\",\"100\",\"Services\",\"0\",\"9 K\"\r\n";
-    assert!(!live_process_listed(orphan, "butterpollo.exe"));
+    let gone = |session: u32| session == 1;
+    assert!(!live_process_listed(orphan, "butterpollo.exe", gone));
     assert!(live_process_listed(
         &format!("{orphan}{live}"),
-        "butterpollo.exe"
+        "butterpollo.exe",
+        gone
     ));
-    assert!(live_process_listed(service, "BUTTERPOLLO.EXE"));
+    assert!(live_process_listed(service, "BUTTERPOLLO.EXE", gone));
     assert!(!live_process_listed(
         "INFO: No tasks are running.",
-        "butterpollo.exe"
+        "butterpollo.exe",
+        gone
     ));
-    assert!(!live_process_listed(live, "other.exe"));
+    assert!(!live_process_listed(live, "other.exe", gone));
+}
+
+#[test]
+fn a_host_in_a_disconnected_but_signed_in_session_still_counts_as_running() {
+    // Windows leaves the session name empty for a disconnected session too.
+    let disconnected = "\"butterpollo.exe\",\"4924\",\"\",\"1\",\"146,916 K\"\r\n";
+    assert!(live_process_listed(disconnected, "butterpollo.exe", |_| {
+        false
+    }));
+}
+
+#[test]
+fn a_session_is_gone_when_unlisted_or_down() {
+    // (session id, state): 0 = active, 9 = down.
+    let sessions = [(0, 0), (1, 0), (2, 9)];
+    assert!(!sessions_lack(&sessions, 1, 9));
+    assert!(sessions_lack(&sessions, 2, 9));
+    assert!(sessions_lack(&sessions, 3, 9));
 }

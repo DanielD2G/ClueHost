@@ -109,7 +109,7 @@ impl VirtualDisplay {
         let request_d3d12 = options.d3d12_swap_chain && driver.supports_d3d12_swap_chain();
         if options.d3d12_swap_chain && !request_d3d12 {
             tracing::info!(
-                "virtual_display_d3d12 is on, but the installed display driver or OS does not support IddCx 1.11 D3D12 swap chains; using D3D11"
+                "virtual_display_d3d12 is on, but this PC cannot honour it: it needs Windows 11 24H2 or later and a display driver (7.8.3 or newer) that can choose the swap chain per display; update the display driver if this is Windows 11 24H2"
             );
         }
         // A previous host's display can survive a session handover until its

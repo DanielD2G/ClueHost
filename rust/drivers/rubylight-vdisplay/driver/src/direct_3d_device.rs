@@ -342,8 +342,8 @@ pub fn luid_key(luid: LUID) -> i64 {
 }
 
 /// Get or create the pooled device for `(luid, use_d3d12)`, recreating one that was removed.
-/// Switching between D3D11 and D3D12 on the same adapter evicts the idle opposite-mode entry
-/// without marking it removed, so any worker still holding its `Arc` finishes cleanly.
+/// Switching between D3D11 and D3D12 on the same adapter evicts the opposite-mode entry only while
+/// no worker holds it, without marking it removed, so any worker still holding its `Arc` finishes cleanly.
 pub fn pooled_device(luid: LUID, use_d3d12: bool) -> Option<Arc<Direct3DDevice>> {
     let key = (luid_key(luid), use_d3d12);
     let mut pool = crate::registry::lock(&DEVICE_POOL);
@@ -358,8 +358,11 @@ pub fn pooled_device(luid: LUID, use_d3d12: bool) -> Option<Arc<Direct3DDevice>>
         dev.mark_removed();
         pool.remove(pos);
     }
-    // Release any idle opposite-mode device on the same adapter when switching modes.
-    pool.retain(|(k, _)| *k != (key.0, !use_d3d12));
+    // Release the opposite-mode device on the same adapter when switching modes, but only when
+    // no swap-chain worker still holds it (the pool's own Arc is the only reference): a display
+    // still running in the other mode keeps its device, so mixed-mode displays on one GPU do
+    // not re-create a device on every reassignment.
+    pool.retain(|(k, d)| *k != (key.0, !use_d3d12) || Arc::strong_count(d) > 1);
     match Direct3DDevice::init(luid, use_d3d12) {
         Ok(d) => {
             let a = Arc::new(d);

@@ -13,8 +13,9 @@ Rubylight 7.8.4 lets driver repair run after signing out of Windows mid-stream (
 #### Fixes
 
 - **Driver repair after signing out mid-stream (#258).** `--repair-drivers` no longer refuses with "the host is running but does not answer" when the only host left is a stuck process in a Windows session that was already signed out; it repairs the virtual display driver anyway.
+- **Virtual displays in mixed D3D11/D3D12 modes keep their GPU device.** With the opt-in **D3D12 copy-queue virtual display** on for some displays and off for others on the same GPU, starting or reassigning one no longer drops the other's in-use device and re-creates it each time.
 
-**Tested.** Setup change only; no streaming code changed since 7.8.3. Automated checks passed locally: `butterpollo-setup` (219 tests, including the new signed-out-session test), clippy, `cargo fmt -- --check` and `arch_check`. The repair was not run against a real sign-out, and no hardware stream check was run for this release.
+**Tested.** Reviewed once by Claude Opus 5.5 before release; its findings are fixed in this release. Automated checks passed locally: `butterpollo-setup` (`221` tests, including signed-out and disconnected-session cases), `rubylight-vdisplay` WDK build, tests (`51`) and clippy, `butterpollo-setup` and `butterpollo-win-display` clippy (`-D warnings`), and `cargo fmt -- --check`. The repair was not run against a real sign-out, the D3D11/D3D12 mixed-mode device pool was not run on a 24H2 machine, and no hardware stream check was run for this release.
 
 ## New in 7.8.3
 
