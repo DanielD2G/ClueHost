@@ -241,7 +241,8 @@ impl Control {
                         running = already_running + 1,
                         "virtual display IOCTL abandoned without a rundown thread; its buffers stay allocated for the pending I/O"
                     );
-                    std::mem::forget(ptr);
+                    // (ptr drops here unharmed: it owns nothing, and the allocation it
+                    // points at stays leaked, buffers valid for the pending I/O.)
                 } else {
                     // SAFETY: on spawn success the thread reclaims the allocation exactly
                     // once (Box::from_raw) after the waited-for completion; on failure std
