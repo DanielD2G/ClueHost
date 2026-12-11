@@ -103,6 +103,9 @@ jobs:
           workspaces: 'rubylight -> ../../_temp/rubylight-target'
           key: ${{ hashFiles('rubylight/Cargo.toml') }}
           save-if: ${{ env.SAVE_CACHE == 'true' }}
+          # A failed test or package step still leaves the compiled dependencies good to reuse;
+          # without this a red push saves nothing and every later run compiles from scratch.
+          cache-on-failure: true
       - name: Test
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
