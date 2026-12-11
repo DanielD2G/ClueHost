@@ -32,6 +32,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       RUST_TEST_THREADS: 8
       NEXTEST_TEST_THREADS: 8
+      # A few upstream tests race each other for a port or a file when run in parallel
+      # (os errors 10048 and 183), each time a different one. A retried test that passes
+      # is reported as flaky, not hidden.
+      NEXTEST_RETRIES: 2
     defaults:
       run:
         shell: pwsh
