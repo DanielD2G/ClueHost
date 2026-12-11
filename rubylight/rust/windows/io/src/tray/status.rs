@@ -5,14 +5,15 @@
 use super::Action;
 use butterpollo_session::tray::Icon;
 
-/// `--brand`, the ruby of the Rubylight mark.
-pub const BRAND: [u8; 3] = [0xc4, 0x12, 0x42];
+// ClueHost: ClueHost's colours (rust/web/src/styles/cluehost-theme.css), not Rubylight's.
+/// `--brand`, the navy of the ClueHost mark.
+pub const BRAND: [u8; 3] = [0x0f, 0x17, 0x20];
 /// `--media-ok`.
-pub const MEDIA_OK: [u8; 3] = [0x45, 0xe0, 0xa0];
+pub const MEDIA_OK: [u8; 3] = [0x4c, 0xd3, 0x7f];
 /// `--media-warn`.
-pub const MEDIA_WARN: [u8; 3] = [0xf5, 0xb0, 0x41];
+pub const MEDIA_WARN: [u8; 3] = [0xff, 0xb5, 0x47];
 /// `--media-danger`.
-pub const MEDIA_DANGER: [u8; 3] = [0xff, 0x70, 0x70];
+pub const MEDIA_DANGER: [u8; 3] = [0xff, 0x8a, 0x80];
 /// The badge's outer hairline: reads on dark taskbars.
 pub const RING_LIGHT: [u8; 3] = [0xff, 0xff, 0xff];
 /// The badge's inner ring: reads on light taskbars and gives the fill a crisp edge.
@@ -317,7 +318,8 @@ pub fn menu_with_bitrate(
     let mut items = vec![
         Item::Header(header(status, app)),
         Item::Separator,
-        entry(Action::Open, "Open Rubylight"),
+        // ClueHost: the tray names the product.
+        entry(Action::Open, "Open ClueHost"),
         entry(Action::PairDevice, "Pair a device"),
         entry(Action::EnterPin, "Enter PIN"),
     ];
@@ -350,8 +352,9 @@ pub fn menu_with_bitrate(
             entry(Action::BackupSettings, "Back up settings"),
             entry(Action::RestoreSettings, "Restore settings..."),
             Item::Separator,
-            entry(Action::Restart, "Restart Rubylight"),
-            entry(Action::Quit, "Quit Rubylight"),
+            // ClueHost: the tray names the product.
+            entry(Action::Restart, "Restart ClueHost"),
+            entry(Action::Quit, "Quit ClueHost"),
         ]);
     }
     items
