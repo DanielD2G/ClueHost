@@ -174,3 +174,32 @@ Every ClueHost improvement on `master` (its PRs #1–#29, `release_notes/0.1.0.m
 3. **Xbox mode ends with its session** (item 4, narrow) and **no seeded Desktop app** (item 24).
 4. **Naming** (item 8), once the owner decides between replacing and installing beside Rubylight; then the **release pipeline** (item 9).
 5. **Minimum QP** (item 13), only if a stream on this base shows the burst stall.
+
+### 6.3 ClueHost's identity
+
+The owner decided on 2026-12-11 that a build of this branch **is ClueHost**: it replaces an installed C++ ClueHost, and it never takes, changes or removes anything of an installed stock Rubylight. Running both hosts at once is not required: the ports stay Rubylight's and the drivers are shared, unchanged.
+
+Every name that decides what is "ours" lives in one file, `rubylight/rust/core/session/src/cluehost_identity.rs`. The setup compiles it in; the service repeats only the profile folder, and a test keeps the copies equal. The names were picked once and stay:
+
+| What | ClueHost | Stock Rubylight | C++ ClueHost |
+|---|---|---|---|
+| Service | `ClueHost` (`ClueHostBeside` side by side) | `ApolloService` (`RubylightService`) | `ClueHostService` |
+| Service record | `HKLM\SOFTWARE\Clue\ClueHost` | `HKLM\SOFTWARE\Rubylight` | `HKLM\SOFTWARE\ClueHost` |
+| Apps & features | `Uninstall\ClueHost2`, shown as "ClueHost" | `Uninstall\Butterpollo` | `Uninstall\ClueHost` |
+| Profile | `%ProgramData%\ClueHost` | `%ProgramData%\Butterpollo` | `C:\ClueHost\config` |
+| Portable profile | `%LocalAppData%\ClueHostPortable` | `%LocalAppData%\ButterpolloRust` | — |
+| Install folder | `Program Files\ClueHost` | `Program Files\Rubylight` | `C:\ClueHost` |
+| Firewall rule | `ClueHost Streaming` | `Rubylight` | `ClueHost`, `ClueHost WGC helper` |
+| Start menu | `ClueHost.lnk` | `Rubylight.lnk` | `ClueHost.lnk` (replaced in place) |
+| Console certificate | `ClueHost local console` | `Rubylight local console` | — |
+
+None of ClueHost's names is one the C++ ClueHost or its uninstaller touches. As of `master` c1b7d1a054, they address everything by exact name: the service `ClueHostService`, `SOFTWARE\ClueHost` (deleted whole), `Uninstall\ClueHost`, and the firewall rules `ClueHost` and `ClueHost WGC helper`. They end only processes under `C:\ClueHost`, and remove their certificates by thumbprint. So uninstalling the old host after the new one is safe. The shared drivers keep their own state under `HKLM\SOFTWARE\Rubylight\VirtualDisplay` and `\VirtualGamepad`; that stays as it is, because the drivers are shared unchanged.
+
+**Until the next two PRs land, do not install a build of this branch on a PC with stock Rubylight.** The identity module alone does not yet make the setup safe for stock Rubylight:
+
+- A replacing install still stops and removes the hosts in `OLD_SERVICES` and `HOST_PROCESSES`, which include `ApolloService` and `butterpollo.exe`, stock Rubylight's.
+- `our_service` still claims any service that runs `butterpollo-service.exe`, and the executables keep Rubylight's names.
+- The uninstall still removes `Program Files\ButterpolloRust` (an early stock folder) and both drivers.
+- The developer scripts (`rust/service.ps1`, `rust/release/elevated.ps1`, `rust/tests/collect_environment.ps1`) and `rust/release/test_release.py` still name stock's record and services.
+
+The executable-names PR fixes these, adds the driver rule (never remove or downgrade a driver while stock Rubylight is installed; refuse or warn on a different driver version; say clearly in the log and the console when the driver protocol does not match), and adds a check that the packaged setup names none of stock's services or executables in its install, replace and uninstall paths. The migration PR then recognises the C++ ClueHost (its Apps entry, `ClueHostService`, its firewall rules) and replaces it.

@@ -100,13 +100,20 @@ fn replacing_stays_as_it_was_and_side_by_side_touches_only_rubylight() {
     assert!(replacing.remove_hosts);
     assert_eq!(
         replacing.firewall_rules,
-        ["Butterpollo", "Vibepollo", "Vibepollo Service", "Apollo"]
+        // ClueHost: the earlier rule is the C++ ClueHost's.
+        [
+            LEGACY_FIREWALL_RULE,
+            "Vibepollo",
+            "Vibepollo Service",
+            "Apollo"
+        ]
     );
     let keeping = takeover(true);
     assert_eq!(keeping.stop, [host_service::SIDE_BY_SIDE]);
     assert_eq!(keeping.end, OWN_PROCESSES);
     assert!(!keeping.remove_hosts);
-    assert_eq!(keeping.firewall_rules, ["Butterpollo"]);
+    // ClueHost: the earlier rule is the C++ ClueHost's.
+    assert_eq!(keeping.firewall_rules, [LEGACY_FIREWALL_RULE]);
     for service in OLD_SERVICES {
         assert!(!keeping.stop.contains(&service), "{service}");
     }
@@ -196,7 +203,12 @@ fn another_programs_rubylight_service_is_refused() {
         "{:#}",
         refuse_foreign_service(Some(Path::new(r"C:\Other\other.exe"))).unwrap_err()
     );
-    assert!(refused.contains("RubylightService"), "{refused}");
+    // ClueHost: its side-by-side service and product name.
+    assert!(
+        refused.contains(crate::host_service::SIDE_BY_SIDE),
+        "{refused}"
+    );
+    assert!(refused.contains("which is not ClueHost"), "{refused}");
     assert!(refused.contains(r"C:\Other\other.exe"), "{refused}");
     assert!(refused.contains("Nothing has been changed"), "{refused}");
 }
@@ -219,8 +231,9 @@ fn a_failed_side_by_side_setup_leaves_the_other_hosts_services_alone() -> Result
         },
     )?;
     drop(restart);
-    assert_eq!(stopped, ["RubylightService"]);
-    assert_eq!(started, ["RubylightService"]);
+    // ClueHost: its side-by-side service.
+    assert_eq!(stopped, [crate::host_service::SIDE_BY_SIDE]);
+    assert_eq!(started, [crate::host_service::SIDE_BY_SIDE]);
     Ok(())
 }
 #[test]
@@ -507,10 +520,11 @@ fn a_failed_first_install_removes_the_profile_it_made() -> Result<()> {
 fn the_result_gives_the_address_with_its_port() {
     let text = side_by_side_result(48590, "192.168.4.12", &["Vibepollo".to_owned()]);
     assert!(text.contains("beside Vibepollo"), "{text}");
-    assert!(text.contains("RubylightService"), "{text}");
+    // ClueHost: its side-by-side service and product name.
+    assert!(text.contains(crate::host_service::SIDE_BY_SIDE), "{text}");
     assert!(text.contains("add this PC as 192.168.4.12:48589"), "{text}");
     let alone = side_by_side_result(48590, "PC", &[]);
-    assert!(alone.contains("Rubylight runs as the"), "{alone}");
+    assert!(alone.contains("ClueHost runs as the"), "{alone}");
 }
 
 #[test]
