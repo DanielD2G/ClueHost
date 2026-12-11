@@ -214,4 +214,11 @@ None of ClueHost's names is one the C++ ClueHost or its uninstaller touches. As 
 
 The consequence: a ClueHost built on an older Rubylight release than the installed stock one runs against stock's drivers. If their protocol changed, ClueHost's virtual display or gamepad does not work until a ClueHost on the same release is installed, or stock Rubylight is uninstalled and ClueHost's setup run again. Stock Rubylight itself is never broken by ClueHost.
 
-**Still to do before ClueHost replaces the C++ ClueHost:** the migration. It must recognise the old host's Apps entry, `ClueHostService` and its firewall rules, and replace it.
+**The migration from the C++ ClueHost** (`rubylight/rust/setup/src/cluehost_migration.rs`). A full installation replaces the C++ ClueHost as Rubylight's setup replaces Vibepollo:
+
+1. The scan takes its Apps entry (`Uninstall\ClueHost`, shown as "ClueHost") for a previous host and calls it "ClueHost (previous host)". Its service `ClueHostService` is one of the previous hosts' services. Its test installations (`ClueHost-<id>`) are left alone.
+2. Setup stops `ClueHostService` and imports the settings, paired devices and apps from its `config\` folder (`butterpollo.exe --import-config`, as for Vibepollo, of which it is a fork). The import keeps `sunshine.conf`'s values, so the C++ ClueHost's port, 57989 by default, comes along, and an installed stock Rubylight keeps 47989 (read from `core/session/src/migration.rs`, not observed).
+3. It runs the C++ ClueHost's `uninstall.exe --silent --relocated --dir <its folder>` and waits. Without `--relocated`, that uninstaller copies itself to `%TEMP%`, starts the copy and exits at once, and setup would go on while the copy still runs. It removes the service, its record, its Apps entry, its firewall rules and its `ClueHost.lnk` before setup writes ClueHost's own `ClueHost.lnk`. It keeps `config\`, so `C:\ClueHost` stays with the settings in it until the user deletes it. It keeps the drivers when an `ApolloService` exists (stock Rubylight's), and otherwise removes Vibepollo's display driver and its own gamepad driver, which ClueHost does not use.
+4. Setup removes the firewall rules "ClueHost" and "ClueHost WGC helper" in case the uninstaller left them, and any `ClueHostService` still there.
+
+Side by side, the C++ ClueHost stays as it is, and so do its firewall rules. ClueHost's update and uninstall remove those rules only once the C++ ClueHost is gone.
