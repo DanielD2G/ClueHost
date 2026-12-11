@@ -1,5 +1,7 @@
 # The rubylight-base branch
 
+> **Moved.** This work continues in [`DanielD2G/ClueLight`](https://github.com/DanielD2G/ClueLight), a fork of Rubylight, on its branch `clue/main` (the product is being renamed ClueLight). It moved on 2026-12-11 at this branch's commit `ff8d232ac71ab7e8b968071e0f4e79f2dab9ba6f` (the merge of #40). `git subtree split --prefix=rubylight` of that commit is `cb7baeb4edc8943100c5c23aca5b0439da96e7f1`, whose tree `4c491d53ffa39c83d34ebaf582d16a66ff25fa3c` equals this branch's `rubylight/`; `clue/main` continues from it. This branch is kept as history and gets no further changes: open pull requests and issues for the Rubylight-based host in `DanielD2G/ClueLight`.
+
 **Started:** 2026-12-11. **Status:** Rubylight imported; launch modes, Xbox mode, the updater source, local PIN entry and ClueHost's identity (owner safety, driver rule, migration from the C++ ClueHost) merged. Section 6 has the status of each item.
 
 **Why.** The owner decided that Rubylight is the primary host for Clue's next versions. Rubylight is a Rust rewrite of the same lineage as ClueHost (Sunshine → Apollo → Vibepollo → "Butterpollo"), by Ramazan Kara, and the Rubylight/Nightjar study (`docs/clue/rubylight-nightjar-study.md` on `master`) found it ahead of ClueHost's C++ host in several places (phase lock, link-rate control, adaptive FEC, frame-push capture). This branch starts from Rubylight's code and carries ClueHost's own improvements on top, the way Clue's `nightjar-base` branch starts from Nightjar (`docs/nightjar-base.md` in the Clue repository).

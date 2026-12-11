@@ -1,5 +1,7 @@
 # ClueHost — fork rules (branch `rubylight-base`)
 
+> **Moved.** This work continues in [`DanielD2G/ClueLight`](https://github.com/DanielD2G/ClueLight), a fork of Rubylight, on its branch `clue/main` (the product is being renamed ClueLight). It moved on 2026-12-11 at this branch's commit `ff8d232ac71ab7e8b968071e0f4e79f2dab9ba6f` (the merge of #40). `git subtree split --prefix=rubylight` of that commit is `cb7baeb4edc8943100c5c23aca5b0439da96e7f1`, whose tree `4c491d53ffa39c83d34ebaf582d16a66ff25fa3c` equals this branch's `rubylight/`; `clue/main` continues from it. This branch is kept as history and gets no further changes: open pull requests and issues for the Rubylight-based host in `DanielD2G/ClueLight`.
+
 ClueHost is Clue's streaming host. **On this branch its host is Rubylight**, the Rust host by Ramazan Kara ([`RamazanKara/Rubylight`](https://github.com/RamazanKara/Rubylight), GPL-3.0), imported under `rubylight/` with its full history, plus ClueHost's own changes on top. `master` keeps the C++ host (a fork of Vibepollo) and is not touched from this branch. How the import was made, how to pull a newer Rubylight release and what has been ported from `master` are in [`docs/rubylight-base.md`](docs/rubylight-base.md). These rules apply to any person or agent who touches this branch.
 
 ## Language
