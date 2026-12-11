@@ -18,8 +18,13 @@ Rust by Ramazan Kara and its contributors.
 Rubylight's own notices for the software and assets it includes are in
 rubylight/NOTICE and rubylight/rust/THIRD_PARTY.md. They apply to everything
 under rubylight/ and to the binaries built from it. Every licence header and
-notice in rubylight/ is kept as upstream wrote it. Files that ClueHost changed
-there are listed in docs/rubylight-base.md.
+notice in rubylight/ is kept as upstream wrote it.
+
+This is a modified version of Rubylight (GNU GPL v3, section 5). ClueHost has
+changed it since 2026-12-11: every upstream file it changes is listed, with
+the change and the date, in docs/rubylight-base.md (section 5), and each change
+in such a file is marked with a "ClueHost:" comment. Files ClueHost adds under
+rubylight/ are listed there too.
 
 Lineage
 -------
