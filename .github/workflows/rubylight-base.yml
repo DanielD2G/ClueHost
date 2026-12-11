@@ -186,12 +186,9 @@ jobs:
       - *shader-cache
       - *rust-cache
       # The package normally ships the service executable of Rubylight's previous release
-      # (rubylight/rust/release/previous_service.py). This branch has no such release, so it
-      # gets an empty release list and ships the service it builds.
-      - name: No previous release
-        run: |
-          '[]' | Set-Content -LiteralPath "$env:RUNNER_TEMP\releases.json" -Encoding ascii
-          "BUTTERPOLLO_RELEASES_JSON=$env:RUNNER_TEMP\releases.json" >> $env:GITHUB_ENV
+      # (rubylight/rust/release/previous_service.py). On this branch that script has no release
+      # source, so the package ships the service it builds. An empty release list would not do:
+      # CI passes --required, which fails when the list holds no release.
       - name: Build and package
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

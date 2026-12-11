@@ -65,7 +65,7 @@ The host builds with Rubylight's own script, unchanged: `RL/rust/build.ps1`. It 
 - **The Windows Driver Kit 10.0.26100** (IddCx stub, `VhfUm.lib`, `stampinf`, `Inf2Cat`) for the drivers, only for `-Package`.
 - `cargo-nextest` for the Test stage (without it, `build.ps1` falls back to `cargo test`).
 
-**What `-FetchDependencies` downloads and builds** (into `%LOCALAPPDATA%\ButterpolloRust\sdk`): the PyroWave SDK at a pinned commit (`RL/rust/tools/build_pyrowave.sh`, with upstream's patches from `RL/rust/codec-patches/pyrowave`), FFmpeg 8.1.3's source release from ffmpeg.org, checked by SHA-256 and built with only the AC3/E-AC3 codecs (LGPL), and, for `-Package`, Vibepollo 2.0.0's setup from its GitHub release, checked by SHA-256, from which it takes only `nefconc.exe` and the Playnite plugin. Cargo takes its crates from crates.io (`--locked`). The package step also asks GitHub for upstream's previous release to reuse its signed service executable (`RL/rust/release/previous_service.py`); CI gives it an empty release list instead, so it ships the service it builds.
+**What `-FetchDependencies` downloads and builds** (into `%LOCALAPPDATA%\ButterpolloRust\sdk`): the PyroWave SDK at a pinned commit (`RL/rust/tools/build_pyrowave.sh`, with upstream's patches from `RL/rust/codec-patches/pyrowave`), FFmpeg 8.1.3's source release from ffmpeg.org, checked by SHA-256 and built with only the AC3/E-AC3 codecs (LGPL), and, for `-Package`, Vibepollo 2.0.0's setup from its GitHub release, checked by SHA-256, from which it takes only `nefconc.exe` and the Playnite plugin. Cargo takes its crates from crates.io (`--locked`). The package step also asks GitHub for upstream's previous release to reuse its signed service executable (`RL/rust/release/previous_service.py`); on this branch that script has no release source, so the package ships the service it builds.
 
 **Command** (from a VS 2022 developer PowerShell, at the repository root):
 
@@ -107,7 +107,7 @@ Every edit to a file under `rubylight/` that upstream also has. ClueHost's new f
 
 | Upstream file | What ClueHost changes | Port | Date |
 |---|---|---|---|
-| — | — | — | — |
+| `RL/rust/release/previous_service.py, release/test_release.py` | No default release source, so a package ships the service it builds and never stock Rubylight's; the release test passes a repository | CI | 2026-12-11 |
 
 ---
 
