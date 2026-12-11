@@ -119,6 +119,8 @@ New files: `RL/rust/host/stream/src/cluehost_updates.rs` (updater source, 2026-1
 | `RL/rust/host/stream/src/state/lifecycle.rs` | The same withdraw and publish around the startup `catalog::assign`; runs the Xbox mode helper's `recover` after the privacy curtain's recovery | Launch modes | 2026-12-11 |
 | `RL/rust/host/stream/src/nvhttp/launch_steps.rs` | `build_launch` lets a launch mode set `hostDisplay` in the launch options | Launch modes | 2026-12-11 |
 | `RL/rust/host/stream/src/steam/tests.rs` | One test counts the saved apps without the launch modes, which live only in memory | Launch modes | 2026-12-11 |
+| `RL/rust/host/stream/src/steamgriddb.rs` | `wanted` asks SteamGridDB for no cover for a launch mode | Launch modes | 2026-12-11 |
+| `RL/rust/host/stream/src/maintenance/support_bundle.rs` | The support bundle does not redact the launch modes' names as game titles | Launch modes | 2026-12-11 |
 
 New files: `RL/rust/host/stream/src/launch_modes.rs` (launch modes, 2026-12-11).
 
