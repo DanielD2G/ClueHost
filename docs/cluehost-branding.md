@@ -8,7 +8,7 @@ On the `rubylight-base` branch the host is Rubylight's, so its text says "Rubyli
 |---|---|---|
 | Setup (`rubylight/rust/setup`) | Every dialog, progress line, note, error and the log header | `setup/src/cluehost_branding.rs` `setup_names_the_product_cluehost`: fails on any string that names the product Rubylight |
 | Tray (`windows/io/src/tray`) | The menu (Open, Restart, Quit ClueHost) and the tooltip | `windows/io/src/tray/tests.rs` |
-| Tray notices (`host/stream/src/maintenance.rs`, `multiclient.rs`) | "ClueHost update", "ClueHost is up to date", the guest-join notice | `cluehost_branding.rs` `the_hosts_tray_notices_name_cluehost` |
+| Tray notices (`host/stream/src/maintenance.rs`, `multiclient.rs`) | "ClueHost update" and "ClueHost is up to date" (shown once ClueHost has a release source; until then "ClueHost updates" says in-app updates are not available, `docs/rubylight-base.md` 6.4), the guest-join notice | `cluehost_branding.rs` `the_hosts_tray_notices_name_cluehost` |
 | Command line (`host/src/cli.rs`) | `--help` and the sign-in message | — |
 | Web console | The page title, the header, sign-in, first-run setup, the guest join card, browser play (`/play`), Troubleshoot's host panel, and the restart, quit, save and update prompts | `web/ClueHostBranding.test.mjs`: each covered file takes the name from `web/src/lib/cluehost.ts` (`PRODUCT`) and has no other "Rubylight" in its code |
 
