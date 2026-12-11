@@ -207,6 +207,10 @@ jobs:
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           .\rubylight\rust\build.ps1 -MsysRoot '${{ steps.msys.outputs.msys2-location }}' -FetchDependencies -Stage Build -Package -TargetDirectory "$env:RUNNER_TEMP\rubylight-target"
+      # The package carries ClueHost's identity and names nothing of stock Rubylight's, so that
+      # installing, replacing or uninstalling ClueHost never touches an installed Rubylight.
+      - name: Check the package names nothing of stock Rubylight's
+        run: python tools/cluehost/check_package.py "$env:RUNNER_TEMP\rubylight-target\butterpollo-rust-release"
       - *sdk-save
       - *shader-save
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

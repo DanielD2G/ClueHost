@@ -195,11 +195,18 @@ Every name that decides what is "ours" lives in one file, `rubylight/rust/core/s
 
 None of ClueHost's names is one the C++ ClueHost or its uninstaller touches. As of `master` c1b7d1a054, they address everything by exact name: the service `ClueHostService`, `SOFTWARE\ClueHost` (deleted whole), `Uninstall\ClueHost`, and the firewall rules `ClueHost` and `ClueHost WGC helper`. They end only processes under `C:\ClueHost`, and remove their certificates by thumbprint. So uninstalling the old host after the new one is safe. The shared drivers keep their own state under `HKLM\SOFTWARE\Rubylight\VirtualDisplay` and `\VirtualGamepad`; that stays as it is, because the drivers are shared unchanged.
 
-**Until the next two PRs land, do not install a build of this branch on a PC with stock Rubylight.** The identity module alone does not yet make the setup safe for stock Rubylight:
+**What is ClueHost's.** ClueHost keeps Rubylight's executable names (`butterpollo.exe`, `butterpollo-service.exe`); only the launcher is renamed, to "Start ClueHost.exe", because people see it in the install folder and the Start menu. So the setup never decides by file name (`rubylight/rust/setup/src/cluehost_owner.rs`):
 
-- A replacing install still stops and removes the hosts in `OLD_SERVICES` and `HOST_PROCESSES`, which include `ApolloService` and `butterpollo.exe`, stock Rubylight's.
-- `our_service` still claims any service that runs `butterpollo-service.exe`, and the executables keep Rubylight's names.
-- The uninstall still removes `Program Files\ButterpolloRust` (an early stock folder) and both drivers.
-- The developer scripts (`rust/service.ps1`, `rust/release/elevated.ps1`, `rust/tests/collect_environment.ps1`) and `rust/release/test_release.py` still name stock's record and services.
+- A service is ClueHost's by its name (`ClueHost`, `ClueHostBeside`). Any other service that runs `butterpollo-service.exe` is stock Rubylight's (`ApolloService`, `RubylightService`), and the setup never stops, deletes or re-points it. Apollo's and Vibepollo's `ApolloService`, which runs `sunshinesvc.exe`, is still taken over.
+- ClueHost's own processes are ended by their program's folder (the install folder and the folder of the installed ClueHost), never by name. Only the hosts a full install replaces (Sunshine, Apollo, Vibepollo) are still ended by their own executable names.
+- The uninstall ends processes only in ClueHost's folder and tidies only ClueHost's own default folder.
+- A package never ships a previous release's service from stock Rubylight's releases (`release/previous_service.py`). The developer scripts read ClueHost's record and services.
+- Every program's version information names ClueHost as product and company.
+- CI checks the package (`tools/cluehost/check_package.py`): the launcher's name, the version information, and that the setup names none of stock's services, keys or files and carries ClueHost's.
 
-The executable-names PR fixes these, adds the driver rule (never remove or downgrade a driver while stock Rubylight is installed; refuse or warn on a different driver version; say clearly in the log and the console when the driver protocol does not match), and adds a check that the packaged setup names none of stock's services or executables in its install, replace and uninstall paths. The migration PR then recognises the C++ ClueHost (its Apps entry, `ClueHostService`, its firewall rules) and replaces it.
+**What stock Rubylight's setup does to ClueHost.** Stock's setup reads services only by its fixed names (`OLD_SERVICES` and `RubylightService`, in `setup/src/detect.rs` and `uninstall.rs` `service_steps`), so it never stops, deletes or re-points the `ClueHost` service. But its install, update and uninstall end `butterpollo.exe` and `butterpollo-service.exe` by name, wherever they run (`install.rs` `install` and `uninstall.rs` `uninstall`, through `system::kill`). ClueHost's service then restarts by its failure actions (after 5 s, 5 s, then 30 s; the count resets daily) and starts its host again. Stock removes the shared drivers only when uninstalled with `--remove-drivers`.
+
+**Still to do before ClueHost is installed beside stock Rubylight:**
+
+- The driver rule: never remove or downgrade a driver while stock Rubylight is installed, refuse or warn on a different driver version, and say clearly in the log and the console when the driver protocol does not match. Until then, do not uninstall ClueHost with `--remove-drivers` on a PC with stock Rubylight.
+- The migration from the C++ ClueHost: recognise its Apps entry, `ClueHostService` and its firewall rules, and replace it.
