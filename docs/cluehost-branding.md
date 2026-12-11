@@ -14,6 +14,14 @@ On the `rubylight-base` branch the host is Rubylight's, so its text says "Rubyli
 
 Setup uses the literal "ClueHost" in its strings rather than formatting in `cluehost_identity::PRODUCT`: that would have turned about 40 plain literals and 6 `&str` constants into `format!` calls. The guard test is stricter than the constant, and it asserts that `PRODUCT` is "ClueHost". The console has no translation layer, so it gets one constant, `PRODUCT`, used only in the covered files.
 
+## ClueHost's colours and mark
+
+The web console (the console, the guest page and browser play) uses ClueHost's colours and mark, not Rubylight's crimson and its "R":
+
+- `web/src/styles/cluehost-theme.css` sets only colour tokens over Rubylight's `tokens.css`, which stays as upstream wrote it. Each entry loads it right after `tokens.css`. The dark theme is ClueHost's Graphite palette (`docs/cluehost/mockups/cluehost-steam/identity.md`: `#0A0B0D` background, `#121417` panels, `#1A9FFF` accent). The light theme keeps Rubylight's neutrals with ClueHost's blue, darkened to keep 4.5:1.
+- The brand mark (`web/src/components/BrandMark.svelte`) and the favicon (`host/web/src/web/webrtc_routes.rs`) are ClueHost's app icon (`docs/readme/icons/app.svg`): a window glyph in `#1A9FFF` on a navy square.
+- `web/ClueHostTheme.test.mjs` checks the merged tokens with upstream's contrast pairs. It also fails if `tokens.css` gains an accent or brand token that ClueHost's theme does not set, or if ClueHost's theme sets a token `tokens.css` no longer has. `RawCssValues.test.mjs` allows raw colours in `cluehost-theme.css` as it does in `tokens.css`.
+
 ## What still says "Rubylight", and why
 
 - **Where it means stock Rubylight.** The driver rule and the owner checks (`setup/src/cluehost_drivers.rs`, `cluehost_owner.rs`) speak of the other host on purpose.
@@ -24,7 +32,7 @@ Setup uses the literal "ClueHost" in its strings rather than formatting in `clue
 - **The rest of the host.** Console warnings, error texts and log lines in `host/`, `windows/`, `core/` and `service/`: about 370 strings, mostly read in a log or a support bundle.
 - **Protocol names.** The `X-Rubylight-Poll` and `X-Rubylight-Signature` headers are part of the host's API and webhooks.
 - **Credits and licence texts.** They name the upstream project and its author, and stay as they are.
-- **The logo.** The brand mark beside the name (`web/src/components/BrandMark.svelte`) is still Rubylight's; replacing it needs ClueHost's artwork.
+- **The app icon and the other surfaces' colours.** `rust/assets/butterpollo.ico` (made by `make-icon.ps1`), which the programs, setup's windows and the tray use, is still Rubylight's "R" on a ruby square. So are the tray's badge colour (`windows/io/src/tray/status.rs` `BRAND`), the couch menu's colours (`core/session/src/couch_menu_model/theme_70.rs`) and the scriptless console's stylesheet.
 - **Code comments and module docs.**
 
 To rename one of these later, move it to the covered list above with its guard, so an upstream merge cannot bring it back.
