@@ -216,7 +216,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # ClueHost's Xbox mode helper (ui/cluehost-xbox-mode).
+  # ClueHost's own tools in ui/: the Xbox mode helper and cluehostctl.
   xbox-mode-helper:
     runs-on: windows-2022
     timeout-minutes: 30
@@ -239,19 +239,25 @@ jobs:
           save-if: ${{ env.SAVE_CACHE == 'true' }}
       - name: Test
         run: |
-          cargo test --locked -p cluehost-xbox-mode
+          cargo test --locked --workspace
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Clippy
         run: |
-          cargo clippy --locked -p cluehost-xbox-mode --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Release build
         run: |
-          cargo build --locked --release -p cluehost-xbox-mode
+          cargo build --locked --release --workspace
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: cluehost-xbox-mode
           path: ui/target/release/cluehost-xbox-mode.exe
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: cluehostctl
+          path: ui/target/release/cluehostctl.exe
           if-no-files-found: error
           retention-days: 14
