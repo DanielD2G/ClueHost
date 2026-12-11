@@ -5,11 +5,16 @@ name: rubylight-base
 # without upstream's release, signing and publishing steps: nothing here is signed or
 # published. GitHub does not run the workflows under rubylight/.github/.
 permissions: {}
+# A change to nothing but docs/ or the Markdown files at the top of the repository builds
+# nothing, so it starts no run; no check is required on rubylight-base, so none waits for it.
+# A change to Markdown under rubylight/ (upstream's tree, release notes included) still runs.
 on:
   push:
     branches: [rubylight-base]
+    paths-ignore: ['docs/**', '*.md']
   pull_request:
     branches: [rubylight-base]
+    paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
 concurrency:
   group: rubylight-base-${{ github.ref }}
