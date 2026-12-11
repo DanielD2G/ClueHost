@@ -1,0 +1,28 @@
+[profile.default]
+slow-timeout = { period = "15s", terminate-after = 4 }
+
+# Unoptimized CPU rasterization / full-window layout sweeps that take 45-65s under load.
+[[profile.default.overrides]]
+filter = 'test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do) | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard)'
+slow-timeout = { period = "30s", terminate-after = 4 }
+
+# Fast local inner-loop profile (`tools/dev.ps1 check -Local`): skips the slowest (>25s)
+# full-window layout sweeps and heavy CPU simulation tests while keeping full coverage
+# in [profile.default] and [profile.ci].
+[profile.local]
+slow-timeout = { period = "15s", terminate-after = 4 }
+default-filter = '''
+not (
+    test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do)
+    | test(=stream::pyrowave::race_tests::a_band_decodes_exactly_from_the_blocks_a_row_order_sends_before_its_cut)
+    | test(=stream::playout::tests::steady_state_fast_devices_and_jitter_bursts_are_never_trimmed)
+    | test(=stream::playout::tests::a_slow_device_clock_is_trimmed_a_packet_at_a_time_before_the_queue_limit)
+    | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard)
+    | test(=ui::tests::cards_and_hover_tests::the_arrow_keys_keep_the_focus_clear_of_the_chrome_on_every_long_page)
+    | test(=ui::tests::cards_and_hover_tests::the_tabs_never_run_under_the_search_button_in_a_narrow_window)
+)
+'''
+
+[profile.ci]
+fail-fast = false
+slow-timeout = { period = "30s", terminate-after = 6 }
