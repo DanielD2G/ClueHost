@@ -16,11 +16,17 @@ Setup uses the literal "ClueHost" in its strings rather than formatting in `clue
 
 ## ClueHost's colours and mark
 
-The web console (the console, the guest page and browser play) uses ClueHost's colours and mark, not Rubylight's crimson and its "R":
+Every surface uses ClueHost's colours and mark, not Rubylight's crimson and its "R":
 
 - `web/src/styles/cluehost-theme.css` sets only colour tokens over Rubylight's `tokens.css`, which stays as upstream wrote it. Each entry loads it right after `tokens.css`. The dark theme is ClueHost's Graphite palette (`docs/cluehost/mockups/cluehost-steam/identity.md`: `#0A0B0D` background, `#121417` panels, `#1A9FFF` accent). The light theme keeps Rubylight's neutrals with ClueHost's blue, darkened to keep 4.5:1.
 - The brand mark (`web/src/components/BrandMark.svelte`) and the favicon (`host/web/src/web/webrtc_routes.rs`) are ClueHost's app icon (`docs/readme/icons/app.svg`): a window glyph in `#1A9FFF` on a navy square.
 - `web/ClueHostTheme.test.mjs` checks the merged tokens with upstream's contrast pairs. It also fails if `tokens.css` gains an accent or brand token that ClueHost's theme does not set, or if ClueHost's theme sets a token `tokens.css` no longer has. `RawCssValues.test.mjs` allows raw colours in `cluehost-theme.css` as it does in `tokens.css`.
+- **The app icon** `rust/assets/butterpollo.ico` (the programs, setup's windows and dialogs, the tray) is drawn by `rust/assets/make-cluehost-icon.ps1` with the same mark. Upstream's `make-icon.ps1` still draws the "R", so after an upstream merge that changes the icon, run ClueHost's script again (and re-record the service's inputs: the icon is one).
+- **The tray** (`windows/io/src/tray/status.rs`): the brand and status badge colours are ClueHost's; `status_tests.rs` reads them from `cluehost-theme.css` over `tokens.css`.
+- **The pairing popup** (`windows/io/src/pairing_popup.rs`): Graphite surfaces, and ClueHost's blue for the focused button and its border.
+- **The couch menu** (`core/session/src/couch_menu_model/theme_70.rs`, `widgets.rs` `badge`): Graphite colours, the blue focused row with dark text, and ClueHost's mark in the header. Its test reads the tokens from `cluehost-theme.css` over `tokens.css`, and its golden hashes are ClueHost's.
+
+Left as upstream drew them: the covers made for games without artwork (`web/src/components/library/cover-generator.ts`) pick from several hues, one of them a ruby; they tell games apart and are not the brand.
 
 ## What still says "Rubylight", and why
 
@@ -32,7 +38,6 @@ The web console (the console, the guest page and browser play) uses ClueHost's c
 - **The rest of the host.** Console warnings, error texts and log lines in `host/`, `windows/`, `core/` and `service/`: about 370 strings, mostly read in a log or a support bundle.
 - **Protocol names.** The `X-Rubylight-Poll` and `X-Rubylight-Signature` headers are part of the host's API and webhooks.
 - **Credits and licence texts.** They name the upstream project and its author, and stay as they are.
-- **The app icon and the other surfaces' colours.** `rust/assets/butterpollo.ico` (made by `make-icon.ps1`), which the programs, setup's windows and the tray use, is still Rubylight's "R" on a ruby square. So are the tray's badge colour (`windows/io/src/tray/status.rs` `BRAND`), the couch menu's colours (`core/session/src/couch_menu_model/theme_70.rs`) and the scriptless console's stylesheet.
 - **Code comments and module docs.**
 
 To rename one of these later, move it to the covered list above with its guard, so an upstream merge cannot bring it back.
