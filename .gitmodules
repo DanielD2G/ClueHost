@@ -1,0 +1,14 @@
+# Rubylight's submodules (rubylight/.gitmodules), mapped here because git reads only the root
+# .gitmodules. The host build does not need them; see docs/rubylight-base.md, section 1.
+[submodule "rubylight/third-party/nanors"]
+	path = rubylight/third-party/nanors
+	url = https://github.com/sleepybishop/nanors.git
+	branch = master
+[submodule "rubylight/third-party/moonlight-common-c"]
+	path = rubylight/third-party/moonlight-common-c
+	url = https://github.com/moonlight-stream/moonlight-common-c.git
+	branch = master
+[submodule "rubylight/client/protocol/vendor/sdl3-src/SDL"]
+	path = rubylight/client/protocol/vendor/sdl3-src/SDL
+	url = https://github.com/libsdl-org/SDL.git
+	shallow = true

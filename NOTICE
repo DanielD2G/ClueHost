@@ -1,14 +1,44 @@
-©2018 Valve Corporation. Steam and the Steam logo are trademarks and/or
-registered trademarks of Valve Corporation in the U.S. and/or other countries. All
-rights reserved.
+ClueHost (branch rubylight-base)
+================================
 
-NVIDIA RTX Video SDK
+ClueHost is the streaming host of Clue. On this branch, its host is built from
+Rubylight, imported under rubylight/ with its full history, plus ClueHost's own
+changes on top.
 
-Vibeshine Windows builds may include NVIDIA RTX Video SDK components for the optional
-RTX HDR / TrueHDR feature:
+Rubylight
+---------
 
-- nvngx_truehdr.dll
+Rubylight (also called Butterpollo) is a Windows game-streaming host written in
+Rust by Ramazan Kara and its contributors.
 
-NVIDIA, NVIDIA RTX, GeForce RTX, and related marks are trademarks and/or registered
-trademarks of NVIDIA Corporation in the United States and other countries. The NVIDIA
-RTX Video SDK is governed by NVIDIA's SDK license terms.
+  Source:   https://github.com/RamazanKara/Rubylight
+  Licence:  GNU General Public License v3.0 (rubylight/LICENSE)
+  Authors:  rubylight/CONTRIBUTORS.md
+
+Rubylight's own notices for the software and assets it includes are in
+rubylight/NOTICE and rubylight/rust/THIRD_PARTY.md. They apply to everything
+under rubylight/ and to the binaries built from it. Every licence header and
+notice in rubylight/ is kept as upstream wrote it. Files that ClueHost changed
+there are listed in docs/rubylight-base.md.
+
+Lineage
+-------
+
+Rubylight descends from Vibepollo (https://github.com/Nonary/Vibepollo), which
+descends from Apollo (https://github.com/ClassicOldSong/Apollo) and Sunshine
+(https://github.com/LizardByte/Sunshine), all under the GNU GPL v3. ClueHost's
+master branch is a fork of Vibepollo 2.24.0 and keeps that history.
+
+ClueHost
+--------
+
+ClueHost's own files on this branch (outside rubylight/, and the files it adds
+inside rubylight/) are by the ClueHost contributors, under the GNU General
+Public License v3.0 (LICENSE).
+
+Trademarks
+----------
+
+NVIDIA, GeForce and RTX are trademarks of NVIDIA Corporation. Xbox and Windows
+are trademarks of Microsoft Corporation. Steam is a trademark of Valve
+Corporation. Their use here only describes compatibility.

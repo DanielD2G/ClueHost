@@ -1,43 +1,44 @@
-# ClueHost — fork rules
+# ClueHost — fork rules (branch `rubylight-base`)
 
-ClueHost is Clue's streaming host. It is a fork of [Vibepollo](https://github.com/Nonary/Vibepollo), which in turn comes from Sunshine and Apollo. Its only client is Clue, the moonlight-android fork that lives in the `Clue` repo. These rules apply to any person or agent who touches this code.
+ClueHost is Clue's streaming host. **On this branch its host is Rubylight**, the Rust host by Ramazan Kara ([`RamazanKara/Rubylight`](https://github.com/RamazanKara/Rubylight), GPL-3.0), imported under `rubylight/` with its full history, plus ClueHost's own changes on top. `master` keeps the C++ host (a fork of Vibepollo) and is not touched from this branch. How the import was made, how to pull a newer Rubylight release and what has been ported from `master` are in [`docs/rubylight-base.md`](docs/rubylight-base.md). These rules apply to any person or agent who touches this branch.
 
 ## Language
 
 - **Everything written to this repository and to GitHub is in English only:** code, comments, log and UI source strings, docs, studies, commit messages, branch names, PR and issue titles and descriptions, and release notes.
-- Translations of the product UI live only in the locale files (for example `src_assets/common/assets/web/public/assets/locale/*.json`).
 - Conversation with the owner may be in Spanish, but nothing in Spanish gets committed or posted.
 
-## Platform
+## Upstream comes first
+
+- `rubylight/` is Rubylight's tree. Upstream releases several times a day, and every line ClueHost changes there can conflict at the next merge. So:
+  - Put ClueHost's code in **new files** (new modules, new crates) wherever possible, and keep edits to upstream files to the few lines that wire them in.
+  - Mark every edit to an upstream file with a `// ClueHost:` comment, and list the file in `docs/rubylight-base.md` (section "Upstream files ClueHost changes").
+  - Never reformat, rename or move upstream files. Never delete upstream files you don't use: a deleted file turns each upstream change to it into a conflict.
+- Do not edit `rubylight/AGENTS.md` or `rubylight/CLAUDE.md`. They are upstream's rules for Rubylight itself; where they conflict with this file (product name, update source, client), this file wins on this branch.
+- Rubylight's workflows sit in `rubylight/.github/`, where GitHub does not run them. This branch's CI is `.github/workflows/rubylight-base.yml`.
+
+## Platform and clients
 
 - **ClueHost is Windows-only.** The code, the drivers and the tests target Windows 11.
-- Code that only works on Linux or macOS can be removed when it gets in the way. It doesn't have to keep compiling.
-
-## Compatibility
-
-- **ClueHost only has to work with Clue.** Compatibility with Moonlight, Artemis or other clients is not required.
-- Nor does it have to follow the behavior of Sunshine, Apollo or Vibepollo. If a stock piece is unneeded or in the way, it is changed or removed.
-- The protocol can be changed as needed. A change that needs the client is made in both repos at once, with a PR in each.
-- When removing stock code, remove only what is truly dead. If it isn't clear that it's unneeded, leave it for another change.
+- **Clue is the client that matters.** Nightjar (Rubylight's own client) and other Moonlight clients may keep working, but they do not have to.
+- **Gate features on capabilities, never on the host's name or version.** Clue detects what a host can do from what it announces.
 
 ## Launch modes
 
-- The host publishes four modes with fixed IDs (`src/launch_modes.h`). Clue shows them at the top of the Library, apart from the app list:
-  - **Desktop**: a single virtual screen that replaces the user's monitor (`exclusive` layout).
-  - **Second screen**: adds a virtual screen and leaves the monitor on (`extended` layout).
-  - **Mirror**: streams the user's monitor as it is, with no virtual screen.
-  - **Xbox mode**: Desktop's screen, with Windows in its Xbox mode (the full screen experience) for the length of the session. Published only if Windows supports it on that PC.
-- Xbox mode is turned on and off by `cluehost-xbox-mode.exe` (`ui/cluehost-xbox-mode`), which the host runs as the user: `enter` is the last step of preparing the session and `exit` the first step when it ends. `exit` also puts back the windows that Windows minimizes when leaving the mode. On startup, the host runs `recover`: if a session never finished (the host hung) and Windows is still in the mode that session set, it takes Windows out of it and restores the windows. It never touches an Xbox mode the user turned on.
-- Apps from the list always replace the monitor (`exclusive`), whatever the client picks.
+- The host publishes four launch modes, which Clue shows at the top of the Library, apart from the app list. On this branch they are built in (not entries of `apps.json`) and carry four reserved UUIDs that Clue recognises:
+  - **Desktop** `7fffffe4-0000-4000-8000-00000000c1e0`: a single virtual screen that replaces the user's monitor (`exclusive` layout).
+  - **Second screen** `7fffffe5-0000-4000-8000-00000000c1e0`: adds a virtual screen and leaves the monitor on (`extended` layout).
+  - **Mirror** `7fffffe6-0000-4000-8000-00000000c1e0`: streams the user's monitor as it is, with no virtual screen.
+  - **Xbox mode** `7fffffe7-0000-4000-8000-00000000c1e0`: Desktop's screen, with Windows in its Xbox mode (the full screen experience) for the length of the session. Published only if Windows supports it on that PC and `cluehost-xbox-mode.exe` is installed next to the host.
+- Xbox mode is turned on and off by `cluehost-xbox-mode.exe` (`ui/cluehost-xbox-mode`), which the host runs as the user: `enter` is the last step of preparing the session and `exit` the first step when it ends. `exit` also puts back the windows that Windows minimizes when leaving the mode. On startup the host runs `recover`, which undoes a session that never ended; it never touches an Xbox mode the user turned on.
 
 ## Build and tests
 
-- Build: `export PATH=/c/msys64/ucrt64/bin:$PATH; ninja -C build sunshine`.
-- Fast tests: `ctest -L fast` from `build`.
-- Native app: from `ui/`, `cargo test -p cluehost-app` and `cargo clippy -p cluehost-app`.
-- Local install: `tools/clue/install.sh` (installs to `C:/ClueHost`, with the `ClueHostService` service).
+- Rubylight's build: from a VS 2022 developer PowerShell, `rubylight\rust\build.ps1 -MsysRoot C:\msys64 -FetchDependencies -Stage Build` (see `docs/rubylight-base.md` for what it needs and downloads).
+- The Xbox mode helper: from `ui/`, under `vcvars64.bat` (not Git Bash, whose `link.exe` shadows MSVC's), `cargo test -p cluehost-xbox-mode` and `cargo clippy -p cluehost-xbox-mode`.
+- Do not run the built host on a PC where Rubylight or ClueHost is installed and running: it uses the same ports and the same drivers.
 
 ## Repository
 
-- Never add `third-party/build-deps`, `src_assets/common/assets/web/generated/*` or `mockups/` to the index. Add files with explicit paths.
+- Add files with explicit paths.
 - `gh` points to the upstream repo by default: always pass `-R DanielD2G/ClueHost`.
+- Pull requests for this branch go against `rubylight-base`, never against `master`.
