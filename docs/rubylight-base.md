@@ -258,3 +258,30 @@ The consequence: a ClueHost built on an older Rubylight release than the install
 4. Setup removes the firewall rules "ClueHost" and "ClueHost WGC helper" in case the uninstaller left them, and any `ClueHostService` still there.
 
 Side by side, the C++ ClueHost stays as it is, and so do its firewall rules. ClueHost's update and uninstall remove those rules only once the C++ ClueHost is gone.
+
+### 6.4 Updates, and what still contacts upstream's releases
+
+**No in-app updates yet** (`rubylight/rust/host/stream/src/cluehost_updates.rs`). Rubylight's updater installs Rubylight's own releases, which would replace ClueHost with stock Rubylight, so a ClueHost build has no release source until ClueHost publishes its own (`release_repository()` is `None`). Until then:
+
+- the release check contacts nobody, and nothing can be queued, downloaded or run;
+- the native API leaves `update` out of `/capabilities`, so a client that follows Nightjar's rule (`update` listed and Host control) shows no update button;
+- `GET /api/native/v1/update` still answers, with `install_supported: false`. The field means "this host can install updates itself", which without a release source it cannot, even as the installed service. `latest_version` is null and `phase` is `idle`;
+- `POST /api/native/v1/update/install` and the console's install routes are refused with "In-app updates are not available in this ClueHost build." (409 `update_unavailable` on the native API);
+- the console's Updates panel shows that sentence (`updates_unavailable` in `GET /api/updates`) instead of the release status and Check now, and the tray's Check for updates says it instead of "ClueHost is up to date".
+
+What turning updates on takes is part of the release pipeline (item 9):
+
+- `release_repository()` names `DanielD2G/ClueHost`, and the check and the installer's URL check read it instead of `updater::REPOSITORIES`;
+- the installer asset is `cluehost-setup-<version>.exe` (a new entry in `INSTALLERS`), checked against GitHub's SHA-256 digest as today;
+- a version scheme that stays newer than the running host's version across upstream merges;
+- a check that setup's `--update` (`setup/src/update.rs`) stops and replaces only ClueHost's own files and service, by the owner rule and the driver rule;
+- a real update from one ClueHost release to the next.
+
+**The NVIDIA component still comes from Rubylight's releases** (`rubylight/rust/host/stream/src/nvidia_component.rs`, which reads `updater::REPOSITORIES`). This is the one remaining contact with upstream's repository:
+
+- It runs only when the user downloads the component from the console, or after an update when an earlier version's component is installed.
+- It reads the release tagged `v<the host's version>` from `RamazanKara/Rubylight` and downloads that release's component archive.
+- The archive is checked against GitHub's SHA-256 digest, and NVIDIA's files in it against the digests compiled into the host. It installs nothing else and replaces nothing of ClueHost's.
+- When Rubylight has no release with that tag, the download fails with "Rubylight <version> has no published release to download the NVIDIA components from". When the release lacks the archive, it fails with "this version's release has no <name> yet; try again once it is published". Either way, the console shows the error and nothing is installed.
+- After an update, the background fetch keeps the earlier component and retries, from 5 minutes up to an hour apart, until it succeeds or the component is removed.
+- So it works while ClueHost carries the version of a published Rubylight release. Once ClueHost's versions move away from Rubylight's, it needs ClueHost's releases to carry the archive too (the release pipeline).
