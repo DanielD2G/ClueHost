@@ -183,17 +183,17 @@ Every name that decides what is "ours" lives in one file, `rubylight/rust/core/s
 
 | What | ClueHost | Stock Rubylight | C++ ClueHost |
 |---|---|---|---|
-| Service | `ClueHostHost` (`ClueHostHostBeside` side by side) | `ApolloService` (`RubylightService`) | `ClueHostService` |
-| Service record | `HKLM\SOFTWARE\ClueHostHost` | `HKLM\SOFTWARE\Rubylight` | `HKLM\SOFTWARE\ClueHost` |
-| Apps & features | `Uninstall\ClueHostHost` | `Uninstall\Butterpollo` | `Uninstall\ClueHost` |
+| Service | `ClueHost` (`ClueHostBeside` side by side) | `ApolloService` (`RubylightService`) | `ClueHostService` |
+| Service record | `HKLM\SOFTWARE\Clue\ClueHost` | `HKLM\SOFTWARE\Rubylight` | `HKLM\SOFTWARE\ClueHost` |
+| Apps & features | `Uninstall\ClueHost2`, shown as "ClueHost" | `Uninstall\Butterpollo` | `Uninstall\ClueHost` |
 | Profile | `%ProgramData%\ClueHost` | `%ProgramData%\Butterpollo` | `C:\ClueHost\config` |
 | Portable profile | `%LocalAppData%\ClueHostPortable` | `%LocalAppData%\ButterpolloRust` | — |
 | Install folder | `Program Files\ClueHost` | `Program Files\Rubylight` | `C:\ClueHost` |
-| Firewall rule | `ClueHost host` | `Rubylight` | `ClueHost`, `ClueHost WGC helper` |
+| Firewall rule | `ClueHost Streaming` | `Rubylight` | `ClueHost`, `ClueHost WGC helper` |
 | Start menu | `ClueHost.lnk` | `Rubylight.lnk` | `ClueHost.lnk` (replaced in place) |
 | Console certificate | `ClueHost local console` | `Rubylight local console` | — |
 
-None of ClueHost's names is one the C++ ClueHost's uninstaller deletes (it removes `SOFTWARE\ClueHost` whole), so uninstalling the old host after the new one is safe.
+None of ClueHost's names is one the C++ ClueHost or its uninstaller touches. As of `master` c1b7d1a054, they address everything by exact name: the service `ClueHostService`, `SOFTWARE\ClueHost` (deleted whole), `Uninstall\ClueHost`, and the firewall rules `ClueHost` and `ClueHost WGC helper`. They end only processes under `C:\ClueHost`, and remove their certificates by thumbprint. So uninstalling the old host after the new one is safe. The shared drivers keep their own state under `HKLM\SOFTWARE\Rubylight\VirtualDisplay` and `\VirtualGamepad`; that stays as it is, because the drivers are shared unchanged.
 
 **Until the next two PRs land, do not install a build of this branch on a PC with stock Rubylight.** The identity module alone does not yet make the setup safe for stock Rubylight:
 
