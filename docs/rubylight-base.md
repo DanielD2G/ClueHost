@@ -114,6 +114,13 @@ Every edit to a file under `rubylight/` that upstream also has. ClueHost's new f
 | `RL/rust/host/stream/src/maintenance.rs` | The release check returns no releases, without contacting GitHub, while `cluehost_updates::release_repository` has no repository (today) | Updater source | 2026-12-11 |
 
 New files: `RL/rust/host/stream/src/cluehost_updates.rs` (updater source, 2026-12-11).
+| `RL/rust/host/stream/src/lib.rs` | Declares the new module `launch_modes` | Launch modes (items 1, 2) | 2026-12-11 |
+| `RL/rust/host/stream/src/state/auth.rs` | `save_apps` leaves the launch modes out of `apps.json`; `assign_apps` takes a `Vec` (was a slice), withdraws the modes before `catalog::assign` and publishes them after it | Launch modes | 2026-12-11 |
+| `RL/rust/host/stream/src/state/lifecycle.rs` | The same withdraw and publish around the startup `catalog::assign`; runs the Xbox mode helper's `recover` after the privacy curtain's recovery | Launch modes | 2026-12-11 |
+| `RL/rust/host/stream/src/nvhttp/launch_steps.rs` | `build_launch` lets a launch mode set `hostDisplay` in the launch options | Launch modes | 2026-12-11 |
+| `RL/rust/host/stream/src/steam/tests.rs` | One test counts the saved apps without the launch modes, which live only in memory | Launch modes | 2026-12-11 |
+
+New files: `RL/rust/host/stream/src/launch_modes.rs` (launch modes, 2026-12-11).
 
 ---
 
