@@ -34,7 +34,8 @@ ClueHost is Clue's streaming host. **On this branch its host is Rubylight**, the
 ## Build and tests
 
 - Rubylight's build: from a VS 2022 developer PowerShell, `rubylight\rust\build.ps1 -MsysRoot C:\msys64 -FetchDependencies -Stage Build` (see `docs/rubylight-base.md` for what it needs and downloads).
-- The Xbox mode helper: from `ui/`, under `vcvars64.bat` (not Git Bash, whose `link.exe` shadows MSVC's), `cargo test -p cluehost-xbox-mode` and `cargo clippy -p cluehost-xbox-mode`.
+- ClueHost's tools in `ui/` (the Xbox mode helper and `cluehostctl`): from `ui/`, under `vcvars64.bat` (not Git Bash, whose `link.exe` shadows MSVC's), `cargo test --workspace` and `cargo clippy --workspace --all-targets`.
+- To pair a test device from this PC without the console: `cluehostctl.exe pin <PIN> --name <NAME>` (`docs/cluehost-pairing.md`).
 - Do not run the built host on a PC where Rubylight or ClueHost is installed and running: it uses the same ports and the same drivers.
 
 ## Repository
