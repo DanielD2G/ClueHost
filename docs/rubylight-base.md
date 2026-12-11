@@ -121,8 +121,10 @@ New files: `RL/rust/host/stream/src/cluehost_updates.rs` (updater source, 2026-1
 | `RL/rust/host/stream/src/steam/tests.rs` | One test counts the saved apps without the launch modes, which live only in memory | Launch modes | 2026-12-11 |
 | `RL/rust/host/stream/src/steamgriddb.rs` | `wanted` asks SteamGridDB for no cover for a launch mode | Launch modes | 2026-12-11 |
 | `RL/rust/host/stream/src/maintenance/support_bundle.rs` | The support bundle does not redact the launch modes' names as game titles | Launch modes | 2026-12-11 |
+| `RL/rust/host/stream/src/steamgriddb/tests.rs` | A library holding the four launch modes, even without covers, makes no SteamGridDB request | Launch modes | 2026-12-11 |
+| `RL/rust/host/web/src/web/apps.rs` | The console refuses to change or delete a launch mode, which `apps.json` does not hold | Launch modes | 2026-12-11 |
 
-New files: `RL/rust/host/stream/src/launch_modes.rs` (launch modes, 2026-12-11).
+New files: `RL/rust/host/stream/src/launch_modes.rs`; the covers `RL/rust/assets/package/cluehost-second-screen.png`, `cluehost-mirror.png` and `cluehost-xbox-mode.png`, in the style of Rubylight's `desktop.png` (launch modes, 2026-12-11).
 
 ---
 
