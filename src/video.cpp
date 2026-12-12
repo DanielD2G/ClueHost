@@ -49,6 +49,7 @@ extern "C" {
 #include "platform/common.h"
 #include "process.h"
 #include "pyrowave_host.h"
+#include "vibecodec.h"
 #include "sync.h"
 #include "video.h"
 #include "video_framerate_policy.h"
@@ -6805,6 +6806,67 @@ namespace video {
     }
   }
 
+  // Borrow the same session capture and RTP packetizer as the stock codecs.
+  // Reference frames must reach the packetizer in order. Never replace a
+  // pending delta with a newer one. A client IDR request forces a full refresh.
+  bool encode_run_vbc2(int &frame_nr, safe::mail_t mail, img_event_t images,
+                       config_t &config, platf::display_t *display,
+                       safe::signal_t &reinit, void *channel_data) {
+    vibecodec::adapter codec;
+    if (!codec.start()) {
+      BOOST_LOG(error) << "VBC2 initialization failed";
+      return false;
+    }
+    BOOST_LOG(info) << "VBC2: using the Clue Vulkan encoder";
+    auto shutdown = mail->event<bool>(mail::shutdown);
+    auto idr = mail->event<bool>(mail::idr);
+    auto invalidate = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
+    auto touch = mail->event<input::touch_port_t>(mail::touch_port);
+    auto packets = mail::man->queue<packet_t>(mail::video_packets);
+    std::shared_ptr<platf::img_t> last;
+    bool refresh = true;
+    while (!shutdown->peek() && images->running() && !reinit.peek()) {
+      auto fresh = images->pop(std::chrono::microseconds(6061));
+      if (fresh && !is_placeholder_capture_image(*fresh)) last = fresh;
+      if (!last) continue;
+      raise_touch_port_if_geometry_changed(touch, display, config);
+      if (idr->peek()) {
+        idr->pop();
+        refresh = true;
+      }
+      if (invalidate->peek()) {
+        invalidate->pop();
+        refresh = true;
+      }
+      auto *img = dynamic_cast<platf::dxgi::img_d3d_t *>(last.get());
+      if (!img || !img->capture_texture) {
+        BOOST_LOG(error) << "VBC2 requires D3D11 capture";
+        return false;
+      }
+      std::vector<std::uint8_t> data;
+      bool key = false;
+      auto *mutex = img->capture_mutex.get();
+      if (mutex && mutex->AcquireSync(0, 20) != S_OK) continue;
+      {
+        auto unlock = util::fail_guard([mutex]() { if (mutex) mutex->ReleaseSync(0); });
+        if (!codec.frame(img->capture_texture.get(), refresh, data, key)) {
+          BOOST_LOG(error) << "VBC2 conversion or encode failed. Check the SDR capture format.";
+          return false;
+        }
+      }
+      refresh = false;
+      auto packet = std::make_unique<packet_raw_generic>(std::move(data), frame_nr++, key);
+      packet->channel_data = channel_data;
+      if (fresh) {
+        packet->frame_timestamp = fresh->frame_timestamp;
+        packet->host_processing_timestamp = fresh->host_processing_timestamp;
+      }
+      packet->packet_enqueue_timestamp = std::chrono::steady_clock::now();
+      packets->raise(std::move(packet));
+    }
+    return reinit.peek() && !shutdown->peek() && images->running();
+  }
+
   void capture_async(
     safe::mail_t mail,
     config_t &config,
@@ -6883,6 +6945,14 @@ namespace video {
         }
 
         display = source_ctx.display_wp->lock();
+      }
+
+      if (config.clue_vbc2) {
+        publish_touch_port(touch_port_event, make_port(display.get(), config));
+        if (!encode_run_vbc2(frame_nr, mail, images, config, display.get(), source_ctx.reinit_event, channel_data)) {
+          return;
+        }
+        continue;
       }
 
       if (config.videoFormat == 3) {
@@ -7135,7 +7205,7 @@ namespace video {
     idr_events->raise(true);
     // PyroWave sessions always run on the async path (see encode_run_pyrowave).
     if ((encoder->flags & PARALLEL_ENCODING) || config.capture_source != capture_source_e::active_output ||
-        config.videoFormat == 3) {
+        config.videoFormat == 3 || config.clue_vbc2) {
       capture_async(std::move(mail), config, channel_data);
     } else {
       safe::signal_t join_event;

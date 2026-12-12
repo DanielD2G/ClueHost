@@ -74,6 +74,7 @@
 #include "remote_display_topology.h"
 #include "platform/common.h"
 #include "pyrowave_protocol.h"
+#include "vibecodec.h"
 #include "pyrowave_udp_probe.h"
 #include "state_storage.h"
 #include "paired_state_policy.h"
@@ -4695,6 +4696,9 @@ namespace nvhttp {
         codec_mode_flags |= pyrowave::protocol::SCM_MASK_PYROWAVE;
       }
       tree.put("root.ServerCodecModeSupport", codec_mode_flags);
+      if (pair_status && (codec_mode_flags & SCM_AV1_MAIN8) != 0 && vibecodec::available()) {
+        tree.put("root.ClueVbc2Version", 1);
+      }
 
       tree.put("root.PairStatus", pair_status);
     // This is the host's outbound physical link, not measured end-to-end
