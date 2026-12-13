@@ -56,6 +56,7 @@ extern "C" {
 #include "sync.h"
 #include "thread_pool.h"
 #include "video.h"
+#include "vibecodec.h"
 
 namespace asio = boost::asio;
 
@@ -2722,6 +2723,20 @@ namespace rtsp_stream {
 
       BOOST_LOG(debug) << "Final adjusted video encoding bitrate is "sv << configuredBitrateKbps << " Kbps"sv;
       config.monitor.bitrate = (int) configuredBitrateKbps;
+    }
+
+    // VBC2 reuses the opaque AV1 packet framing. Fail closed on a mismatched
+    // profile rather than feeding an AV1 bitstream to the Vulkan receiver.
+    if (auto it = args.find("x-clue-vbc2"sv); it != args.end()) {
+      const auto &v = config.monitor;
+      if (it->second != "3"sv ||
+          !vibecodec::profile(v.videoFormat, v.width, v.height, v.framerate,
+                             v.dynamicRange, v.chromaSamplingType, v.client_requested_bitrate) ||
+          !vibecodec::available()) {
+        respond(socket->sock, *session, &option, 400, "Unsupported VBC2 profile", req->sequenceNumber, {});
+        return false;
+      }
+      config.monitor.clue_vbc2 = true;
     }
 
     if (config.monitor.videoFormat == 1 && video::active_hevc_mode == 1) {
