@@ -6856,6 +6856,7 @@ namespace video {
           return false;
         }
       }
+      if (data.empty()) continue;
       refresh = false;
       auto packet = std::make_unique<packet_raw_generic>(std::move(data), frame_nr++, key);
       packet->channel_data = channel_data;

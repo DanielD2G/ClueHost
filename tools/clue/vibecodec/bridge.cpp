@@ -51,6 +51,8 @@ struct Session {
     Engine vk;
     StreamEncoder encoder{vk};
     Buffer slot{};
+    unsigned missed = 0;
+    bool pendingRefresh = false;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> immediate, deferred;
     ComPtr<ID3D11Buffer> converted, staging;
@@ -106,7 +108,7 @@ struct Session {
                                        nullptr, shader.ReleaseAndGetAddressOf()));
     }
 
-    void upload(ID3D11Texture2D* src) {
+    bool upload(ID3D11Texture2D* src) {
         D3D11_TEXTURE2D_DESC desc{}, old{};
         src->GetDesc(&desc);
         if (desc.MipLevels != 1 || desc.ArraySize != 1 || desc.SampleDesc.Count != 1 ||
@@ -133,31 +135,41 @@ struct Session {
         D3D11_MAPPED_SUBRESOURCE mapped{};
         auto deadline = std::chrono::steady_clock::now() + 50ms;
         HRESULT hr;
-        do {
+        for (unsigned polls = 1; ; ++polls) {
             hr = immediate->Map(staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
             if (hr != DXGI_ERROR_WAS_STILL_DRAWING) break;
-            YieldProcessor();
-        } while (std::chrono::steady_clock::now() < deadline);
-        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) throw std::runtime_error("D3D11 readback exceeded 50 ms");
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            if (polls % 64 == 0) SwitchToThread();
+            else YieldProcessor();
+        }
         check(hr);
         vk.update(slot, Data(static_cast<uint8_t*>(mapped.pData), profile.rawSize()));
         immediate->Unmap(staging.Get(), 0);
+        return true;
     }
 };
 }
 
-extern "C" __declspec(dllexport) void* vbc2_open_v2(const wchar_t* shaders, uint32_t w, uint32_t h, uint32_t fps, uint32_t kbps) noexcept {
+extern "C" __declspec(dllexport) void* vbc2_open_v3(const wchar_t* shaders, uint32_t w, uint32_t h, uint32_t fps, uint32_t kbps) noexcept {
     try { return shaders ? new Session(shaders, Profile::make(w,h,fps,kbps)) : nullptr; }
     catch (...) { return nullptr; }
 }
 
-extern "C" __declspec(dllexport) int vbc2_encode_v2(
+extern "C" __declspec(dllexport) int vbc2_encode_v3(
     void* state, ID3D11Texture2D* src, int refresh, uint8_t* out, uint32_t capacity) noexcept {
     if (!state || !src || !out || capacity < sizeof(Header)+intraCapacity) return -1;
     try {
         auto& session = *static_cast<Session*>(state);
-        session.upload(src);
-        auto frame = session.encoder.encode(session.slot, refresh != 0);
+        // A late readback has not touched the reference, sequence or budget.
+        // Keep any IDR request until a fresh picture actually reaches the encoder.
+        session.pendingRefresh |= refresh != 0;
+        if (!session.upload(src)) {
+            if (++session.missed >= 3) throw std::runtime_error("D3D11 readback stalled for three frames");
+            return 0;
+        }
+        session.missed = 0;
+        auto frame = session.encoder.encode(session.slot, session.pendingRefresh);
+        session.pendingRefresh = false;
         std::memcpy(out, &frame.header, sizeof(Header));
         std::memcpy(out + sizeof(Header), frame.payload.data(), frame.payload.size());
         return int(sizeof(Header) + frame.payload.size());
@@ -167,6 +179,6 @@ extern "C" __declspec(dllexport) int vbc2_encode_v2(
     } catch (...) { return -1; }
 }
 
-extern "C" __declspec(dllexport) void vbc2_close_v2(void* state) noexcept {
+extern "C" __declspec(dllexport) void vbc2_close_v3(void* state) noexcept {
     delete static_cast<Session*>(state);
 }

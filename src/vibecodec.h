@@ -32,9 +32,9 @@ namespace vibecodec {
       library = LoadLibraryExW((dir / "vbc2host.dll").c_str(), nullptr,
                                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
       if (!library) return;
-      open = reinterpret_cast<open_fn>(GetProcAddress(library, "vbc2_open_v2"));
-      encode = reinterpret_cast<encode_fn>(GetProcAddress(library, "vbc2_encode_v2"));
-      close = reinterpret_cast<close_fn>(GetProcAddress(library, "vbc2_close_v2"));
+      open = reinterpret_cast<open_fn>(GetProcAddress(library, "vbc2_open_v3"));
+      encode = reinterpret_cast<encode_fn>(GetProcAddress(library, "vbc2_encode_v3"));
+      close = reinterpret_cast<close_fn>(GetProcAddress(library, "vbc2_close_v3"));
     }
     adapter(const adapter &) = delete;
     adapter &operator=(const adapter &) = delete;
@@ -60,6 +60,12 @@ namespace vibecodec {
       if (!session || !texture) return false;
       bytes.resize(360016);
       const auto n = encode(session, texture, refresh, bytes.data(), static_cast<std::uint32_t>(bytes.size()));
+      // Zero means a transient readback timeout. Do not emit an empty packet.
+      if (!n) {
+        bytes.clear();
+        independent = false;
+        return true;
+      }
       if (n <= 16 || n > static_cast<int>(bytes.size())) return false;
       bytes.resize(n);
       independent = bytes[8] == 5;

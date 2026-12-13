@@ -34,15 +34,24 @@ int main(int argc,char**) try {
     vk.open(vibecodec::directory()/"shaders");
     StreamDecoder decoder(vk);
     std::vector<uint8_t> buf, nv12(p.rawSize());
+    unsigned skipped = 0;
     for (unsigned i=0; i<165; ++i) {
         float grey = i < 80 || i >= 130 ? 0.f : 1.f;
         float rgba[] = {grey,grey,grey,1.f};
         ctx->ClearRenderTargetView(view.Get(),rgba);
         bool key=false;
-        if (!api.frame(image.Get(),i==80,buf,key) || ((!i||i==80||i==130)&&!key))
-            throw std::runtime_error("Capture or recovery failed on frame " + std::to_string(i));
+        bool refresh = i==80;
+        do {
+            if (!api.frame(image.Get(),refresh,buf,key))
+                throw std::runtime_error("Capture failed on frame " + std::to_string(i));
+            refresh = false; // A skipped refresh must survive even without a second request.
+            if (buf.empty() && ++skipped > 10) throw std::runtime_error("Excessive readback stalls");
+        } while (buf.empty());
+        if ((!i||i==80||i==130)&&!key)
+            throw std::runtime_error("Recovery failed on frame " + std::to_string(i));
         Header h;
         std::memcpy(&h,buf.data(),sizeof h);
+        if (h.index != i) throw std::runtime_error("Sequence gap");
         decoder.receive({h,Data(buf).subspan(sizeof h)});
         if (!i || i==80 || i==130 || i==164) {
             vk.download(nv12);
@@ -50,5 +59,5 @@ int main(int argc,char**) try {
                 throw std::runtime_error("NV12 mismatch");
         }
     }
-    std::cout << "VBC2: 165 D3D11 frames passed including forced refresh and NV12 checks\n";
+    std::cout << "VBC2: 165 D3D11 frames passed including forced refresh and NV12 checks, skipped=" << skipped << "\n";
 } catch(const std::exception& e) { std::cerr << e.what() << "\n"; return 1; }

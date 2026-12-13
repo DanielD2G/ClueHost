@@ -4697,7 +4697,7 @@ namespace nvhttp {
       }
       tree.put("root.ServerCodecModeSupport", codec_mode_flags);
       if (pair_status && (codec_mode_flags & SCM_AV1_MAIN8) != 0 && vibecodec::available()) {
-        tree.put("root.ClueVbc2Version", 2);
+        tree.put("root.ClueVbc2Version", 3);
       }
 
       tree.put("root.PairStatus", pair_status);
