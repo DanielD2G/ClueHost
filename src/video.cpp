@@ -6813,11 +6813,13 @@ namespace video {
                        config_t &config, platf::display_t *display,
                        safe::signal_t &reinit, void *channel_data) {
     vibecodec::adapter codec;
-    if (!codec.start()) {
+    if (!codec.start(config.width, config.height, config.framerate, config.client_requested_bitrate)) {
       BOOST_LOG(error) << "VBC2 initialization failed";
       return false;
     }
-    BOOST_LOG(info) << "VBC2: using the Clue Vulkan encoder";
+    BOOST_LOG(info) << "VBC2: using the Clue Vulkan encoder at " << config.width << 'x'
+                    << config.height << " " << config.framerate << " FPS, " << config.client_requested_bitrate << " kbps";
+    const auto interval = std::chrono::microseconds((1000000 + config.framerate - 1) / config.framerate);
     auto shutdown = mail->event<bool>(mail::shutdown);
     auto idr = mail->event<bool>(mail::idr);
     auto invalidate = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
@@ -6826,7 +6828,7 @@ namespace video {
     std::shared_ptr<platf::img_t> last;
     bool refresh = true;
     while (!shutdown->peek() && images->running() && !reinit.peek()) {
-      auto fresh = images->pop(std::chrono::microseconds(6061));
+      auto fresh = images->pop(interval);
       if (fresh && !is_placeholder_capture_image(*fresh)) last = fresh;
       if (!last) continue;
       raise_touch_port_if_geometry_changed(touch, display, config);

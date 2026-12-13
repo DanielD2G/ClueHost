@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Codec,
     [string]$Output = (Join-Path $PSScriptRoot '..\..\..\build'),
-    [switch]$SkipCodecBuild
+    [switch]$SkipCodecBuild,
+    [switch]$SoftwareTest
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..\..\..").Path
@@ -25,7 +26,12 @@ try {
     if ($LASTEXITCODE) { throw 'Adapter compilation failed' }
     & $compiler @flags "$PSScriptRoot\smoke.cpp" @libs -o "$Output\vbc2-smoke.exe"
     if ($LASTEXITCODE) { throw 'D3D11 smoke test compilation failed' }
-    & "$Output\vbc2-smoke.exe"
+    if ($SoftwareTest) {
+        if (!$env:VK_DRIVER_FILES -or !$env:VBC_CPU_TEST) { throw 'Set the CPU Vulkan driver first' }
+        & "$Output\vbc2-smoke.exe" --software
+    } else {
+        & "$Output\vbc2-smoke.exe"
+    }
     if ($LASTEXITCODE) { throw 'VBC2 GPU smoke test failed' }
     Write-Host "Place the complete $dest directory next to the test host executable."
 } finally {

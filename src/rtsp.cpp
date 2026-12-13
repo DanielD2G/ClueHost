@@ -2729,7 +2729,7 @@ namespace rtsp_stream {
     // profile rather than feeding an AV1 bitstream to the Vulkan receiver.
     if (auto it = args.find("x-clue-vbc2"sv); it != args.end()) {
       const auto &v = config.monitor;
-      if (it->second != "1"sv ||
+      if (it->second != "2"sv ||
           !vibecodec::profile(v.videoFormat, v.width, v.height, v.framerate,
                              v.dynamicRange, v.chromaSamplingType, v.client_requested_bitrate) ||
           !vibecodec::available()) {

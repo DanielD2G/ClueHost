@@ -4,7 +4,8 @@
 #include <wrl/client.h>
 #include <chrono>
 #include <cstdio>
-#include "codec.hpp"
+#include <cstdlib>
+#include "stream.hpp"
 
 using Microsoft::WRL::ComPtr;
 using namespace vbc2;
@@ -24,7 +25,7 @@ RWByteAddressBuffer nv12 : register(u0);
 float y(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 uint luma(float3 c) { return (uint)round(16 + 219 * y(c)); }
 float3 pixel(uint2 pos) {
-    return saturate(source.SampleLevel(linearClamp, (pos + 0.5) / float2(3040,1904), 0).rgb);
+    return saturate(source.SampleLevel(linearClamp, (pos + 0.5) / float2(VISIBLE_W,VISIBLE_H), 0).rgb);
 }
 [numthreads(8,8,1)]
 void main(uint3 tid : SV_DispatchThreadID) {
@@ -40,14 +41,15 @@ void main(uint3 tid : SV_DispatchThreadID) {
         uint2 uv = (uint2)round(128 + 224 * (avg.br - y(avg)) / float2(1.8556, 1.5748));
         chroma |= (uv.x | (uv.y << 8)) << (k*8);
     }
-    nv12.Store(p.y*3040+p.x, top);
-    nv12.Store((p.y+1)*3040+p.x, bottom);
-    nv12.Store((1904+tid.y)*3040+p.x, chroma);
+    nv12.Store(p.y*PITCH+p.x, top);
+    nv12.Store((p.y+1)*PITCH+p.x, bottom);
+    nv12.Store((ROWS+tid.y)*PITCH+p.x, chroma);
 })";
 
 struct Session {
+    Profile profile;
     Engine vk;
-    Encoder encoder{vk};
+    StreamEncoder encoder{vk};
     Buffer slot{};
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> immediate, deferred;
@@ -58,9 +60,9 @@ struct Session {
     ComPtr<ID3D11ComputeShader> shader;
     ComPtr<ID3D11SamplerState> sampler;
 
-    explicit Session(const wchar_t* dir) {
+    Session(const wchar_t* dir, Profile p): profile(p), vk(p) {
         vk.open(dir);
-        slot = vk.upload(std::vector<uint8_t>(rawSize));
+        slot = vk.upload(std::vector<uint8_t>(profile.rawSize()));
     }
 
     void setup(ID3D11Device* gpu, D3D11_TEXTURE2D_DESC desc) {
@@ -73,14 +75,14 @@ struct Session {
         check(gpu->CreateTexture2D(&desc, nullptr, image.ReleaseAndGetAddressOf()));
         check(gpu->CreateShaderResourceView(image.Get(), nullptr, pixels.ReleaseAndGetAddressOf()));
         D3D11_BUFFER_DESC buffer{};
-        buffer.ByteWidth = rawSize;
+        buffer.ByteWidth = profile.rawSize();
         buffer.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
         buffer.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
         check(gpu->CreateBuffer(&buffer, nullptr, converted.ReleaseAndGetAddressOf()));
         D3D11_UNORDERED_ACCESS_VIEW_DESC view{};
         view.Format = DXGI_FORMAT_R32_TYPELESS;
         view.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-        view.Buffer.NumElements = rawSize / 4;
+        view.Buffer.NumElements = profile.rawSize() / 4;
         view.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
         check(gpu->CreateUnorderedAccessView(converted.Get(), &view, output.ReleaseAndGetAddressOf()));
         buffer.BindFlags = buffer.MiscFlags = 0;
@@ -94,7 +96,11 @@ struct Session {
         sample.ComparisonFunc = D3D11_COMPARISON_NEVER;
         check(gpu->CreateSamplerState(&sample, sampler.ReleaseAndGetAddressOf()));
         ComPtr<ID3DBlob> binary;
-        check(D3DCompile(convert, sizeof(convert)-1, nullptr, nullptr, nullptr, "main",
+        auto widthText=std::to_string(profile.width), heightText=std::to_string(profile.height);
+        auto pitchText=std::to_string(profile.stride), rowsText=std::to_string(profile.rows);
+        const D3D_SHADER_MACRO sizes[]={{"VISIBLE_W",widthText.c_str()},{"VISIBLE_H",heightText.c_str()},
+            {"PITCH",pitchText.c_str()},{"ROWS",rowsText.c_str()},{nullptr,nullptr}};
+        check(D3DCompile(convert, sizeof(convert)-1, nullptr, sizes, nullptr, "main",
                          "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &binary, nullptr));
         check(gpu->CreateComputeShader(binary->GetBufferPointer(), binary->GetBufferSize(),
                                        nullptr, shader.ReleaseAndGetAddressOf()));
@@ -117,7 +123,7 @@ struct Session {
         deferred->CSSetSamplers(0, 1, sampler.GetAddressOf());
         deferred->CSSetShaderResources(0, 1, pixels.GetAddressOf());
         deferred->CSSetUnorderedAccessViews(0, 1, output.GetAddressOf(), nullptr);
-        deferred->Dispatch(95, 119, 1);
+        deferred->Dispatch(profile.stride/32, profile.rows/16, 1);
         deferred->CopyResource(staging.Get(), converted.Get());
         ComPtr<ID3D11CommandList> commands;
         check(deferred->FinishCommandList(FALSE, &commands));
@@ -132,19 +138,20 @@ struct Session {
             if (hr != DXGI_ERROR_WAS_STILL_DRAWING) break;
             YieldProcessor();
         } while (std::chrono::steady_clock::now() < deadline);
+        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) throw std::runtime_error("D3D11 readback exceeded 50 ms");
         check(hr);
-        vk.update(slot, Data(static_cast<uint8_t*>(mapped.pData), rawSize));
+        vk.update(slot, Data(static_cast<uint8_t*>(mapped.pData), profile.rawSize()));
         immediate->Unmap(staging.Get(), 0);
     }
 };
 }
 
-extern "C" __declspec(dllexport) void* vbc2_open_v1(const wchar_t* shaders) noexcept {
-    try { return shaders ? new Session(shaders) : nullptr; }
+extern "C" __declspec(dllexport) void* vbc2_open_v2(const wchar_t* shaders, uint32_t w, uint32_t h, uint32_t fps, uint32_t kbps) noexcept {
+    try { return shaders ? new Session(shaders, Profile::make(w,h,fps,kbps)) : nullptr; }
     catch (...) { return nullptr; }
 }
 
-extern "C" __declspec(dllexport) int vbc2_encode_v1(
+extern "C" __declspec(dllexport) int vbc2_encode_v2(
     void* state, ID3D11Texture2D* src, int refresh, uint8_t* out, uint32_t capacity) noexcept {
     if (!state || !src || !out || capacity < sizeof(Header)+intraCapacity) return -1;
     try {
@@ -154,9 +161,12 @@ extern "C" __declspec(dllexport) int vbc2_encode_v1(
         std::memcpy(out, &frame.header, sizeof(Header));
         std::memcpy(out + sizeof(Header), frame.payload.data(), frame.payload.size());
         return int(sizeof(Header) + frame.payload.size());
+    } catch (const std::exception& e) {
+        if (std::getenv("VBC_CPU_TEST")) std::fprintf(stderr, "VBC2 encode: %s\n", e.what());
+        return -1;
     } catch (...) { return -1; }
 }
 
-extern "C" __declspec(dllexport) void vbc2_close_v1(void* state) noexcept {
+extern "C" __declspec(dllexport) void vbc2_close_v2(void* state) noexcept {
     delete static_cast<Session*>(state);
 }

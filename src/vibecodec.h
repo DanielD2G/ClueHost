@@ -16,7 +16,7 @@ namespace vibecodec {
   }
 
   class adapter {
-    using open_fn = void *(*)(const wchar_t *);
+    using open_fn = void *(*)(const wchar_t *, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
     using encode_fn = int (*)(void *, ID3D11Texture2D *, int, std::uint8_t *, std::uint32_t);
     using close_fn = void (*)(void *);
     HMODULE library {};
@@ -32,9 +32,9 @@ namespace vibecodec {
       library = LoadLibraryExW((dir / "vbc2host.dll").c_str(), nullptr,
                                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
       if (!library) return;
-      open = reinterpret_cast<open_fn>(GetProcAddress(library, "vbc2_open_v1"));
-      encode = reinterpret_cast<encode_fn>(GetProcAddress(library, "vbc2_encode_v1"));
-      close = reinterpret_cast<close_fn>(GetProcAddress(library, "vbc2_close_v1"));
+      open = reinterpret_cast<open_fn>(GetProcAddress(library, "vbc2_open_v2"));
+      encode = reinterpret_cast<encode_fn>(GetProcAddress(library, "vbc2_encode_v2"));
+      close = reinterpret_cast<close_fn>(GetProcAddress(library, "vbc2_close_v2"));
     }
     adapter(const adapter &) = delete;
     adapter &operator=(const adapter &) = delete;
@@ -52,8 +52,8 @@ namespace vibecodec {
       }
       return true;
     }
-    bool start() {
-      if (!session && available()) session = open((directory() / "shaders").c_str());
+    bool start(int width, int height, int fps, int kbps) {
+      if (!session && available()) session = open((directory() / "shaders").c_str(), width, height, fps, kbps);
       return session != nullptr;
     }
     bool frame(ID3D11Texture2D *texture, bool refresh, std::vector<std::uint8_t> &bytes, bool &independent) {
@@ -62,7 +62,7 @@ namespace vibecodec {
       const auto n = encode(session, texture, refresh, bytes.data(), static_cast<std::uint32_t>(bytes.size()));
       if (n <= 16 || n > static_cast<int>(bytes.size())) return false;
       bytes.resize(n);
-      independent = bytes[8] == 4 || bytes[8] == 5;
+      independent = bytes[8] == 5;
       return !refresh || independent;
     }
   };
@@ -73,7 +73,12 @@ namespace vibecodec {
   }
 
   inline bool profile(int format, int width, int height, int fps, int depth, int chroma, int kbps) {
-    return format == 2 && width == 3040 && height == 1904 && fps == 165 &&
-           depth == 0 && chroma == 0 && kbps == 300000;
+    if (format != 2 || depth != 0 || chroma != 0 || width < 320 || height < 180 ||
+        width > 4096 || height > 4096 || ((width | height) & 1) || fps < 24 || fps > 240 ||
+        kbps < 10000 || kbps > 300000) return false;
+    const auto tiles = ((width + 31) / 32) * ((height + 31) / 32);
+    const auto shards = (36 + 8 * tiles + 8 + 1383) / 1384;
+    const auto wire = 1534 * (shards + (std::max)(2, (shards + 4) / 5));
+    return tiles <= 8192 && wire <= (kbps - 1500) * 125 / (fps + 1);
   }
 }  // namespace vibecodec
